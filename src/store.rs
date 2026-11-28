@@ -1,0 +1,574 @@
+//! Persistent state: settings, bookmarks, downloads, history, session, extensions.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+
+use crate::util::{self, now_ms};
+
+fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save<T: Serialize>(path: &Path, v: &T) {
+    if let Ok(s) = serde_json::to_vec_pretty(v) {
+        let _ = util::write_atomic(path, &s);
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Settings {
+    pub language: String,
+    pub theme: String,
+    pub force_dark_web: bool,
+    pub search_engine: String,
+    pub custom_search: String,
+    pub search_suggest: bool,
+    pub startup: String,
+    pub home_url: String,
+    pub show_bookmark_bar: bool,
+    pub download_dir: String,
+    pub ask_download: bool,
+    pub auto_sort_downloads: bool,
+    pub tab_sleep_minutes: u32,
+    pub tab_discard_minutes: u32,
+    pub capture_dir: String,
+    pub capture_copy: bool,
+    pub ytdlp_path: String,
+    pub pinned_extensions: Vec<String>,
+    pub newtab: Value,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            language: "ko".into(),
+            theme: "system".into(),
+            force_dark_web: false,
+            search_engine: "google".into(),
+            custom_search: String::new(),
+            search_suggest: true,
+            startup: "newtab".into(),
+            home_url: "brrr://newtab".into(),
+            show_bookmark_bar: true,
+            download_dir: String::new(),
+            ask_download: false,
+            auto_sort_downloads: false,
+            tab_sleep_minutes: 10,
+            tab_discard_minutes: 60,
+            capture_dir: String::new(),
+            capture_copy: true,
+            ytdlp_path: String::new(),
+            pinned_extensions: vec![],
+            newtab: Value::Null,
+        }
+    }
+}
+
+impl Settings {
+    pub fn download_dir(&self) -> PathBuf {
+        if !self.download_dir.trim().is_empty() {
+            return PathBuf::from(self.download_dir.trim());
+        }
+        dirs::download_dir().unwrap_or_else(|| util::data_dir().join("Downloads"))
+    }
+    pub fn capture_dir(&self) -> PathBuf {
+        if !self.capture_dir.trim().is_empty() {
+            return PathBuf::from(self.capture_dir.trim());
+        }
+        dirs::picture_dir()
+            .unwrap_or_else(|| util::data_dir())
+            .join("BRRR Captures")
+    }
+    pub fn search_url(&self, q: &str) -> String {
+        let e = util::url_encode(q);
+        let tpl = match self.search_engine.as_str() {
+            "naver" => "https://search.naver.com/search.naver?query=%s",
+            "duckduckgo" => "https://duckduckgo.com/?q=%s",
+            "bing" => "https://www.bing.com/search?q=%s",
+            "daum" => "https://search.daum.net/search?q=%s",
+            "brave" => "https://search.brave.com/search?q=%s",
+            "ecosia" => "https://www.ecosia.org/search?q=%s",
+            "yahoojp" => "https://search.yahoo.co.jp/search?p=%s",
+            "custom" if self.custom_search.contains("%s") => self.custom_search.as_str(),
+            _ => "https://www.google.com/search?q=%s",
+        };
+        tpl.replace("%s", &e)
+    }
+}
+
+// ---------------------------------------------------------------- bookmarks
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct BmNode {
+    pub id: u64,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub children: Vec<BmNode>,
+    #[serde(default)]
+    pub added: u64,
+}
+
+impl BmNode {
+    pub fn folder(id: u64, title: &str) -> Self {
+        BmNode { id, kind: "folder".into(), title: title.into(), added: now_ms(), ..Default::default() }
+    }
+    fn find(&self, id: u64) -> Option<&BmNode> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.children.iter().find_map(|c| c.find(id))
+    }
+    fn find_mut(&mut self, id: u64) -> Option<&mut BmNode> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.children.iter_mut().find_map(|c| c.find_mut(id))
+    }
+    fn remove(&mut self, id: u64) -> Option<BmNode> {
+        if let Some(i) = self.children.iter().position(|c| c.id == id) {
+            return Some(self.children.remove(i));
+        }
+        self.children.iter_mut().find_map(|c| c.remove(id))
+    }
+    fn find_url(&self, url: &str) -> Option<&BmNode> {
+        if self.kind == "url" && self.url == url {
+            return Some(self);
+        }
+        self.children.iter().find_map(|c| c.find_url(url))
+    }
+    fn parent_of(&self, id: u64) -> Option<u64> {
+        if self.children.iter().any(|c| c.id == id) {
+            return Some(self.id);
+        }
+        self.children.iter().find_map(|c| c.parent_of(id))
+    }
+    fn contains(&self, id: u64) -> bool {
+        self.find(id).is_some()
+    }
+    fn collect_urls<'a>(&'a self, out: &mut Vec<&'a BmNode>) {
+        if self.kind == "url" {
+            out.push(self);
+        }
+        for c in &self.children {
+            c.collect_urls(out);
+        }
+    }
+    fn max_id(&self) -> u64 {
+        self.children.iter().map(|c| c.max_id()).max().unwrap_or(0).max(self.id)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Bookmarks {
+    pub next_id: u64,
+    pub bar: BmNode,
+    pub other: BmNode,
+}
+
+impl Default for Bookmarks {
+    fn default() -> Self {
+        Bookmarks { next_id: 10, bar: BmNode::folder(1, "북마크바"), other: BmNode::folder(2, "기타 북마크") }
+    }
+}
+
+impl Bookmarks {
+    fn alloc(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+    pub fn get(&self, id: u64) -> Option<&BmNode> {
+        self.bar.find(id).or_else(|| self.other.find(id))
+    }
+    fn get_mut(&mut self, id: u64) -> Option<&mut BmNode> {
+        if self.bar.contains(id) { self.bar.find_mut(id) } else { self.other.find_mut(id) }
+    }
+    pub fn find_url(&self, url: &str) -> Option<&BmNode> {
+        self.bar.find_url(url).or_else(|| self.other.find_url(url))
+    }
+    pub fn parent_of(&self, id: u64) -> Option<u64> {
+        self.bar.parent_of(id).or_else(|| self.other.parent_of(id))
+    }
+    pub fn add(&mut self, parent: u64, index: Option<usize>, kind: &str, title: &str, url: &str) -> Option<u64> {
+        let id = self.alloc();
+        let node = BmNode {
+            id,
+            kind: kind.into(),
+            title: title.into(),
+            url: if kind == "url" { url.into() } else { String::new() },
+            children: vec![],
+            added: now_ms(),
+        };
+        let p = self.get_mut(parent)?;
+        if p.kind != "folder" {
+            return None;
+        }
+        let i = index.unwrap_or(p.children.len()).min(p.children.len());
+        p.children.insert(i, node);
+        Some(id)
+    }
+    pub fn update(&mut self, id: u64, title: Option<&str>, url: Option<&str>) -> bool {
+        if let Some(n) = self.get_mut(id) {
+            if let Some(t) = title {
+                n.title = t.into();
+            }
+            if let Some(u) = url {
+                if n.kind == "url" {
+                    n.url = u.into();
+                }
+            }
+            return true;
+        }
+        false
+    }
+    pub fn remove(&mut self, id: u64) -> bool {
+        if id <= 2 {
+            return false;
+        }
+        self.bar.remove(id).is_some() || self.other.remove(id).is_some()
+    }
+    pub fn move_to(&mut self, id: u64, parent: u64, index: usize) -> bool {
+        if id <= 2 || id == parent {
+            return false;
+        }
+        // Refuse to move a folder into itself.
+        if let Some(n) = self.get(id) {
+            if n.find(parent).is_some() {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        let Some(p) = self.get(parent) else { return false };
+        if p.kind != "folder" {
+            return false;
+        }
+        let old_parent = self.parent_of(id);
+        let old_index = old_parent
+            .and_then(|op| self.get(op))
+            .and_then(|op| op.children.iter().position(|c| c.id == id));
+        let Some(node) = (if self.bar.contains(id) { self.bar.remove(id) } else { self.other.remove(id) }) else {
+            return false;
+        };
+        let mut index = index;
+        if old_parent == Some(parent) {
+            if let Some(oi) = old_index {
+                if oi < index {
+                    index -= 1;
+                }
+            }
+        }
+        let p = self.get_mut(parent).unwrap();
+        let i = index.min(p.children.len());
+        p.children.insert(i, node);
+        true
+    }
+    pub fn all_urls(&self) -> Vec<&BmNode> {
+        let mut v = vec![];
+        self.bar.collect_urls(&mut v);
+        self.other.collect_urls(&mut v);
+        v
+    }
+    /// Import a Chromium-format `Bookmarks` file (Chrome, Edge, Whale).
+    pub fn import_chromium(&mut self, json: &Value, folder_title: &str) -> usize {
+        fn conv(b: &mut Bookmarks, v: &Value, count: &mut usize) -> Option<BmNode> {
+            let kind = v.get("type")?.as_str()?;
+            let title = v.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let id = b.alloc();
+            if kind == "url" {
+                *count += 1;
+                Some(BmNode {
+                    id,
+                    kind: "url".into(),
+                    title,
+                    url: v.get("url").and_then(Value::as_str).unwrap_or("").to_string(),
+                    children: vec![],
+                    added: now_ms(),
+                })
+            } else {
+                let mut f = BmNode::folder(id, &title);
+                if let Some(ch) = v.get("children").and_then(Value::as_array) {
+                    for c in ch {
+                        if let Some(n) = conv(b, c, count) {
+                            f.children.push(n);
+                        }
+                    }
+                }
+                Some(f)
+            }
+        }
+        let mut count = 0;
+        let fid = self.alloc();
+        let mut root = BmNode::folder(fid, folder_title);
+        if let Some(roots) = json.get("roots").and_then(Value::as_object) {
+            for key in ["bookmark_bar", "other", "synced"] {
+                if let Some(r) = roots.get(key) {
+                    if let Some(mut n) = conv(self, r, &mut count) {
+                        if n.children.is_empty() {
+                            continue;
+                        }
+                        if n.title.is_empty() {
+                            n.title = key.into();
+                        }
+                        root.children.push(n);
+                    }
+                }
+            }
+        }
+        if count > 0 {
+            self.other.children.push(root);
+        }
+        count
+    }
+    pub fn fix_ids(&mut self) {
+        let m = self.bar.max_id().max(self.other.max_id());
+        if self.next_id <= m {
+            self.next_id = m + 1;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- downloads
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct DlItem {
+    pub id: u64,
+    pub url: String,
+    pub path: String,
+    pub filename: String,
+    pub mime: String,
+    pub total: i64,
+    pub received: i64,
+    /// progress | done | failed | canceled | paused
+    pub state: String,
+    pub started: u64,
+    pub finished: u64,
+    pub category: String,
+    pub labels: Vec<String>,
+    /// web | video | hls | ytdlp | capture
+    pub source: String,
+    pub page: String,
+    pub error: String,
+    pub starred: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Label {
+    pub name: String,
+    pub color: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Downloads {
+    pub next_id: u64,
+    pub items: Vec<DlItem>,
+    pub labels: Vec<Label>,
+}
+
+impl Default for Downloads {
+    fn default() -> Self {
+        Downloads {
+            next_id: 1,
+            items: vec![],
+            labels: vec![
+                Label { name: "중요".into(), color: "#e5484d".into() },
+                Label { name: "업무".into(), color: "#3e63dd".into() },
+                Label { name: "공부".into(), color: "#30a46c".into() },
+                Label { name: "캡처".into(), color: "#8e4ec6".into() },
+            ],
+        }
+    }
+}
+
+impl Downloads {
+    pub fn add(&mut self, mut it: DlItem) -> u64 {
+        self.next_id += 1;
+        it.id = self.next_id;
+        if it.started == 0 {
+            it.started = now_ms();
+        }
+        let id = it.id;
+        self.items.push(it);
+        if self.items.len() > 3000 {
+            let n = self.items.len() - 3000;
+            self.items.drain(0..n);
+        }
+        id
+    }
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut DlItem> {
+        self.items.iter_mut().find(|i| i.id == id)
+    }
+    pub fn get(&self, id: u64) -> Option<&DlItem> {
+        self.items.iter().find(|i| i.id == id)
+    }
+    pub fn ensure_label(&mut self, name: &str, color: &str) {
+        if !self.labels.iter().any(|l| l.name == name) {
+            self.labels.push(Label { name: name.into(), color: color.into() });
+        }
+    }
+}
+
+// ---------------------------------------------------------------- history
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct HistEntry {
+    pub url: String,
+    pub title: String,
+    pub visits: u32,
+    pub last: u64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct History {
+    pub entries: Vec<HistEntry>,
+}
+
+impl History {
+    pub fn visit(&mut self, url: &str, title: &str) {
+        if let Some(e) = self.entries.iter_mut().rev().find(|e| e.url == url) {
+            e.visits += 1;
+            e.last = now_ms();
+            if !title.is_empty() {
+                e.title = title.into();
+            }
+            return;
+        }
+        self.entries.push(HistEntry { url: url.into(), title: title.into(), visits: 1, last: now_ms() });
+        if self.entries.len() > 6000 {
+            self.entries.sort_by_key(|e| e.last);
+            let n = self.entries.len() - 5000;
+            self.entries.drain(0..n);
+        }
+    }
+    pub fn set_title(&mut self, url: &str, title: &str) {
+        if let Some(e) = self.entries.iter_mut().rev().find(|e| e.url == url) {
+            e.title = title.into();
+        }
+    }
+}
+
+// ---------------------------------------------------------------- session & extensions
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct SessionTab {
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Session {
+    pub tabs: Vec<SessionTab>,
+    pub active: usize,
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct ExtInfo {
+    /// WebView2 extension id
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    /// chrome | firefox | local
+    pub source: String,
+    pub store_id: String,
+    /// folder name under data/extensions
+    pub dir: String,
+    pub popup: String,
+    pub options: String,
+    pub icon: String,
+    pub enabled: bool,
+    pub installed: u64,
+    pub converted: bool,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct ExtRegistry {
+    pub items: Vec<ExtInfo>,
+}
+
+// ---------------------------------------------------------------- store
+
+pub struct Store {
+    pub dir: PathBuf,
+    pub settings: Settings,
+    pub bookmarks: Bookmarks,
+    pub downloads: Downloads,
+    pub history: History,
+    pub exts: ExtRegistry,
+    pub history_dirty: bool,
+    pub downloads_dirty: bool,
+}
+
+impl Store {
+    pub fn open() -> Store {
+        let dir = util::data_dir();
+        let mut bookmarks: Bookmarks = load(&dir.join("bookmarks.json"));
+        bookmarks.fix_ids();
+        let mut downloads: Downloads = load(&dir.join("downloads.json"));
+        for it in downloads.items.iter_mut() {
+            if it.state == "progress" || it.state == "paused" {
+                it.state = "failed".into();
+                it.error = "interrupted".into();
+            }
+        }
+        Store {
+            settings: load(&dir.join("settings.json")),
+            bookmarks,
+            downloads,
+            history: load(&dir.join("history.json")),
+            exts: load(&dir.join("extensions.json")),
+            dir,
+            history_dirty: false,
+            downloads_dirty: false,
+        }
+    }
+    pub fn save_settings(&self) {
+        save(&self.dir.join("settings.json"), &self.settings);
+    }
+    pub fn save_bookmarks(&self) {
+        save(&self.dir.join("bookmarks.json"), &self.bookmarks);
+    }
+    pub fn save_downloads(&mut self) {
+        save(&self.dir.join("downloads.json"), &self.downloads);
+        self.downloads_dirty = false;
+    }
+    pub fn save_history(&mut self) {
+        save(&self.dir.join("history.json"), &self.history);
+        self.history_dirty = false;
+    }
+    pub fn save_exts(&self) {
+        save(&self.dir.join("extensions.json"), &self.exts);
+    }
+    pub fn load_session(&self) -> Session {
+        load(&self.dir.join("session.json"))
+    }
+    pub fn save_session(&self, s: &Session) {
+        save(&self.dir.join("session.json"), s);
+    }
+    pub fn flush(&mut self) {
+        if self.history_dirty {
+            self.save_history();
+        }
+        if self.downloads_dirty {
+            self.save_downloads();
+        }
+    }
+}

@@ -1,0 +1,527 @@
+(function () {
+  const { ic, t, esc } = BRRR;
+  const root = document.getElementById("root");
+  let toastTimer = null;
+  let sizeSeq = 0;
+
+  const P = (window.P = {
+    seq: 0, kind: "", data: null, omniIdx: -1, bmStack: [],
+    show(msg) {
+      const sameOmni = msg.kind === "omni" && P.kind === "omni";
+      P.seq = msg.seq;
+      P.kind = msg.kind;
+      P.data = msg.data || {};
+      if (!sameOmni) P.omniIdx = -1;
+      if (msg.kind === "bm_folder" || msg.kind === "bm_overflow") P.bmStack = [P.data.node || { children: [] }];
+      render();
+    },
+    hidden() {
+      clearTimeout(toastTimer);
+      P.kind = "";
+      root.innerHTML = "";
+    },
+    settings(s) { BRRR.applySettings(s); },
+    zoom(z) {
+      const el = root.querySelector(".zoomval");
+      if (el) el.textContent = Math.round(z * 100) + "%";
+    },
+    omniMove(dir) {
+      const items = omniItems();
+      if (!items.length) return;
+      if (dir === "down") P.omniIdx = Math.min(items.length - 1, P.omniIdx + 1);
+      else P.omniIdx = Math.max(-1, P.omniIdx - 1);
+      root.querySelectorAll(".omni .mi").forEach((el, i) => el.classList.toggle("sel", i === P.omniIdx));
+      const it = items[P.omniIdx];
+      BRRR.send("omni_sel", { value: it ? it.value : P.data.text });
+    },
+  });
+
+  function sendSize() {
+    const r = root.getBoundingClientRect();
+    BRRR.send("popup_size", { seq: P.seq, w: Math.ceil(r.width), h: Math.ceil(r.height) });
+  }
+  function resize() {
+    const mine = ++sizeSeq;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === sizeSeq) sendSize(); }));
+  }
+  function close() { BRRR.send("popup_close"); }
+  function act(name) { BRRR.send("action", { name }); }
+
+  function mi(icon, label, opts = {}) {
+    const d = document.createElement("div");
+    d.className = "mi" + (opts.cls ? " " + opts.cls : "");
+    d.innerHTML = `${ic(icon, 16)}<span class="lbl"></span>${opts.sc ? `<span class="sc">${esc(opts.sc)}</span>` : ""}`;
+    d.querySelector(".lbl").textContent = label;
+    if (opts.click) d.addEventListener("click", opts.click);
+    return d;
+  }
+  function sep() { const d = document.createElement("div"); d.className = "sep"; return d; }
+  function el(html) { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; }
+
+  const R = {};
+
+  // ------------------------------------------------------------ main menu
+  R.menu = (d) => {
+    const box = el('<div class="pad"></div>');
+    box.append(
+      mi("plus", t("m_new_tab"), { sc: "Ctrl+T", click: () => act("new_tab") }),
+      mi("history", t("m_reopen"), { sc: "Ctrl+Shift+T", click: () => act("reopen_tab") }),
+      sep(),
+      mi("bookmark", t("m_bookmarks"), { sc: "Ctrl+Shift+O", click: () => act("bookmarks") }),
+      mi("history", t("m_history"), { sc: "Ctrl+H", click: () => act("history") }),
+      mi("download", t("m_downloads"), { sc: "Ctrl+J", click: () => act("downloads") }),
+      mi("puzzle", t("m_extensions"), { click: () => act("extensions") }),
+      mi("doc", t("m_open_file"), { sc: "Ctrl+O", click: () => act("open_file") }),
+      sep()
+    );
+    const z = el(`<div class="mrow">${ic("search", 16)}<span class="lbl"></span><div class="zoomctl"><button data-z="zoom_out">${ic("minus", 14)}</button><span class="zoomval"></span><button data-z="zoom_in">${ic("plus", 14)}</button></div><button class="icon-btn" data-z="fullscreen" title="F11">${ic("fullscreen", 15)}</button></div>`);
+    z.querySelector(".lbl").textContent = t("m_zoom");
+    z.querySelector(".zoomval").textContent = Math.round((d.zoom || 1) * 100) + "%";
+    z.querySelectorAll("[data-z]").forEach((b) => (b.onclick = () => act(b.dataset.z)));
+    box.append(z);
+    const dark = el(`<div class="mrow">${ic("moon", 16)}<span class="lbl"></span><label class="switch"><input type="checkbox"><span></span></label></div>`);
+    dark.querySelector(".lbl").textContent = t("m_dark");
+    const dc = dark.querySelector("input");
+    dc.checked = !!d.dark;
+    dc.onchange = () => act("toggle_dark");
+    const bar = el(`<div class="mrow">${ic("bookmark", 16)}<span class="lbl"></span><label class="switch"><input type="checkbox"><span></span></label></div>`);
+    bar.querySelector(".lbl").textContent = t("m_bm_bar");
+    const bc = bar.querySelector("input");
+    bc.checked = !!d.bmBar;
+    bc.onchange = () => act("toggle_bm_bar");
+    box.append(dark, bar, sep(),
+      mi("camera", t("m_capture"), { sc: "Ctrl+Shift+S", click: () => act("capture_region") }),
+      mi("printer", t("m_print"), { sc: "Ctrl+P", click: () => act("print") }),
+      mi("code", t("m_devtools"), { sc: "F12", click: () => act("devtools") }),
+      mi("activity", t("m_task"), { click: () => act("task_manager") }),
+      sep(),
+      mi("settings", t("m_settings"), { click: () => act("settings") }),
+      mi("info", t("m_about"), { click: () => act("about") }),
+      mi("power", t("m_quit"), { click: () => act("quit") })
+    );
+    root.append(box);
+  };
+
+  // ------------------------------------------------------------ tab menu
+  R.tab_menu = (d) => {
+    const ta = (a) => () => BRRR.send("tab_action", { id: d.id, action: a });
+    const box = el('<div class="pad"></div>');
+    box.append(
+      mi("plus", t("t_new"), { click: ta("new") }),
+      mi("reload", t("t_reload"), { click: ta("reload") }),
+      mi("copy", t("t_dup"), { click: ta("duplicate") }),
+      mi(d.muted ? "volume" : "mute", t(d.muted ? "t_unmute" : "t_mute"), { click: ta("mute") }),
+      mi("star", t("t_bookmark"), { click: ta("bookmark") }),
+      sep(),
+      mi("x", t("t_close"), { sc: "Ctrl+W", click: ta("close") })
+    );
+    if (d.count > 1) box.append(mi("x", t("t_close_others"), { click: ta("close_others") }), mi("chevR", t("t_close_right"), { click: ta("close_right") }));
+    if (d.closed) box.append(sep(), mi("history", t("t_reopen"), { sc: "Ctrl+Shift+T", click: ta("reopen") }));
+    root.append(box);
+  };
+
+  // ------------------------------------------------------------ capture
+  R.capture = () => {
+    const box = el('<div class="pad"></div>');
+    const opt = (icon, k, mode, sc) => {
+      const c = el(`<div class="cap"><div class="bx">${ic(icon, 19)}</div><div class="tx"><div class="tt"></div><div class="dd"></div></div>${sc ? `<span class="sc">${sc}</span>` : ""}</div>`);
+      c.querySelector(".tt").textContent = t(k);
+      c.querySelector(".dd").textContent = t(k + "_d");
+      c.onclick = () => BRRR.send("capture", { mode });
+      return c;
+    };
+    box.append(opt("crop", "cap_region", "region", "Ctrl+Shift+S"), opt("monitor", "cap_visible", "visible"), opt("page", "cap_full", "full"), sep(), mi("folder", t("cap_folder"), { click: () => act("capture_folder") }));
+    root.append(box);
+  };
+
+  // ------------------------------------------------------------ media
+  function mediaName(m) {
+    try {
+      const u = new URL(m.url);
+      let n = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || u.hostname);
+      if (m.kind === "hls" || n.length < 3 || /^(index|master|playlist|manifest|video|chunklist)/i.test(n)) n = m.title || n;
+      return n;
+    } catch (e) { return m.title || m.url; }
+  }
+  R.media = (d) => {
+    const head = el(`<div class="head">${ic("video", 16)}<span></span><span class="badge accent"></span></div>`);
+    head.children[1].textContent = t("media_title");
+    head.children[2].textContent = String((d.items || []).length);
+    root.append(head);
+    const list = el('<div class="list"></div>');
+    if (!d.items || !d.items.length) {
+      const e = el(`<div class="emptyp">${ic("video", 30)}<b></b><span></span></div>`);
+      e.querySelector("b").textContent = t("media_empty");
+      e.querySelector("span").textContent = t("media_empty_d");
+      list.append(e);
+    }
+    (d.items || []).forEach((m) => {
+      const it = el(`<div class="item"><div class="fic">${ic(m.kind === "audio" ? "music" : "video", 18)}</div><div class="tx"><div class="nm"></div><div class="meta"></div></div><div class="acts"></div></div>`);
+      it.querySelector(".nm").textContent = mediaName(m);
+      it.querySelector(".nm").title = m.url;
+      const meta = it.querySelector(".meta");
+      const badge = (txt, cls) => { const b = document.createElement("span"); b.className = "badge " + (cls || ""); b.textContent = txt; meta.append(b); };
+      if (m.kind === "hls") badge("HLS", "accent");
+      else if (m.kind === "dash") badge("DASH");
+      else badge((m.mime.split("/")[1] || m.kind).split(";")[0].toUpperCase().slice(0, 6));
+      const bits = [];
+      if (m.size > 0) bits.push(BRRR.fmtBytes(m.size));
+      if (m.duration > 0) bits.push(BRRR.fmtDuration(m.duration));
+      if (m.master && m.variants.length) bits.push(`${m.variants.length} ${t("media_quality")}`);
+      if (m.segments) bits.push(`${m.segments} ${t("media_segments")}`);
+      if (bits.length) { const s = document.createElement("span"); s.textContent = bits.join(" · "); meta.append(s); }
+      const drm = /SAMPLE-AES/i.test(m.encrypted || "");
+      if (drm) badge(t("media_drm"));
+      const acts = it.querySelector(".acts");
+      let sel = null;
+      if (m.master && m.variants.length > 1) {
+        sel = document.createElement("select");
+        m.variants.forEach((v) => {
+          const o = document.createElement("option");
+          o.value = v.url;
+          o.textContent = (v.resolution ? v.resolution.split("x")[1] + "p" : "") + (v.bandwidth ? ` ${Math.round(v.bandwidth / 1000)}k` : "");
+          sel.append(o);
+        });
+        acts.append(sel);
+      }
+      const btn = el(`<button class="btn sm primary">${ic("download", 14)}<span></span></button>`);
+      btn.querySelector("span").textContent = t("media_dl");
+      btn.disabled = drm || (m.kind === "dash" && !d.ytdlp);
+      btn.onclick = () => BRRR.send("media_download", { tab: d.tab, id: m.id, variant: sel ? sel.value : "" });
+      acts.append(btn);
+      list.append(it);
+    });
+    root.append(list);
+    const foot = el('<div class="foot"></div>');
+    if (d.web && d.ytdlp) {
+      const b = el(`<button class="btn sm">${ic("sparkle", 14)}<span></span></button>`);
+      b.querySelector("span").textContent = t("media_ytdlp");
+      b.onclick = () => BRRR.send("media_ytdlp", { tab: d.tab });
+      foot.append(b);
+    } else if (d.web) {
+      const n = el('<div class="note"></div>');
+      n.textContent = t("media_ytdlp_hint");
+      foot.append(n);
+    }
+    const n2 = el('<div class="note"></div>');
+    n2.textContent = t("media_note");
+    foot.append(n2);
+    root.append(foot);
+  };
+
+  // ------------------------------------------------------------ downloads
+  function dlRow(it, compact) {
+    const row = el(`<div class="item"><div class="fic">${ic(BRRR.fileIcon(it.category), 18)}</div><div class="tx"><div class="nm"></div><div class="meta"></div></div><div class="acts"></div></div>`);
+    row.querySelector(".nm").textContent = it.filename || it.url;
+    const meta = row.querySelector(".meta");
+    const acts = row.querySelector(".acts");
+    const btn = (icon, tip, fn) => { const b = el(`<button class="icon-btn">${ic(icon, 15)}</button>`); b.title = t(tip); b.onclick = (e) => { e.stopPropagation(); fn(); }; acts.append(b); };
+    const dla = (a) => () => BRRR.send("dl_action", { id: it.id, action: a });
+    if (it.state === "progress" || it.state === "paused") {
+      const pct = it.source === "hls" || it.source === "ytdlp" ? (it.total > 0 ? it.received / it.total : -1) : it.total > 0 ? it.received / it.total : -1;
+      const txt = it.source === "hls" || it.source === "ytdlp" ? (pct >= 0 ? Math.round(pct * 100) + "%" : t("st_progress")) : `${BRRR.fmtBytes(it.received)}${it.total > 0 ? " / " + BRRR.fmtBytes(it.total) : ""}`;
+      meta.textContent = it.state === "paused" ? t("st_paused") + " · " + txt : txt;
+      const pb = el(`<div class="progress${pct < 0 ? " indet" : ""}"><i></i></div>`);
+      pb.querySelector("i").style.width = Math.max(0, pct) * 100 + "%";
+      row.querySelector(".tx").append(pb);
+      if (it.source === "web") btn(it.state === "paused" ? "play" : "pause", it.state === "paused" ? "dl_resume" : "dl_pause", dla(it.state === "paused" ? "resume" : "pause"));
+      btn("x", "dl_cancel", dla("cancel"));
+    } else {
+      const st = it.state === "done" ? [BRRR.fmtBytes(it.total), [it.page, it.url].map(BRRR.host).find((x) => x && x !== "brrr.app")].filter(Boolean).join(" · ") : t("st_" + it.state) + (it.error && it.state === "failed" ? " · " + it.error.slice(0, 40) : "");
+      meta.textContent = st;
+      if (it.state === "done") {
+        if (/\.(docx|pptx|xlsx|hwpx|hwp|txt|md|csv)$/i.test(it.filename)) btn("doc", "dl_viewer", dla("viewer"));
+        btn("folder", "dl_folder", dla("folder"));
+        row.onclick = dla("open");
+      } else if (it.state === "failed" && it.source === "web") {
+        btn("reload", "dl_retry", dla("retry"));
+      }
+    }
+    return row;
+  }
+  R.downloads = (d) => {
+    const head = el(`<div class="head">${ic("download", 16)}<span></span><span class="spacer"></span><span class="link"></span></div>`);
+    head.children[1].textContent = t("dl_title");
+    const link = head.querySelector(".link");
+    link.textContent = t("dl_all");
+    link.onclick = () => BRRR.send("open_page", { name: "downloads" });
+    root.append(head);
+    const list = el('<div class="list"></div>');
+    if (!d.recent || !d.recent.length) {
+      const e = el(`<div class="emptyp">${ic("download", 28)}<b></b></div>`);
+      e.querySelector("b").textContent = t("dl_empty");
+      list.append(e);
+    }
+    (d.recent || []).forEach((it) => list.append(dlRow(it)));
+    root.append(list);
+  };
+
+  // ------------------------------------------------------------ extensions
+  function extIcon(e, size) {
+    return e.icon && e.dir ? `<img src="/api/ext-icon?dir=${encodeURIComponent(e.dir)}&file=${encodeURIComponent(e.icon)}" alt="" width="${size}" height="${size}">` : ic("puzzle", size);
+  }
+  R.extensions = (d) => {
+    const head = el(`<div class="head">${ic("puzzle", 16)}<span></span></div>`);
+    head.children[1].textContent = t("ext_title");
+    root.append(head);
+    if (d.store) {
+      const b = el(`<div class="banner"><div class="note"></div><button class="btn sm primary">${ic("plus", 14)}<span></span></button></div>`);
+      b.querySelector(".note").textContent = t(d.store === "chrome" ? "ext_store_chrome" : "ext_store_firefox");
+      b.querySelector("span").textContent = t("add_to_brrr");
+      b.querySelector("button").onclick = () => BRRR.send("ext_install_current");
+      root.append(b);
+    }
+    const list = el('<div class="list"></div>');
+    const items = (d.items || []).filter((e) => e.enabled !== false);
+    if (!items.length) {
+      const e = el(`<div class="emptyp">${ic("puzzle", 28)}<b></b></div>`);
+      e.querySelector("b").textContent = t("ext_empty");
+      list.append(e);
+    }
+    items.forEach((e) => {
+      const row = el(`<div class="item"><div class="fic">${extIcon(e, 20)}</div><div class="tx"><div class="nm"></div><div class="meta"></div></div><div class="acts"></div></div>`);
+      row.querySelector(".nm").textContent = e.name || e.id;
+      row.querySelector(".meta").textContent = e.version ? "v" + e.version : "";
+      const img = row.querySelector("img");
+      if (img) img.onerror = () => { row.querySelector(".fic").innerHTML = ic("puzzle", 18); };
+      const pin = el(`<button class="icon-btn">${ic("pin", 15)}</button>`);
+      pin.title = t(e.pinned ? "ext_unpin" : "ext_pin");
+      if (e.pinned) pin.style.color = "var(--accent)";
+      pin.onclick = (ev) => { ev.stopPropagation(); BRRR.send("ext_pin", { id: e.id }); };
+      row.querySelector(".acts").append(pin);
+      row.onclick = () => BRRR.send("ext_open", { id: e.id });
+      list.append(row);
+    });
+    root.append(list);
+    const box = el('<div class="pad"></div>');
+    box.append(sep(), mi("settings", t("ext_manage"), { click: () => BRRR.send("open_page", { name: "extensions" }) }));
+    root.append(box);
+  };
+
+  // ------------------------------------------------------------ bookmark star
+  R.star = (d) => {
+    if (d.none) { close(); return; }
+    const head = el(`<div class="head">${ic("starFill", 16)}<span></span></div>`);
+    head.querySelector(".ic").style.color = "#f5a524";
+    head.children[1].textContent = t(d.created ? "star_added" : "star_edit");
+    const form = el(`<div class="form"><label><span></span><input class="input" id="bn"></label><label><span></span><select class="input" id="bf"></select></label></div>`);
+    const labels = form.querySelectorAll("label > span");
+    labels[0].textContent = t("name");
+    labels[1].textContent = t("folder");
+    const inp = form.querySelector("#bn");
+    inp.value = d.title || "";
+    const selF = form.querySelector("#bf");
+    (d.folders || []).forEach((f) => {
+      const o = document.createElement("option");
+      o.value = f.id;
+      o.textContent = "  ".repeat(f.depth) + (f.id === 1 ? t("b_bar") : f.id === 2 ? t("b_other") : f.title);
+      if (f.id === d.parent) o.selected = true;
+      selF.append(o);
+    });
+    const btns = el(`<div class="btns"><button class="btn danger"></button><button class="btn primary"></button></div>`);
+    btns.children[0].textContent = t("remove");
+    btns.children[1].textContent = t("done");
+    const save = () => BRRR.send("bm_save", { id: d.id, title: inp.value, parent: +selF.value });
+    btns.children[0].onclick = () => BRRR.send("bm_remove", { id: d.id });
+    btns.children[1].onclick = save;
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    root.append(head, form, btns);
+    setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  };
+
+  // ------------------------------------------------------------ bookmark folder
+  R.bm_folder = () => {
+    const node = P.bmStack[P.bmStack.length - 1];
+    if (P.bmStack.length > 1 || node.title) {
+      const head = el(`<div class="head"></div>`);
+      if (P.bmStack.length > 1) {
+        const b = el(`<button class="icon-btn">${ic("chevL", 15)}</button>`);
+        b.onclick = () => { P.bmStack.pop(); render(); };
+        head.append(b);
+      } else head.insertAdjacentHTML("beforeend", ic("folder", 16));
+      const s = document.createElement("span");
+      s.className = "ellipsis";
+      s.textContent = node.id === 1 ? t("b_bar") : node.id === 2 ? t("b_other") : node.title;
+      head.append(s);
+      root.append(head);
+    }
+    const box = el('<div class="pad list"></div>');
+    const kids = node.children || [];
+    if (!kids.length) {
+      const e = el('<div class="emptyp"></div>');
+      e.textContent = t("empty_folder");
+      box.append(e);
+    }
+    kids.forEach((n) => {
+      let row;
+      if (n.type === "folder") {
+        row = mi("folder", n.title, { click: () => { P.bmStack.push(n); render(); } });
+        row.querySelector(".ic").style.color = "#e0a43a";
+        row.insertAdjacentHTML("beforeend", ic("chevR", 14));
+      } else {
+        row = mi("globe", n.title || n.url, { click: (e) => BRRR.send("bm_open", { id: n.id, newtab: e.ctrlKey, background: e.ctrlKey }) });
+        const src = BRRR.favicon(n.url);
+        if (src) {
+          const img = document.createElement("img");
+          img.src = src;
+          img.width = 16; img.height = 16;
+          img.style.borderRadius = "3px";
+          img.onerror = () => img.replaceWith(el(ic("globe", 16)));
+          row.querySelector(".ic").replaceWith(img);
+        }
+        row.title = n.url;
+        row.addEventListener("auxclick", (e) => { if (e.button === 1) BRRR.send("bm_open", { id: n.id, newtab: true, background: true }); });
+      }
+      box.append(row);
+    });
+    root.append(box);
+    if (node.id && kids.some((k) => k.type === "url")) {
+      const f = el('<div class="pad" style="padding-top:0"></div>');
+      f.append(sep(), mi("external", t("open_all"), { click: () => BRRR.send("bm_open_all", { id: node.id }) }));
+      root.append(f);
+    }
+  };
+  R.bm_overflow = R.bm_folder;
+
+  // ------------------------------------------------------------ omnibox
+  function omniItems() {
+    const d = P.data || {};
+    const out = [];
+    (d.items || []).forEach((i) => out.push({ kind: i.type, main: i.type === "search" || i.type === "url" ? i.text : i.text || i.url, sub: i.type === "search" ? `${t("o_search")}` : i.url, value: i.type === "search" ? i.text : i.url }));
+    (d.suggest || []).forEach((s) => out.push({ kind: "suggest", main: s, sub: "", value: s }));
+    return out;
+  }
+  R.omni = (d) => {
+    root.style.width = (d.width || 480) + "px";
+    const box = el('<div class="omni"></div>');
+    omniItems().forEach((it, i) => {
+      const icon = { search: "search", url: "globe", bookmark: "star", history: "history", suggest: "search" }[it.kind] || "globe";
+      const row = mi(icon, "", {});
+      const lbl = row.querySelector(".lbl");
+      lbl.innerHTML = `<span class="main"></span><span class="sub"></span>`;
+      lbl.querySelector(".main").textContent = it.main;
+      lbl.querySelector(".sub").textContent = it.kind === "search" ? "— " + t("o_search") : it.kind === "url" ? "— " + t("o_go") : it.sub ? "— " + it.sub : "";
+      if (i === P.omniIdx) row.classList.add("sel");
+      row.addEventListener("mousedown", (e) => { e.preventDefault(); BRRR.send("omni_pick", { value: it.value }); });
+      box.append(row);
+    });
+    root.append(box);
+  };
+
+  // ------------------------------------------------------------ toast
+  R.toast = (d) => {
+    const k = d.kind;
+    let icon = "info", title = t("info"), desc = d.name || "", bad = false, actions = [];
+    if (k === "dl_start") { icon = "download"; title = t("dl_start"); }
+    else if (k === "dl_done") { icon = "check"; title = t("dl_done"); actions = [["dl_open", "open"], ["dl_folder", "folder"]]; }
+    else if (k === "dl_failed") { icon = "x"; bad = true; title = t("dl_failed"); desc = (d.name || "") + (d.error ? " · " + d.error : ""); actions = [["dl_all", "downloads"]]; }
+    else if (k === "capture") { icon = "camera"; title = t(d.path ? "cap_saved" : "cap_copied"); desc = d.path ? (d.copied ? t("cap_copied") : d.path) : ""; if (d.path) actions = [["dl_open", "open"], ["dl_folder", "folder"]]; }
+    else if (k === "info") {
+      title = t(d.text || "info");
+      if (d.text === "ext_failed") bad = true;
+      if (d.error) desc = d.error === "already" ? t("ext_already") : d.error;
+      if (d.text === "ext_installing") icon = "puzzle";
+      if (d.text === "ext_installed") icon = "check";
+    }
+    const box = el(`<div class="toast"><div class="ti${bad ? " bad" : ""}">${ic(icon, 16)}</div><div class="tx"><div class="tt"></div><div class="ds"></div><div class="acts"></div></div><button class="icon-btn">${ic("x", 14)}</button></div>`);
+    box.querySelector(".tt").textContent = title;
+    const ds = box.querySelector(".ds");
+    ds.textContent = desc;
+    ds.title = desc;
+    if (!desc) ds.remove();
+    const acts = box.querySelector(".acts");
+    actions.forEach(([lbl, a]) => {
+      const b = el('<button class="btn sm"></button>');
+      b.textContent = t(lbl);
+      b.onclick = () => BRRR.send("toast_action", { action: a, path: d.path || "", id: d.id || 0 });
+      acts.append(b);
+    });
+    if (!actions.length) acts.remove();
+    box.querySelector(".icon-btn").onclick = close;
+    root.append(box);
+    clearTimeout(toastTimer);
+    let hover = false;
+    root.onmouseenter = () => (hover = true);
+    root.onmouseleave = () => { hover = false; arm(); };
+    const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => { if (!hover && P.kind === "toast") close(); }, k === "dl_start" || d.text === "ext_installing" ? 2600 : 5000); };
+    arm();
+  };
+
+  // ------------------------------------------------------------ capture region
+  R.capture_region = (d) => {
+    root.innerHTML = `<img class="shot" src="/api/capture?t=${d.t}" alt=""><div class="mask"></div><div class="hint"></div>`;
+    root.querySelector(".hint").textContent = t("cap_hint");
+    let sel = null, start = null, box = null, bar = null, sizeEl = null;
+    const W = () => root.clientWidth, H = () => root.clientHeight;
+    function draw() {
+      if (!sel) return;
+      root.querySelector(".mask").style.display = "none";
+      if (!box) { box = document.createElement("div"); box.className = "sel"; root.append(box); sizeEl = document.createElement("div"); sizeEl.className = "size"; root.append(sizeEl); }
+      Object.assign(box.style, { left: sel.x + "px", top: sel.y + "px", width: sel.w + "px", height: sel.h + "px" });
+      Object.assign(sizeEl.style, { left: sel.x + "px", top: Math.max(22, sel.y) + "px" });
+      sizeEl.textContent = `${Math.round(sel.w * devicePixelRatio)} × ${Math.round(sel.h * devicePixelRatio)}`;
+    }
+    function showBar() {
+      if (bar) bar.remove();
+      bar = el(`<div class="bar"><button class="btn sm" data-a="cancel"></button><button class="btn sm" data-a="copy">${ic("copy", 14)}<span></span></button><button class="btn sm primary" data-a="save">${ic("download", 14)}<span></span></button></div>`);
+      bar.querySelector('[data-a="cancel"]').textContent = t("cap_cancel");
+      bar.querySelector('[data-a="copy"] span').textContent = t("cap_copy");
+      bar.querySelector('[data-a="save"] span').textContent = t("cap_save");
+      bar.addEventListener("pointerdown", (e) => e.stopPropagation());
+      bar.querySelectorAll("button").forEach((b) => (b.onclick = () => finish(b.dataset.a)));
+      root.append(bar);
+      const bw = bar.offsetWidth, bh = bar.offsetHeight;
+      let x = sel.x + sel.w - bw, y = sel.y + sel.h + 8;
+      if (y + bh > H() - 6) y = Math.max(6, sel.y + sel.h - bh - 8);
+      x = Math.max(6, Math.min(W() - bw - 6, x));
+      Object.assign(bar.style, { left: x + "px", top: y + "px" });
+    }
+    function finish(a) {
+      if (a === "cancel" || !sel) { BRRR.send("capture_cancel"); return; }
+      BRRR.send("capture_region_done", { x: sel.x / W(), y: sel.y / H(), w: sel.w / W(), h: sel.h / H(), copy: a === "copy" });
+    }
+    root.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      start = { x: e.clientX, y: e.clientY };
+      if (bar) { bar.remove(); bar = null; }
+      root.setPointerCapture(e.pointerId);
+      const hint = root.querySelector(".hint");
+      if (hint) hint.remove();
+    });
+    root.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      const x = Math.max(0, Math.min(e.clientX, W())), y = Math.max(0, Math.min(e.clientY, H()));
+      sel = { x: Math.min(start.x, x), y: Math.min(start.y, y), w: Math.abs(x - start.x), h: Math.abs(y - start.y) };
+      draw();
+    });
+    root.addEventListener("pointerup", () => {
+      if (!start) return;
+      start = null;
+      if (sel && sel.w > 4 && sel.h > 4) showBar();
+    });
+    root.addEventListener("dblclick", () => { if (sel) finish("save"); });
+    P.onKey = (e) => {
+      if (e.key === "Escape") finish("cancel");
+      if (e.key === "Enter" && sel) finish("save");
+    };
+  };
+
+  document.addEventListener("keydown", (e) => {
+    if (P.kind === "capture_region" && P.onKey) return P.onKey(e);
+    if (e.key === "Escape") close();
+  });
+  document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
+
+  function render() {
+    clearTimeout(toastTimer);
+    root.onmouseenter = root.onmouseleave = null;
+    root.innerHTML = "";
+    root.removeAttribute("style");
+    root.className = "k-" + P.kind;
+    const fn = R[P.kind];
+    if (fn) fn(P.data || {});
+    if (root.childElementCount) resize();
+  }
+
+  BRRR.send("popup_ready");
+})();

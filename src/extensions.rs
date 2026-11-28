@@ -1,0 +1,886 @@
+//! Browser extensions: Chrome Web Store (CRX), Firefox Add-ons (XPI, converted), local files.
+//! Extensions run in WebView2's extension host; this module installs and manages them.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use base64::Engine;
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::{
+    BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler, ProfileAddBrowserExtensionCompletedHandler,
+    ProfileGetBrowserExtensionsCompletedHandler,
+};
+use windows::core::{HSTRING, Interface};
+use wry::{WebView, WebViewExtWindows};
+
+use crate::app::App;
+use crate::hooks::{Src, pwstr_get, run};
+use crate::store::ExtInfo;
+use crate::util;
+
+#[derive(Clone, Serialize, Default)]
+pub struct ExtState {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
+pub fn store_kind(url: &str) -> &'static str {
+    if (url.contains("chromewebstore.google.com/detail/") || url.contains("chrome.google.com/webstore/detail/")) && chrome_id_from(url).is_some() {
+        "chrome"
+    } else if url.contains("addons.mozilla.org/") && url.contains("/addon/") {
+        "firefox"
+    } else {
+        ""
+    }
+}
+
+pub fn chrome_id_from(s: &str) -> Option<String> {
+    s.split(['/', '?', '#', '&', '='])
+        .find(|p| p.len() == 32 && p.chars().all(|c| ('a'..='p').contains(&c)))
+        .map(String::from)
+}
+
+pub fn amo_slug_from(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.contains("://") {
+        let mut it = s.split('/').skip_while(|p| *p != "addon");
+        it.next()?;
+        return it.next().filter(|x| !x.is_empty()).map(|x| x.to_string());
+    }
+    (!s.is_empty() && !s.contains(' ')).then(|| s.to_string())
+}
+
+fn ext_root() -> PathBuf {
+    let d = util::data_dir().join("extensions");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn profile7(wv: &WebView) -> Option<ICoreWebView2Profile7> {
+    unsafe { wv.webview().cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast::<ICoreWebView2Profile7>().ok() }
+}
+
+// ------------------------------------------------------------------ package handling
+
+fn read_varint(b: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut v = 0u64;
+    let mut shift = 0;
+    while *pos < b.len() {
+        let c = b[*pos];
+        *pos += 1;
+        v |= ((c & 0x7f) as u64) << shift;
+        if c & 0x80 == 0 {
+            return Some(v);
+        }
+        shift += 7;
+        if shift > 63 {
+            return None;
+        }
+    }
+    None
+}
+
+/// Iterate (field, wiretype, payload) for length-delimited fields of a protobuf message.
+fn proto_fields(b: &[u8]) -> Vec<(u64, Vec<u8>)> {
+    let mut out = vec![];
+    let mut pos = 0;
+    while pos < b.len() {
+        let Some(tag) = read_varint(b, &mut pos) else { break };
+        let (field, wt) = (tag >> 3, tag & 7);
+        match wt {
+            0 => {
+                if read_varint(b, &mut pos).is_none() {
+                    break;
+                }
+            }
+            1 => pos += 8,
+            5 => pos += 4,
+            2 => {
+                let Some(len) = read_varint(b, &mut pos) else { break };
+                let end = pos + len as usize;
+                if end > b.len() {
+                    break;
+                }
+                out.push((field, b[pos..end].to_vec()));
+                pos = end;
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+fn id_from_bytes(h: &[u8]) -> String {
+    h.iter().take(16).flat_map(|b| [(b'a' + (b >> 4)) as char, (b'a' + (b & 0xf)) as char]).collect()
+}
+
+fn id_from_key(pk: &[u8]) -> String {
+    id_from_bytes(&Sha256::digest(pk))
+}
+
+/// Returns (public key, zip bytes, extension id)
+fn parse_crx(b: &[u8]) -> Result<(Vec<u8>, &[u8], Option<String>), String> {
+    if b.starts_with(b"PK") {
+        return Ok((vec![], b, None));
+    }
+    if b.len() < 16 || &b[0..4] != b"Cr24" {
+        return Err("CRX 형식이 아닙니다".into());
+    }
+    let ver = u32::from_le_bytes(b[4..8].try_into().unwrap());
+    if ver == 2 {
+        let pk_len = u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
+        let sig_len = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
+        let pk = b.get(16..16 + pk_len).ok_or("CRX2 손상")?.to_vec();
+        let zip = b.get(16 + pk_len + sig_len..).ok_or("CRX2 손상")?;
+        let id = id_from_key(&pk);
+        return Ok((pk, zip, Some(id)));
+    }
+    if ver != 3 {
+        return Err(format!("지원하지 않는 CRX 버전 {ver}"));
+    }
+    let hlen = u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
+    let header = b.get(12..12 + hlen).ok_or("CRX3 손상")?;
+    let zip = b.get(12 + hlen..).ok_or("CRX3 손상")?;
+    let fields = proto_fields(header);
+    let mut keys = vec![];
+    let mut crx_id = None;
+    for (f, payload) in &fields {
+        match f {
+            2 | 3 => {
+                for (pf, pv) in proto_fields(payload) {
+                    if pf == 1 {
+                        keys.push(pv);
+                    }
+                }
+            }
+            10000 => {
+                for (sf, sv) in proto_fields(payload) {
+                    if sf == 1 && sv.len() == 16 {
+                        crx_id = Some(id_from_bytes(&sv));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let key = match &crx_id {
+        Some(id) => keys.iter().find(|k| &id_from_key(k) == id).cloned(),
+        None => keys.first().cloned(),
+    }
+    .unwrap_or_default();
+    Ok((key, zip, crx_id))
+}
+
+fn extract_zip(bytes: &[u8], dest: &Path) -> Result<(), String> {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("압축 해제 실패: {e}"))?;
+    if dest.exists() {
+        let _ = std::fs::remove_dir_all(dest);
+    }
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel) = f.enclosed_name() else { continue };
+        let out = dest.join(rel);
+        if f.is_dir() {
+            let _ = std::fs::create_dir_all(&out);
+            continue;
+        }
+        if let Some(p) = out.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        std::fs::write(&out, buf).map_err(|e| e.to_string())?;
+    }
+    // Some archives wrap everything in one folder.
+    if !dest.join("manifest.json").is_file() {
+        if let Ok(rd) = std::fs::read_dir(dest) {
+            let dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.join("manifest.json").is_file()).collect();
+            if dirs.len() == 1 {
+                let inner = dirs[0].clone();
+                let tmp = dest.with_extension("tmp_inner");
+                let _ = std::fs::rename(&inner, &tmp);
+                let _ = std::fs::remove_dir_all(dest);
+                let _ = std::fs::rename(&tmp, dest);
+            }
+        }
+    }
+    if !dest.join("manifest.json").is_file() {
+        return Err("manifest.json이 없습니다".into());
+    }
+    Ok(())
+}
+
+fn read_manifest(dir: &Path) -> Result<Value, String> {
+    let s = std::fs::read_to_string(dir.join("manifest.json")).map_err(|e| e.to_string())?;
+    serde_json::from_str(&util::strip_json_comments(&s)).map_err(|e| format!("manifest.json 오류: {e}"))
+}
+
+fn write_manifest(dir: &Path, m: &Value) -> Result<(), String> {
+    let s = serde_json::to_string_pretty(m).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("manifest.json"), s).map_err(|e| e.to_string())
+}
+
+fn resolve_msg(dir: &Path, m: &Value, s: &str, lang: &str) -> String {
+    let Some(key) = s.strip_prefix("__MSG_").and_then(|r| r.strip_suffix("__")) else { return s.to_string() };
+    let def = m.get("default_locale").and_then(Value::as_str).unwrap_or("en");
+    for loc in [lang, &lang.replace('-', "_"), def, "en", "en_US"] {
+        let p = dir.join("_locales").join(loc).join("messages.json");
+        if let Ok(t) = std::fs::read_to_string(&p) {
+            if let Ok(v) = serde_json::from_str::<Value>(&util::strip_json_comments(&t)) {
+                if let Some(obj) = v.as_object() {
+                    if let Some((_, e)) = obj.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+                        if let Some(msg) = e.get("message").and_then(Value::as_str) {
+                            return msg.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    s.to_string()
+}
+
+fn pick_icon(m: &Value) -> String {
+    let from_obj = |v: &Value| -> Option<String> {
+        if let Some(s) = v.as_str() {
+            return Some(s.to_string());
+        }
+        let o = v.as_object()?;
+        let mut best: Option<(u32, String)> = None;
+        for (k, p) in o {
+            let size: u32 = k.parse().unwrap_or(0);
+            let p = p.as_str()?.to_string();
+            let score = if size >= 32 && size <= 128 { 1000 - size } else { size };
+            if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                best = Some((score, p));
+            }
+        }
+        best.map(|b| b.1)
+    };
+    m.get("icons")
+        .and_then(from_obj)
+        .or_else(|| m.get("action").and_then(|a| a.get("default_icon")).and_then(from_obj))
+        .or_else(|| m.get("browser_action").and_then(|a| a.get("default_icon")).and_then(from_obj))
+        .unwrap_or_default()
+        .trim_start_matches('/')
+        .to_string()
+}
+
+fn meta_from(dir: &Path, m: &Value, lang: &str) -> ExtInfo {
+    let s = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let popup = ["action", "browser_action", "page_action"]
+        .iter()
+        .find_map(|k| m.get(*k).and_then(|a| a.get("default_popup")).and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    let options = m
+        .get("options_ui")
+        .and_then(|o| o.get("page"))
+        .and_then(Value::as_str)
+        .or_else(|| m.get("options_page").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    ExtInfo {
+        name: resolve_msg(dir, m, &s("name"), lang),
+        version: s("version"),
+        description: resolve_msg(dir, m, &s("description"), lang),
+        dir: dir.file_name().map(|d| d.to_string_lossy().to_string()).unwrap_or_default(),
+        popup,
+        options,
+        icon: pick_icon(m),
+        enabled: true,
+        installed: util::now_ms(),
+        ..Default::default()
+    }
+}
+
+fn is_firefox(m: &Value) -> bool {
+    m.get("browser_specific_settings").is_some()
+        || m.get("applications").is_some()
+        || (m.get("manifest_version").and_then(Value::as_u64) == Some(3) && m.pointer("/background/scripts").is_some())
+}
+
+const POLYFILL: &str = r#"(function(){try{var g=typeof globalThis!=='undefined'?globalThis:self;if(typeof g.browser==='undefined'||!g.browser||!g.browser.runtime){g.browser=g.chrome;}if(g.chrome&&g.chrome.action){if(!g.chrome.browserAction)g.chrome.browserAction=g.chrome.action;if(!g.chrome.pageAction)g.chrome.pageAction=g.chrome.action;}}catch(e){}})();
+"#;
+
+/// Convert a Firefox WebExtension so Chromium's extension system can load it.
+fn convert_firefox(dir: &Path, m: &mut Value) -> Result<(), String> {
+    std::fs::write(dir.join("brrr_polyfill.js"), POLYFILL).map_err(|e| e.to_string())?;
+    let o = m.as_object_mut().ok_or("manifest 형식 오류")?;
+    o.remove("browser_specific_settings");
+    o.remove("applications");
+    o.remove("developer");
+    let mv = o.get("manifest_version").and_then(Value::as_u64).unwrap_or(2);
+    if mv == 2 {
+        o.insert("manifest_version".into(), json!(3));
+        // browser_action / page_action -> action
+        let act = o.remove("browser_action").or_else(|| o.remove("page_action"));
+        if let Some(a) = act {
+            o.insert("action".into(), a);
+        }
+        o.remove("page_action");
+        // permissions split
+        if let Some(Value::Array(perms)) = o.remove("permissions") {
+            let (hosts, api): (Vec<Value>, Vec<Value>) = perms
+                .into_iter()
+                .partition(|p| p.as_str().map(|s| s.contains("://") || s == "<all_urls>").unwrap_or(false));
+            let api: Vec<Value> = api
+                .into_iter()
+                .filter(|p| !matches!(p.as_str(), Some("webRequestBlocking") | Some("menus") | Some("theme") | Some("browserSettings") | Some("geckoProfiler")))
+                .collect();
+            let mut api = api;
+            if !api.iter().any(|p| p == "scripting") {
+                api.push(json!("scripting"));
+            }
+            o.insert("permissions".into(), Value::Array(api));
+            if !hosts.is_empty() {
+                o.insert("host_permissions".into(), Value::Array(hosts));
+            }
+        }
+        if let Some(Value::Array(war)) = o.remove("web_accessible_resources") {
+            if war.iter().all(|v| v.is_string()) && !war.is_empty() {
+                o.insert("web_accessible_resources".into(), json!([{ "resources": war, "matches": ["<all_urls>"] }]));
+            } else if !war.is_empty() {
+                o.insert("web_accessible_resources".into(), Value::Array(war));
+            }
+        }
+        if let Some(csp) = o.remove("content_security_policy") {
+            if csp.is_string() {
+                // MV3 forbids remote code / unsafe-eval; use the default policy.
+            } else {
+                o.insert("content_security_policy".into(), csp);
+            }
+        }
+    }
+    // background scripts -> service worker wrapper
+    if let Some(bg) = o.get("background").cloned() {
+        let mut scripts: Vec<String> = bg
+            .get("scripts")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        if let Some(page) = bg.get("page").and_then(Value::as_str) {
+            if let Ok(html) = std::fs::read_to_string(dir.join(page)) {
+                let base = Path::new(page).parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+                for part in html.split("<script").skip(1) {
+                    if let Some(src) = part.split("src=").nth(1) {
+                        let q = src.chars().next().unwrap_or('"');
+                        let v: String = src.trim_start_matches(['"', '\'']).chars().take_while(|c| *c != q && *c != '>' && *c != ' ').collect();
+                        if !v.is_empty() && !v.starts_with("http") {
+                            let p = if v.starts_with('/') || base.is_empty() { v.trim_start_matches('/').to_string() } else { format!("{base}/{v}") };
+                            scripts.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        if !scripts.is_empty() {
+            let mut js = String::from("try{importScripts('/brrr_polyfill.js');}catch(e){}\n");
+            for s in &scripts {
+                js.push_str(&format!("try{{importScripts('/{}');}}catch(e){{console.error('BRRR: background script failed', '{}', e);}}\n", s.trim_start_matches('/'), s));
+            }
+            std::fs::write(dir.join("brrr_background.js"), js).map_err(|e| e.to_string())?;
+            o.insert("background".into(), json!({ "service_worker": "brrr_background.js" }));
+        } else if bg.get("service_worker").is_none() {
+            o.remove("background");
+        }
+    }
+    // content scripts get the browser.* alias first
+    if let Some(Value::Array(cs)) = o.get_mut("content_scripts") {
+        for c in cs.iter_mut() {
+            if let Some(Value::Array(js)) = c.get_mut("js") {
+                js.insert(0, json!("brrr_polyfill.js"));
+            }
+        }
+    }
+    // extension pages get it via a script tag
+    inject_polyfill_tags(dir, dir);
+    Ok(())
+}
+
+fn inject_polyfill_tags(root: &Path, dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if p.file_name().map(|n| n != "_locales" && n != "node_modules").unwrap_or(true) {
+                inject_polyfill_tags(root, &p);
+            }
+        } else if p.extension().map(|x| x == "html" || x == "htm").unwrap_or(false) {
+            if let Ok(s) = std::fs::read_to_string(&p) {
+                if s.contains("brrr_polyfill.js") {
+                    continue;
+                }
+                let tag = "<script src=\"/brrr_polyfill.js\"></script>";
+                let out = if let Some(i) = s.to_ascii_lowercase().find("<head>") {
+                    format!("{}{}{}", &s[..i + 6], tag, &s[i + 6..])
+                } else {
+                    format!("{tag}{s}")
+                };
+                let _ = std::fs::write(&p, out);
+            }
+        }
+    }
+    let _ = root;
+}
+
+/// Prepare an unpacked extension folder from raw package bytes.
+fn install_package(bytes: &[u8], hint_id: Option<&str>, source: &str, lang: &str) -> Result<(PathBuf, ExtInfo), String> {
+    let (key, zip, crx_id) = parse_crx(bytes)?;
+    let id = crx_id.clone().or_else(|| hint_id.map(String::from));
+    let dir_name = match (&id, source) {
+        (Some(i), _) => i.clone(),
+        (None, s) => format!("{s}-{}", util::now_ms()),
+    };
+    let dir = ext_root().join(&dir_name);
+    extract_zip(zip, &dir)?;
+    let mut m = read_manifest(&dir)?;
+    let mut converted = false;
+    let mut src = source.to_string();
+    if is_firefox(&m) {
+        convert_firefox(&dir, &mut m)?;
+        converted = true;
+        src = "firefox".into();
+    }
+    if !key.is_empty() && m.get("key").is_none() {
+        m["key"] = json!(base64::engine::general_purpose::STANDARD.encode(&key));
+    }
+    // Chromium refuses unknown update URLs pointing elsewhere; drop them.
+    if let Some(o) = m.as_object_mut() {
+        o.remove("update_url");
+    }
+    write_manifest(&dir, &m)?;
+    let mut info = meta_from(&dir, &m, lang);
+    info.source = src;
+    info.store_id = if source == "chrome" { id.unwrap_or_default() } else { hint_id.unwrap_or("").to_string() };
+    info.converted = converted;
+    Ok((dir, info))
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let p = e.path();
+        let t = dst.join(e.file_name());
+        if p.is_dir() {
+            if e.file_name() != ".git" && e.file_name() != "node_modules" {
+                copy_dir(&p, &t)?;
+            }
+        } else {
+            std::fs::copy(&p, &t)?;
+        }
+    }
+    Ok(())
+}
+
+fn prepare(source: &str, value: &str, lang: &str) -> Result<(PathBuf, ExtInfo), String> {
+    let agent = util::agent();
+    match source {
+        "chrome" => {
+            let id = chrome_id_from(value).ok_or("크롬 웹스토어 주소나 확장앱 ID(32자)를 입력하세요")?;
+            let url = format!(
+                "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0&acceptformat=crx2,crx3&x=id%3D{id}%26uc"
+            );
+            let mut r = agent.get(&url).call().map_err(|e| format!("다운로드 실패: {e}"))?;
+            let b = r.body_mut().with_config().limit(200 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
+            if b.len() < 100 {
+                return Err("웹스토어에서 확장앱을 받지 못했습니다".into());
+            }
+            install_package(&b, Some(&id), "chrome", lang)
+        }
+        "firefox" => {
+            let slug = amo_slug_from(value).ok_or("Firefox 부가기능 주소를 입력하세요")?;
+            let api = format!("https://addons.mozilla.org/api/v5/addons/addon/{}/", util::url_encode(&slug));
+            let mut r = agent.get(&api).call().map_err(|e| format!("부가기능 정보 실패: {e}"))?;
+            let v: Value = serde_json::from_slice(&r.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let file = v.pointer("/current_version/file/url").and_then(Value::as_str).ok_or("다운로드 주소 없음")?.to_string();
+            let mut r = agent.get(&file).call().map_err(|e| format!("다운로드 실패: {e}"))?;
+            let b = r.body_mut().with_config().limit(200 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
+            let safe: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
+            let (dir, mut info) = install_package(&b, Some(&format!("ff-{safe}")), "firefox", lang)?;
+            info.source = "firefox".into();
+            info.store_id = slug;
+            Ok((dir, info))
+        }
+        "file" => {
+            let b = std::fs::read(value).map_err(|e| e.to_string())?;
+            install_package(&b, None, "local", lang)
+        }
+        "folder" => {
+            let src = PathBuf::from(value);
+            if !src.join("manifest.json").is_file() {
+                return Err("선택한 폴더에 manifest.json이 없습니다".into());
+            }
+            let dir = ext_root().join(format!("local-{}", util::now_ms()));
+            copy_dir(&src, &dir).map_err(|e| e.to_string())?;
+            let mut m = read_manifest(&dir)?;
+            let mut converted = false;
+            if is_firefox(&m) {
+                convert_firefox(&dir, &mut m)?;
+                write_manifest(&dir, &m)?;
+                converted = true;
+            }
+            let mut info = meta_from(&dir, &m, lang);
+            info.source = if converted { "firefox".into() } else { "local".into() };
+            info.converted = converted;
+            Ok((dir, info))
+        }
+        _ => Err("unknown source".into()),
+    }
+}
+
+// ------------------------------------------------------------------ App integration
+
+impl App {
+    fn ext_host(&self) -> Option<&WebView> {
+        self.active_wv().or_else(|| self.tabs.iter().find_map(|t| t.wv.as_ref()))
+    }
+
+    pub fn ext_list_json(&self) -> Value {
+        let items: Vec<Value> = self
+            .store
+            .exts
+            .items
+            .iter()
+            .map(|e| {
+                let st = self.ext_cache.iter().find(|s| s.id == e.id);
+                let mut v = serde_json::to_value(e).unwrap_or_default();
+                v["enabled"] = json!(st.map(|s| s.enabled).unwrap_or(e.enabled));
+                v["installed_ok"] = json!(st.is_some());
+                v["pinned"] = json!(self.store.settings.pinned_extensions.contains(&e.id));
+                v
+            })
+            .collect();
+        json!(items)
+    }
+
+    pub fn pinned_ext_json(&self) -> Value {
+        let v: Vec<Value> = self
+            .store
+            .settings
+            .pinned_extensions
+            .iter()
+            .filter_map(|id| self.store.exts.items.iter().find(|e| &e.id == id))
+            .filter(|e| self.ext_cache.iter().find(|s| s.id == e.id).map(|s| s.enabled).unwrap_or(e.enabled))
+            .map(|e| json!({ "id": e.id, "name": e.name, "icon": e.icon, "dir": e.dir }))
+            .collect();
+        json!(v)
+    }
+
+    pub fn push_extensions(&mut self) {
+        let list = self.ext_list_json();
+        self.pages_send("extensions", list);
+        let p = self.pinned_ext_json();
+        self.ui_send("pinned_ext", p);
+    }
+
+    /// Query WebView2 for installed extensions and re-add any that went missing.
+    pub fn refresh_extensions(&mut self, reply: Option<(Src, u64)>) {
+        let Some(p7) = self.ext_host().and_then(profile7) else {
+            if let Some((s, r)) = reply {
+                let l = self.ext_list_json();
+                self.respond(s, r, l);
+            }
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |hr, list| {
+            let mut states = vec![];
+            if hr.is_ok() {
+                if let Some(list) = list {
+                    unsafe {
+                        let mut n = 0u32;
+                        let _ = list.Count(&mut n);
+                        for i in 0..n {
+                            if let Ok(e) = list.GetValueAtIndex(i) {
+                                let mut en = windows::core::BOOL::default();
+                                let _ = e.IsEnabled(&mut en);
+                                states.push(ExtState { id: pwstr_get(|p| e.Id(p)), name: pwstr_get(|p| e.Name(p)), enabled: en.as_bool() });
+                            }
+                        }
+                    }
+                }
+            }
+            run(&proxy, move |app| app.on_ext_list(states, reply));
+            Ok(())
+        }));
+        unsafe {
+            let _ = p7.GetBrowserExtensions(&handler);
+        }
+    }
+
+    fn on_ext_list(&mut self, states: Vec<ExtState>, reply: Option<(Src, u64)>) {
+        self.ext_cache = states.clone();
+        // Drop entries BRRR did not install (WebView2 ships hidden component extensions).
+        let before = self.store.exts.items.len();
+        self.store.exts.items.retain(|e| !e.dir.is_empty());
+        let changed = before != self.store.exts.items.len();
+        // Registry entries whose extension disappeared: re-add from their folder.
+        let missing: Vec<ExtInfo> = self
+            .store
+            .exts
+            .items
+            .iter()
+            .filter(|e| !states.iter().any(|s| s.id == e.id) && !e.dir.is_empty() && ext_root().join(&e.dir).join("manifest.json").is_file())
+            .cloned()
+            .collect();
+        for m in missing {
+            let dir = ext_root().join(&m.dir);
+            self.ext_add_dir(dir, m, None, true);
+        }
+        if changed {
+            self.store.save_exts();
+        }
+        if let Some((s, r)) = reply {
+            let l = self.ext_list_json();
+            self.respond(s, r, l);
+        }
+        self.push_extensions();
+    }
+
+    pub fn ext_install(&mut self, source: &str, value: &str, reply: Option<(Src, u64)>) {
+        if source == "chrome" {
+            if let Some(id) = chrome_id_from(value) {
+                if self.store.exts.items.iter().any(|e| e.store_id == id || e.id == id) {
+                    if let Some((s, r)) = reply {
+                        self.respond(s, r, json!({ "ok": false, "error": "already" }));
+                    }
+                    return;
+                }
+            }
+        }
+        let lang = self.store.settings.language.clone();
+        let proxy = self.proxy.clone();
+        let (source, value) = (source.to_string(), value.to_string());
+        self.toast("info", json!({ "text": "ext_installing" }));
+        std::thread::spawn(move || {
+            let res = prepare(&source, &value, &lang);
+            if let Err(e) = &res {
+                eprintln!("[ext] prepare failed ({source}): {e}");
+            }
+            run(&proxy, move |app| match res {
+                Ok((dir, info)) => app.ext_add_dir(dir, info, reply, false),
+                Err(e) => {
+                    if let Some((s, r)) = reply {
+                        app.respond(s, r, json!({ "ok": false, "error": e.clone() }));
+                    }
+                    app.toast("info", json!({ "text": "ext_failed", "error": e }));
+                }
+            });
+        });
+    }
+
+    fn ext_add_dir(&mut self, dir: PathBuf, info: ExtInfo, reply: Option<(Src, u64)>, silent: bool) {
+        let Some(p7) = self.ext_host().and_then(profile7) else {
+            if let Some((s, r)) = reply {
+                self.respond(s, r, json!({ "ok": false, "error": "WebView2 확장 기능을 사용할 수 없습니다 (런타임 업데이트 필요)" }));
+            }
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let dir2 = dir.clone();
+        let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |hr, ext| {
+            let res = match (hr, ext) {
+                (Ok(()), Some(e)) => unsafe { Ok((pwstr_get(|p| e.Id(p)), pwstr_get(|p| e.Name(p)))) },
+                (Err(e), _) => Err(e.message().to_string()),
+                _ => Err("unknown".to_string()),
+            };
+            run(&proxy, move |app| app.on_ext_added(dir2, info, res, reply, silent));
+            Ok(())
+        }));
+        unsafe {
+            if let Err(e) = p7.AddBrowserExtension(&HSTRING::from(dir.as_os_str()), &handler) {
+                let msg = e.message().to_string();
+                if let Some((s, r)) = reply {
+                    self.respond(s, r, json!({ "ok": false, "error": msg }));
+                }
+            }
+        }
+    }
+
+    fn on_ext_added(&mut self, dir: PathBuf, mut info: ExtInfo, res: Result<(String, String), String>, reply: Option<(Src, u64)>, silent: bool) {
+        match res {
+            Ok((id, name)) => {
+                if !name.is_empty() && (info.name.is_empty() || info.name.starts_with("__MSG_")) {
+                    info.name = name;
+                }
+                let old = self.store.exts.items.iter().position(|e| e.id == id || (!e.dir.is_empty() && e.dir == info.dir));
+                info.id = id.clone();
+                info.enabled = true;
+                match old {
+                    Some(i) => {
+                        let prev = &self.store.exts.items[i];
+                        info.installed = prev.installed.max(1);
+                        self.store.exts.items[i] = info.clone();
+                    }
+                    None => self.store.exts.items.push(info.clone()),
+                }
+                self.store.save_exts();
+                if !self.ext_cache.iter().any(|s| s.id == id) {
+                    self.ext_cache.push(ExtState { id: id.clone(), name: info.name.clone(), enabled: true });
+                }
+                if let Some((s, r)) = reply {
+                    self.respond(s, r, json!({ "ok": true, "name": info.name, "id": id }));
+                }
+                if !silent {
+                    self.toast("info", json!({ "text": "ext_installed", "name": info.name }));
+                }
+                self.push_extensions();
+            }
+            Err(e) => {
+                eprintln!("[ext] add failed for {}: {e}", dir.display());
+                if !silent && !cfg!(debug_assertions) {
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+                if let Some((s, r)) = reply {
+                    self.respond(s, r, json!({ "ok": false, "error": e.clone() }));
+                }
+                if !silent {
+                    self.toast("info", json!({ "text": "ext_failed", "error": e }));
+                }
+            }
+        }
+    }
+
+    /// Find an extension object and run `f` on it.
+    fn with_ext(&mut self, id: &str, f: impl FnOnce(&mut App, Option<ICoreWebView2BrowserExtension>) + 'static) {
+        let Some(p7) = self.ext_host().and_then(profile7) else {
+            f(self, None);
+            return;
+        };
+        // The callback runs on the UI thread; route back through the event loop.
+        let id = id.to_string();
+        let slot: std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce(&mut App, Option<ICoreWebView2BrowserExtension>)>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(f))));
+        EXT_JOBS.with(|j| j.borrow_mut().push(slot.clone()));
+        let proxy = self.proxy.clone();
+        let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, list| {
+            let mut found = None;
+            if let Some(list) = list {
+                unsafe {
+                    let mut n = 0u32;
+                    let _ = list.Count(&mut n);
+                    for i in 0..n {
+                        if let Ok(e) = list.GetValueAtIndex(i) {
+                            if pwstr_get(|p| e.Id(p)) == id {
+                                found = Some(e);
+                            }
+                        }
+                    }
+                }
+            }
+            PENDING_EXT.with(|p| p.borrow_mut().push_back(found));
+            run(&proxy, |app| {
+                let ext = PENDING_EXT.with(|p| p.borrow_mut().pop_front()).flatten();
+                let job = EXT_JOBS.with(|j| {
+                    let mut v = j.borrow_mut();
+                    if v.is_empty() { None } else { Some(v.remove(0)) }
+                });
+                if let Some(job) = job {
+                    if let Some(f) = job.borrow_mut().take() {
+                        f(app, ext);
+                    }
+                }
+            });
+            Ok(())
+        }));
+        unsafe {
+            let _ = p7.GetBrowserExtensions(&handler);
+        }
+    }
+
+    pub fn ext_toggle(&mut self, id: &str, on: bool, reply: Option<(Src, u64)>) {
+        let idc = id.to_string();
+        self.with_ext(id, move |app, ext| {
+            let Some(ext) = ext else {
+                if let Some((s, r)) = reply {
+                    app.respond(s, r, json!({ "ok": false }));
+                }
+                return;
+            };
+            let proxy = app.proxy.clone();
+            let h = BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| {
+                run(&proxy, move |app| {
+                    if let Some(s) = app.ext_cache.iter_mut().find(|s| s.id == idc) {
+                        s.enabled = on;
+                    }
+                    if let Some(e) = app.store.exts.items.iter_mut().find(|e| e.id == idc) {
+                        e.enabled = on;
+                    }
+                    app.store.save_exts();
+                    if let Some((s, r)) = reply {
+                        app.respond(s, r, json!({ "ok": true }));
+                    }
+                    app.push_extensions();
+                });
+                Ok(())
+            }));
+            unsafe {
+                let _ = ext.Enable(on, &h);
+            }
+        });
+    }
+
+    pub fn ext_remove(&mut self, id: &str, reply: Option<(Src, u64)>) {
+        let idc = id.to_string();
+        self.with_ext(id, move |app, ext| {
+            let finish = move |app: &mut App| {
+                let dir = app.store.exts.items.iter().find(|e| e.id == idc).map(|e| e.dir.clone()).unwrap_or_default();
+                app.store.exts.items.retain(|e| e.id != idc);
+                app.ext_cache.retain(|s| s.id != idc);
+                app.store.settings.pinned_extensions.retain(|p| p != &idc);
+                app.store.save_settings();
+                app.store.save_exts();
+                if !dir.is_empty() {
+                    let _ = std::fs::remove_dir_all(ext_root().join(dir));
+                }
+                if let Some((s, r)) = reply {
+                    app.respond(s, r, json!({ "ok": true }));
+                }
+                app.push_extensions();
+            };
+            match ext {
+                Some(ext) => {
+                    let proxy = app.proxy.clone();
+                    let h = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |_| {
+                        run(&proxy, finish);
+                        Ok(())
+                    }));
+                    unsafe {
+                        let _ = ext.Remove(&h);
+                    }
+                }
+                None => finish(app),
+            }
+        });
+    }
+
+    pub fn ext_pin(&mut self, id: &str) {
+        let p = &mut self.store.settings.pinned_extensions;
+        if let Some(i) = p.iter().position(|x| x == id) {
+            p.remove(i);
+        } else {
+            p.push(id.to_string());
+        }
+        self.store.save_settings();
+        self.push_extensions();
+    }
+
+    pub fn ext_popup_data(&self) -> Value {
+        let url = self.tab(self.active).map(|t| t.url.clone()).unwrap_or_default();
+        json!({ "items": self.ext_list_json(), "store": store_kind(&url), "url": url })
+    }
+}
+
+thread_local! {
+    static PENDING_EXT: std::cell::RefCell<std::collections::VecDeque<Option<ICoreWebView2BrowserExtension>>> = std::cell::RefCell::new(std::collections::VecDeque::new());
+    #[allow(clippy::type_complexity)]
+    static EXT_JOBS: std::cell::RefCell<Vec<std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce(&mut App, Option<ICoreWebView2BrowserExtension>)>>>>>> = std::cell::RefCell::new(Vec::new());
+}

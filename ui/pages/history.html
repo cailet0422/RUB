@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>방문 기록</title>
+<link rel="stylesheet" href="/shared/theme.css">
+<link rel="stylesheet" href="/pages/pages.css">
+<script src="/shared/i18n.js"></script>
+<script src="/shared/brrr.js"></script>
+<script src="/pages/history.js" defer></script>
+</head>
+<body>
+<main class="content" style="height:100vh;max-width:960px;margin:0 auto">
+  <div class="topbar">
+    <div class="logo" id="logo"></div><h1 data-i18n="h_title">방문 기록</h1>
+    <div class="searchbox"><span id="sic"></span><input id="q" data-i18n-ph="h_search"></div>
+    <span class="spacer"></span>
+    <button class="btn danger" id="clear" data-i18n="h_clear"></button>
+  </div>
+  <div id="list"></div>
+</main>
+</body>
+</html>

@@ -1,0 +1,101 @@
+html, body { height: 100%; overflow: hidden; background: var(--chrome-tab); user-select: none; }
+body { display: flex; flex-direction: column; font-size: 12.5px; }
+
+/* ---------- resize edges (frameless window) ---------- */
+.edge { position: fixed; z-index: 50; }
+.edge-n { top: 0; left: 8px; right: 8px; height: 4px; cursor: n-resize; }
+.edge-nw { top: 0; left: 0; width: 8px; height: 6px; cursor: nw-resize; }
+.edge-ne { top: 0; right: 0; width: 8px; height: 6px; cursor: ne-resize; }
+body.max .edge { display: none; }
+
+/* ---------- tab strip ---------- */
+.tabbar { height: 40px; flex: none; display: flex; align-items: flex-end; background: var(--chrome-bg); padding-left: 8px; position: relative; }
+.tabs { display: flex; align-items: flex-end; min-width: 0; flex: 0 1 auto; height: 100%; overflow: hidden; padding: 0 4px; }
+.tab {
+  position: relative; height: 33px; flex: 1 1 220px; max-width: 232px; min-width: 38px; margin-right: 1px;
+  display: flex; align-items: center; gap: 7px; padding: 0 6px 0 11px; border-radius: 10px 10px 0 0;
+  color: var(--text-2); cursor: default; transition: background .12s;
+}
+.tab:hover { background: var(--chrome-tab-hover); }
+.tab.active { background: var(--chrome-tab); color: var(--text); z-index: 2; }
+.tab.active::before, .tab.active::after {
+  content: ""; position: absolute; bottom: 0; width: 10px; height: 10px; pointer-events: none;
+}
+.tab.active::before { left: -10px; background: radial-gradient(circle at 0 0, transparent 9.5px, var(--chrome-tab) 10px); }
+.tab.active::after { right: -10px; background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--chrome-tab) 10px); }
+.tab:not(.active):not(:hover) + .tab:not(.active):not(:hover) .tab-sep { opacity: 1; }
+.tab-sep { position: absolute; left: -1px; top: 9px; bottom: 9px; width: 1px; background: var(--chrome-line); opacity: 0; }
+.tab.dragging { z-index: 5; box-shadow: var(--shadow-sm); background: var(--chrome-tab); transition: none; }
+.tab-icon { width: 16px; height: 16px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--text-3); }
+.tab-icon img { width: 16px; height: 16px; border-radius: 3px; }
+.tab.sleeping .tab-icon { opacity: .45; filter: grayscale(.6); }
+.tab-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 12.5px; mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.tab-audio, .tab-close { width: 20px; height: 20px; border: 0; background: transparent; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--text-2); flex: none; padding: 0; }
+.tab-audio:hover, .tab-close:hover { background: var(--active); color: var(--text); }
+.tab-audio.hidden { display: none; }
+.tab.narrow .tab-title { display: none; }
+.tab.narrow:not(.active) .tab-close { display: none; }
+.tab.narrow { padding: 0; justify-content: center; }
+.spinner { width: 14px; height: 14px; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.logo-mini { width: 16px; height: 16px; border-radius: 4px; background: linear-gradient(135deg, #12baa0, #2c78f0); display: flex; align-items: center; justify-content: center; }
+.logo-mini svg { color: #fff; }
+
+.newtab-btn { width: 30px; height: 30px; margin: 0 0 3px 2px; flex: none; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); display: flex; align-items: center; justify-content: center; }
+.newtab-btn:hover { background: var(--hover); color: var(--text); }
+.drag-fill { flex: 1; height: 100%; min-width: 40px; }
+.winctl { display: flex; height: 100%; align-self: flex-start; }
+.winctl button { width: 46px; height: 32px; border: 0; background: transparent; color: var(--text); display: flex; align-items: center; justify-content: center; padding: 0; }
+.winctl button:hover { background: var(--hover); }
+.winctl button.close:hover { background: #e81123; color: #fff; }
+
+/* ---------- toolbar ---------- */
+.toolbar { height: 44px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px; background: var(--chrome-tab); }
+.tb { position: relative; width: 32px; height: 32px; border: 0; background: transparent; border-radius: 8px; color: var(--text-2); display: flex; align-items: center; justify-content: center; flex: none; padding: 0; }
+.tb:hover { background: var(--hover); color: var(--text); }
+.tb:active { background: var(--active); }
+.tb:disabled { opacity: .35; background: transparent; }
+.tb.on { color: var(--accent); }
+.omnibox {
+  flex: 1; min-width: 120px; height: 34px; margin: 0 6px; display: flex; align-items: center; gap: 6px;
+  padding: 0 4px 0 12px; border-radius: 17px; background: var(--surface-3); border: 1px solid transparent; transition: background .12s, box-shadow .12s;
+}
+[data-theme="dark"] .omnibox { background: #1a1c20; }
+.omnibox:hover { background: var(--border); }
+[data-theme="dark"] .omnibox:hover { background: #15171a; }
+.omnibox.focus { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.siteicon { display: flex; align-items: center; color: var(--text-3); flex: none; }
+.siteicon.secure { color: var(--text-2); }
+#addr { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; height: 100%; font-size: 13.5px; color: var(--text); user-select: text; }
+#addr::placeholder { color: var(--text-3); }
+.zoomchip { font-size: 11px; color: var(--text-2); background: var(--surface-2); border-radius: 6px; padding: 1px 6px; cursor: pointer; }
+.star { width: 28px; height: 28px; border: 0; background: transparent; border-radius: 14px; color: var(--text-3); display: flex; align-items: center; justify-content: center; padding: 0; flex: none; }
+.star:hover { background: var(--hover); color: var(--text); }
+.star.on { color: #f5a524; }
+.store-btn { height: 30px; padding: 0 12px; border-radius: 15px; border: 0; background: var(--accent); color: var(--accent-text); font-weight: 600; display: flex; align-items: center; gap: 6px; margin-right: 4px; flex: none; animation: pop .2s; }
+.store-btn:hover { filter: brightness(1.07); }
+.pinned { display: flex; align-items: center; gap: 2px; }
+.pinned img { width: 18px; height: 18px; }
+.badge-dot { position: absolute; top: 3px; right: 2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--accent-text); font-size: 9.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; line-height: 1; }
+#media.has { color: var(--accent); }
+.dl .ring { position: absolute; inset: 3px; transform: rotate(-90deg); }
+.dl .ring circle { fill: none; stroke-width: 2.2; }
+.dl .ring .bg { stroke: var(--accent-soft); }
+.dl .ring .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .3s; }
+.dl .ring.indet { animation: spin 1s linear infinite; }
+.dl.active { color: var(--accent); }
+
+/* ---------- bookmark bar ---------- */
+.bmbar { height: 30px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 10px 3px; background: var(--chrome-tab); border-bottom: 1px solid var(--chrome-line); overflow: hidden; }
+.toolbar:has(+ .bmbar.hidden) { border-bottom: 1px solid var(--chrome-line); }
+.bm-item { height: 24px; max-width: 180px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); flex: none; font-size: 12px; }
+.bm-item:hover { background: var(--hover); color: var(--text); }
+.bm-item img { width: 14px; height: 14px; border-radius: 3px; }
+.bm-item .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-item .fi { color: #e0a43a; display: flex; }
+.bm-empty { color: var(--text-3); font-size: 12px; padding-left: 4px; }
+.bm-link { border: 0; background: transparent; color: var(--accent-2); font-size: 12px; padding: 2px 6px; border-radius: 5px; }
+[data-theme="dark"] .bm-link { color: var(--accent); }
+.bm-link:hover { background: var(--hover); }
+.bm-overflow { margin-left: auto; }
+@keyframes pop { from { opacity: 0; transform: scale(.94); } }

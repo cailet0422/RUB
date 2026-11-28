@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>BRRR</title>
+<link rel="stylesheet" href="/shared/theme.css">
+<link rel="stylesheet" href="/chrome/chrome.css">
+<script src="/shared/i18n.js"></script>
+<script src="/shared/brrr.js"></script>
+<script src="/chrome/chrome.js" defer></script>
+</head>
+<body>
+  <div id="edge-n" class="edge edge-n"></div>
+  <div id="edge-nw" class="edge edge-nw"></div>
+  <div id="edge-ne" class="edge edge-ne"></div>
+
+  <div id="tabbar" class="tabbar">
+    <div id="tabs" class="tabs"></div>
+    <button id="newtab" class="newtab-btn" data-tip="new_tab"></button>
+    <div class="drag-fill"></div>
+    <div class="winctl">
+      <button data-win="min" data-tip="minimize"></button>
+      <button data-win="max" data-tip="maximize"></button>
+      <button data-win="close" class="close" data-tip="close"></button>
+    </div>
+  </div>
+
+  <div id="toolbar" class="toolbar">
+    <button id="back" class="tb" data-tip="back"></button>
+    <button id="fwd" class="tb" data-tip="forward"></button>
+    <button id="reload" class="tb" data-tip="reload"></button>
+    <button id="home" class="tb" data-tip="home"></button>
+    <div id="omnibox" class="omnibox">
+      <span id="siteicon" class="siteicon"></span>
+      <input id="addr" spellcheck="false" autocomplete="off" data-i18n-ph="address_ph">
+      <span id="zoomchip" class="zoomchip hidden"></span>
+      <button id="star" class="star" data-tip="bookmark_this"></button>
+    </div>
+    <button id="storebtn" class="store-btn hidden"></button>
+    <div id="pinned" class="pinned"></div>
+    <button id="ext" class="tb" data-tip="extensions"></button>
+    <button id="media" class="tb" data-tip="media"><span class="badge-dot hidden" id="mediabadge"></span></button>
+    <button id="capture" class="tb" data-tip="capture"></button>
+    <button id="dl" class="tb dl" data-tip="downloads"></button>
+    <button id="menu" class="tb" data-tip="menu"></button>
+  </div>
+
+  <div id="bmbar" class="bmbar"></div>
+</body>
+</html>

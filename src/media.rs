@@ -1,0 +1,907 @@
+//! Video detection (from network responses) and downloading: direct files, HLS, yt-dlp.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::app::App;
+use crate::hooks::{Proxy, run};
+use crate::store::DlItem;
+use crate::util;
+
+#[derive(Clone, Serialize, Default)]
+pub struct Variant {
+    pub url: String,
+    pub bandwidth: u64,
+    pub resolution: String,
+    pub audio: String,
+}
+
+#[derive(Clone, Serialize, Default)]
+pub struct MediaItem {
+    pub id: u64,
+    pub url: String,
+    #[serde(skip)]
+    pub key: String,
+    pub kind: String,
+    pub mime: String,
+    pub size: i64,
+    pub hidden: bool,
+    pub master: bool,
+    pub variants: Vec<Variant>,
+    pub duration: f64,
+    pub segments: usize,
+    pub encrypted: String,
+    pub title: String,
+    pub page: String,
+}
+
+static MEDIA_ID: AtomicU64 = AtomicU64::new(1);
+
+pub fn visible_count(items: &[MediaItem]) -> usize {
+    items.iter().filter(|m| !m.hidden).count()
+}
+
+fn path_lower(uri: &str) -> String {
+    uri.split(['?', '#']).next().unwrap_or(uri).to_ascii_lowercase()
+}
+
+const VIDEO_EXT: [&str; 8] = [".mp4", ".webm", ".mov", ".m4v", ".mkv", ".flv", ".ogv", ".avi"];
+const AUDIO_EXT: [&str; 8] = [".mp3", ".m4a", ".ogg", ".oga", ".wav", ".flac", ".opus", ".aac"];
+
+/// Cheap pre-filter evaluated for every network response.
+pub fn might_be_media(uri: &str, ctype: &str) -> bool {
+    let c = ctype.as_bytes();
+    if c.starts_with(b"video/") || c.starts_with(b"audio/") {
+        return true;
+    }
+    let ct = ctype.to_ascii_lowercase();
+    if ct.contains("mpegurl") || ct.contains("dash+xml") {
+        return true;
+    }
+    let p = path_lower(uri);
+    p.ends_with(".m3u8") || p.ends_with(".mpd") || VIDEO_EXT.iter().any(|e| p.ends_with(e)) || AUDIO_EXT.iter().any(|e| p.ends_with(e))
+}
+
+pub fn classify(uri: &str, ctype: &str, total: i64) -> Option<&'static str> {
+    let host = util::host_of(uri);
+    if host.ends_with("googlevideo.com") {
+        return None;
+    }
+    let p = path_lower(uri);
+    let ct = ctype.to_ascii_lowercase();
+    if p.ends_with(".m3u8") || ct.contains("mpegurl") {
+        return Some("hls");
+    }
+    if p.ends_with(".mpd") || ct.contains("dash+xml") {
+        return Some("dash");
+    }
+    if ct.contains("mp2t") || [".ts", ".m4s", ".m4f", ".cmfv", ".cmfa", ".aac"].iter().any(|e| p.ends_with(e)) && !ct.starts_with("audio/mpeg") {
+        return None;
+    }
+    let small = total >= 0 && total < 400 * 1024;
+    if ct.starts_with("video/") || VIDEO_EXT.iter().any(|e| p.ends_with(e)) {
+        return (!small).then_some("video");
+    }
+    if ct.starts_with("audio/") || AUDIO_EXT.iter().any(|e| p.ends_with(e)) {
+        return (!small).then_some("audio");
+    }
+    None
+}
+
+fn canonical(uri: &str) -> String {
+    match url::Url::parse(uri) {
+        Ok(mut u) => {
+            let pairs: Vec<(String, String)> = u
+                .query_pairs()
+                .filter(|(k, _)| !matches!(k.as_ref(), "range" | "rn" | "rbuf" | "bytes" | "start" | "end"))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            if pairs.is_empty() {
+                u.set_query(None);
+            } else {
+                u.query_pairs_mut().clear().extend_pairs(pairs);
+            }
+            u.set_fragment(None);
+            u.to_string()
+        }
+        Err(_) => uri.to_string(),
+    }
+}
+
+// ------------------------------------------------------------------ m3u8
+
+#[derive(Clone, Default)]
+struct KeyInfo {
+    method: String,
+    uri: String,
+    iv: Option<[u8; 16]>,
+}
+
+#[derive(Clone, Default)]
+struct Seg {
+    url: String,
+    seq: u64,
+    key: Option<KeyInfo>,
+    range: Option<(u64, u64)>,
+}
+
+#[derive(Default)]
+struct Playlist {
+    master: bool,
+    variants: Vec<Variant>,
+    audio_groups: HashMap<String, String>,
+    segments: Vec<Seg>,
+    duration: f64,
+    map: Option<(String, Option<(u64, u64)>)>,
+    encrypted: String,
+}
+
+fn attrs(s: &str) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    let mut key = String::new();
+    let mut val = String::new();
+    let (mut in_key, mut quoted) = (true, false);
+    for c in s.chars() {
+        if in_key {
+            if c == '=' {
+                in_key = false;
+            } else if c != ',' {
+                key.push(c);
+            }
+        } else if c == '"' {
+            quoted = !quoted;
+        } else if c == ',' && !quoted {
+            m.insert(std::mem::take(&mut key).trim().to_string(), std::mem::take(&mut val));
+            in_key = true;
+        } else {
+            val.push(c);
+        }
+    }
+    if !key.is_empty() {
+        m.insert(key.trim().to_string(), val);
+    }
+    m
+}
+
+fn join(base: &str, rel: &str) -> String {
+    url::Url::parse(base).and_then(|b| b.join(rel)).map(|u| u.to_string()).unwrap_or_else(|_| rel.to_string())
+}
+
+fn byterange(s: &str, last_end: u64) -> (u64, u64) {
+    let (len, off) = match s.split_once('@') {
+        Some((l, o)) => (l.trim().parse().unwrap_or(0), o.trim().parse().unwrap_or(last_end)),
+        None => (s.trim().parse().unwrap_or(0), last_end),
+    };
+    (len, off)
+}
+
+fn parse_m3u8(text: &str, base: &str) -> Playlist {
+    let mut pl = Playlist::default();
+    let mut seq = 0u64;
+    let mut key: Option<KeyInfo> = None;
+    let mut pending_inf: Option<Variant> = None;
+    let mut pending_range: Option<(u64, u64)> = None;
+    let mut last_end = 0u64;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(r) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            pl.master = true;
+            let a = attrs(r);
+            pending_inf = Some(Variant {
+                url: String::new(),
+                bandwidth: a.get("BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0),
+                resolution: a.get("RESOLUTION").cloned().unwrap_or_default(),
+                audio: a.get("AUDIO").cloned().unwrap_or_default(),
+            });
+        } else if let Some(r) = line.strip_prefix("#EXT-X-MEDIA:") {
+            let a = attrs(r);
+            if a.get("TYPE").map(|t| t == "AUDIO").unwrap_or(false) {
+                if let (Some(g), Some(u)) = (a.get("GROUP-ID"), a.get("URI")) {
+                    let default = a.get("DEFAULT").map(|d| d == "YES").unwrap_or(false);
+                    if default || !pl.audio_groups.contains_key(g) {
+                        pl.audio_groups.insert(g.clone(), join(base, u));
+                    }
+                }
+            }
+        } else if let Some(r) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            seq = r.trim().parse().unwrap_or(0);
+        } else if let Some(r) = line.strip_prefix("#EXT-X-KEY:") {
+            let a = attrs(r);
+            let method = a.get("METHOD").cloned().unwrap_or_default();
+            if method == "NONE" {
+                key = None;
+            } else {
+                let iv = a.get("IV").and_then(|s| {
+                    let h = s.trim_start_matches("0x").trim_start_matches("0X");
+                    let mut out = [0u8; 16];
+                    if h.len() != 32 {
+                        return None;
+                    }
+                    for i in 0..16 {
+                        out[i] = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()?;
+                    }
+                    Some(out)
+                });
+                if pl.encrypted.is_empty() {
+                    pl.encrypted = method.clone();
+                }
+                key = Some(KeyInfo { method, uri: a.get("URI").map(|u| join(base, u)).unwrap_or_default(), iv });
+            }
+        } else if let Some(r) = line.strip_prefix("#EXT-X-MAP:") {
+            let a = attrs(r);
+            if let Some(u) = a.get("URI") {
+                let br = a.get("BYTERANGE").map(|b| byterange(b, 0));
+                pl.map = Some((join(base, u), br));
+            }
+        } else if let Some(r) = line.strip_prefix("#EXT-X-BYTERANGE:") {
+            let (len, off) = byterange(r, last_end);
+            pending_range = Some((len, off));
+            last_end = off + len;
+        } else if let Some(r) = line.strip_prefix("#EXTINF:") {
+            pl.duration += r.split(',').next().and_then(|d| d.trim().parse::<f64>().ok()).unwrap_or(0.0);
+        } else if line.starts_with('#') {
+            continue;
+        } else if let Some(mut v) = pending_inf.take() {
+            v.url = join(base, line);
+            pl.variants.push(v);
+        } else {
+            pl.segments.push(Seg { url: join(base, line), seq, key: key.clone(), range: pending_range.take() });
+            seq += 1;
+        }
+    }
+    pl.variants.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
+    pl
+}
+
+// ------------------------------------------------------------------ HTTP helpers
+
+#[derive(Clone)]
+pub struct Req {
+    pub headers: Vec<(String, String)>,
+    pub cancel: Arc<AtomicBool>,
+}
+
+fn get_bytes(agent: &ureq::Agent, url: &str, req: &Req, range: Option<(u64, u64)>, limit: u64) -> Result<Vec<u8>, String> {
+    let mut last = String::new();
+    for _ in 0..3 {
+        if req.cancel.load(Ordering::Relaxed) {
+            return Err("canceled".into());
+        }
+        let mut r = agent.get(url);
+        for (k, v) in &req.headers {
+            r = r.header(k.as_str(), v.as_str());
+        }
+        if let Some((len, off)) = range {
+            r = r.header("Range", format!("bytes={}-{}", off, off + len.saturating_sub(1)));
+        }
+        match r.call() {
+            Ok(mut resp) => match resp.body_mut().with_config().limit(limit).read_to_vec() {
+                Ok(b) => return Ok(b),
+                Err(e) => last = e.to_string(),
+            },
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(last)
+}
+
+fn get_text(agent: &ureq::Agent, url: &str, req: &Req) -> Result<String, String> {
+    get_bytes(agent, url, req, None, 8 * 1024 * 1024).map(|b| String::from_utf8_lossy(&b).to_string())
+}
+
+pub enum Progress {
+    Bytes(i64, i64),
+}
+
+type ProgressFn<'a> = &'a (dyn Fn(Progress) + Sync);
+
+fn download_segments(agent: &ureq::Agent, pl: &Playlist, out: &Path, req: &Req, progress: ProgressFn) -> Result<(), String> {
+    if pl.encrypted == "SAMPLE-AES" || pl.encrypted.starts_with("SAMPLE-AES") {
+        return Err("DRM(SAMPLE-AES)으로 보호된 스트림은 저장할 수 없습니다.".into());
+    }
+    let mut file = std::fs::File::create(out).map_err(|e| e.to_string())?;
+    if let Some((u, br)) = &pl.map {
+        let b = get_bytes(agent, u, req, *br, 64 * 1024 * 1024)?;
+        file.write_all(&b).map_err(|e| e.to_string())?;
+    }
+    let total = pl.segments.len();
+    if total == 0 {
+        return Err("세그먼트가 없습니다.".into());
+    }
+    let keys: Mutex<HashMap<String, Vec<u8>>> = Mutex::new(HashMap::new());
+    let next = AtomicUsize::new(0);
+    let written = AtomicUsize::new(0);
+    let results: Mutex<BTreeMap<usize, Result<Vec<u8>, String>>> = Mutex::new(BTreeMap::new());
+    let cv = Condvar::new();
+    let bytes = AtomicU64::new(0);
+    let failed = AtomicBool::new(false);
+    let workers = 6.min(total);
+    let mut err: Option<String> = None;
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                if failed.load(Ordering::Relaxed) || req.cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= total {
+                    break;
+                }
+                // Keep memory bounded: don't run too far ahead of the writer.
+                {
+                    let mut g = results.lock().unwrap();
+                    while i > written.load(Ordering::SeqCst) + 32 && !failed.load(Ordering::Relaxed) {
+                        g = cv.wait_timeout(g, std::time::Duration::from_millis(200)).unwrap().0;
+                    }
+                }
+                let seg = &pl.segments[i];
+                let mut r = get_bytes(agent, &seg.url, req, seg.range, 256 * 1024 * 1024);
+                if let (Ok(data), Some(k)) = (&mut r, &seg.key) {
+                    if k.method == "AES-128" {
+                        let key = {
+                            let cached = keys.lock().unwrap().get(&k.uri).cloned();
+                            match cached {
+                                Some(k) => Ok(k),
+                                None => get_bytes(agent, &k.uri, req, None, 1024).inspect(|kb| {
+                                    keys.lock().unwrap().insert(k.uri.clone(), kb.clone());
+                                }),
+                            }
+                        };
+                        match key {
+                            Ok(kb) if kb.len() == 16 => {
+                                let iv = k.iv.unwrap_or_else(|| {
+                                    let mut iv = [0u8; 16];
+                                    iv[8..].copy_from_slice(&seg.seq.to_be_bytes());
+                                    iv
+                                });
+                                use aes::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
+                                let kk: [u8; 16] = kb[..16].try_into().unwrap();
+                                let dec = cbc::Decryptor::<aes::Aes128>::new(&kk.into(), &iv.into());
+                                match dec.decrypt_padded::<Pkcs7>(data) {
+                                    Ok(pt) => {
+                                        let n = pt.len();
+                                        data.truncate(n);
+                                    }
+                                    Err(_) => r = Err("복호화 실패".into()),
+                                }
+                            }
+                            Ok(_) => r = Err("잘못된 키".into()),
+                            Err(e) => r = Err(e),
+                        }
+                    }
+                }
+                if let Ok(d) = &r {
+                    bytes.fetch_add(d.len() as u64, Ordering::Relaxed);
+                } else {
+                    failed.store(true, Ordering::Relaxed);
+                }
+                results.lock().unwrap().insert(i, r);
+                cv.notify_all();
+            });
+        }
+        // Writer
+        let mut last = Instant::now();
+        let mut idx = 0usize;
+        while idx < total {
+            let item = {
+                let mut g = results.lock().unwrap();
+                loop {
+                    if let Some(r) = g.remove(&idx) {
+                        break Some(r);
+                    }
+                    if req.cancel.load(Ordering::Relaxed) {
+                        break None;
+                    }
+                    if failed.load(Ordering::Relaxed) && !g.contains_key(&idx) && next.load(Ordering::SeqCst) > idx + workers * 2 {
+                        break None;
+                    }
+                    g = cv.wait_timeout(g, std::time::Duration::from_millis(200)).unwrap().0;
+                }
+            };
+            match item {
+                Some(Ok(d)) => {
+                    if let Err(e) = file.write_all(&d) {
+                        err = Some(e.to_string());
+                        failed.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+                Some(Err(e)) => {
+                    err = Some(e);
+                    failed.store(true, Ordering::Relaxed);
+                    break;
+                }
+                None => {
+                    err = Some(if req.cancel.load(Ordering::Relaxed) { "canceled".into() } else { "다운로드 실패".into() });
+                    failed.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+            idx += 1;
+            written.store(idx, Ordering::SeqCst);
+            cv.notify_all();
+            if last.elapsed().as_millis() > 300 {
+                last = Instant::now();
+                progress(Progress::Bytes((idx * 1000 / total) as i64, 1000));
+            }
+        }
+        failed.store(true, Ordering::Relaxed);
+        cv.notify_all();
+    });
+    if let Some(e) = err {
+        return Err(e);
+    }
+    let _ = bytes;
+    Ok(())
+}
+
+fn hide_console(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(0x0800_0000);
+}
+
+fn ffmpeg_run(ffmpeg: &Path, args: &[&std::ffi::OsStr]) -> bool {
+    let mut c = std::process::Command::new(ffmpeg);
+    c.args(args);
+    hide_console(&mut c);
+    c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    c.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// Download an HLS stream. Returns the final file.
+fn run_hls(url: &str, variant: Option<&str>, base: &Path, req: &Req, ffmpeg: Option<&Path>, progress: ProgressFn) -> Result<PathBuf, String> {
+    let agent = util::agent();
+    let text = get_text(&agent, url, req)?;
+    let mut pl = parse_m3u8(&text, url);
+    let mut media_url = url.to_string();
+    let mut audio_url: Option<String> = None;
+    if pl.master {
+        let v = variant
+            .and_then(|vu| pl.variants.iter().find(|v| v.url == vu))
+            .or_else(|| pl.variants.first())
+            .cloned()
+            .ok_or("재생 목록에 화질 정보가 없습니다.")?;
+        if !v.audio.is_empty() {
+            audio_url = pl.audio_groups.get(&v.audio).cloned();
+        }
+        media_url = v.url.clone();
+        let t = get_text(&agent, &media_url, req)?;
+        pl = parse_m3u8(&t, &media_url);
+    }
+    let fmp4 = pl.map.is_some();
+    let vext = if fmp4 { "mp4" } else { "ts" };
+    let vpath = util::unique_path(base.with_extension(format!("video.{vext}")));
+    let has_audio = audio_url.is_some();
+    let vprog = |p: Progress| {
+        let Progress::Bytes(a, b) = p;
+        progress(Progress::Bytes(if has_audio { a * 8 / 10 } else { a }, b));
+    };
+    download_segments(&agent, &pl, &vpath, req, &vprog)?;
+    let mut apath = None;
+    if let Some(au) = audio_url {
+        let t = get_text(&agent, &au, req)?;
+        let apl = parse_m3u8(&t, &au);
+        let aext = if apl.map.is_some() { "m4a" } else { "ts" };
+        let ap = util::unique_path(base.with_extension(format!("audio.{aext}")));
+        let aprog = |p: Progress| {
+            let Progress::Bytes(a, b) = p;
+            progress(Progress::Bytes(800 + a * 2 / 10, b));
+        };
+        download_segments(&agent, &apl, &ap, req, &aprog)?;
+        apath = Some(ap);
+    }
+    let out = util::unique_path(base.with_extension("mp4"));
+    if let Some(ff) = ffmpeg {
+        let ok = match &apath {
+            Some(a) => ffmpeg_run(ff, &["-y".as_ref(), "-i".as_ref(), vpath.as_os_str(), "-i".as_ref(), a.as_os_str(), "-c".as_ref(), "copy".as_ref(), out.as_os_str()]),
+            None => ffmpeg_run(ff, &["-y".as_ref(), "-i".as_ref(), vpath.as_os_str(), "-c".as_ref(), "copy".as_ref(), out.as_os_str()]),
+        };
+        if ok && out.is_file() {
+            let _ = std::fs::remove_file(&vpath);
+            if let Some(a) = &apath {
+                let _ = std::fs::remove_file(a);
+            }
+            return Ok(out);
+        }
+    }
+    // Without ffmpeg: keep the stream file (plays in most players).
+    let final_v = util::unique_path(base.with_extension(vext));
+    let _ = std::fs::rename(&vpath, &final_v);
+    Ok(final_v)
+}
+
+fn run_direct(url: &str, out: &Path, req: &Req, progress: ProgressFn) -> Result<PathBuf, String> {
+    let agent = util::agent();
+    let mut r = agent.get(url);
+    for (k, v) in &req.headers {
+        r = r.header(k.as_str(), v.as_str());
+    }
+    let resp = r.call().map_err(|e| e.to_string())?;
+    let total = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(-1);
+    let mut reader = resp.into_body().into_reader();
+    let mut f = std::fs::File::create(out).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut got = 0i64;
+    let mut last = Instant::now();
+    loop {
+        if req.cancel.load(Ordering::Relaxed) {
+            drop(f);
+            let _ = std::fs::remove_file(out);
+            return Err("canceled".into());
+        }
+        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        got += n as i64;
+        if last.elapsed().as_millis() > 300 {
+            last = Instant::now();
+            progress(Progress::Bytes(got, total));
+        }
+    }
+    Ok(out.to_path_buf())
+}
+
+fn run_ytdlp(exe: &Path, page: &str, dir: &Path, ffmpeg: Option<&Path>, req: &Req, progress: ProgressFn) -> Result<PathBuf, String> {
+    let mut c = std::process::Command::new(exe);
+    c.arg("--newline").arg("--no-playlist").arg("--no-mtime").arg("--no-colors");
+    c.arg("-P").arg(dir);
+    c.arg("-o").arg("%(title).120B [%(id)s].%(ext)s");
+    c.arg("--print").arg("after_move:filepath");
+    c.arg("--progress");
+    match ffmpeg {
+        Some(ff) => {
+            c.arg("--ffmpeg-location").arg(ff);
+            c.arg("-f").arg("bv*+ba/b");
+            c.arg("--merge-output-format").arg("mp4");
+        }
+        None => {
+            c.arg("-f").arg("b");
+        }
+    }
+    c.arg(page);
+    hide_console(&mut c);
+    c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("yt-dlp 실행 실패: {e}"))?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let err_buf = Arc::new(Mutex::new(String::new()));
+    let eb = err_buf.clone();
+    let eh = std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let mut e = eb.lock().unwrap();
+            if e.len() < 4000 {
+                e.push_str(&line);
+                e.push('\n');
+            }
+        }
+    });
+    let mut final_path = None;
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        if req.cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            return Err("canceled".into());
+        }
+        let l = line.trim();
+        if l.starts_with("[download]") {
+            if let Some(pct) = l.split_whitespace().find(|w| w.ends_with('%')).and_then(|w| w.trim_end_matches('%').parse::<f64>().ok()) {
+                progress(Progress::Bytes((pct * 10.0) as i64, 1000));
+            }
+        } else if !l.starts_with('[') && Path::new(l).is_file() {
+            final_path = Some(PathBuf::from(l));
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = eh.join();
+    match final_path {
+        Some(p) if status.success() => Ok(p),
+        _ => {
+            let e = err_buf.lock().unwrap().clone();
+            let msg = e.lines().filter(|l| l.contains("ERROR")).last().unwrap_or("yt-dlp 오류").to_string();
+            Err(msg)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ App integration
+
+impl App {
+    pub fn on_media_found(&mut self, tab: u64, url: String, kind: &'static str, mime: String, size: i64) {
+        let key = canonical(&url);
+        let (page, title) = match self.tab(tab) {
+            Some(t) => (t.url.clone(), t.title.clone()),
+            None => return,
+        };
+        let cookie = self.cookie_header(tab, &url);
+        let Some(t) = self.tab_mut(tab) else { return };
+        if let Some(m) = t.media.iter_mut().find(|m| m.key == key) {
+            if size > m.size {
+                m.size = size;
+            }
+            return;
+        }
+        if t.media.len() >= 60 {
+            return;
+        }
+        let id = MEDIA_ID.fetch_add(1, Ordering::Relaxed);
+        t.media.push(MediaItem {
+            id,
+            url: url.clone(),
+            key,
+            kind: kind.into(),
+            mime,
+            size,
+            title,
+            page: page.clone(),
+            ..Default::default()
+        });
+        if kind == "hls" {
+            let req = Req { headers: base_headers(&page, &cookie), cancel: Arc::new(AtomicBool::new(false)) };
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || {
+                let agent = util::agent();
+                if let Ok(text) = get_text(&agent, &url, &req) {
+                    let pl = parse_m3u8(&text, &url);
+                    let info = (pl.master, pl.variants.clone(), pl.duration, pl.segments.len(), pl.encrypted.clone());
+                    run(&proxy, move |app| app.on_media_info(tab, id, info));
+                }
+            });
+        }
+        self.push_tab(tab);
+        self.refresh_media_popup();
+    }
+
+    fn on_media_info(&mut self, tab: u64, id: u64, info: (bool, Vec<Variant>, f64, usize, String)) {
+        let Some(t) = self.tab_mut(tab) else { return };
+        let (master, variants, duration, segments, enc) = info;
+        let child_urls: Vec<String> = variants.iter().map(|v| canonical(&v.url)).collect();
+        if let Some(m) = t.media.iter_mut().find(|m| m.id == id) {
+            m.master = master;
+            m.variants = variants;
+            m.duration = duration;
+            m.segments = segments;
+            m.encrypted = enc;
+        }
+        // Hide variant playlists that belong to a detected master.
+        if master {
+            for m in t.media.iter_mut() {
+                if m.id != id && child_urls.contains(&m.key) {
+                    m.hidden = true;
+                }
+            }
+        } else {
+            let key = t.media.iter().find(|m| m.id == id).map(|m| m.key.clone()).unwrap_or_default();
+            let belongs = t.media.iter().any(|m| m.master && m.variants.iter().any(|v| canonical(&v.url) == key));
+            if belongs {
+                if let Some(m) = t.media.iter_mut().find(|m| m.id == id) {
+                    m.hidden = true;
+                }
+            }
+        }
+        self.push_tab(tab);
+        self.refresh_media_popup();
+    }
+
+    pub fn media_popup_data(&self) -> Value {
+        let t = self.tab(self.active);
+        let items: Vec<&MediaItem> = t.map(|t| t.media.iter().filter(|m| !m.hidden).collect()).unwrap_or_default();
+        let page = t.map(|t| t.url.clone()).unwrap_or_default();
+        json!({
+            "tab": self.active,
+            "items": items,
+            "page": page,
+            "web": crate::app::is_web(&page),
+            "ytdlp": self.tools.ytdlp.is_some(),
+            "ffmpeg": self.tools.ffmpeg.is_some(),
+        })
+    }
+
+    pub fn refresh_media_popup(&mut self) {
+        if self.popup.visible && self.popup.kind == "media" {
+            let d = self.media_popup_data();
+            self.update_popup("media", d);
+        }
+    }
+
+    pub fn cookie_header(&self, tab: u64, url: &str) -> String {
+        let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) else { return String::new() };
+        match wv.cookies_for_url(url) {
+            Ok(cs) => cs.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "),
+            Err(_) => String::new(),
+        }
+    }
+
+    /// Start a media download job from the media popup.
+    pub fn media_download(&mut self, tab: u64, id: u64, variant: Option<String>) {
+        let Some(t) = self.tab(tab) else { return };
+        let Some(item) = t.media.iter().find(|m| m.id == id).cloned() else { return };
+        let title = if t.title.trim().is_empty() { util::file_name_of(&item.url) } else { t.title.clone() };
+        let page = t.url.clone();
+        if item.kind == "dash" {
+            self.ytdlp_download(tab);
+            return;
+        }
+        let cookie = self.cookie_header(tab, &item.url);
+        let req = Req { headers: base_headers(&page, &cookie), cancel: Arc::new(AtomicBool::new(false)) };
+        let mut stem = util::sanitize_filename(&title);
+        if stem.chars().count() > 90 {
+            stem = stem.chars().take(90).collect();
+        }
+        let lang = self.store.settings.language.clone();
+        let mut dir = self.store.settings.download_dir();
+        if self.store.settings.auto_sort_downloads {
+            dir = dir.join(util::category_folder("video", &lang));
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        let ffmpeg = self.tools.ffmpeg.clone();
+        let (source, path) = if item.kind == "hls" {
+            ("hls", dir.join(&stem))
+        } else {
+            let mut ext = util::ext_of(&item.url);
+            if ext.is_empty() || ext.len() > 4 {
+                ext = match item.mime.as_str() {
+                    m if m.contains("webm") => "webm".into(),
+                    m if m.contains("mpeg") && item.kind == "audio" => "mp3".into(),
+                    m if m.contains("ogg") => "ogg".into(),
+                    _ => if item.kind == "audio" { "m4a".into() } else { "mp4".into() },
+                };
+            }
+            ("video", util::unique_path(dir.join(format!("{stem}.{ext}"))))
+        };
+        let fname = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let dl_id = self.store.downloads.add(DlItem {
+            url: item.url.clone(),
+            path: path.to_string_lossy().to_string(),
+            filename: if source == "hls" { format!("{fname}.mp4") } else { fname },
+            mime: item.mime.clone(),
+            total: item.size,
+            received: 0,
+            state: "progress".into(),
+            category: if item.kind == "audio" { "audio".into() } else { "video".into() },
+            source: source.into(),
+            page: page.clone(),
+            ..Default::default()
+        });
+        self.dl_cancel.insert(dl_id, req.cancel.clone());
+        self.store.downloads_dirty = true;
+        self.hide_popup();
+        self.toast("dl_start", json!({ "name": title }));
+        self.push_downloads(true);
+        let proxy = self.proxy.clone();
+        let url = item.url.clone();
+        std::thread::spawn(move || {
+            let prog = make_progress(&proxy, dl_id);
+            let res = if source == "hls" {
+                run_hls(&url, variant.as_deref(), &path, &req, ffmpeg.as_deref(), &prog)
+            } else {
+                run_direct(&url, &path, &req, &prog)
+            };
+            run(&proxy, move |app| app.on_job_done(dl_id, res));
+        });
+    }
+
+    pub fn ytdlp_download(&mut self, tab: u64) {
+        let Some(exe) = self.tools.ytdlp.clone() else {
+            self.toast("info", json!({ "text": "ytdlp_missing" }));
+            return;
+        };
+        let Some(t) = self.tab(tab) else { return };
+        let page = t.url.clone();
+        let title = t.title.clone();
+        let lang = self.store.settings.language.clone();
+        let mut dir = self.store.settings.download_dir();
+        if self.store.settings.auto_sort_downloads {
+            dir = dir.join(util::category_folder("video", &lang));
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        let req = Req { headers: vec![], cancel: Arc::new(AtomicBool::new(false)) };
+        let dl_id = self.store.downloads.add(DlItem {
+            url: page.clone(),
+            path: dir.to_string_lossy().to_string(),
+            filename: if title.is_empty() { page.clone() } else { title.clone() },
+            total: 1000,
+            state: "progress".into(),
+            category: "video".into(),
+            source: "ytdlp".into(),
+            page: page.clone(),
+            ..Default::default()
+        });
+        self.dl_cancel.insert(dl_id, req.cancel.clone());
+        self.hide_popup();
+        self.toast("dl_start", json!({ "name": title }));
+        self.push_downloads(true);
+        let proxy = self.proxy.clone();
+        let ffmpeg = self.tools.ffmpeg.clone();
+        std::thread::spawn(move || {
+            let prog = make_progress(&proxy, dl_id);
+            let res = run_ytdlp(&exe, &page, &dir, ffmpeg.as_deref(), &req, &prog);
+            run(&proxy, move |app| app.on_job_done(dl_id, res));
+        });
+    }
+
+    pub fn on_job_progress(&mut self, id: u64, got: i64, total: i64) {
+        if let Some(it) = self.store.downloads.get_mut(id) {
+            if it.state != "progress" {
+                return;
+            }
+            it.received = got;
+            if total > 0 {
+                it.total = total;
+            }
+        }
+        self.push_downloads(false);
+    }
+
+    pub fn on_job_done(&mut self, id: u64, res: Result<PathBuf, String>) {
+        self.dl_cancel.remove(&id);
+        let mut toast = None;
+        if let Some(it) = self.store.downloads.get_mut(id) {
+            it.finished = util::now_ms();
+            match res {
+                Ok(p) => {
+                    let size = std::fs::metadata(&p).map(|m| m.len() as i64).unwrap_or(0);
+                    it.path = p.to_string_lossy().to_string();
+                    it.filename = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    it.total = size;
+                    it.received = size;
+                    it.state = "done".into();
+                    it.category = util::category_for(&util::ext_of(&it.filename)).to_string();
+                    toast = Some(("dl_done", json!({ "name": it.filename, "path": it.path, "id": id })));
+                }
+                Err(e) => {
+                    if e == "canceled" {
+                        it.state = "canceled".into();
+                    } else {
+                        it.state = "failed".into();
+                        toast = Some(("dl_failed", json!({ "name": it.filename, "error": e })));
+                    }
+                    it.error = e;
+                }
+            }
+        }
+        self.store.save_downloads();
+        self.push_downloads(true);
+        self.pages_send("downloads_changed", json!({}));
+        if let Some((k, d)) = toast {
+            self.toast(k, d);
+        }
+    }
+}
+
+fn base_headers(page: &str, cookie: &str) -> Vec<(String, String)> {
+    let mut h = vec![("Referer".to_string(), page.to_string())];
+    if let Ok(u) = url::Url::parse(page) {
+        h.push(("Origin".into(), u.origin().ascii_serialization()));
+    }
+    if !cookie.is_empty() {
+        h.push(("Cookie".into(), cookie.to_string()));
+    }
+    h.push(("Accept".into(), "*/*".into()));
+    h
+}
+
+fn make_progress(proxy: &Proxy, id: u64) -> impl Fn(Progress) + Sync {
+    let p = Mutex::new(proxy.clone());
+    move |pr: Progress| {
+        let Progress::Bytes(a, b) = pr;
+        if let Ok(p) = p.lock() {
+            run(&p, move |app| app.on_job_progress(id, a, b));
+        }
+    }
+}

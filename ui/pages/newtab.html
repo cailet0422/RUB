@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>새 탭</title>
+<link rel="stylesheet" href="/shared/theme.css">
+<link rel="stylesheet" href="/pages/newtab.css">
+<script src="/shared/i18n.js"></script>
+<script src="/shared/brrr.js"></script>
+<script src="/pages/presets.js"></script>
+<script src="/pages/newtab.js" defer></script>
+</head>
+<body>
+  <div id="bg" class="bg"></div>
+  <div id="dim" class="dim"></div>
+  <button id="customize" class="corner-btn"></button>
+  <main id="main" class="main">
+    <div id="clock" class="clock hidden"></div>
+    <form id="search" class="search">
+      <button type="button" id="engine" class="engine"></button>
+      <input id="q" autocomplete="off" spellcheck="false" data-i18n-ph="nt_search_ph">
+      <button type="submit" class="go"></button>
+    </form>
+    <div id="engines" class="engines hidden"></div>
+    <div id="ai" class="ai"></div>
+    <div id="grid" class="grid"></div>
+  </main>
+  <div id="tilemenu" class="tilemenu hidden"></div>
+  <aside id="drawer" class="drawer"></aside>
+</body>
+</html>
