@@ -382,7 +382,7 @@ fn convert_firefox(dir: &Path, m: &mut Value) -> Result<(), String> {
         if !scripts.is_empty() {
             let mut js = String::from("try{importScripts('/brrr_polyfill.js');}catch(e){}\n");
             for s in &scripts {
-                js.push_str(&format!("try{{importScripts('/{}');}}catch(e){{console.error('BRRR: background script failed', '{}', e);}}\n", s.trim_start_matches('/'), s));
+                js.push_str(&format!("try{{importScripts('/{}');}}catch(e){{console.error('RUB: background script failed', '{}', e);}}\n", s.trim_start_matches('/'), s));
             }
             std::fs::write(dir.join("brrr_background.js"), js).map_err(|e| e.to_string())?;
             o.insert("background".into(), json!({ "service_worker": "brrr_background.js" }));
@@ -540,7 +540,10 @@ fn prepare(source: &str, value: &str, lang: &str) -> Result<(PathBuf, ExtInfo), 
 
 impl App {
     fn ext_host(&self) -> Option<&WebView> {
-        self.active_wv().or_else(|| self.tabs.iter().find_map(|t| t.wv.as_ref()))
+        // Extensions live in the regular profile, never in InPrivate tabs.
+        let ok = |w: &&crate::app::Win| w.kind != crate::hooks::WinKind::Incognito;
+        let cur = Some(self.cw()).filter(ok).and_then(|w| w.tabs.iter().find(|t| t.id == w.active)).and_then(|t| t.wv.as_ref());
+        cur.or_else(|| self.wins.iter().filter(ok).flat_map(|w| w.tabs.iter()).find_map(|t| t.wv.as_ref()))
     }
 
     pub fn ext_list_json(&self) -> Value {
@@ -618,7 +621,7 @@ impl App {
 
     fn on_ext_list(&mut self, states: Vec<ExtState>, reply: Option<(Src, u64)>) {
         self.ext_cache = states.clone();
-        // Drop entries BRRR did not install (WebView2 ships hidden component extensions).
+        // Drop entries RUB did not install (WebView2 ships hidden component extensions).
         let before = self.store.exts.items.len();
         self.store.exts.items.retain(|e| !e.dir.is_empty());
         let changed = before != self.store.exts.items.len();
@@ -874,7 +877,7 @@ impl App {
     }
 
     pub fn ext_popup_data(&self) -> Value {
-        let url = self.tab(self.active).map(|t| t.url.clone()).unwrap_or_default();
+        let url = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
         json!({ "items": self.ext_list_json(), "store": store_kind(&url), "url": url })
     }
 }
@@ -883,4 +886,71 @@ thread_local! {
     static PENDING_EXT: std::cell::RefCell<std::collections::VecDeque<Option<ICoreWebView2BrowserExtension>>> = std::cell::RefCell::new(std::collections::VecDeque::new());
     #[allow(clippy::type_complexity)]
     static EXT_JOBS: std::cell::RefCell<Vec<std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce(&mut App, Option<ICoreWebView2BrowserExtension>)>>>>>> = std::cell::RefCell::new(Vec::new());
+}
+
+// ------------------------------------------------------------------ Chrome Web Store themes
+
+fn rgb_hex(v: &Value) -> Option<String> {
+    let a = v.as_array()?;
+    let c = |i: usize| a.get(i).and_then(Value::as_f64).map(|x| x.clamp(0.0, 255.0) as u8);
+    Some(format!("#{:02x}{:02x}{:02x}", c(0)?, c(1)?, c(2)?))
+}
+
+fn prepare_theme(value: &str, lang: &str) -> Result<Value, String> {
+    let id = chrome_id_from(value).ok_or("크롬 웹스토어 테마 주소나 ID(32자)를 입력하세요")?;
+    let url = format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0&acceptformat=crx2,crx3&x=id%3D{id}%26uc");
+    let mut r = util::agent().get(&url).call().map_err(|e| format!("다운로드 실패: {e}"))?;
+    let b = r.body_mut().with_config().limit(100 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
+    let (_, zip, _) = parse_crx(&b)?;
+    let dir = util::data_dir().join("themes").join(&id);
+    extract_zip(zip, &dir)?;
+    let m = read_manifest(&dir)?;
+    let theme = m.get("theme").ok_or("테마가 아닌 확장앱입니다")?;
+    let colors = theme.get("colors").cloned().unwrap_or(json!({}));
+    let images = theme.get("images").cloned().unwrap_or(json!({}));
+    let img = |k: &str| {
+        images.get(k).and_then(Value::as_str).filter(|p| dir.join(p).is_file()).map(|p| format!("/api/theme?id={id}&file={}", util::url_encode(p)))
+    };
+    let name = resolve_msg(&dir, &m, m.get("name").and_then(Value::as_str).unwrap_or("Theme"), lang);
+    let ntp_file = images.get("theme_ntp_background").and_then(Value::as_str).map(|p| dir.join(p)).filter(|p| p.is_file());
+    let mut ntp_name = None;
+    if let Some(f) = ntp_file {
+        let ext = util::ext_of(&f.to_string_lossy());
+        let bg = util::data_dir().join("backgrounds");
+        let _ = std::fs::create_dir_all(&bg);
+        let n = format!("theme_{id}.{ext}");
+        if std::fs::copy(&f, bg.join(&n)).is_ok() {
+            ntp_name = Some(n);
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "theme": {
+            "name": name,
+            "frame": colors.get("frame").and_then(rgb_hex),
+            "toolbar": colors.get("toolbar").and_then(rgb_hex),
+            "frameText": colors.get("tab_background_text").and_then(rgb_hex),
+            "toolbarText": colors.get("tab_text").or_else(|| colors.get("bookmark_text")).and_then(rgb_hex),
+            "accent": colors.get("ntp_link").or_else(|| colors.get("ntp_header")).and_then(rgb_hex),
+            "frameImage": img("theme_frame"),
+            "toolbarImage": img("theme_toolbar"),
+        },
+        "ntp": ntp_name,
+    }))
+}
+
+impl App {
+    pub fn theme_import(&mut self, value: &str, reply: Option<(Src, u64)>) {
+        let lang = self.store.settings.language.clone();
+        let p = self.proxy.clone();
+        let v = value.to_string();
+        std::thread::spawn(move || {
+            let res = prepare_theme(&v, &lang).unwrap_or_else(|e| json!({ "ok": false, "error": e }));
+            run(&p, move |app| {
+                if let Some((s, r)) = reply {
+                    app.respond(s, r, res);
+                }
+            });
+        });
+    }
 }

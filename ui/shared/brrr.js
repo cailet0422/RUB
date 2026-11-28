@@ -71,7 +71,130 @@
     folderMove: '<path d="M3.5 7a2 2 0 0 1 2-2h3.8l2 2h7.2a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M10 13h5M13 10.5l2.5 2.5-2.5 2.5"/>',
     sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9 4.5v15"/>',
     keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7.5 14h9"/>',
+    key: '<circle cx="8" cy="14.5" r="4"/><path d="M11 11.5l8.5-8.5M16.5 6l2.5 2.5M14 8.5l2 2"/>',
+    eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M3 3l18 18M10.6 5.6A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.2 4M6.4 6.5A16.5 16.5 0 0 0 2.5 12s3.5 6.5 9.5 6.5c1.6 0 3-.4 4.3-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+    shield: '<path d="M12 3l7.5 3v5.5c0 4.7-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.8-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
+    incognito: '<path d="M3 11h18M5 11l1.5-5.5h11L19 11"/><circle cx="7.5" cy="15.5" r="2.8"/><circle cx="16.5" cy="15.5" r="2.8"/><path d="M10.3 15.5h3.4"/>',
+    phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    window: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18"/>',
+    brush: '<path d="M14.5 4.5l5 5-8.5 8.5-5-5z"/><path d="M6 13c-2 0-3 1.5-3 3.5 0 1.5-.5 2.5-1 3 2.5 0 6-.5 6.5-3.5"/>',
+    wand: '<path d="M4 20l11-11M14 4v2M19 9h2M17.5 5.5l1.5-1.5M13 7l4 4"/>',
   };
+
+  // ---------------------------------------------------------------- theme engine
+  const THEMES = [
+    { key: "default", names: ["기본", "Default", "デフォルト"] },
+    { key: "whale", names: ["민트 그린", "Mint green", "ミントグリーン"], accent: "#00a37a", frame: "#d3ece4", toolbar: "#f3faf7" },
+    { key: "teal", names: ["청록 행성", "Teal planet", "ティールプラネット"], accent: "#12a594", frame: "#17736f", toolbar: "#eaf6f3" },
+    { key: "ocean", names: ["오션 블루", "Ocean", "オーシャン"], accent: "#2563eb", frame: "#d9e5fb", toolbar: "#f5f8ff" },
+    { key: "sunset", names: ["선셋", "Sunset", "サンセット"], accent: "#ea580c", frame: "#ffe1cc", toolbar: "#fff7f1" },
+    { key: "sakura", names: ["벚꽃", "Sakura", "桜"], accent: "#db2777", frame: "#fad6e6", toolbar: "#fff5fa" },
+    { key: "lavender", names: ["라벤더", "Lavender", "ラベンダー"], accent: "#7c3aed", frame: "#e6ddfc", toolbar: "#faf7ff" },
+    { key: "lemon", names: ["레몬", "Lemon", "レモン"], accent: "#b45309", frame: "#fbefbe", toolbar: "#fffdf0" },
+    { key: "mono", names: ["모노", "Mono", "モノ"], accent: "#111827", frame: "#e4e6ea", toolbar: "#ffffff" },
+    { key: "forest", names: ["포레스트", "Forest", "フォレスト"], accent: "#4ade80", frame: "#13261b", toolbar: "#1c3828" },
+    { key: "midnight", names: ["미드나잇", "Midnight", "ミッドナイト"], accent: "#60a5fa", frame: "#0b1222", toolbar: "#162039" },
+    { key: "grape", names: ["그레이프", "Grape", "グレープ"], accent: "#c084fc", frame: "#1d1030", toolbar: "#2c1a45" },
+    { key: "coffee", names: ["커피", "Coffee", "コーヒー"], accent: "#e0a46c", frame: "#2a1e17", toolbar: "#3a2b21" },
+    { key: "black", names: ["블랙", "Black", "ブラック"], accent: "#e5e7eb", frame: "#000000", toolbar: "#121212" },
+  ];
+  const INCOGNITO = { accent: "#a78bfa", frame: "#231d33", toolbar: "#2f2845" };
+
+  const hexRgb = (h) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec((h || "").trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const rgbHex = (c) => "#" + c.map((x) => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, "0")).join("");
+  const lum = (h) => {
+    const c = hexRgb(h);
+    if (!c) return 1;
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const mix = (a, b, t) => { const x = hexRgb(a), y = hexRgb(b); if (!x || !y) return a; return rgbHex(x.map((v, i) => v + (y[i] - v) * t)); };
+  const alpha = (h, a) => { const c = hexRgb(h); return c ? `rgba(${c[0]},${c[1]},${c[2]},${a})` : h; };
+  const onColor = (bg) => (lum(bg) < 0.42 ? "#f2f4f7" : "#1c1f24");
+
+  const THEME_VARS = ["--accent", "--accent-2", "--accent-soft", "--accent-text", "--link", "--font", "--chrome-bg", "--chrome-tab", "--frame-text", "--frame-text-2", "--frame-hover", "--chrome-text", "--chrome-text-2", "--chrome-hover", "--chrome-active", "--chrome-line", "--chrome-tab-hover", "--omni-bg", "--omni-hover", "--omni-focus", "--tab-h", "--tool-h", "--bm-h", "--tab-r", "--omni-r", "--btn-r", "--fs", "--tab-max", "--frame-img", "--toolbar-img"];
+
+  function themeValues(ui, kind) {
+    ui = ui || {};
+    const base = THEMES.find((t) => t.key === ui.preset) || {};
+    const v = {
+      accent: ui.accent || base.accent || null,
+      frame: ui.frame || base.frame || null,
+      toolbar: ui.toolbar || base.toolbar || null,
+      frameText: ui.frameText || null,
+      toolbarText: ui.toolbarText || null,
+    };
+    if (kind === "incognito") Object.assign(v, INCOGNITO, { frameText: null, toolbarText: null });
+    return v;
+  }
+
+  // Apply a theme. opts.chrome = true for the tab strip/toolbar (colors, density, shapes).
+  function applyUi(ui, opts = {}) {
+    ui = ui || {};
+    const st = document.documentElement.style;
+    THEME_VARS.forEach((k) => st.removeProperty(k));
+    const dark = document.documentElement.dataset.theme === "dark";
+    const v = themeValues(ui, opts.kind);
+    const set = (k, val) => { if (val != null && val !== "") st.setProperty(k, val); };
+    if (v.accent && hexRgb(v.accent)) {
+      set("--accent", v.accent);
+      set("--accent-2", dark ? mix(v.accent, "#ffffff", 0.22) : mix(v.accent, "#000000", 0.18));
+      set("--accent-soft", alpha(v.accent, dark ? 0.2 : 0.13));
+      set("--accent-text", lum(v.accent) < 0.42 ? "#ffffff" : "#111418");
+      set("--link", dark ? mix(v.accent, "#ffffff", 0.25) : mix(v.accent, "#000000", 0.12));
+    }
+    if (ui.font) set("--font", `"${ui.font}", "Segoe UI", "Malgun Gothic", "Yu Gothic UI", system-ui, sans-serif`);
+    if (!opts.chrome) return;
+    if (v.frame && hexRgb(v.frame)) {
+      const t = v.frameText || onColor(v.frame);
+      const darkF = lum(v.frame) < 0.42;
+      set("--chrome-bg", v.frame);
+      set("--frame-text", t);
+      set("--frame-text-2", alpha(t, 0.72));
+      set("--frame-hover", darkF ? "rgba(255,255,255,.1)" : "rgba(0,0,0,.07)");
+      set("--chrome-tab-hover", darkF ? "rgba(255,255,255,.08)" : "rgba(255,255,255,.55)");
+    }
+    if (v.toolbar && hexRgb(v.toolbar)) {
+      const t = v.toolbarText || onColor(v.toolbar);
+      const darkT = lum(v.toolbar) < 0.42;
+      set("--chrome-tab", v.toolbar);
+      set("--chrome-text", t);
+      set("--chrome-text-2", alpha(t, 0.7));
+      set("--chrome-hover", darkT ? "rgba(255,255,255,.1)" : "rgba(0,0,0,.06)");
+      set("--chrome-active", darkT ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.1)");
+      set("--chrome-line", mix(v.toolbar, t, 0.13));
+      set("--omni-bg", darkT ? mix(v.toolbar, "#000000", 0.28) : mix(v.toolbar, "#000000", 0.06));
+      set("--omni-hover", darkT ? mix(v.toolbar, "#000000", 0.38) : mix(v.toolbar, "#000000", 0.1));
+      set("--omni-focus", darkT ? mix(v.toolbar, "#000000", 0.2) : "#ffffff");
+    }
+    const dens = { compact: [34, 38, 26], comfortable: [44, 50, 32] }[ui.density] || [40, 44, 30];
+    set("--tab-h", dens[0] + "px");
+    set("--tool-h", dens[1] + "px");
+    set("--bm-h", dens[2] + "px");
+    const r = ui.radius != null && ui.radius !== "" ? +ui.radius : 10;
+    set("--tab-r", r + "px");
+    set("--btn-r", Math.max(0, Math.round(r * 0.8)) + "px");
+    set("--omni-r", (ui.omnibox === "square" ? Math.max(3, Math.round(r * 0.7)) : Math.round((dens[1] - 10) / 2)) + "px");
+    if (ui.fontSize) set("--fs", ui.fontSize + "px");
+    if (ui.tabMax) set("--tab-max", ui.tabMax + "px");
+    if (ui.frameImage) set("--frame-img", `url("${ui.frameImage}")`);
+    if (ui.toolbarImage) set("--toolbar-img", `url("${ui.toolbarImage}")`);
+    const b = document.body;
+    if (b) {
+      b.classList.remove("tabs-rounded", "tabs-pill", "tabs-square", "tabs-underline", "omni-filled", "omni-outline", "omni-square", "no-home", "has-frame-img", "has-toolbar-img");
+      b.classList.add("tabs-" + (ui.tabStyle || "rounded"), "omni-" + (ui.omnibox || "filled"));
+      if (ui.showHome === false) b.classList.add("no-home");
+      if (ui.frameImage) b.classList.add("has-frame-img");
+      if (ui.toolbarImage) b.classList.add("has-toolbar-img");
+    }
+  }
+
 
   function ic(name, size = 16, cls = "") {
     const body = ICONS[name] || ICONS.globe;
@@ -90,7 +213,9 @@
     lang: "ko",
     settings: null,
     theme: "system",
-    ic, esc, host, ICONS,
+    ic, esc, host, ICONS, THEMES, applyUi, themeValues,
+    color: { hexRgb, rgbHex, lum, mix, alpha, onColor },
+    themeName(t) { return t.names[BRRR.lang === "en" ? 1 : BRRR.lang === "ja" ? 2 : 0]; },
     call(cmd, args = {}) {
       return new Promise((res) => {
         const id = ++rid;
@@ -135,11 +260,14 @@
     applyTheme(theme) {
       BRRR.theme = theme || BRRR.theme;
       document.documentElement.dataset.theme = BRRR.isDark() ? "dark" : "light";
+      if (BRRR.uiTheme !== undefined) applyUi(BRRR.uiTheme, BRRR.uiOpts || {});
     },
-    applySettings(s) {
+    applySettings(s, opts) {
       if (!s) return;
       BRRR.settings = s;
       BRRR.lang = s.language || s.lang || "ko";
+      if (opts) BRRR.uiOpts = opts;
+      BRRR.uiTheme = s.ui || null;
       BRRR.applyTheme(s.theme);
       BRRR.applyI18n();
     },

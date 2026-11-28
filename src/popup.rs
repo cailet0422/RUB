@@ -13,7 +13,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, SW_SHOWNOACTIVATE, ShowWindow, WINEVENT_OUTOFCONTEXT,
+    EVENT_SYSTEM_FOREGROUND, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, ShowWindow, WINEVENT_OUTOFCONTEXT,
 };
 use wry::{WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
@@ -40,7 +40,7 @@ pub struct PopupWin {
 impl PopupWin {
     pub fn new(event_loop: &EventLoop<UserEvent>, owner: isize, _role: &str) -> PopupWin {
         let win = WindowBuilder::new()
-            .with_title("BRRR")
+            .with_title("RUB")
             .with_decorations(false)
             .with_visible(false)
             .with_resizable(false)
@@ -78,9 +78,20 @@ impl PopupWin {
         }
     }
 
+    /// Re-own the popup so it floats above another browser window.
+    pub fn set_owner(&self, owner: isize) {
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, SetWindowLongPtrW};
+            SetWindowLongPtrW(HWND(self.hwnd as _), GWLP_HWNDPARENT, owner);
+        }
+    }
+
     pub fn hide(&mut self) {
         if self.visible {
-            self.win.set_visible(false);
+            // Win32 directly: tao doesn't know about SW_SHOWNOACTIVATE shows.
+            unsafe {
+                let _ = ShowWindow(HWND(self.hwnd as _), SW_HIDE);
+            }
             self.visible = false;
             self.closed = Some((self.kind.clone(), Instant::now()));
         }
@@ -120,10 +131,11 @@ pub struct Origin {
 impl App {
     /// Screen position of the main window's client area, in logical pixels.
     pub fn client_origin(&self) -> Origin {
-        let scale = self.window.scale_factor();
+        let w = self.win(self.popup_win).unwrap_or(self.cw());
+        let scale = w.window.scale_factor();
         let mut pt = windows::Win32::Foundation::POINT { x: 0, y: 0 };
         unsafe {
-            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(HWND(self.hwnd as _), &mut pt);
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(HWND(w.hwnd as _), &mut pt);
         }
         Origin { x: pt.x as f64 / scale, y: pt.y as f64 / scale }
     }
@@ -147,7 +159,7 @@ impl App {
             .with_hotkeys_zoom(false)
             .with_devtools(cfg!(debug_assertions))
             .with_url(format!("{ORIGIN}/popup"))
-            .with_asynchronous_custom_protocol("brrr".into(), move |_id, req, resp| protocol::handle(proto.clone(), req, resp))
+            .with_asynchronous_custom_protocol("rub".into(), move |_id, req, resp| protocol::handle(proto.clone(), req, resp))
             .with_ipc_handler(move |req| {
                 let url = req.uri().to_string();
                 let _ = p.send_event(UserEvent::Ipc { src: Src::Popup, url, body: req.into_body() });
@@ -194,8 +206,16 @@ impl App {
                 return;
             }
         }
-        if self.window.is_minimized() {
+        if self.cw().window.is_minimized() {
             return;
+        }
+        if self.popup_win != self.cur_id() {
+            if self.popup.visible {
+                self.hide_popup();
+            }
+            self.popup_win = self.cur_id();
+            self.popup.set_owner(self.cw().hwnd);
+            self.ext_popup.set_owner(self.cw().hwnd);
         }
         self.ensure_popup_wv();
         self.popup.seq += 1;
@@ -236,7 +256,7 @@ impl App {
                     _ => a[0],
                 };
             let mut y = ip.y + a[3] + 4.0;
-            if let Some(m) = self.window.current_monitor() {
+            if let Some(m) = self.cw().window.current_monitor() {
                 let ms = m.scale_factor();
                 let mp = m.position().to_logical::<f64>(ms);
                 let msz = m.size().to_logical::<f64>(ms);
@@ -256,7 +276,9 @@ impl App {
                     let _ = ShowWindow(HWND(self.popup.hwnd as _), SW_SHOWNOACTIVATE);
                 }
             } else {
-                self.popup.win.set_visible(true);
+                unsafe {
+                    let _ = ShowWindow(HWND(self.popup.hwnd as _), SW_SHOW);
+                }
             }
         }
         if !self.popup.noactivate {
@@ -300,13 +322,17 @@ impl App {
         if self.ext_popup.visible && h != self.ext_popup.hwnd {
             self.hide_ext_popup();
         }
-        if self.popup.visible && self.popup.noactivate && self.popup.kind == "omni" && h != self.hwnd && h != self.popup.hwnd {
+        if let Some(w) = self.wins.iter().find(|w| w.hwnd == h) {
+            self.cur = w.id;
+        }
+        let owner = self.win(self.popup_win).map(|w| w.hwnd).unwrap_or(0);
+        if self.popup.visible && self.popup.noactivate && self.popup.kind == "omni" && h != owner && h != self.popup.hwnd {
             self.hide_popup();
         }
     }
 
     pub fn show_toast(&mut self, data: Value) {
-        if (self.popup.visible && !self.popup.noactivate) || self.ext_popup.visible || self.window.is_minimized() {
+        if (self.popup.visible && !self.popup.noactivate) || self.ext_popup.visible || self.cw().window.is_minimized() {
             return;
         }
         if self.popup.visible && self.popup.kind == "omni" {
@@ -326,11 +352,17 @@ impl App {
             }
         }
         self.hide_popup();
+        if self.popup_win != self.cur_id() {
+            self.popup_win = self.cur_id();
+            self.popup.set_owner(self.cw().hwnd);
+            self.ext_popup.set_owner(self.cw().hwnd);
+        }
         let Some(info) = self.store.exts.items.iter().find(|e| e.id == ext_id).cloned() else { return };
         if info.popup.is_empty() {
             if !info.options.is_empty() {
                 let u = format!("chrome-extension://{}/{}", info.id, info.options.trim_start_matches('/'));
-                self.new_tab(Some(&u), true, Some(self.active));
+                let a = self.active();
+                self.new_tab(Some(&u), true, Some(a));
             } else {
                 self.toast("info", json!({ "text": "ext_no_popup", "name": info.name }));
             }
@@ -386,7 +418,7 @@ impl App {
         let a = self.ext_popup.anchor;
         let mut x = ip.x + a[2] - w;
         let y = ip.y + a[3] + 4.0;
-        if let Some(m) = self.window.current_monitor() {
+        if let Some(m) = self.cw().window.current_monitor() {
             let ms = m.scale_factor();
             let mp = m.position().to_logical::<f64>(ms);
             let msz = m.size().to_logical::<f64>(ms);
@@ -395,7 +427,9 @@ impl App {
         self.ext_popup.win.set_inner_size(LogicalSize::new(w, h));
         self.ext_popup.win.set_outer_position(LogicalPosition::new(x, y));
         if !self.ext_popup.visible {
-            self.ext_popup.win.set_visible(true);
+            unsafe {
+                let _ = ShowWindow(HWND(self.ext_popup.hwnd as _), SW_SHOW);
+            }
             self.ext_popup.win.set_focus();
             self.ext_popup.visible = true;
         }

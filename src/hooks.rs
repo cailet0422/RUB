@@ -29,7 +29,7 @@ use crate::{docview, media, util};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Src {
-    Ui,
+    Ui(u64),
     Popup,
     ExtPopup,
     Tab(u64),
@@ -62,8 +62,27 @@ impl HasWindowHandle for Parent {
     }
 }
 
+/// What kind of browser window a tab lives in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WinKind {
+    Normal,
+    Incognito,
+    Mobile,
+}
+
+impl WinKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WinKind::Normal => "normal",
+            WinKind::Incognito => "incognito",
+            WinKind::Mobile => "mobile",
+        }
+    }
+}
+
+pub const MOBILE_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36";
+
 pub struct Ctx {
-    pub parent: isize,
     pub env: ICoreWebView2Environment,
     pub proxy: Proxy,
     pub proto: Arc<ProtoCtx>,
@@ -91,7 +110,7 @@ pub fn theme_of(v: u8) -> wry::Theme {
 }
 
 /// Build a content (tab) webview.
-pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: bool) -> wry::Result<WebView> {
+pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: bool, parent: isize, kind: WinKind) -> wry::Result<WebView> {
     let p1 = c.proxy.clone();
     let p2 = c.proxy.clone();
     let p3 = c.proxy.clone();
@@ -107,7 +126,8 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
         .with_devtools(true)
         .with_hotkeys_zoom(true)
         .with_clipboard(true)
-        .with_asynchronous_custom_protocol("brrr".into(), move |_id, req, resp| {
+        .with_incognito(kind == WinKind::Incognito)
+        .with_asynchronous_custom_protocol("rub".into(), move |_id, req, resp| {
             protocol::handle(proto.clone(), req, resp)
         })
         .with_ipc_handler(move |req| {
@@ -133,7 +153,7 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
         })
         .with_new_window_req_handler(move |url, _features| {
             let new_id = next_tab_id();
-            let built = ctx().and_then(|cc| build_tab(&cc, new_id, None, Rect::default(), false).ok());
+            let built = ctx().and_then(|cc| build_tab(&cc, new_id, None, Rect::default(), false, parent, kind).ok());
             match built {
                 Some(wv) => {
                     let core = wv.webview();
@@ -149,12 +169,16 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
                 }
             }
         });
+    if kind == WinKind::Mobile {
+        b = b.with_user_agent(MOBILE_UA);
+    }
     if let Some(u) = url {
         b = b.with_url(u);
     }
-    let wv = b.build_as_child(&Parent(c.parent))?;
+    let wv = b.build_as_child(&Parent(parent))?;
     attach_tab_hooks(&wv, id, &c.proxy);
     attach_accel(&wv, Src::Tab(id), &c.proxy);
+    crate::passwords::attach(&wv, id, &c.proxy);
     Ok(wv)
 }
 
@@ -340,7 +364,8 @@ fn map_key(vk: u32, ctrl: bool, shift: bool, alt: bool, src: Src) -> Option<&'st
     let content = matches!(src, Src::Tab(_));
     Some(match (vk, ctrl, shift, alt) {
         (0x54, true, false, false) => "new_tab",                // Ctrl+T
-        (0x4E, true, false, false) => "new_tab",                // Ctrl+N
+        (0x4E, true, false, false) => "new_window",             // Ctrl+N
+        (0x4E, true, true, false) => "new_incognito",           // Ctrl+Shift+N
         (0x54, true, true, false) => "reopen_tab",              // Ctrl+Shift+T
         (0x57, true, false, false) | (0x73, true, false, false) => "close_tab", // Ctrl+W / Ctrl+F4
         (0x09, true, false, false) | (0x22, true, false, false) => "next_tab", // Ctrl+Tab / Ctrl+PgDn

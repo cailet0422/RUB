@@ -102,12 +102,12 @@ impl App {
         }
         let dir = self.store.settings.capture_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let path = util::unique_path(dir.join(format!("BRRR_{}.png", util::local_stamp())));
+        let path = util::unique_path(dir.join(format!("RUB_{}.png", util::local_stamp())));
         if std::fs::write(&path, &png).is_err() {
             self.toast("info", json!({ "text": "capture_failed" }));
             return;
         }
-        let page = self.tab(self.active).map(|t| t.url.clone()).unwrap_or_default();
+        let page = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
         self.store.downloads.ensure_label("캡처", "#8e4ec6");
         let len = png.len() as i64;
         let id = self.store.downloads.add(DlItem {

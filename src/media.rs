@@ -699,11 +699,11 @@ impl App {
     }
 
     pub fn media_popup_data(&self) -> Value {
-        let t = self.tab(self.active);
+        let t = self.tab(self.active());
         let items: Vec<&MediaItem> = t.map(|t| t.media.iter().filter(|m| !m.hidden).collect()).unwrap_or_default();
         let page = t.map(|t| t.url.clone()).unwrap_or_default();
         json!({
-            "tab": self.active,
+            "tab": self.active(),
             "items": items,
             "page": page,
             "web": crate::app::is_web(&page),

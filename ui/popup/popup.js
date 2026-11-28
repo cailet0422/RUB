@@ -65,9 +65,13 @@
     const box = el('<div class="pad"></div>');
     box.append(
       mi("plus", t("m_new_tab"), { sc: "Ctrl+T", click: () => act("new_tab") }),
+      mi("window", t("m_new_window"), { sc: "Ctrl+N", click: () => act("new_window") }),
+      mi("incognito", t("m_new_incognito"), { sc: "Ctrl+Shift+N", click: () => act("new_incognito") }),
+      mi("phone", t("m_new_mobile"), { click: () => act("new_mobile") }),
       mi("history", t("m_reopen"), { sc: "Ctrl+Shift+T", click: () => act("reopen_tab") }),
       sep(),
       mi("bookmark", t("m_bookmarks"), { sc: "Ctrl+Shift+O", click: () => act("bookmarks") }),
+      mi("key", t("m_passwords"), { click: () => act("passwords") }),
       mi("history", t("m_history"), { sc: "Ctrl+H", click: () => act("history") }),
       mi("download", t("m_downloads"), { sc: "Ctrl+J", click: () => act("downloads") }),
       mi("puzzle", t("m_extensions"), { click: () => act("extensions") }),
@@ -89,7 +93,8 @@
     const bc = bar.querySelector("input");
     bc.checked = !!d.bmBar;
     bc.onchange = () => act("toggle_bm_bar");
-    box.append(dark, bar, sep(),
+    const themeRow = mi("brush", t("m_theme"), { click: () => act("themes") });
+    box.append(dark, bar, themeRow, sep(),
       mi("camera", t("m_capture"), { sc: "Ctrl+Shift+S", click: () => act("capture_region") }),
       mi("printer", t("m_print"), { sc: "Ctrl+P", click: () => act("print") }),
       mi("code", t("m_devtools"), { sc: "F12", click: () => act("devtools") }),
@@ -115,6 +120,7 @@
       sep(),
       mi("x", t("t_close"), { sc: "Ctrl+W", click: ta("close") })
     );
+    if (d.count > 1) box.append(mi("window", t("t_move_window"), { click: ta("move_new_window") }));
     if (d.count > 1) box.append(mi("x", t("t_close_others"), { click: ta("close_others") }), mi("chevR", t("t_close_right"), { click: ta("close_right") }));
     if (d.closed) box.append(sep(), mi("history", t("t_reopen"), { sc: "Ctrl+Shift+T", click: ta("reopen") }));
     root.append(box);
@@ -227,7 +233,7 @@
       if (it.source === "web") btn(it.state === "paused" ? "play" : "pause", it.state === "paused" ? "dl_resume" : "dl_pause", dla(it.state === "paused" ? "resume" : "pause"));
       btn("x", "dl_cancel", dla("cancel"));
     } else {
-      const st = it.state === "done" ? [BRRR.fmtBytes(it.total), [it.page, it.url].map(BRRR.host).find((x) => x && x !== "brrr.app")].filter(Boolean).join(" · ") : t("st_" + it.state) + (it.error && it.state === "failed" ? " · " + it.error.slice(0, 40) : "");
+      const st = it.state === "done" ? [BRRR.fmtBytes(it.total), [it.page, it.url].map(BRRR.host).find((x) => x && x !== "rub.app")].filter(Boolean).join(" · ") : t("st_" + it.state) + (it.error && it.state === "failed" ? " · " + it.error.slice(0, 40) : "");
       meta.textContent = st;
       if (it.state === "done") {
         if (/\.(docx|pptx|xlsx|hwpx|hwp|txt|md|csv)$/i.test(it.filename)) btn("doc", "dl_viewer", dla("viewer"));
@@ -383,6 +389,53 @@
   };
   R.bm_overflow = R.bm_folder;
 
+  // ------------------------------------------------------------ passwords
+  R.pw_save = (d) => {
+    if (!d.origin) { close(); return; }
+    const head = el(`<div class="head">${ic("key", 16)}<span></span></div>`);
+    head.children[1].textContent = t(d.update ? "pw_update_q" : "pw_save_q");
+    const host = el('<div class="note" style="padding:0 14px 6px"></div>');
+    host.textContent = d.host;
+    const form = el(`<div class="form"><label><span></span><input class="input" id="pu" autocomplete="off"></label><label><span></span><div class="row"><input class="input" id="pp" type="password" autocomplete="off" style="flex:1"><button class="icon-btn" id="peye">${ic("eye", 15)}</button></div></label></div>`);
+    const sp = form.querySelectorAll("label > span");
+    sp[0].textContent = t("pw_username");
+    sp[1].textContent = t("pw_password");
+    const pu = form.querySelector("#pu"), pp = form.querySelector("#pp");
+    pu.value = d.user || "";
+    pp.value = d.pass || "";
+    form.querySelector("#peye").onclick = () => { pp.type = pp.type === "password" ? "text" : "password"; form.querySelector("#peye").innerHTML = ic(pp.type === "password" ? "eye" : "eyeOff", 15); };
+    const btns = el(`<div class="btns"><button class="btn ghost" data-a="never"></button><span class="spacer"></span><button class="btn" data-a="later"></button><button class="btn primary" data-a="save"></button></div>`);
+    btns.querySelector('[data-a="never"]').textContent = t("pw_never");
+    btns.querySelector('[data-a="later"]').textContent = t("pw_not_now");
+    btns.querySelector('[data-a="save"]').textContent = t(d.update ? "pw_update" : "save");
+    btns.querySelector('[data-a="never"]').onclick = () => BRRR.send("pw_popup_never");
+    btns.querySelector('[data-a="later"]').onclick = () => BRRR.send("pw_popup_dismiss");
+    btns.querySelector('[data-a="save"]').onclick = () => BRRR.send("pw_popup_save", { user: pu.value.trim(), pass: pp.value });
+    btns.style.alignItems = "center";
+    root.append(head, host, form, btns);
+  };
+  R.pw_site = (d) => {
+    const head = el(`<div class="head">${ic("key", 16)}<span></span></div>`);
+    head.children[1].textContent = d.host ? `${t("pw_title")} · ${d.host}` : t("pw_title");
+    root.append(head);
+    const box = el('<div class="pad list"></div>');
+    if (!d.accounts || !d.accounts.length) {
+      const e = el('<div class="emptyp"></div>');
+      e.textContent = t("pw_none_site");
+      box.append(e);
+    }
+    (d.accounts || []).forEach((a) => {
+      const row = mi("key", a.username || t("pw_no_username"), { click: () => BRRR.send("pw_popup_fill", { id: a.id }) });
+      if (!d.canFill) row.style.opacity = ".6";
+      row.insertAdjacentHTML("beforeend", `<span class="sc">${esc(t("pw_fill"))}</span>`);
+      box.append(row);
+    });
+    root.append(box);
+    const f = el('<div class="pad" style="padding-top:0"></div>');
+    f.append(sep(), mi("settings", t("pw_manage"), { click: () => BRRR.send("open_page", { name: "passwords" }) }));
+    root.append(f);
+  };
+
   // ------------------------------------------------------------ omnibox
   function omniItems() {
     const d = P.data || {};
@@ -422,6 +475,7 @@
       if (d.error) desc = d.error === "already" ? t("ext_already") : d.error;
       if (d.text === "ext_installing") icon = "puzzle";
       if (d.text === "ext_installed") icon = "check";
+      if (d.text === "pw_saved") icon = "key";
     }
     const box = el(`<div class="toast"><div class="ti${bad ? " bad" : ""}">${ic(icon, 16)}</div><div class="tx"><div class="tt"></div><div class="ds"></div><div class="acts"></div></div><button class="icon-btn">${ic("x", 14)}</button></div>`);
     box.querySelector(".tt").textContent = title;

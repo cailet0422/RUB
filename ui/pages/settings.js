@@ -23,9 +23,10 @@
       { type: "switch", key: "show_bookmark_bar", label: "s_bm_bar" },
       { type: "switch", key: "force_dark_web", label: "s_force_dark", desc: "s_force_dark_d" },
     ] },
+    { id: "theme", icon: "brush", title: "s_theme_custom", custom: (card) => ThemeEditor.build(card, S.ui || {}, (ui) => set({ ui: Object.assign({}, ui) })) },
     { id: "search", icon: "search", title: "s_search", custom: engines },
     { id: "newtab", icon: "grid", title: "s_newtab", rows: [
-      { type: "button", label: "s_newtab_open", desc: "s_newtab_d", btn: "s_newtab_open", fn: () => BRRR.send("navigate", { text: "brrr://newtab#customize" }) },
+      { type: "button", label: "s_newtab_open", desc: "s_newtab_d", btn: "s_newtab_open", fn: () => BRRR.send("navigate", { text: "rub://newtab#customize" }) },
     ] },
     { id: "downloads", icon: "download", title: "s_downloads", rows: [
       { type: "path", key: "download_dir", label: "s_dl_dir", def: () => ST.downloadDir },
@@ -41,6 +42,11 @@
       { type: "select", key: "tab_sleep_minutes", num: true, label: "s_sleep", desc: "s_sleep_d", options: () => mins([0, 5, 10, 30, 60]) },
       { type: "select", key: "tab_discard_minutes", num: true, label: "s_discard", desc: "s_discard_d", options: () => mins([0, 30, 60, 120, 240]) },
       { type: "button", label: "s_task", btn: "open", fn: () => BRRR.send("action", { name: "task_manager" }) },
+    ] },
+    { id: "passwords", icon: "key", title: "s_passwords", rows: [
+      { type: "switch", key: "pw_offer_save", label: "pw_offer" },
+      { type: "switch", key: "pw_autofill", label: "pw_autofill" },
+      { type: "button", label: "s_pw_open", desc: "pw_hello_off", btn: "open", fn: () => BRRR.send("open_page", { name: "passwords" }) },
     ] },
     { id: "privacy", icon: "lock", title: "s_privacy", rows: [
       { type: "button", label: "s_clear_history", btn: "remove", danger: true, fn: async () => { if (confirm(t("h_clear_confirm"))) { await BRRR.call("history_clear"); BRRR.flash(t("s_cleared")); } } },
@@ -244,6 +250,10 @@
   }
   $("content").addEventListener("scroll", spy);
 
+  BRRR.on("goto_section", (id) => {
+    const el = document.getElementById("sec-" + id);
+    if (el) el.scrollIntoView({ behavior: "smooth" });
+  });
   BRRR.on("settings", (s) => {
     const langChanged = s.language !== S.language;
     S = s;

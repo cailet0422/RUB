@@ -3,6 +3,14 @@
   const $ = (id) => document.getElementById(id);
   const S = { tabs: [], active: 0, state: {}, editing: false };
   const tabsEl = $("tabs"), addr = $("addr"), omni = $("omnibox");
+  const KIND = new URLSearchParams(location.search).get("kind") || "normal";
+  document.body.classList.add("kind-" + KIND);
+  const applyLook = (st) => BRRR.applySettings({ language: st.lang, theme: st.theme, ui: st.ui }, { chrome: true, kind: KIND });
+  function renderBadge() {
+    const b = $("wbadge");
+    if (KIND === "incognito") b.innerHTML = `${ic("incognito", 15)}<span>${esc(t("win_incognito"))}</span>`;
+    else if (KIND === "mobile") b.innerHTML = `${ic("phone", 14)}<span>${esc(t("win_mobile"))}</span>`;
+  }
 
   // static icons
   $("newtab").innerHTML = ic("plus", 17);
@@ -144,6 +152,10 @@
     const si = $("siteicon");
     si.className = "siteicon" + (tab.secure ? " secure" : "");
     si.innerHTML = tab.internal ? `<div class="logo-mini">${ic("sparkle", 11)}</div>` : tab.raw && tab.raw.startsWith("file:") ? ic("file", 15) : ic(tab.secure ? "lock" : tab.newtab ? "search" : "globe", 15);
+    const key = $("keybtn");
+    key.classList.toggle("hidden", !(tab.pw > 0 || tab.pwPending));
+    key.classList.toggle("pending", !!tab.pwPending);
+    key.innerHTML = ic("key", 16);
     const star = $("star");
     star.classList.toggle("on", !!tab.bookmarked);
     star.innerHTML = ic(tab.bookmarked ? "starFill" : "star", 16);
@@ -294,6 +306,7 @@
   $("reload").onclick = () => { const tab = activeTab(); BRRR.send(tab && tab.loading ? "stop" : "reload"); };
   $("home").onclick = () => BRRR.send("home");
   $("star").onclick = () => popup("star", $("star"), "right");
+  $("keybtn").onclick = () => { const tab = activeTab(); popup(tab && tab.pwPending ? "pw_save" : "pw_site", $("keybtn"), "right"); };
   $("ext").onclick = () => popup("extensions", $("ext"), "right");
   $("media").onclick = () => popup("media", $("media"), "right");
   $("capture").onclick = () => popup("capture", $("capture"), "right");
@@ -323,7 +336,8 @@
   // ------------------------------------------------------------ messages
   BRRR.on("state", (st) => {
     S.state = Object.assign(S.state, st);
-    BRRR.applySettings({ language: st.lang, theme: st.theme });
+    applyLook(st);
+    renderBadge();
     setMax(st.maximized);
     renderBar();
     renderPinned();
@@ -344,10 +358,14 @@
   BRRR.on("win", (w) => setMax(w.maximized));
   BRRR.on("focus_address", () => { addr.focus(); addr.select(); });
   BRRR.on("open_star", () => popup("star", $("star"), "right"));
+  BRRR.on("pw_prompt", () => setTimeout(() => { const k = $("keybtn"); if (!k.classList.contains("hidden")) popup("pw_save", k, "right"); }, 60));
+  BRRR.on("settings", () => {});
   BRRR.on("omni_sel", (v) => { addr.value = v; });
   BRRR.on("omni_done", () => { S.editing = false; });
 
   BRRR.applyI18n();
+  BRRR.uiOpts = { chrome: true, kind: KIND };
+  BRRR.applyUi({}, { chrome: true, kind: KIND });
   setMax(false);
   BRRR.send("ui_ready");
 })();

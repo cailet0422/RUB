@@ -28,9 +28,14 @@ pub fn now_ms() -> u64 {
 }
 
 pub fn data_dir() -> PathBuf {
-    let d = match std::env::var_os("BRRR_DATA_DIR") {
+    let d = match std::env::var_os("RUB_DATA_DIR") {
         Some(p) => PathBuf::from(p),
-        None => dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("BRRR"),
+        None => {
+            let base = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
+            let d = base.join("RUB");
+            migrate_from_brrr(&base.join("BRRR"), &d);
+            d
+        }
     };
     let _ = std::fs::create_dir_all(&d);
     d
@@ -368,4 +373,48 @@ pub fn human_size(n: i64) -> String {
     } else {
         format!("{:.2} GB", n / 1073741824.0)
     }
+}
+
+/// Windows accent color as `#rrggbb` (HKCU\Software\Microsoft\Windows\DWM\AccentColor, ABGR).
+pub fn system_accent() -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let mut v: u32 = 0;
+    let mut sz = 4u32;
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(r"Software\Microsoft\Windows\DWM"),
+            &HSTRING::from("AccentColor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut u32 as *mut _),
+            Some(&mut sz),
+        )
+    };
+    if r.is_err() {
+        return None;
+    }
+    let (r, g, b) = (v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff);
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+/// The browser used to be called BRRR: move its profile to the new folder once.
+fn migrate_from_brrr(old: &Path, new: &Path) {
+    if new.exists() || !old.is_dir() {
+        return;
+    }
+    if std::fs::rename(old, new).is_err() {
+        return;
+    }
+    for f in ["settings.json", "session.json", "bookmarks.json", "downloads.json"] {
+        let p = new.join(f);
+        if let Ok(s) = std::fs::read_to_string(&p) {
+            let s2 = s.replace("http://brrr.app", "http://rub.app").replace("brrr://", "rub://");
+            if s2 != s {
+                let _ = std::fs::write(&p, s2);
+            }
+        }
+    }
+    // Icons are regenerated with the new names.
+    let _ = std::fs::remove_dir_all(new.join("icons"));
 }

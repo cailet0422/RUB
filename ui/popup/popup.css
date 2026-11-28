@@ -35,6 +35,8 @@ body { font-size: 13px; }
 .k-star { width: 330px; }
 .k-bm_folder, .k-bm_overflow { width: 290px; }
 .k-toast { width: 340px; }
+.k-pw_save { width: 340px; }
+.k-pw_site { width: 300px; }
 
 .cap { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 9px; cursor: default; }
 .cap:hover { background: var(--hover); }

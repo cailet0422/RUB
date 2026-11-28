@@ -144,36 +144,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brrr"
-version = "0.1.0"
-dependencies = [
- "aes",
- "arboard",
- "base64",
- "cbc",
- "cfb",
- "dirs",
- "encoding_rs",
- "flate2",
- "image",
- "include_dir",
- "percent-encoding",
- "quick-xml 0.42.0",
- "rfd",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tao",
- "ureq",
- "url",
- "webview2-com",
- "windows",
- "windows-core",
- "wry",
- "zip",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2178,6 +2148,37 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rub"
+version = "0.2.0"
+dependencies = [
+ "aes",
+ "arboard",
+ "base64",
+ "cbc",
+ "cfb",
+ "dirs",
+ "encoding_rs",
+ "flate2",
+ "image",
+ "include_dir",
+ "percent-encoding",
+ "quick-xml 0.42.0",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tao",
+ "ureq",
+ "url",
+ "webview2-com",
+ "windows",
+ "windows-core",
+ "windows-future",
+ "wry",
+ "zip",
 ]
 
 [[package]]

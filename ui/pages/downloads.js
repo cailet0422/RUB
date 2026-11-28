@@ -140,7 +140,7 @@
     } else {
       if (i.state !== "done") parts.push(t("st_" + i.state));
       if (i.total > 0 && i.state === "done") parts.push(BRRR.fmtBytes(i.total));
-      const h = [i.page, i.url].map(BRRR.host).find((x) => x && x !== "brrr.app");
+      const h = [i.page, i.url].map(BRRR.host).find((x) => x && x !== "rub.app");
       if (h) parts.push(h);
       parts.push(BRRR.fmtDate(i.finished || i.started));
     }

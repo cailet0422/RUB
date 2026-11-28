@@ -268,7 +268,7 @@ impl App {
             }
             "retry" => {
                 if it.source == "web" && !it.url.is_empty() {
-                    let a = self.active;
+                    let a = self.active();
                     if let Some(wv) = self.tab(a).and_then(|t| t.wv.as_ref()) {
                         let _ = wv.load_url(&it.url);
                     }

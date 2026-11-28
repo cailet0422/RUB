@@ -1,4 +1,4 @@
-//! `brrr://` custom protocol (served as `http://brrr.app/...` inside WebView2).
+//! `rub://` custom protocol (served as `http://rub.app/...` inside WebView2).
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
@@ -13,7 +13,7 @@ use crate::{docview, util};
 
 static UI: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui");
 
-pub const ORIGIN: &str = "http://brrr.app";
+pub const ORIGIN: &str = "http://rub.app";
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'none'; object-src 'none'";
 
@@ -25,22 +25,22 @@ pub struct ProtoCtx {
 }
 
 pub fn is_internal(url: &str) -> bool {
-    url.starts_with("http://brrr.app/") || url == ORIGIN
+    url.starts_with("http://rub.app/") || url == ORIGIN
 }
 
-/// `brrr://settings` -> `http://brrr.app/settings`
+/// `rub://settings` -> `http://rub.app/settings` (old `brrr://` links still work)
 pub fn to_internal(url: &str) -> String {
-    match url.strip_prefix("brrr://") {
+    match url.strip_prefix("rub://").or_else(|| url.strip_prefix("brrr://")) {
         Some(rest) => format!("{ORIGIN}/{}", rest.trim_start_matches('/')),
         None => url.to_string(),
     }
 }
 
-/// `http://brrr.app/settings` -> `brrr://settings`
+/// `http://rub.app/settings` -> `rub://settings`
 pub fn to_display(url: &str) -> String {
-    match url.strip_prefix("http://brrr.app/") {
+    match url.strip_prefix("http://rub.app/") {
         Some("") | Some("newtab") => String::new(),
-        Some(rest) => format!("brrr://{rest}"),
+        Some(rest) => format!("rub://{rest}"),
         None => url.to_string(),
     }
 }
@@ -121,6 +121,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
         "/extensions" => Some("pages/extensions.html"),
         "/history" => Some("pages/history.html"),
         "/about" => Some("pages/about.html"),
+        "/passwords" => Some("pages/passwords.html"),
         "/chrome" => Some("chrome/index.html"),
         "/popup" => Some("popup/index.html"),
         _ => None,
@@ -189,6 +190,18 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
                 None => not_found(responder),
             }
         }
+        "/api/theme" => {
+            let id = util::query_param(&query, "id").unwrap_or_default();
+            let file = util::query_param(&query, "file").unwrap_or_default();
+            let p = safe_join(&ctx.data_dir.join("themes"), &id).and_then(|d| safe_join(&d, &file));
+            match p.and_then(|p| std::fs::read(p).ok()) {
+                Some(b) => {
+                    let m = sniff_mime(&b);
+                    respond(responder, 200, m, Cow::Owned(b))
+                }
+                None => not_found(responder),
+            }
+        }
         "/api/bg" => {
             let name = util::query_param(&query, "name").unwrap_or_default();
             let p = safe_join(&ctx.data_dir.join("backgrounds"), &name);
@@ -211,6 +224,10 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
             }
         }
     }
+}
+
+pub fn favicon_bytes(ctx: &ProtoCtx, domain: &str) -> Option<Vec<u8>> {
+    favicon(ctx, domain)
 }
 
 fn favicon(ctx: &ProtoCtx, domain: &str) -> Option<Vec<u8>> {

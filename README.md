@@ -1,53 +1,50 @@
-# BRRR — Rust로 만든 가벼운 웹 브라우저
+# RUB — Rust로 만든 가벼운 웹 브라우저
 
 Windows용 브라우저입니다. 화면(탭·주소창·메뉴)과 모든 기능은 Rust로 직접 만들었고,
 웹페이지를 그리는 엔진은 **Windows에 이미 설치된 Microsoft Edge WebView2 런타임**을 사용합니다.
-그래서 Whale·Chrome처럼 수백 MB짜리 Chromium을 따로 들고 다니지 않고, 실행 파일 하나(약 10MB)로 동작합니다.
+그래서 크로미움을 통째로 들고 다니지 않고, 실행 파일 하나(약 5MB)로 동작합니다.
 
 ## 기능
 
-| # | 요청 | 구현 |
-|---|------|------|
-| 1 | Chrome / Firefox 확장앱 | Chrome 웹 스토어 주소/ID로 설치(CRX3 해석, 원래 ID 유지), Firefox 부가기능(addons.mozilla.org) 설치 시 Manifest V3로 자동 변환 + `browser.*` 호환층 주입, .crx/.xpi/.zip/폴더 설치. 스토어 페이지에서는 주소창 옆에 **BRRR에 추가** 버튼이 뜹니다. 툴바 고정, 켜기/끄기, 옵션, 삭제, 확장앱 팝업 지원 |
-| 2 | 문서 뷰어 | PDF(내장 뷰어), DOCX, PPTX, XLSX, HWPX, HWP(텍스트), TXT/MD/CSV/JSON 등. 다운로드한 문서·`Ctrl+O`·파일 드래그로 열기. 확대/축소, 인쇄, 종이 색, 기본 앱으로 열기 |
-| 3 | 캡처 버튼 | 영역 선택 / 보이는 화면 / 전체 페이지(스크롤 끝까지). 저장 + 클립보드 복사, `Ctrl+Shift+S` |
-| 4 | 다운로드 정리 | 종류별 자동 분류, 라벨(색상) 지정·드래그로 라벨 붙이기, 즐겨찾기, 검색/정렬, 종류·라벨 이름 폴더로 파일 정리, 휴지통 삭제, 없는 파일 정리 |
-| 5 | 웨일 같은 시작 페이지 | 청록 행성 배경(레퍼런스 재현) + 프리셋 배경 8종 + 내 사진, 바로가기 그리드(드래그 정렬, 편집), 기존 웨일 바로가기 13개 기본 탑재 |
-| 6 | 검색 엔진 | 기본 Google, 설정에서 NAVER·DuckDuckGo·Bing·Daum·Brave·Ecosia·Yahoo! JAPAN·사용자 지정. 검색어 추천 |
-| 7 | 북마크 폴더 | 북마크바(폴더 드롭다운), 북마크 관리자(폴더 트리, 드래그 이동), **웨일·Chrome·Edge 북마크 가져오기** |
-| 8 | 동영상 다운로드 | 페이지에서 재생되는 동영상을 자동 감지(툴바 배지). MP4/WebM 직접 저장, HLS(m3u8) 화질 선택 + AES-128 복호화 + 분리 오디오 병합(ffmpeg 있을 때). YouTube 등은 **yt-dlp**가 설치되어 있으면 한 번에 저장 |
-| 9 | 다크 모드 | 시스템/라이트/다크, 웹페이지 강제 다크 옵션 |
-| 10 | 언어 | 한국어 기본, English, 日本語 (즉시 전환) |
-| 11 | AI 바로가기 | 시작 페이지에 Gemini · ChatGPT · Claude 버튼 (Perplexity, Copilot 추가 가능) |
-| 12 | 디자인된 버튼 | 유튜브·인스타그램·네이버 등 인기 사이트 65개 프리셋을 브랜드 색 버튼으로 추가 |
+| 기능 | 내용 |
+|------|------|
+| 확장앱 | Chrome 웹 스토어 설치(원래 ID 유지), Firefox 부가기능 설치 시 자동 변환, .crx/.xpi/.zip/폴더 설치, 툴바 고정·팝업·옵션 |
+| 문서 뷰어 | PDF, DOCX, PPTX, XLSX, HWPX, HWP(텍스트), TXT·MD·CSV·JSON |
+| 캡처 | 영역 선택 / 보이는 화면 / 전체 페이지, 클립보드 복사 (`Ctrl+Shift+S`) |
+| 다운로드 정리함 | 종류별 분류, 색 라벨, 즐겨찾기, 검색, 폴더로 정리, 휴지통 삭제 |
+| 시작 페이지 | 웨일 스타일 배경과 바로가기, 인기 사이트 65개 디자인 버튼, Gemini·ChatGPT·Claude 버튼 |
+| 검색 | 기본 Google, NAVER·DuckDuckGo·Bing·Daum 등 선택, 검색어 추천 |
+| 북마크 | 폴더, 북마크바, 웨일·Chrome·Edge 북마크 가져오기 |
+| 동영상 저장 | 재생 중인 동영상 감지, MP4·HLS(m3u8) 저장, yt-dlp 연동 |
+| 비밀번호 관리 | 로그인 시 저장 제안, 자동 입력, `rub://passwords` 관리(검색·편집·약한/재사용 비밀번호 표시·CSV 가져오기/내보내기). Windows 계정으로 암호화, 보기·복사 전 Windows Hello 확인 |
+| 창 | 새 창 / 시크릿 창 / 모바일 창, 탭을 새 창으로 이동. 모든 창이 작업 표시줄 아이콘 하나로 묶임 |
+| 작업 표시줄 점프 목록 | 자주 방문한 페이지, 최근에 닫은 탭, 새 창·새 시크릿 창·새 모바일 창 |
+| 테마 꾸미기 | 프리셋 14종, 강조색(Windows 강조색), 탭 바·툴바 색, 탭 모양 4종, 둥글기, 화면 밀도, 주소창 모양, 글꼴, 탭 바 이미지, Chrome 웹 스토어 테마 가져오기, 테마 코드 공유 |
+| 다크 모드 · 언어 | 시스템/라이트/다크, 한국어·English·日本語 |
 
-**최적화**
-- 브라우저 본체(Rust)는 메모리 약 5MB. Electron/Node 없음
-- 안 보는 탭은 즉시 저메모리 모드 → 10분 뒤 절전(일시정지) → 60분 뒤 메모리에서 완전히 해제 (설정에서 조절)
-- 세션 복원 시 실제로 누른 탭만 불러옴
-- UI·메뉴는 프레임워크 없는 순수 HTML/CSS/JS, 실행 파일 안에 포함
+**가벼움**: 브라우저 본체 메모리 약 5MB, 안 보는 탭은 저메모리 → 절전 → 메모리 해제, 세션 복원 시 누른 탭만 불러옴.
 
-## 실행
+## 설치
+
+[Releases](../../releases)에서 `rub.exe`를 받아 실행하면 됩니다. 설치 과정은 없습니다.
+
+- 필요: Windows 10/11 (WebView2 런타임 — Windows 11은 기본 포함)
+- 선택: `yt-dlp.exe`, `ffmpeg.exe`를 PATH에 두면 동영상 저장 기능이 넓어집니다.
+
+## 빌드
 
 ```powershell
 cargo build --release
 ```
 
-```powershell
-.\target\release\brrr.exe
-```
-
-파일이나 주소를 인자로 넘기면 바로 엽니다: `brrr.exe C:\문서\보고서.hwpx`
-
-필요한 것: Windows 10/11, WebView2 런타임(Windows 11은 기본 설치), Rust 1.85+.
-
-선택: `yt-dlp.exe`, `ffmpeg.exe`를 PATH에 두거나 `%LOCALAPPDATA%\BRRR\tools\`에 넣으면 자동으로 찾습니다.
+결과물: `target\release\rub.exe`
 
 ## 단축키
 
 | 키 | 동작 |
 |----|------|
 | Ctrl+T / Ctrl+W / Ctrl+Shift+T | 새 탭 / 탭 닫기 / 닫은 탭 다시 열기 |
+| Ctrl+N / Ctrl+Shift+N | 새 창 / 새 시크릿 창 |
 | Ctrl+Tab, Ctrl+1~9 | 탭 이동 |
 | Ctrl+L, Alt+D, F6 | 주소창 |
 | Ctrl+D / Ctrl+Shift+B / Ctrl+Shift+O | 북마크 추가 / 북마크바 / 북마크 관리 |
@@ -60,26 +57,27 @@ cargo build --release
 
 ```
 src/
-  main.rs        이벤트 루프
-  app.rs         창, 탭, 레이아웃, 동작(단축키/메뉴)
-  hooks.rs       WebView2 생성과 COM 이벤트(파비콘, 소리, 전체화면, 다운로드, 네트워크 감지, 단축키)
-  ipc.rs         UI ↔ Rust 명령 처리 (brrr.app 출처만 허용)
-  popup.rs       메뉴/추천/토스트/확장앱 팝업 창
-  protocol.rs    brrr:// 내부 페이지·리소스 서버
-  docview.rs     DOCX·PPTX·XLSX·HWPX·HWP → HTML 변환
-  extensions.rs  CRX/XPI 설치, Firefox → MV3 변환, 확장앱 관리
-  media.rs       동영상 감지, 직접/HLS/yt-dlp 다운로드
-  downloads.rs   다운로드 처리와 정리함
-  capture.rs     화면 캡처
-  store.rs       설정·북마크·다운로드·방문 기록 저장
+  main.rs        시작, 단일 실행(창은 모두 한 프로세스)
+  app.rs         창·탭·레이아웃·동작
+  hooks.rs       WebView2 생성과 이벤트
+  ipc.rs         UI ↔ Rust 명령 (rub.app 출처만 허용)
+  popup.rs       메뉴·추천·알림·확장앱 팝업
+  protocol.rs    rub:// 내부 페이지 서버
+  passwords.rs   비밀번호 저장소(DPAPI)·격리된 스크립트·Windows Hello
+  jumplist.rs    작업 표시줄 점프 목록
+  instance.rs    두 번째 실행을 기존 창으로 넘기기
+  docview.rs     문서 → HTML 변환
+  extensions.rs  확장앱·크롬 테마 설치
+  media.rs / downloads.rs / capture.rs / store.rs
 ui/              탭바(chrome), 팝업(popup), 내부 페이지(pages)
 ```
 
-데이터는 `%LOCALAPPDATA%\BRRR`에 저장됩니다. 개발 중에는 `BRRR_UI_DIR=D:\BRRR\ui`로 UI를 다시 빌드하지 않고 바로 반영할 수 있습니다.
+데이터는 `%LOCALAPPDATA%\RUB`에 저장됩니다(예전 이름 BRRR의 데이터는 처음 실행할 때 자동으로 옮겨집니다).
+개발할 때는 `RUB_UI_DIR`, `RUB_DATA_DIR`, `RUB_DEBUG_PORT` 환경 변수로 UI 폴더·데이터 폴더·디버그 포트를 바꿀 수 있습니다.
 
 ## 알아둘 점
 
-- **엔진은 크로미움 계열입니다.** "크로미움 기반이 아니면서 크롬 확장앱 지원"은 현실적으로 동시에 할 수 없습니다(크롬 확장앱 API는 크로미움 내부에 묶여 있음). BRRR은 크로미움을 포함하지 않고 Windows 내장 WebView2를 빌려 쓰는 방식이라, 브라우저 자체는 가볍고 확장앱·사이트 호환성은 Edge 수준입니다.
-- 확장앱은 WebView2의 확장 엔진에서 돌아가므로 일부 API(예: 툴바 아이콘을 눌렀을 때 실행되는 `action.onClicked`만 있는 확장앱)는 동작이 제한될 수 있습니다. Firefox 전용 API를 쓰는 부가기능도 일부 기능이 빠질 수 있습니다.
-- HWP(구버전 바이너리)는 텍스트 위주로 보여줍니다. 서식이 중요하면 HWPX를 쓰세요.
-- DRM(Widevine, SAMPLE-AES)으로 보호된 영상은 저장하지 않습니다. 저작권이 있는 영상은 권리자가 허락한 경우에만 저장하세요.
+- 웹 엔진은 크로미움 계열(WebView2)입니다. 크롬 확장앱을 쓰려면 크로미움 엔진이 필요하기 때문입니다. 대신 크로미움을 따로 포함하지 않아 브라우저 자체는 가볍습니다.
+- 일부 확장앱 API(툴바 아이콘 클릭만으로 동작하는 기능 등)는 제한될 수 있습니다.
+- HWP(구버전)는 텍스트 위주로 표시됩니다.
+- DRM으로 보호된 영상은 저장하지 않습니다. 저작권이 있는 콘텐츠는 권리자가 허락한 경우에만 저장하세요.

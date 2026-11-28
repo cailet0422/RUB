@@ -1,8 +1,8 @@
 [package]
-name = "brrr"
-version = "0.1.0"
+name = "rub"
+version = "0.2.0"
 edition = "2024"
-description = "BRRR - a lightweight Rust web browser"
+description = "RUB - a lightweight Rust web browser"
 
 [dependencies]
 aes = "0.9.4"
@@ -28,8 +28,23 @@ wry = { version = "0.58.2", features = ["devtools"] }
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 webview2-com = "0.39"
 windows-core = "0.62"
+windows-future = "0.3"
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Security_Credentials_UI",
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_Accessibility",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

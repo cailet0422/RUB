@@ -1,5 +1,5 @@
 //! IPC between the HTML UI (chrome, popup, internal pages) and the Rust core.
-//! Only pages served from `http://brrr.app/` may call these commands.
+//! Only pages served from `http://rub.app/` may call these commands.
 
 use std::path::{Path, PathBuf};
 
@@ -31,7 +31,7 @@ fn rect4(m: &Value) -> [f64; 4] {
 impl App {
     fn src_wv(&self, src: Src) -> Option<&WebView> {
         match src {
-            Src::Ui => Some(&self.ui),
+            Src::Ui(w) => self.win(w).map(|w| &w.ui),
             Src::Popup => self.popup.wv.as_ref(),
             Src::Tab(id) => self.tab(id).and_then(|t| t.wv.as_ref()),
             Src::ExtPopup => None,
@@ -50,6 +50,9 @@ impl App {
         }
         let Ok(m) = serde_json::from_str::<Value>(body) else { return };
         let cmd = s(&m, "cmd");
+        if !matches!(cmd.as_str(), "popup_size" | "popup_ready" | "ui_ready") {
+            self.focus_from(src);
+        }
         let rid = m.get("rid").and_then(Value::as_u64);
         let reply = rid.map(|r| (src, r));
         if let Some(v) = self.dispatch(src, &cmd, &m, reply) {
@@ -62,11 +65,43 @@ impl App {
     /// Returns `Some(value)` to answer right away, `None` when the answer comes later.
     fn dispatch(&mut self, src: Src, cmd: &str, m: &Value, reply: Option<(Src, u64)>) -> Option<Value> {
         let ok = Some(json!({ "ok": true }));
+        if cmd.starts_with("pw_") || cmd == "get_passwords" {
+            return self.pw_dispatch(src, cmd, m, reply);
+        }
         match cmd {
+            "theme_import" => {
+                self.theme_import(&s(m, "value"), reply);
+                None
+            }
+            "accent_color" => Some(json!({ "color": crate::util::system_accent() })),
+            "copy_text" => {
+                if let Ok(mut c) = arboard::Clipboard::new() {
+                    let _ = c.set_text(s(m, "text"));
+                }
+                ok
+            }
+            "pick_theme_image" => {
+                let p = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp", "gif"]).pick_file();
+                match p {
+                    Some(p) => {
+                        let ext = util::ext_of(&p.to_string_lossy());
+                        let dir = self.store.dir.join("themes").join("custom");
+                        let _ = std::fs::create_dir_all(&dir);
+                        let name = format!("frame_{}.{}", util::now_ms(), ext);
+                        let okc = std::fs::copy(&p, dir.join(&name)).is_ok();
+                        Some(json!({ "ok": okc, "url": format!("/api/theme?id=custom&file={}", util::url_encode(&name)) }))
+                    }
+                    None => Some(json!({ "ok": false })),
+                }
+            }
             // ---------------------------------------------------- lifecycle
             "ui_ready" => {
-                self.ui_ready = true;
-                self.push_state();
+                if let Src::Ui(w) = src {
+                    if let Some(win) = self.win_mut(w) {
+                        win.ui_ready = true;
+                    }
+                    self.push_state_win(w);
+                }
                 self.ensure_popup_wv();
                 let p = self.proxy.clone();
                 std::thread::spawn(move || {
@@ -92,7 +127,7 @@ impl App {
             // ---------------------------------------------------- tabs & navigation
             "new_tab" => {
                 let url = s(m, "url");
-                self.new_tab(if url.is_empty() { None } else { Some(&url) }, !b(m, "background"), Some(self.active));
+                self.new_tab(if url.is_empty() { None } else { Some(&url) }, !b(m, "background"), Some(self.active()));
                 ok
             }
             "close_tab" => {
@@ -114,7 +149,8 @@ impl App {
             "tab_menu" => {
                 let id = u(m, "id");
                 let (x, y) = (f(m, "x"), f(m, "y"));
-                let t = self.tab(id).map(|t| json!({ "id": t.id, "muted": t.muted, "audio": t.audio, "count": self.tabs.len(), "closed": !self.closed.is_empty() }));
+                let count = self.win_of_tab(id).and_then(|w| self.win(w)).map(|w| w.tabs.len()).unwrap_or(1);
+                let t = self.tab(id).map(|t| json!({ "id": t.id, "muted": t.muted, "audio": t.audio, "count": count, "wins": self.wins.len(), "closed": !self.closed.is_empty() }));
                 if let Some(d) = t {
                     self.open_popup("tab_menu", d, [x, y, x, y], "left", false);
                 }
@@ -132,16 +168,22 @@ impl App {
                     "duplicate" => self.duplicate_tab(id),
                     "mute" => self.toggle_mute(id),
                     "close" => self.close_tab(id),
+                    "move_new_window" => {
+                        self.pending_wins.push(crate::app::PendingWin { kind: self.kind_of_tab(id), urls: vec![], session: None, adopt_tab: Some(id) });
+                    }
                     "close_others" => {
-                        let ids: Vec<u64> = self.tabs.iter().map(|t| t.id).filter(|x| *x != id).collect();
+                        let w = self.win_of_tab(id).unwrap_or(self.cur_id());
+                        let ids: Vec<u64> = self.win(w).map(|w| w.tabs.iter().map(|t| t.id).filter(|x| *x != id).collect()).unwrap_or_default();
                         self.activate(id);
                         for x in ids {
                             self.close_tab(x);
                         }
                     }
                     "close_right" => {
-                        if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
-                            let ids: Vec<u64> = self.tabs[i + 1..].iter().map(|t| t.id).collect();
+                        let w = self.win_of_tab(id).unwrap_or(self.cur_id());
+                        let tabs: Vec<u64> = self.win(w).map(|w| w.tabs.iter().map(|t| t.id).collect()).unwrap_or_default();
+                        if let Some(i) = tabs.iter().position(|t| *t == id) {
+                            let ids: Vec<u64> = tabs[i + 1..].to_vec();
                             for x in ids {
                                 self.close_tab(x);
                             }
@@ -173,7 +215,7 @@ impl App {
                         self.navigate(id, &url);
                     }
                     _ if b(m, "newtab") => {
-                        self.new_tab(Some(&text), !b(m, "background"), Some(self.active));
+                        self.new_tab(Some(&text), !b(m, "background"), Some(self.active()));
                     }
                     _ => {
                         self.hide_popup();
@@ -185,11 +227,11 @@ impl App {
             "open_url" => {
                 let url = s(m, "url");
                 if b(m, "newtab") {
-                    self.new_tab(Some(&url), !b(m, "background"), Some(self.active));
+                    self.new_tab(Some(&url), !b(m, "background"), Some(self.active()));
                 } else {
                     let id = match src {
                         Src::Tab(id) => id,
-                        _ => self.active,
+                        _ => self.active(),
                     };
                     let r = self.resolve_input(&url);
                     self.navigate(id, &r);
@@ -210,7 +252,7 @@ impl App {
                     "stop" => "stop",
                     _ => "home",
                 };
-                self.on_action(a, Src::Ui);
+                self.on_action(a, src);
                 ok
             }
             "action" => {
@@ -246,10 +288,16 @@ impl App {
                     "quit" => "quit",
                     "focus_address" => "focus_address",
                     "home" => "home",
+                    "new_window" => "new_window",
+                    "new_incognito" => "new_incognito",
+                    "new_mobile" => "new_mobile",
+                    "close_window" => "close_window",
+                    "passwords" => "passwords",
+                    "themes" => "themes",
                     _ => "",
                 };
                 if !leaked.is_empty() {
-                    self.on_action(leaked, Src::Ui);
+                    self.on_action(leaked, src);
                 }
                 ok
             }
@@ -260,7 +308,9 @@ impl App {
                 ok
             }
             "win" => {
-                self.win_action(&s(m, "action"), &s(m, "dir"));
+                if let Src::Ui(w) = src {
+                    self.win_action(w, &s(m, "action"), &s(m, "dir"));
+                }
                 ok
             }
 
@@ -301,13 +351,14 @@ impl App {
                 let align = if m.get("align").is_some() { s(m, "align") } else { "left".into() };
                 let data = match kind.as_str() {
                     "menu" => {
-                        let z = self.tab(self.active).map(|t| t.zoom).unwrap_or(1.0);
-                        json!({ "zoom": z, "theme": self.store.settings.theme, "dark": crate::app::theme_code(&self.store.settings.theme, &self.window) == 2, "bmBar": self.store.settings.show_bookmark_bar })
+                        let z = self.tab(self.active()).map(|t| t.zoom).unwrap_or(1.0);
+                        json!({ "zoom": z, "theme": self.store.settings.theme, "dark": crate::app::theme_code(&self.store.settings.theme, &self.cw().window) == 2, "kind": self.cw().kind.as_str(), "bmBar": self.store.settings.show_bookmark_bar })
                     }
                     "media" => self.media_popup_data(),
                     "downloads" => self.dl_summary(),
                     "extensions" => self.ext_popup_data(),
                     "star" => self.star_data(),
+                    "pw_save" | "pw_site" => self.pw_popup_data(&kind),
                     "bm_folder" => {
                         let id = u(m, "id");
                         let node = self.store.bookmarks.get(id).cloned();
@@ -358,7 +409,7 @@ impl App {
             }
             "media_ytdlp" => {
                 let t = u(m, "tab");
-                self.ytdlp_download(if t == 0 { self.active } else { t });
+                self.ytdlp_download(if t == 0 { self.active() } else { t });
                 ok
             }
 
@@ -385,9 +436,9 @@ impl App {
                 self.hide_popup();
                 if !url.is_empty() {
                     if b(m, "newtab") {
-                        self.new_tab(Some(&url), !b(m, "background"), Some(self.active));
+                        self.new_tab(Some(&url), !b(m, "background"), Some(self.active()));
                     } else {
-                        let a = self.active;
+                        let a = self.active();
                         let r = self.resolve_input(&url);
                         self.navigate(a, &r);
                     }
@@ -536,7 +587,7 @@ impl App {
             }
             "ext_install_current" => {
                 self.hide_popup();
-                let url = self.tab(self.active).map(|t| t.url.clone()).unwrap_or_default();
+                let url = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
                 match extensions::store_kind(&url) {
                     "chrome" => self.ext_install("chrome", &url, None),
                     "firefox" => self.ext_install("firefox", &url, None),
@@ -588,7 +639,7 @@ impl App {
                     self.hide_popup();
                     if !e.options.is_empty() {
                         let u = format!("chrome-extension://{}/{}", e.id, e.options.trim_start_matches('/'));
-                        self.new_tab(Some(&u), true, Some(self.active));
+                        self.new_tab(Some(&u), true, Some(self.active()));
                     }
                 }
                 ok
@@ -649,7 +700,7 @@ impl App {
     }
 
     fn star_data(&mut self) -> Value {
-        let Some(t) = self.tab(self.active) else { return json!({}) };
+        let Some(t) = self.tab(self.active()) else { return json!({}) };
         let (url, title) = (t.url.clone(), t.title.clone());
         if url.starts_with(NEWTAB) || url.is_empty() {
             return json!({ "none": true });

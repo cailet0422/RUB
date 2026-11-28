@@ -44,6 +44,10 @@ pub struct Settings {
     pub ytdlp_path: String,
     pub pinned_extensions: Vec<String>,
     pub newtab: Value,
+    pub pw_offer_save: bool,
+    pub pw_autofill: bool,
+    /// Browser theme customization (colors, tab shape, density, font...).
+    pub ui: Value,
 }
 
 impl Default for Settings {
@@ -56,7 +60,7 @@ impl Default for Settings {
             custom_search: String::new(),
             search_suggest: true,
             startup: "newtab".into(),
-            home_url: "brrr://newtab".into(),
+            home_url: "rub://newtab".into(),
             show_bookmark_bar: true,
             download_dir: String::new(),
             ask_download: false,
@@ -68,11 +72,25 @@ impl Default for Settings {
             ytdlp_path: String::new(),
             pinned_extensions: vec![],
             newtab: Value::Null,
+            pw_offer_save: true,
+            pw_autofill: true,
+            ui: Value::Null,
         }
     }
 }
 
 impl Settings {
+    /// (tab strip, toolbar, bookmark bar) heights for the chosen density.
+    pub fn heights(&self) -> (f64, f64, f64) {
+        match self.ui.get("density").and_then(Value::as_str) {
+            Some("compact") => (34.0, 38.0, 26.0),
+            Some("comfortable") => (44.0, 50.0, 32.0),
+            _ => (40.0, 44.0, 30.0),
+        }
+    }
+    pub fn ui_str(&self, key: &str) -> Option<String> {
+        self.ui.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from)
+    }
     pub fn download_dir(&self) -> PathBuf {
         if !self.download_dir.trim().is_empty() {
             return PathBuf::from(self.download_dir.trim());
@@ -85,7 +103,7 @@ impl Settings {
         }
         dirs::picture_dir()
             .unwrap_or_else(|| util::data_dir())
-            .join("BRRR Captures")
+            .join("RUB Captures")
     }
     pub fn search_url(&self, q: &str) -> String {
         let e = util::url_encode(q);
@@ -468,14 +486,45 @@ pub struct SessionTab {
     pub title: String,
 }
 
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct SessionWin {
+    pub tabs: Vec<SessionTab>,
+    pub active: usize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
+    pub has_pos: bool,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Session {
+    // legacy single-window fields
     pub tabs: Vec<SessionTab>,
     pub active: usize,
     pub width: f64,
     pub height: f64,
     pub maximized: bool,
+    pub windows: Vec<SessionWin>,
+}
+
+impl Session {
+    pub fn windows(&self) -> Vec<SessionWin> {
+        if !self.windows.is_empty() {
+            return self.windows.clone();
+        }
+        vec![SessionWin {
+            tabs: self.tabs.clone(),
+            active: self.active,
+            width: self.width,
+            height: self.height,
+            maximized: self.maximized,
+            ..Default::default()
+        }]
+    }
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -513,6 +562,7 @@ pub struct Store {
     pub downloads: Downloads,
     pub history: History,
     pub exts: ExtRegistry,
+    pub vault: crate::passwords::Vault,
     pub history_dirty: bool,
     pub downloads_dirty: bool,
 }
@@ -535,6 +585,7 @@ impl Store {
             downloads,
             history: load(&dir.join("history.json")),
             exts: load(&dir.join("extensions.json")),
+            vault: load(&dir.join("passwords.json")),
             dir,
             history_dirty: false,
             downloads_dirty: false,
@@ -553,6 +604,9 @@ impl Store {
     pub fn save_history(&mut self) {
         save(&self.dir.join("history.json"), &self.history);
         self.history_dirty = false;
+    }
+    pub fn save_vault(&self) {
+        save(&self.dir.join("passwords.json"), &self.vault);
     }
     pub fn save_exts(&self) {
         save(&self.dir.join("extensions.json"), &self.exts);
