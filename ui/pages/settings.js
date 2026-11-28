@@ -52,6 +52,7 @@
       { type: "button", label: "s_clear_history", btn: "remove", danger: true, fn: async () => { if (confirm(t("h_clear_confirm"))) { await BRRR.call("history_clear"); BRRR.flash(t("s_cleared")); } } },
       { type: "button", label: "s_clear_data", btn: "remove", danger: true, fn: () => { if (confirm(t("s_clear_data") + "?")) { BRRR.send("clear_data"); BRRR.flash(t("s_cleared")); } } },
     ] },
+    { id: "system", icon: "download", title: "s_system", custom: system },
     { id: "about", icon: "info", title: "s_about", custom: about },
   ];
 
@@ -189,6 +190,63 @@
     card.append(n);
   }
 
+  let UP = null, DEF = null, sysCard = null;
+  function system(card) {
+    sysCard = card;
+    card.innerHTML = "";
+    const u = UP || {};
+    // version + update
+    const r1 = document.createElement("div");
+    r1.className = "set-row";
+    r1.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
+    r1.querySelector("b").textContent = `${t("up_current")} · v${u.current || ST.version || ""}`;
+    const st = {
+      checking: t("up_checking"), uptodate: t("up_uptodate"), available: `${t("up_available")} · v${u.latest}`,
+      downloading: `${t("up_downloading")} · ${Math.round((u.progress || 0) * 100)}%`, ready: `${t("up_ready")} · v${u.latest}`,
+      manual: `${t("up_available")} · v${u.latest} — ${t("up_manual_d")}`, error: `${t("up_error")}: ${u.error || ""}`,
+    }[u.state] || (u.enabled === false ? t("up_dev") : "");
+    r1.querySelector("small").textContent = st;
+    const ctl = r1.querySelector(".ctl");
+    const btn = (label, fn, primary) => { const b = document.createElement("button"); b.className = "btn sm" + (primary ? " primary" : ""); b.textContent = t(label); b.onclick = fn; ctl.append(b); return b; };
+    if (u.state === "ready") btn("up_restart_long", () => BRRR.send("update_restart"), true);
+    else if (u.state === "available") btn("up_download", () => BRRR.send("update_download"), true);
+    else if (u.state === "manual") btn("up_page", () => BRRR.send("update_page"), true);
+    const c = btn("up_check", async () => { UP = await BRRR.call("update_check"); system(card); });
+    c.disabled = u.state === "checking" || u.state === "downloading";
+    card.append(r1);
+    const r2 = row({ type: "switch", key: "auto_update", label: "up_auto", desc: "up_auto_d" });
+    card.append(r2);
+    // default browser
+    const r3 = document.createElement("div");
+    r3.className = "set-row";
+    r3.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
+    r3.querySelector("b").textContent = t("db_title");
+    const isDef = DEF && DEF.isDefault;
+    r3.querySelector("small").textContent = isDef ? t("db_is") : `${t("db_not")} · ${t("db_hint")}`;
+    if (!isDef) {
+      const b = document.createElement("button");
+      b.className = "btn sm primary";
+      b.textContent = t("db_set");
+      b.onclick = async () => {
+        await BRRR.call("default_set");
+        // Windows Settings is open; reflect the change when the user comes back.
+        let n = 0;
+        const poll = setInterval(async () => {
+          DEF = await BRRR.call("default_status");
+          if (DEF.isDefault || ++n > 60) { clearInterval(poll); system(card); }
+        }, 2000);
+      };
+      r3.querySelector(".ctl").append(b);
+    } else {
+      const ok = document.createElement("span");
+      ok.className = "tag-ok";
+      ok.innerHTML = ic("check", 16);
+      r3.querySelector(".ctl").append(ok);
+    }
+    card.append(r3);
+  }
+  BRRR.on("update", (u) => { UP = u; if (sysCard) system(sysCard); });
+
   async function refreshTools() {
     const r = await BRRR.call("detect_tools");
     ST.tools = r;
@@ -260,8 +318,10 @@
     if (langChanged) build();
   });
 
-  BRRR.call("get_state").then((st) => {
+  BRRR.call("get_state").then(async (st) => {
     ST = st;
+    UP = await BRRR.call("update_status");
+    DEF = await BRRR.call("default_status");
     S = st.settings;
     BRRR.applySettings(S);
     document.title = t("s_title");

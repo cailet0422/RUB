@@ -8,6 +8,7 @@
     ["ecosia", "Ecosia", "ecosia.org"], ["yahoojp", "Yahoo! JAPAN", "yahoo.co.jp"],
   ];
   const BGS = [
+    ["auto", null],
     ["teal", false], ["dawn", false], ["sunset", false], ["night", false], ["forest", false], ["ocean", false], ["mono-light", true], ["mono-dark", false],
   ];
   const AI = ["gemini", "chatgpt", "claude", "perplexity", "copilot"];
@@ -20,7 +21,7 @@
   const DEFAULT = () => ({
     v: 1,
     tiles: ["naver", "youtube", "google", "daum", "instagram", "daangn", "namu", "coupang", "netflix", "naverwebtoon", "papago", "navermap"].map(tile),
-    bg: "teal", bgImage: "", dim: 0, cols: 7, size: "m", showSearch: true, showAi: true, ai: ["gemini", "chatgpt", "claude"], style: "auto", clock: false,
+    bg: "auto", bgImage: "", dim: 0, cols: 7, size: "m", showSearch: true, showAi: true, ai: ["gemini", "chatgpt", "claude"], style: "auto", clock: false,
   });
 
   let cfg = null;
@@ -42,9 +43,11 @@
     } else {
       const b = BGS.find((x) => x[0] === cfg.bg) || BGS[0];
       bg.classList.add("bg-" + b[0]);
-      light = b[1];
+      // "auto": plain white in light mode, plain black in dark mode.
+      light = b[1] === null ? !BRRR.isDark() : b[1];
     }
     document.body.classList.toggle("on-light", light);
+    document.body.classList.toggle("bgauto", cfg.bg === "auto" || !BGS.some((x) => x[0] === cfg.bg) && cfg.bg !== "custom");
     $("dim").style.opacity = (cfg.dim || 0) / 100;
 
     // clock
@@ -368,6 +371,7 @@
     BGS.forEach(([k]) => {
       const b = document.createElement("button");
       b.className = "bg-" + k + (cfg.bg === k ? " on" : "");
+      if (k === "auto") b.title = t("nt_bg_auto");
       b.onclick = () => { cfg.bg = k; save(); render(); openDrawer(); };
       bgs.append(b);
     });
@@ -460,6 +464,7 @@
   }
 
   $("customize").onclick = openDrawer;
+  if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => cfg && render());
   if (location.hash === "#customize") setTimeout(openDrawer, 50);
 
   // ------------------------------------------------------------ boot

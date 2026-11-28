@@ -63,6 +63,11 @@
   // ------------------------------------------------------------ main menu
   R.menu = (d) => {
     const box = el('<div class="pad"></div>');
+    if (d.update) {
+      const up = mi("download", t("up_restart_menu").replace("{v}", d.update), { click: () => act("update_restart") });
+      up.style.color = "var(--accent-2)";
+      box.append(up, sep());
+    }
     box.append(
       mi("plus", t("m_new_tab"), { sc: "Ctrl+T", click: () => act("new_tab") }),
       mi("window", t("m_new_window"), { sc: "Ctrl+N", click: () => act("new_window") }),
@@ -468,6 +473,13 @@
     if (k === "dl_start") { icon = "download"; title = t("dl_start"); }
     else if (k === "dl_done") { icon = "check"; title = t("dl_done"); actions = [["dl_open", "open"], ["dl_folder", "folder"]]; }
     else if (k === "dl_failed") { icon = "x"; bad = true; title = t("dl_failed"); desc = (d.name || "") + (d.error ? " · " + d.error : ""); actions = [["dl_all", "downloads"]]; }
+    else if (k === "update") {
+      icon = "download";
+      title = t(d.ready ? "up_ready" : "up_available");
+      desc = "RUB v" + d.version;
+      actions = d.manual ? [["up_page", "cmd:update_page"]] : d.ready ? [["up_restart_long", "cmd:update_restart"]] : [["up_download", "cmd:update_download"]];
+    }
+    else if (k === "default_browser") { icon = "globe"; title = t("db_ask"); desc = t("db_ask_d"); actions = [["db_set", "cmd:default_set"], ["db_never", "cmd:default_dismiss"]]; }
     else if (k === "capture") { icon = "camera"; title = t(d.path ? "cap_saved" : "cap_copied"); desc = d.path ? (d.copied ? t("cap_copied") : d.path) : ""; if (d.path) actions = [["dl_open", "open"], ["dl_folder", "folder"]]; }
     else if (k === "info") {
       title = t(d.text || "info");
@@ -487,7 +499,8 @@
     actions.forEach(([lbl, a]) => {
       const b = el('<button class="btn sm"></button>');
       b.textContent = t(lbl);
-      b.onclick = () => BRRR.send("toast_action", { action: a, path: d.path || "", id: d.id || 0 });
+      b.onclick = () => (a.startsWith("cmd:") ? BRRR.send(a.slice(4)) : BRRR.send("toast_action", { action: a, path: d.path || "", id: d.id || 0 }));
+      if (a === actions[0][1] && a.startsWith("cmd:")) b.classList.add("primary");
       acts.append(b);
     });
     if (!actions.length) acts.remove();
@@ -497,7 +510,8 @@
     let hover = false;
     root.onmouseenter = () => (hover = true);
     root.onmouseleave = () => { hover = false; arm(); };
-    const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => { if (!hover && P.kind === "toast") close(); }, k === "dl_start" || d.text === "ext_installing" ? 2600 : 5000); };
+    const life = k === "update" || k === "default_browser" ? 14000 : k === "dl_start" || d.text === "ext_installing" ? 2600 : 5000;
+    const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => { if (!hover && P.kind === "toast") close(); }, life); };
     arm();
   };
 

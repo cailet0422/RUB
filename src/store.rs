@@ -46,6 +46,9 @@ pub struct Settings {
     pub newtab: Value,
     pub pw_offer_save: bool,
     pub pw_autofill: bool,
+    pub auto_update: bool,
+    /// Asked once whether RUB should become the default browser.
+    pub default_asked: bool,
     /// Browser theme customization (colors, tab shape, density, font...).
     pub ui: Value,
 }
@@ -74,6 +77,8 @@ impl Default for Settings {
             newtab: Value::Null,
             pw_offer_save: true,
             pw_autofill: true,
+            auto_update: true,
+            default_asked: false,
             ui: Value::Null,
         }
     }

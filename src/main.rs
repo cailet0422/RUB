@@ -3,6 +3,7 @@
 
 mod app;
 mod capture;
+mod defaultbrowser;
 mod docview;
 mod downloads;
 mod extensions;
@@ -16,6 +17,7 @@ mod passwords;
 mod popup;
 mod protocol;
 mod store;
+mod updater;
 mod util;
 mod xml;
 
@@ -29,7 +31,11 @@ fn main() {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(jumplist::aumid()));
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if instance::forward(&args) {
+    let after_update = args.iter().any(|a| a == "--after-update");
+    if after_update {
+        // Started by the updater: let the old version exit first.
+        updater::after_update(&args);
+    } else if instance::forward(&args) {
         return;
     }
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();

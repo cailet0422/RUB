@@ -74,6 +74,36 @@ impl App {
                 None
             }
             "accent_color" => Some(json!({ "color": crate::util::system_accent() })),
+            "update_status" => Some(self.update_json()),
+            "update_check" => {
+                self.update_check(true);
+                Some(self.update_json())
+            }
+            "update_download" => {
+                self.update_download();
+                ok
+            }
+            "update_restart" => {
+                self.update_restart();
+                ok
+            }
+            "update_page" => {
+                let page = self.update_json().get("page").and_then(Value::as_str).unwrap_or("").to_string();
+                self.hide_popup();
+                self.new_tab(Some(&page), true, None);
+                ok
+            }
+            "default_status" => Some(json!({ "isDefault": crate::defaultbrowser::is_default(), "registered": crate::defaultbrowser::is_registered() })),
+            "default_set" => {
+                self.hide_popup();
+                Some(self.set_default_browser())
+            }
+            "default_dismiss" => {
+                self.hide_popup();
+                self.store.settings.default_asked = true;
+                self.store.save_settings();
+                ok
+            }
             "copy_text" => {
                 if let Ok(mut c) = arboard::Clipboard::new() {
                     let _ = c.set_text(s(m, "text"));
@@ -294,6 +324,8 @@ impl App {
                     "close_window" => "close_window",
                     "passwords" => "passwords",
                     "themes" => "themes",
+                    "update_restart" => "update_restart",
+                    "set_default" => "set_default",
                     _ => "",
                 };
                 if !leaked.is_empty() {
@@ -352,7 +384,7 @@ impl App {
                 let data = match kind.as_str() {
                     "menu" => {
                         let z = self.tab(self.active()).map(|t| t.zoom).unwrap_or(1.0);
-                        json!({ "zoom": z, "theme": self.store.settings.theme, "dark": crate::app::theme_code(&self.store.settings.theme, &self.cw().window) == 2, "kind": self.cw().kind.as_str(), "bmBar": self.store.settings.show_bookmark_bar })
+                        json!({ "update": if self.update.state == "ready" { self.update.release.as_ref().map(|r| r.version.clone()) } else { None }, "zoom": z, "theme": self.store.settings.theme, "dark": crate::app::theme_code(&self.store.settings.theme, &self.cw().window) == 2, "kind": self.cw().kind.as_str(), "bmBar": self.store.settings.show_bookmark_bar })
                     }
                     "media" => self.media_popup_data(),
                     "downloads" => self.dl_summary(),

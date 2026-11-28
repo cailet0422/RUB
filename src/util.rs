@@ -418,3 +418,10 @@ fn migrate_from_brrr(old: &Path, new: &Path) {
     // Icons are regenerated with the new names.
     let _ = std::fs::remove_dir_all(new.join("icons"));
 }
+
+/// Open a URI with its registered handler (ms-settings:, https:, ...).
+pub fn open_uri(uri: &str) {
+    unsafe {
+        ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}

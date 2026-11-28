@@ -19,7 +19,7 @@ use crate::hooks::{self, Ctx, Proxy, Src, UserEvent, WinKind, build_tab, ctx, ne
 use crate::popup::PopupWin;
 use crate::protocol::{self, ORIGIN, ProtoCtx};
 use crate::store::{BmNode, SessionTab, SessionWin, Store};
-use crate::{docview, extensions, media, passwords, util};
+use crate::{defaultbrowser, docview, extensions, media, passwords, updater, util};
 
 pub const NEWTAB: &str = "http://rub.app/newtab";
 
@@ -125,6 +125,7 @@ pub struct App {
     pub session_dirty: bool,
     pub jump_dirty: bool,
     pub pw: passwords::PwState,
+    pub update: updater::UpdateState,
 }
 
 pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -157,15 +158,29 @@ fn parse_hex(c: &str) -> Option<(u8, u8, u8)> {
 pub struct Launch {
     pub kind: Option<WinKind>,
     pub targets: Vec<String>,
+    pub restore: bool,
 }
 
 pub fn parse_launch(args: &[String]) -> Launch {
     let mut l = Launch::default();
-    for a in args {
+    let mut it = args.iter().enumerate();
+    while let Some((i, a)) = it.next() {
         match a.as_str() {
             "--new-window" => l.kind = Some(WinKind::Normal),
             "--incognito" => l.kind = Some(WinKind::Incognito),
             "--mobile" => l.kind = Some(WinKind::Mobile),
+            "--restore" => l.restore = true,
+            "--after-update" => {
+                it.next();
+            }
+            // Shell / default-browser launches: everything after is one URL or file.
+            "--single-argument" => {
+                let rest = args[i + 1..].join(" ");
+                if !rest.trim().is_empty() {
+                    l.targets.push(rest.trim().to_string());
+                }
+                break;
+            }
             s if s.starts_with("--") => {}
             s => l.targets.push(s.to_string()),
         }
@@ -296,7 +311,7 @@ impl App {
             lang: Mutex::new(store.settings.language.clone()),
         });
         let session = store.load_session();
-        let restore = store.settings.startup == "restore";
+        let restore = store.settings.startup == "restore" || launch.restore;
         let mut session_wins: Vec<SessionWin> = session.windows().into_iter().filter(|w| !w.tabs.is_empty()).collect();
         if !restore {
             // Still reuse the size/position of the last window.
@@ -373,6 +388,7 @@ impl App {
             session_dirty: false,
             jump_dirty: true,
             pw: passwords::PwState::default(),
+            update: updater::UpdateState::default(),
         };
         app.apply_window_chrome(1);
 
@@ -394,6 +410,10 @@ impl App {
             }
         }
         crate::popup::install_foreground_hook(&proxy);
+        // Keep the browser registration pointing at this exe.
+        if defaultbrowser::is_registered() {
+            let _ = defaultbrowser::register();
+        }
         let p = proxy.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
@@ -584,6 +604,9 @@ impl App {
             w.window.set_visible(false);
         }
         crate::jumplist::update_now(self);
+        if self.update.restart {
+            let _ = updater::apply_and_restart();
+        }
     }
 
     pub fn save_session(&mut self) {
@@ -635,6 +658,32 @@ impl App {
             crate::jumplist::update(self);
         }
         self.pw.tick();
+        self.update_tick();
+        if self.tick == 8 {
+            self.maybe_ask_default();
+        }
+    }
+
+    /// One-time offer to make RUB the default browser.
+    fn maybe_ask_default(&mut self) {
+        if self.store.settings.default_asked || std::env::var_os("RUB_DATA_DIR").is_some() || defaultbrowser::is_default() {
+            return;
+        }
+        self.toast("default_browser", json!({}));
+    }
+
+    pub fn set_default_browser(&mut self) -> Value {
+        self.store.settings.default_asked = true;
+        self.store.save_settings();
+        match defaultbrowser::register() {
+            Ok(()) => {
+                if std::env::var_os("RUB_NO_SETTINGS").is_none() {
+                    defaultbrowser::open_settings();
+                }
+                json!({ "ok": true })
+            }
+            Err(e) => json!({ "ok": false, "error": e }),
+        }
     }
 
     fn sleep_tabs(&mut self) {
@@ -1523,6 +1572,10 @@ impl App {
                 }
             }
             "about" => self.open_page("about"),
+            "update_restart" => self.update_restart(),
+            "set_default" => {
+                self.set_default_browser();
+            }
             "open_file" => {
                 let f = rfd::FileDialog::new()
                     .add_filter("문서", &["pdf", "docx", "pptx", "xlsx", "hwp", "hwpx", "txt", "md", "csv", "json"])
