@@ -15,14 +15,11 @@
 
   let id = 0;
   const nid = () => "t" + Date.now().toString(36) + (id++).toString(36);
-  const tile = (key, title) => ({ id: nid(), title: title || presetName(byKey[key], "ko"), url: byKey[key].url, preset: key, color: byKey[key].color, look: "glass" });
+  const tile = (key) => ({ id: nid(), title: presetName(byKey[key], BRRR.lang), url: byKey[key].url, preset: key, color: byKey[key].color, look: "glass" });
+  // First-run shortcuts: widely used sites (each user customizes from here).
   const DEFAULT = () => ({
     v: 1,
-    tiles: [
-      tile("arca", "아카라이브"), tile("youtube", "유튜브"), tile("toss", "토스증권"), tile("papago", "파파고"), tile("laftel", "라프텔"),
-      tile("kick", "kick"), tile("chatgpt", "chatGPT"), tile("manus", "Manus"), tile("instagram", "Instagram"), tile("miricanvas", "미리캔"),
-      tile("tistory", "티스토리"), tile("github", "깃허브"), tile("muse", "muse.ai"),
-    ],
+    tiles: ["naver", "youtube", "google", "daum", "instagram", "daangn", "namu", "coupang", "netflix", "naverwebtoon", "papago", "navermap"].map(tile),
     bg: "teal", bgImage: "", dim: 0, cols: 7, size: "m", showSearch: true, showAi: true, ai: ["gemini", "chatgpt", "claude"], style: "auto", clock: false,
   });
 
