@@ -69,7 +69,7 @@ pub fn serve(proxy: Proxy) {
         for conn in listener.incoming() {
             let Ok(mut c) = conn else { continue };
             let mut data = Vec::new();
-            let _ = c.by_ref().take(1 << 20).read_to_end(&mut data);
+            let _ = Read::by_ref(&mut c).take(1 << 20).read_to_end(&mut data);
             if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) {
                 let args: Vec<String> = v
                     .get("args")

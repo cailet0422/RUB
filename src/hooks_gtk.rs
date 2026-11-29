@@ -100,6 +100,7 @@ pub fn build_ui(window: &Window, s: UiSpec) -> WebView {
     let wid = s.wid;
     let p_ipc = s.proxy.clone();
     let proto = s.proto.clone();
+    set_theme(&(), theme_of(s.theme));
     let ui = with_shared(|wc| {
         let need_proto = !wc.is_custom_protocol_registered("rub");
         let mut b = WebViewBuilder::new_with_web_context(wc);
@@ -111,7 +112,6 @@ pub fn build_ui(window: &Window, s: UiSpec) -> WebView {
             .with_background_color(s.bg)
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(false)
-            .with_theme(theme_of(s.theme))
             .with_ipc_handler(move |req| {
                 let url = req.uri().to_string();
                 let _ = p_ipc.send_event(UserEvent::Ipc { src: Src::Ui(wid), url, body: req.into_body() });
@@ -128,8 +128,8 @@ pub fn build_ui(window: &Window, s: UiSpec) -> WebView {
     ui
 }
 
-/// WebKitGTK follows GTK's dark preference for `prefers-color-scheme`.
-pub fn set_theme(_wv: &WebView, theme: wry::Theme) {
+/// WebKitGTK follows GTK's dark preference for `prefers-color-scheme` (app-wide).
+pub fn set_theme<T: ?Sized>(_wv: &T, theme: wry::Theme) {
     if let Some(s) = gtk::Settings::default() {
         s.set_gtk_application_prefer_dark_theme(matches!(theme, wry::Theme::Dark));
     }
@@ -175,7 +175,6 @@ pub fn build_overlay(handle: isize, url: &str, bg: (u8, u8, u8, u8), theme: u8, 
             .with_background_color(bg)
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(false)
-            .with_theme(theme_of(theme))
             .with_ipc_handler(move |req| {
                 let url = req.uri().to_string();
                 let _ = p.send_event(UserEvent::Ipc { src, url, body: req.into_body() });
@@ -266,8 +265,8 @@ struct TabCfg {
 fn configure(b: WebViewBuilder<'_>, c: TabCfg) -> WebViewBuilder<'_> {
     let TabCfg { id, bounds, visible, parent, kind, dark, proxies } = c;
     let [p1, p2, p3, p4, p5] = proxies;
+    let _ = dark; // GTK-wide dark preference, see set_theme
     let mut b = b
-        .with_theme(theme_of(dark))
         .with_bounds(bounds)
         .with_visible(visible)
         .with_devtools(true)

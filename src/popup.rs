@@ -9,11 +9,11 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use tao::event_loop::EventLoop;
 use tao::window::WindowId;
-use wry::WebViewBuilder;
-
 use crate::app::App;
-use crate::hooks::{self, Proxy, Src, UserEvent, run};
-use crate::protocol::{self, ORIGIN};
+use crate::hooks::{self, Proxy, Src, UserEvent};
+use crate::protocol::ORIGIN;
+#[cfg(windows)]
+use {crate::hooks::run, crate::protocol, wry::WebViewBuilder};
 
 #[cfg(windows)]
 use {

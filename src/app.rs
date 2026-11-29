@@ -127,6 +127,7 @@ pub struct App {
     pub jump_dirty: bool,
     /// Restart RUB after shutting down (settings that need a new engine).
     pub relaunch: bool,
+    shut_down: bool,
     pub pw: passwords::PwState,
     pub update: updater::UpdateState,
 }
@@ -391,6 +392,7 @@ impl App {
             session_dirty: false,
             jump_dirty: true,
             relaunch: false,
+            shut_down: false,
             pw: passwords::PwState::default(),
             update: updater::UpdateState::default(),
         };
@@ -615,6 +617,11 @@ impl App {
     }
 
     fn shutdown(&mut self) {
+        // Events can still arrive after ControlFlow::Exit; save and relaunch only once.
+        if self.shut_down {
+            return;
+        }
+        self.shut_down = true;
         self.save_session();
         self.store.save_history();
         self.store.save_downloads();

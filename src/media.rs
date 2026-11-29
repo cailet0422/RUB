@@ -451,6 +451,8 @@ fn hide_console(cmd: &mut std::process::Command) {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
+    #[cfg(not(windows))]
+    let _ = cmd;
 }
 
 fn ffmpeg_run(ffmpeg: &Path, args: &[&std::ffi::OsStr]) -> bool {
