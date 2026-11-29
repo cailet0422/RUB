@@ -33,11 +33,9 @@ xdotool type --delay 60 "rust"
 shot 5-suggest 3
 key Escape
 
-# a download (zip) goes to the organizer
-key ctrl+l
-sleep 1
-xdotool type --delay 20 "https://github.com/cailet0422/RUB/archive/refs/heads/main.zip"
-key Return
+# a download (zip) goes to the organizer (opened through a second launch: typing a
+# long URL with xdotool drops characters)
+$B "https://github.com/cailet0422/RUB/archive/refs/heads/main.zip" >> shots/rub.log 2>&1
 shot 6-download 15
 # the download organizer popup (toolbar download button, third from the right)
 xdotool mousemove $((X + WIDTH - 58)) $((Y + 62)) click 1
