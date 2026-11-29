@@ -20,6 +20,14 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Debug log to stderr when `RUB_LOG` is set (used to trace engine events in CI).
+pub fn log(msg: impl FnOnce() -> String) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("RUB_LOG").is_some()) {
+        eprintln!("[rub] {}", msg());
+    }
+}
+
 /// A file with this name next to the executable makes RUB portable:
 /// everything is kept in a `Data` folder beside it.
 pub const PORTABLE_MARKER: &str = "RUB-portable.txt";

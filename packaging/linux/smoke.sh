@@ -36,7 +36,7 @@ key Escape
 key ctrl+l
 xdotool type --delay 20 "https://github.com/cailet0422/RUB/archive/refs/heads/main.zip"
 key Return
-shot 6-download 8
+shot 6-download 15
 find "$RUB_DATA_DIR" "$HOME/Downloads" -maxdepth 3 -name "*.zip" 2>/dev/null | tee shots/downloads.txt
 
 kill -0 $PID && echo RUNNING > shots/alive.txt

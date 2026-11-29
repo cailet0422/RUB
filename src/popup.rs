@@ -251,6 +251,7 @@ impl App {
     }
 
     pub fn popup_ready(&mut self) {
+        crate::util::log(|| format!("popup ready, {} queued", self.popup.queue.len()));
         self.popup.ready = true;
         let st = serde_json::to_value(&self.store.settings).unwrap_or_default();
         if let Some(wv) = &self.popup.wv {
@@ -318,6 +319,7 @@ impl App {
     }
 
     pub fn on_popup_size(&mut self, seq: u64, w: f64, h: f64) {
+        crate::util::log(|| format!("popup size seq={seq}/{} {w}x{h} kind={}", self.popup.seq, self.popup.kind));
         if seq != self.popup.seq {
             return;
         }

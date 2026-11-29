@@ -32,7 +32,7 @@ jobs:
 
       - name: Smoke test (start, page, second launch, menu, new tab, suggestions, download)
         run: |
-          export RUB_DATA_DIR="$RUNNER_TEMP/rub-profile" LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+          export RUB_LOG=1 RUB_DATA_DIR="$RUNNER_TEMP/rub-profile" LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
           mkdir -p shots
           xvfb-run -a -s "-screen 0 1400x900x24" dbus-launch --exit-with-session bash packaging/linux/smoke.sh
           cat shots/rub.log || true

@@ -154,12 +154,9 @@ pub fn unregister_window(id: u64) {
 
 /// Put a webview above its siblings (popups over tabs).
 pub fn raise(wv: &WebView) {
-    let w = wv.webview();
-    if let Some(f) = w.parent().and_then(|p| p.downcast::<gtk::Fixed>().ok()) {
-        // Re-adding makes it the last (topmost) child; the caller sets its bounds next.
-        f.remove(&w);
-        f.put(&w, 0, 0);
-        w.show();
+    // WebKitWebView has its own GdkWindow: restack it above the sibling tab views.
+    if let Some(gw) = wv.webview().window() {
+        gw.raise();
     }
 }
 
@@ -170,7 +167,8 @@ pub fn build_overlay(handle: isize, url: &str, bg: (u8, u8, u8, u8), theme: u8, 
     let wv = with_shared(|wc| {
         WebViewBuilder::new_with_web_context(wc)
             .with_url(url)
-            .with_bounds(Rect::default())
+            // A real size while hidden, so the page lays out and can measure itself.
+            .with_bounds(crate::app::rect(0.0, 0.0, 900.0, 760.0))
             .with_visible(false)
             .with_background_color(bg)
             .with_devtools(cfg!(debug_assertions))
@@ -182,6 +180,7 @@ pub fn build_overlay(handle: isize, url: &str, bg: (u8, u8, u8, u8), theme: u8, 
             .build_gtk(&fixed)
     })
     .ok()?;
+    util::log(|| format!("overlay built in window {handle}"));
     let wk = wv.webview();
     apply_settings(&wk, cfg!(debug_assertions));
     wk.connect_context_menu(|_, _, _, _| true);
@@ -453,20 +452,24 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
     }
     DL_HOOKED.with(|h| h.set(true));
     let p = proxy.clone();
+    util::log(|| "download handler attached".into());
     ctx.connect_download_started(move |_, dl| {
         let gid = NEXT_DL.with(|n| {
             let v = n.get();
             n.set(v + 1);
             v
         });
+        util::log(|| format!("download {gid} started: {:?}", dl.request().and_then(|r| r.uri())));
         DOWNLOADS.with(|m| m.borrow_mut().insert(gid, dl.clone()));
         let p1 = p.clone();
         dl.connect_decide_destination(move |d, suggested| {
             let uri = d.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
             let Some(path) = crate::downloads::destination_for(suggested, &uri) else {
+                util::log(|| format!("download {gid}: no destination (cancelled)"));
                 d.cancel();
                 return true;
             };
+            util::log(|| format!("download {gid} -> {}", path.display()));
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
@@ -492,6 +495,7 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
         let failed = std::rc::Rc::new(Cell::new(false));
         let f2 = failed.clone();
         dl.connect_failed(move |_, err| {
+            util::log(|| format!("download {gid} failed: {}", err.message()));
             f2.set(true);
             let canceled = err.message().to_lowercase().contains("cancel");
             let msg = err.message().to_string();
@@ -499,6 +503,7 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
         });
         let p4 = p.clone();
         dl.connect_finished(move |_| {
+            util::log(|| format!("download {gid} finished"));
             if !failed.get() {
                 run(&p4, move |app| app.on_gtk_download_done(gid, true, false, String::new()));
             }

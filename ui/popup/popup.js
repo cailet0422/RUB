@@ -44,7 +44,11 @@
   }
   function resize() {
     const mine = ++sizeSeq;
-    requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === sizeSeq) sendSize(); }));
+    let done = false;
+    const go = () => { if (!done && mine === sizeSeq) { done = true; sendSize(); } };
+    requestAnimationFrame(() => requestAnimationFrame(go));
+    // A hidden view gets no animation frames (WebKitGTK): measure on a timer as well.
+    setTimeout(go, 60);
   }
   function close() { BRRR.send("popup_close"); }
   function act(name) { BRRR.send("action", { name }); }
