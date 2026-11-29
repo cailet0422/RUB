@@ -5,7 +5,7 @@ Priority: optional
 Architecture: amd64
 Installed-Size: @SIZE@
 Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libsoup-3.0-0
-Recommends: xdg-utils
+Recommends: xdg-utils, fonts-noto-cjk
 Suggests: ffmpeg, yt-dlp
 Provides: www-browser
 Maintainer: RUB <29687068+cailet0422@users.noreply.github.com>

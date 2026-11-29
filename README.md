@@ -1,8 +1,10 @@
+<img src="assets/icon/linux/rub-128.png" width="64" align="right" alt="RUB">
+
 # RUB — Rust로 만든 가벼운 웹 브라우저
 
-Windows용 브라우저입니다. 화면(탭·주소창·메뉴)과 모든 기능은 Rust로 직접 만들었고,
-웹페이지를 그리는 엔진은 **Windows에 이미 설치된 Microsoft Edge WebView2 런타임**을 사용합니다.
-그래서 크로미움을 통째로 들고 다니지 않고, 실행 파일 하나(약 5MB)로 동작합니다.
+Windows와 Linux용 브라우저입니다. 화면(탭·주소창·메뉴)과 모든 기능은 Rust로 직접 만들었고,
+웹페이지를 그리는 엔진은 운영체제에 이미 있는 것을 씁니다 — **Windows는 Microsoft Edge WebView2 런타임,
+Linux는 WebKitGTK**. 그래서 브라우저 엔진을 통째로 들고 다니지 않고, 실행 파일 하나(약 5MB)로 동작합니다.
 
 ## 기능
 
@@ -21,6 +23,8 @@ Windows용 브라우저입니다. 화면(탭·주소창·메뉴)과 모든 기�
 | 작업 표시줄 점프 목록 | 자주 방문한 페이지, 최근에 닫은 탭, 새 창·새 시크릿 창·새 모바일 창 |
 | 테마 꾸미기 | 프리셋 14종, 강조색(Windows 강조색), 탭 바·툴바 색, 탭 모양 4종, 둥글기, 화면 밀도, 주소창 모양, 글꼴, 탭 바 이미지, Chrome 웹 스토어 테마 가져오기, 테마 코드 공유 |
 | 다크 모드 · 언어 | 시스템/라이트/다크, 한국어·English·日本語 |
+| 성능 설정 | 하드웨어 가속 켜기/끄기(바로 다시 시작 버튼), 안 보는 탭 절전·메모리 해제 시간 |
+| 외부 도구 | yt-dlp·ffmpeg 경로 지정, 또는 PATH·winget·scoop·chocolatey·`C:\ffmpeg` 등에서 자동 찾기 |
 | 자동 업데이트 | GitHub 릴리즈를 6시간마다 확인, 미리 받아 SHA-256 검증 후 다시 시작할 때 교체(탭 복원) |
 | 기본 브라우저 | 설정에서 한 번에 등록하고 Windows 기본 앱 설정으로 연결 (http·https, HTML·PDF 등) |
 
@@ -28,19 +32,34 @@ Windows용 브라우저입니다. 화면(탭·주소창·메뉴)과 모든 기�
 
 ## 설치
 
-[Releases](../../releases)에서 `rub.exe`를 받아 실행하면 됩니다. 설치 과정은 없습니다.
+[Releases](../../releases)에서 고르세요.
 
-- 필요: Windows 10/11 (WebView2 런타임 — Windows 11은 기본 포함)
-- 선택: `yt-dlp.exe`, `ffmpeg.exe`를 PATH에 두면 동영상 저장 기능이 넓어집니다.
-- v0.2.2부터는 새 버전이 나오면 자동으로 업데이트됩니다. `rub.exe`는 쓰기 권한이 있는 폴더(예: 사용자 폴더 아래)에 두세요. Program Files처럼 보호된 폴더에서는 릴리즈 페이지로 안내만 합니다.
+| 파일 | 설명 |
+|------|------|
+| `RUB-Setup-v…-windows-x64.exe` | **Windows 설치형.** 폴더를 고르지 않으면 `%LOCALAPPDATA%\Programs\RUB`에, 폴더를 고르면 그 안의 `RUB` 폴더에 설치합니다. 시작 메뉴·바탕 화면 바로 가기, "앱 및 기능"에서 제거. 관리자 권한 필요 없음 |
+| `RUB-v…-portable-windows-x64.zip` | **Windows 포터블.** 압축을 풀고 `RUB\rub.exe` 실행. 모든 데이터가 `RUB\Data`에 저장되어 폴더째 옮길 수 있음 |
+| `rub_…_amd64.deb` | **Linux 설치형**(Ubuntu/Debian). `/opt/RUB`에 설치되고 앱 메뉴에 등록 — `sudo apt install ./rub_…_amd64.deb` |
+| `RUB-v…-portable-linux-x64.tar.gz` | **Linux 포터블.** 풀고 `RUB/rub` 실행. 데이터는 `RUB/Data`에 |
+| `rub.exe`, `rub-linux-x64` | 실행 파일만(자동 업데이트가 받는 파일). 데이터는 사용자 폴더에 |
+
+- 필요: Windows 10/11 (WebView2 런타임 — Windows 11은 기본 포함) / Linux: WebKitGTK 4.1 (Ubuntu 22.04 이상의 `libwebkit2gtk-4.1-0`)
+- 선택: `yt-dlp`, `ffmpeg`가 있으면 동영상 저장 기능이 넓어집니다(설정 → 동영상에서 경로 지정·자동 찾기).
+- 새 버전이 나오면 자동으로 업데이트됩니다(설치형·포터블·실행 파일). 쓰기 권한이 없는 곳(Program Files, .deb의 `/opt/RUB`)에서는 릴리즈 페이지로 안내만 합니다 — .deb는 새 .deb로 업데이트하세요.
+- 제거: Windows는 설정 → 앱 → RUB(또는 `rub.exe --uninstall`), Linux는 `sudo apt remove rub`.
 
 ## 빌드
 
 ```powershell
-cargo build --release
+cargo build --release                 # Windows: target\release\rub.exe
+.\packaging\windows\package.ps1       # 설치형·포터블·실행 파일을 dist\에
 ```
 
-결과물: `target\release\rub.exe`
+```bash
+# Linux (Ubuntu): sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
+cargo build --release && bash packaging/linux/package.sh   # .deb·포터블을 dist/에
+```
+
+Linux 버전은 GitHub Actions(`.github/workflows/linux.yml`)에서 빌드하고, 가상 화면에서 실행해 확인합니다.
 
 ## 단축키
 
@@ -62,7 +81,7 @@ cargo build --release
 src/
   main.rs        시작, 단일 실행(창은 모두 한 프로세스)
   app.rs         창·탭·레이아웃·동작
-  hooks.rs       WebView2 생성과 이벤트
+  hooks.rs       웹뷰 공통 (hooks_win.rs: WebView2, hooks_gtk.rs: WebKitGTK)
   ipc.rs         UI ↔ Rust 명령 (rub.app 출처만 허용)
   popup.rs       메뉴·추천·알림·확장앱 팝업
   protocol.rs    rub:// 내부 페이지 서버
@@ -70,17 +89,21 @@ src/
   jumplist.rs    작업 표시줄 점프 목록
   updater.rs     GitHub 릴리즈 자동 업데이트
   defaultbrowser.rs  기본 브라우저 등록
-  instance.rs    두 번째 실행을 기존 창으로 넘기기
+  instance.rs    두 번째 실행을 기존 창으로 넘기기 (Linux: instance_unix.rs)
+  setup.rs       Windows 설치·제거 (설치 파일 = 이름이 RUB-Setup인 rub.exe)
+  icon.rs        도트 루비 아이콘 (assets/icon, make_icons.py로 생성)
   docview.rs     문서 → HTML 변환
   extensions.rs  확장앱·크롬 테마 설치
   media.rs / downloads.rs / capture.rs / store.rs
 ui/              탭바(chrome), 팝업(popup), 내부 페이지(pages)
 ```
 
-데이터는 `%LOCALAPPDATA%\RUB`에 저장됩니다(예전 이름 BRRR의 데이터는 처음 실행할 때 자동으로 옮겨집니다).
+데이터는 `%LOCALAPPDATA%\RUB`(Linux: `~/.local/share/RUB`)에 저장됩니다. 실행 파일 옆에 `RUB-portable.txt`가 있으면 포터블 모드로, 옆의 `Data` 폴더에 저장합니다(예전 이름 BRRR의 데이터는 처음 실행할 때 자동으로 옮겨집니다).
 개발할 때는 `RUB_UI_DIR`, `RUB_DATA_DIR`, `RUB_DEBUG_PORT` 환경 변수로 UI 폴더·데이터 폴더·디버그 포트를 바꿀 수 있습니다.
 
 ## 알아둘 점
+
+- **Linux 버전**은 WebKitGTK를 써서 확장앱(크롬·파이어폭스), 비밀번호 저장, 작업 표시줄 점프 목록, 작업 관리자는 아직 없습니다. 창 제목 표시줄은 데스크톱 환경의 것을 씁니다.
 
 - 웹 엔진은 크로미움 계열(WebView2)입니다. 크롬 확장앱을 쓰려면 크로미움 엔진이 필요하기 때문입니다. 대신 크로미움을 따로 포함하지 않아 브라우저 자체는 가볍습니다.
 - 일부 확장앱 API(툴바 아이콘 클릭만으로 동작하는 기능 등)는 제한될 수 있습니다.
