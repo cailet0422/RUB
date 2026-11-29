@@ -1,19 +1,136 @@
-//! WebView2 downloads + the download organizer (labels, categories, actions).
+//! Engine downloads (WebView2 / WebKitGTK) + the download organizer (labels, categories, actions).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{BytesReceivedChangedEventHandler, StateChangedEventHandler};
-use windows::core::HSTRING;
+#[cfg(windows)]
+use {
+    crate::hooks::{PENDING_DL, pwstr_get, run},
+    webview2_com::Microsoft::Web::WebView2::Win32::*,
+    webview2_com::{BytesReceivedChangedEventHandler, StateChangedEventHandler},
+    windows::core::HSTRING,
+};
 
 use crate::app::App;
-use crate::hooks::{PENDING_DL, pwstr_get, run};
 use crate::store::DlItem;
 use crate::{docview, util};
 
+/// Where downloads go (kept in sync with the settings; read from engine callbacks
+/// that can't reach the app).
+#[derive(Clone)]
+#[cfg_attr(windows, allow(dead_code))]
+pub struct DlPrefs {
+    pub dir: PathBuf,
+    pub sort: bool,
+    pub lang: String,
+    pub ask: bool,
+}
+
+pub static DL_PREFS: std::sync::Mutex<Option<DlPrefs>> = std::sync::Mutex::new(None);
+
+/// File path for a new download (`None` = the user cancelled the save dialog).
+#[cfg_attr(windows, allow(dead_code))]
+pub fn destination_for(suggested: &str, uri: &str) -> Option<PathBuf> {
+    let prefs = DL_PREFS.lock().ok().and_then(|p| p.clone())?;
+    let mut filename = Path::new(suggested).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| util::file_name_of(uri));
+    if filename.is_empty() {
+        filename = "download".into();
+    }
+    let filename = util::sanitize_filename(&filename);
+    let cat = util::category_for(&util::ext_of(&filename));
+    let mut dir = prefs.dir.clone();
+    if prefs.sort {
+        dir = dir.join(util::category_folder(cat, &prefs.lang));
+    }
+    if prefs.ask {
+        return rfd::FileDialog::new().set_directory(&dir).set_file_name(&filename).save_file();
+    }
+    Some(util::unique_path(dir.join(&filename)))
+}
+
 impl App {
+    pub fn sync_dl_prefs(&self) {
+        let s = &self.store.settings;
+        if let Ok(mut p) = DL_PREFS.lock() {
+            *p = Some(DlPrefs { dir: s.download_dir(), sort: s.auto_sort_downloads, lang: s.language.clone(), ask: s.ask_download });
+        }
+    }
+
+    /// Linux: WebKit picked a destination for a download.
+    #[cfg(not(windows))]
+    pub fn on_gtk_download(&mut self, gid: u64, uri: String, path: PathBuf, mime: String, total: i64) {
+        let fname = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let cat = util::category_for(&util::ext_of(&fname));
+        let page = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
+        let id = self.store.downloads.add(DlItem {
+            url: uri,
+            path: path.to_string_lossy().to_string(),
+            filename: fname.clone(),
+            mime,
+            total,
+            received: 0,
+            state: "progress".into(),
+            category: cat.into(),
+            source: "web".into(),
+            page,
+            ..Default::default()
+        });
+        self.dl_ops.insert(id, gid);
+        self.store.downloads_dirty = true;
+        self.toast("dl_start", json!({ "name": fname }));
+        self.push_downloads(true);
+        self.pages_send("downloads_changed", json!({}));
+    }
+
+    #[cfg(not(windows))]
+    fn dl_id_of(&self, gid: u64) -> Option<u64> {
+        self.dl_ops.iter().find(|(_, g)| **g == gid).map(|(id, _)| *id)
+    }
+
+    #[cfg(not(windows))]
+    pub fn on_gtk_download_progress(&mut self, gid: u64, got: i64, total: i64) {
+        let Some(id) = self.dl_id_of(gid) else { return };
+        if let Some(it) = self.store.downloads.get_mut(id) {
+            it.received = got;
+            if total > 0 {
+                it.total = total;
+            }
+        }
+        self.push_downloads(false);
+    }
+
+    #[cfg(not(windows))]
+    pub fn on_gtk_download_done(&mut self, gid: u64, ok: bool, canceled: bool, error: String) {
+        let Some(id) = self.dl_id_of(gid) else { return };
+        self.dl_ops.remove(&id);
+        let mut toast = None;
+        if let Some(it) = self.store.downloads.get_mut(id) {
+            it.finished = util::now_ms();
+            if ok {
+                it.state = "done".into();
+                if let Ok(m) = std::fs::metadata(&it.path) {
+                    it.total = m.len() as i64;
+                    it.received = it.total;
+                }
+                toast = Some(("dl_done", json!({ "name": it.filename, "path": it.path, "id": id })));
+            } else if canceled {
+                it.state = "canceled".into();
+            } else {
+                it.state = "failed".into();
+                it.error = error;
+                toast = Some(("dl_failed", json!({ "name": it.filename })));
+            }
+        }
+        self.store.save_downloads();
+        self.push_downloads(true);
+        self.pages_send("downloads_changed", json!({}));
+        if let Some((k, d)) = toast {
+            self.toast(k, d);
+        }
+    }
+
+    #[cfg(windows)]
     pub fn on_download_starting(&mut self, pid: u64, tab: u64) {
         let Some((args, deferral)) = PENDING_DL.with(|m| m.borrow_mut().remove(&pid)) else { return };
         let finish = |d: &ICoreWebView2Deferral| unsafe {
@@ -105,6 +222,7 @@ impl App {
         self.pages_send("downloads_changed", json!({}));
     }
 
+    #[cfg(windows)]
     pub fn on_dl_progress(&mut self, id: u64) {
         let Some(op) = self.dl_ops.get(&id) else { return };
         let (mut got, mut total) = (0i64, -1i64);
@@ -119,6 +237,7 @@ impl App {
         self.push_downloads(false);
     }
 
+    #[cfg(windows)]
     pub fn on_dl_state(&mut self, id: u64) {
         let Some(op) = self.dl_ops.get(&id).cloned() else { return };
         let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
@@ -238,14 +357,19 @@ impl App {
             }
             "cancel" => {
                 if let Some(op) = self.dl_ops.get(&id) {
+                    #[cfg(windows)]
                     unsafe {
                         let _ = op.Cancel();
                     }
+                    #[cfg(not(windows))]
+                    crate::hooks::cancel_download(*op);
                 }
                 if let Some(c) = self.dl_cancel.get(&id) {
                     c.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             }
+            // WebKitGTK can't pause a download.
+            #[cfg(windows)]
             "pause" => {
                 if let Some(op) = self.dl_ops.get(&id) {
                     unsafe {
@@ -256,6 +380,7 @@ impl App {
                     }
                 }
             }
+            #[cfg(windows)]
             "resume" => {
                 if let Some(op) = self.dl_ops.get(&id) {
                     unsafe {

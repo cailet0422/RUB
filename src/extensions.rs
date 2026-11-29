@@ -1,5 +1,7 @@
 //! Browser extensions: Chrome Web Store (CRX), Firefox Add-ons (XPI, converted), local files.
 //! Extensions run in WebView2's extension host; this module installs and manages them.
+//! (WebKitGTK has no extension host, so on Linux only Chrome Web Store themes work.)
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -8,16 +10,21 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{
-    BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler, ProfileAddBrowserExtensionCompletedHandler,
-    ProfileGetBrowserExtensionsCompletedHandler,
+#[cfg(windows)]
+use {
+    crate::hooks::pwstr_get,
+    webview2_com::Microsoft::Web::WebView2::Win32::*,
+    webview2_com::{
+        BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler, ProfileAddBrowserExtensionCompletedHandler,
+        ProfileGetBrowserExtensionsCompletedHandler,
+    },
+    windows::core::{HSTRING, Interface},
+    wry::WebViewExtWindows,
 };
-use windows::core::{HSTRING, Interface};
-use wry::{WebView, WebViewExtWindows};
+use wry::WebView;
 
 use crate::app::App;
-use crate::hooks::{Src, pwstr_get, run};
+use crate::hooks::{Src, run};
 use crate::store::ExtInfo;
 use crate::util;
 
@@ -60,6 +67,7 @@ fn ext_root() -> PathBuf {
     d
 }
 
+#[cfg(windows)]
 fn profile7(wv: &WebView) -> Option<ICoreWebView2Profile7> {
     unsafe { wv.webview().cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast::<ICoreWebView2Profile7>().ok() }
 }
@@ -584,6 +592,7 @@ impl App {
         self.ui_send("pinned_ext", p);
     }
 
+    #[cfg(windows)]
     /// Query WebView2 for installed extensions and re-add any that went missing.
     pub fn refresh_extensions(&mut self, reply: Option<(Src, u64)>) {
         let Some(p7) = self.ext_host().and_then(profile7) else {
@@ -619,6 +628,7 @@ impl App {
         }
     }
 
+    #[cfg(windows)]
     fn on_ext_list(&mut self, states: Vec<ExtState>, reply: Option<(Src, u64)>) {
         self.ext_cache = states.clone();
         // Drop entries RUB did not install (WebView2 ships hidden component extensions).
@@ -648,6 +658,7 @@ impl App {
         self.push_extensions();
     }
 
+    #[cfg(windows)]
     pub fn ext_install(&mut self, source: &str, value: &str, reply: Option<(Src, u64)>) {
         if source == "chrome" {
             if let Some(id) = chrome_id_from(value) {
@@ -680,6 +691,7 @@ impl App {
         });
     }
 
+    #[cfg(windows)]
     fn ext_add_dir(&mut self, dir: PathBuf, info: ExtInfo, reply: Option<(Src, u64)>, silent: bool) {
         let Some(p7) = self.ext_host().and_then(profile7) else {
             if let Some((s, r)) = reply {
@@ -708,6 +720,7 @@ impl App {
         }
     }
 
+    #[cfg(windows)]
     fn on_ext_added(&mut self, dir: PathBuf, mut info: ExtInfo, res: Result<(String, String), String>, reply: Option<(Src, u64)>, silent: bool) {
         match res {
             Ok((id, name)) => {
@@ -753,6 +766,7 @@ impl App {
     }
 
     /// Find an extension object and run `f` on it.
+    #[cfg(windows)]
     fn with_ext(&mut self, id: &str, f: impl FnOnce(&mut App, Option<ICoreWebView2BrowserExtension>) + 'static) {
         let Some(p7) = self.ext_host().and_then(profile7) else {
             f(self, None);
@@ -799,6 +813,7 @@ impl App {
         }
     }
 
+    #[cfg(windows)]
     pub fn ext_toggle(&mut self, id: &str, on: bool, reply: Option<(Src, u64)>) {
         let idc = id.to_string();
         self.with_ext(id, move |app, ext| {
@@ -831,6 +846,7 @@ impl App {
         });
     }
 
+    #[cfg(windows)]
     pub fn ext_remove(&mut self, id: &str, reply: Option<(Src, u64)>) {
         let idc = id.to_string();
         self.with_ext(id, move |app, ext| {
@@ -865,6 +881,43 @@ impl App {
         });
     }
 
+    /// Linux: no extension host.
+    #[cfg(not(windows))]
+    pub fn refresh_extensions(&mut self, reply: Option<(Src, u64)>) {
+        if let Some((s, r)) = reply {
+            let l = self.ext_list_json();
+            self.respond(s, r, l);
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn ext_unsupported(&mut self, reply: Option<(Src, u64)>) {
+        if let Some((s, r)) = reply {
+            self.respond(s, r, json!({ "ok": false, "error": "linux_unsupported" }));
+        }
+        self.toast("info", json!({ "text": "linux_unsupported" }));
+    }
+
+    #[cfg(not(windows))]
+    pub fn ext_install(&mut self, _source: &str, _value: &str, reply: Option<(Src, u64)>) {
+        self.ext_unsupported(reply);
+    }
+
+    #[cfg(not(windows))]
+    pub fn ext_toggle(&mut self, _id: &str, _on: bool, reply: Option<(Src, u64)>) {
+        self.ext_unsupported(reply);
+    }
+
+    #[cfg(not(windows))]
+    pub fn ext_remove(&mut self, id: &str, reply: Option<(Src, u64)>) {
+        self.store.exts.items.retain(|e| e.id != id);
+        self.store.save_exts();
+        if let Some((s, r)) = reply {
+            self.respond(s, r, json!({ "ok": true }));
+        }
+        self.push_extensions();
+    }
+
     pub fn ext_pin(&mut self, id: &str) {
         let p = &mut self.store.settings.pinned_extensions;
         if let Some(i) = p.iter().position(|x| x == id) {
@@ -882,6 +935,7 @@ impl App {
     }
 }
 
+#[cfg(windows)]
 thread_local! {
     static PENDING_EXT: std::cell::RefCell<std::collections::VecDeque<Option<ICoreWebView2BrowserExtension>>> = std::cell::RefCell::new(std::collections::VecDeque::new());
     #[allow(clippy::type_complexity)]

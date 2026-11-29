@@ -20,6 +20,13 @@ fn save<T: Serialize>(path: &Path, v: &T) {
     }
 }
 
+/// Compact JSON for large files nobody edits by hand (history, session, downloads).
+fn save_compact<T: Serialize>(path: &Path, v: &T) {
+    if let Ok(s) = serde_json::to_vec(v) {
+        let _ = util::write_atomic(path, &s);
+    }
+}
+
 // ---------------------------------------------------------------- settings
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -42,6 +49,10 @@ pub struct Settings {
     pub capture_dir: String,
     pub capture_copy: bool,
     pub ytdlp_path: String,
+    /// Empty = find ffmpeg automatically.
+    pub ffmpeg_path: String,
+    /// GPU rendering (needs a restart to change).
+    pub hw_accel: bool,
     pub pinned_extensions: Vec<String>,
     pub newtab: Value,
     pub pw_offer_save: bool,
@@ -73,6 +84,8 @@ impl Default for Settings {
             capture_dir: String::new(),
             capture_copy: true,
             ytdlp_path: String::new(),
+            ffmpeg_path: String::new(),
+            hw_accel: true,
             pinned_extensions: vec![],
             newtab: Value::Null,
             pw_offer_save: true,
@@ -603,11 +616,11 @@ impl Store {
         save(&self.dir.join("bookmarks.json"), &self.bookmarks);
     }
     pub fn save_downloads(&mut self) {
-        save(&self.dir.join("downloads.json"), &self.downloads);
+        save_compact(&self.dir.join("downloads.json"), &self.downloads);
         self.downloads_dirty = false;
     }
     pub fn save_history(&mut self) {
-        save(&self.dir.join("history.json"), &self.history);
+        save_compact(&self.dir.join("history.json"), &self.history);
         self.history_dirty = false;
     }
     pub fn save_vault(&self) {
@@ -620,7 +633,7 @@ impl Store {
         load(&self.dir.join("session.json"))
     }
     pub fn save_session(&self, s: &Session) {
-        save(&self.dir.join("session.json"), s);
+        save_compact(&self.dir.join("session.json"), s);
     }
     pub fn flush(&mut self) {
         if self.history_dirty {

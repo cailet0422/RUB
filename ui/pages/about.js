@@ -1,6 +1,7 @@
 (function () {
   const { ic, t } = BRRR;
-  document.getElementById("logo").innerHTML = ic("sparkle", 34);
+  document.getElementById("logo").classList.add("ruby");
+  document.getElementById("logo").innerHTML = '<img src="/shared/rub.png" alt="">';
   const F = [
     ["puzzle", "e_title", "e_sub"],
     ["doc", "m_open_file", "PDF · DOCX · PPTX · XLSX · HWPX · HWP · TXT"],

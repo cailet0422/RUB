@@ -18,7 +18,14 @@ use crate::protocol::ProtoCtx;
 use crate::util;
 
 pub fn aumid() -> String {
-    if std::env::var_os("RUB_DATA_DIR").is_some() { "RUB.Browser.Test".into() } else { "RUB.Browser".into() }
+    if std::env::var_os("RUB_DATA_DIR").is_some() {
+        "RUB.Browser.Test".into()
+    } else if crate::util::is_portable() {
+        // Keep a portable copy in its own taskbar group.
+        "RUB.Browser.Portable".into()
+    } else {
+        "RUB.Browser".into()
+    }
 }
 
 #[derive(Clone)]
@@ -141,7 +148,7 @@ pub fn update_now(app: &App) {
     let _ = std::thread::spawn(move || commit(p)).join();
 }
 
-fn pv_str(s: &str) -> PROPVARIANT {
+pub fn pv_str(s: &str) -> PROPVARIANT {
     let w: Vec<u16> = s.encode_utf16().chain(Some(0)).collect();
     let mut pv = PROPVARIANT::default();
     unsafe {
@@ -168,14 +175,6 @@ fn png_to_ico(png: &[u8], w: u32, h: u32) -> Vec<u8> {
     o.extend_from_slice(&22u32.to_le_bytes());
     o.extend_from_slice(png);
     o
-}
-
-pub fn write_ico_rgba(path: &Path, rgba: Vec<u8>, size: u32) {
-    let Some(img) = image::RgbaImage::from_raw(size, size, rgba) else { return };
-    let mut png = std::io::Cursor::new(Vec::new());
-    if img.write_to(&mut png, image::ImageFormat::Png).is_ok() {
-        let _ = util::write_atomic(path, &png_to_ico(&png.into_inner(), size, size));
-    }
 }
 
 fn site_icon(p: &Plan, host: &str) -> Option<PathBuf> {

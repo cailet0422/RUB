@@ -1,15 +1,25 @@
 //! Built-in screenshot: visible area, full page, or a selected region.
 
-use base64::Engine;
-use serde_json::{Value, json};
-use wry::WebViewExtWindows;
+use serde_json::json;
+#[cfg(windows)]
+use {base64::Engine, crate::hooks::cdp, serde_json::Value, wry::WebViewExtWindows};
 
 use crate::app::App;
-use crate::hooks::cdp;
 use crate::store::DlItem;
 use crate::util;
 
 impl App {
+    /// Linux: WebKit renders the snapshot itself.
+    #[cfg(not(windows))]
+    pub fn capture(&mut self, mode: &str) {
+        self.hide_popups();
+        let Some(wv) = self.active_wv() else { return };
+        let mode = mode.to_string();
+        let full = mode == "full";
+        crate::hooks::snapshot(wv, full, &self.proxy.clone(), move |app, png| app.on_capture_png(&mode, png));
+    }
+
+    #[cfg(windows)]
     pub fn capture(&mut self, mode: &str) {
         self.hide_popups();
         let Some(wv) = self.active_wv() else { return };
@@ -44,12 +54,17 @@ impl App {
         }
     }
 
+    #[cfg(windows)]
     fn on_capture_data(&mut self, mode: &str, res: Result<String, String>) {
         let bytes = res
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .and_then(|v| v.get("data").and_then(Value::as_str).map(String::from))
             .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok());
+        self.on_capture_png(mode, bytes);
+    }
+
+    fn on_capture_png(&mut self, mode: &str, bytes: Option<Vec<u8>>) {
         let Some(png) = bytes else {
             self.toast("info", json!({ "text": "capture_failed" }));
             return;
@@ -132,10 +147,13 @@ impl App {
     }
 }
 
+#[cfg(windows)]
 struct SendCore(webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2);
+#[cfg(windows)]
 // SAFETY: the wrapped interface is only touched again inside a closure that the
 // event loop runs on the same UI thread that created it.
 unsafe impl Send for SendCore {}
+#[cfg(windows)]
 impl SendCore {
     fn into_inner(self) -> webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2 {
         self.0

@@ -152,6 +152,11 @@ impl App {
                 "downloadDir": self.store.settings.download_dir().to_string_lossy(),
                 "captureDir": self.store.settings.capture_dir().to_string_lossy(),
                 "webview": wry::webview_version().unwrap_or_default(),
+                "engine": if cfg!(windows) { "WebView2" } else { "WebKitGTK" },
+                "os": std::env::consts::OS,
+                "portable": crate::util::is_portable(),
+                "passwords": crate::passwords::SUPPORTED,
+                "extensions": cfg!(windows),
             })),
 
             // ---------------------------------------------------- tabs & navigation
@@ -326,6 +331,7 @@ impl App {
                     "themes" => "themes",
                     "update_restart" => "update_restart",
                     "set_default" => "set_default",
+                    "restart_browser" => "restart_browser",
                     _ => "",
                 };
                 if !leaked.is_empty() {
@@ -718,10 +724,11 @@ impl App {
                 ok
             }
             "detect_tools" => {
-                self.tools.ffmpeg = util::which("ffmpeg");
-                if self.store.settings.ytdlp_path.trim().is_empty() {
-                    self.tools.ytdlp = util::which("yt-dlp");
-                }
+                // `auto`: ignore the saved paths and search the usual places.
+                let auto = m.get("auto").and_then(Value::as_bool).unwrap_or(false);
+                let (yp, fp) = if auto { (String::new(), String::new()) } else { (self.store.settings.ytdlp_path.clone(), self.store.settings.ffmpeg_path.clone()) };
+                self.tools.ytdlp = util::resolve_tool(&yp, "yt-dlp");
+                self.tools.ffmpeg = util::resolve_tool(&fp, "ffmpeg");
                 Some(json!({
                     "ytdlp": self.tools.ytdlp.as_ref().map(|p| p.to_string_lossy().to_string()),
                     "ffmpeg": self.tools.ffmpeg.as_ref().map(|p| p.to_string_lossy().to_string()),
@@ -855,7 +862,13 @@ impl App {
             let lang = self.store.settings.language.clone();
             let p = self.proxy.clone();
             let q = t.clone();
+            SUGGEST_SEQ.store(seq, std::sync::atomic::Ordering::Relaxed);
             std::thread::spawn(move || {
+                // Typing fast: only the last keystroke in a short burst asks the server.
+                std::thread::sleep(std::time::Duration::from_millis(70));
+                if SUGGEST_SEQ.load(std::sync::atomic::Ordering::Relaxed) != seq {
+                    return;
+                }
                 let list = fetch_suggest(&engine, &q, &lang);
                 if list.is_empty() {
                     return;
@@ -873,6 +886,9 @@ impl App {
         let _ = is_web;
     }
 }
+
+/// Latest omnibox request that wants server suggestions.
+static SUGGEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn fetch_suggest(engine: &str, q: &str, lang: &str) -> Vec<String> {
     let e = util::url_encode(q);

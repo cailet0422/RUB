@@ -1,0 +1,61 @@
+name: Linux build
+
+on:
+  push:
+    branches: [main, linux-port]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  linux:
+    # 22.04 = older glibc, so the binary also runs on older distributions.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev xvfb imagemagick dbus-x11 at-spi2-core
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package
+        run: bash packaging/linux/package.sh
+
+      - name: Smoke test (starts, loads a page, opens settings)
+        run: |
+          set -x
+          export RUB_DATA_DIR="$RUNNER_TEMP/rub-profile" LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+          mkdir -p shots
+          xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
+            dbus-launch --exit-with-session bash -c "
+              ./target/release/rub https://example.com > shots/rub.log 2>&1 &
+              PID=\$!
+              sleep 14
+              import -window root shots/1-start.png
+              ./target/release/rub rub://settings >> shots/rub.log 2>&1
+              sleep 6
+              import -window root shots/2-settings.png
+              kill -0 \$PID && echo RUNNING > shots/alive.txt
+              kill \$PID || true
+              sleep 1
+            "
+          '
+          cat shots/rub.log || true
+          test -f shots/alive.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rub-linux
+          path: |
+            dist/*
+            shots/*

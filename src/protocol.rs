@@ -1,4 +1,5 @@
-//! `rub://` custom protocol (served as `http://rub.app/...` inside WebView2).
+//! `rub://` custom protocol: served as `http://rub.app/...` inside WebView2 (Windows)
+//! and as `rub://app/...` in WebKitGTK (Linux), which uses custom schemes directly.
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
@@ -13,7 +14,7 @@ use crate::{docview, util};
 
 static UI: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui");
 
-pub const ORIGIN: &str = "http://rub.app";
+pub const ORIGIN: &str = if cfg!(windows) { "http://rub.app" } else { "rub://app" };
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'none'; object-src 'none'";
 
@@ -25,11 +26,18 @@ pub struct ProtoCtx {
 }
 
 pub fn is_internal(url: &str) -> bool {
-    url.starts_with("http://rub.app/") || url == ORIGIN
+    match url.strip_prefix(ORIGIN) {
+        Some(rest) => rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'),
+        // Linux: links like `rub://settings` load through the scheme directly.
+        None => !cfg!(windows) && url.starts_with("rub://"),
+    }
 }
 
 /// `rub://settings` -> `http://rub.app/settings` (old `brrr://` links still work)
 pub fn to_internal(url: &str) -> String {
+    if !cfg!(windows) && is_internal(url) && url.starts_with(ORIGIN) {
+        return url.to_string();
+    }
     match url.strip_prefix("rub://").or_else(|| url.strip_prefix("brrr://")) {
         Some(rest) => format!("{ORIGIN}/{}", rest.trim_start_matches('/')),
         None => url.to_string(),
@@ -38,7 +46,8 @@ pub fn to_internal(url: &str) -> String {
 
 /// `http://rub.app/settings` -> `rub://settings`
 pub fn to_display(url: &str) -> String {
-    match url.strip_prefix("http://rub.app/") {
+    let prefix = format!("{ORIGIN}/");
+    match url.strip_prefix(prefix.as_str()) {
         Some("") | Some("newtab") => String::new(),
         Some(rest) => format!("rub://{rest}"),
         None => url.to_string(),
@@ -110,7 +119,12 @@ fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
 }
 
 pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsyncResponder) {
-    let path = req.uri().path().to_string();
+    let mut path = req.uri().path().to_string();
+    // `rub://settings` (Linux, typed or linked) means the page `settings`.
+    let host = req.uri().host().unwrap_or("");
+    if !host.is_empty() && host != "app" && host != "rub.app" {
+        path = format!("/{host}{}", if path == "/" { "" } else { path.as_str() });
+    }
     let query = req.uri().query().unwrap_or("").to_string();
 
     let page = match path.as_str() {

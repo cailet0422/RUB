@@ -1,0 +1,34 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=RUB
+GenericName=Web Browser
+GenericName[ko]=웹 브라우저
+GenericName[ja]=ウェブブラウザー
+Comment=Lightweight web browser written in Rust
+Comment[ko]=Rust로 만든 가벼운 웹 브라우저
+Exec=/opt/RUB/rub %U
+Icon=rub
+Terminal=false
+StartupWMClass=rub
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;application/pdf;image/svg+xml;
+Actions=new-window;incognito;mobile;
+
+[Desktop Action new-window]
+Name=New Window
+Name[ko]=새 창
+Name[ja]=新しいウィンドウ
+Exec=/opt/RUB/rub --new-window
+
+[Desktop Action incognito]
+Name=New Incognito Window
+Name[ko]=새 시크릿 창
+Name[ja]=新しいシークレットウィンドウ
+Exec=/opt/RUB/rub --incognito
+
+[Desktop Action mobile]
+Name=New Mobile Window
+Name[ko]=새 모바일 창
+Name[ja]=新しいモバイルウィンドウ
+Exec=/opt/RUB/rub --mobile

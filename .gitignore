@@ -1,1 +1,5 @@
 /target
+/dist
+# a downloaded copy of the browser kept next to the sources
+/rub.exe
+/rub.exe.*

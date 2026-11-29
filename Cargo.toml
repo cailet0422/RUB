@@ -6,7 +6,7 @@ description = "RUB - a lightweight Rust web browser"
 
 [dependencies]
 aes = "0.9.4"
-arboard = "3.7.0"
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 base64 = "0.23.1"
 cbc = "0.2.1"
 cfb = "0.16.0"
@@ -17,7 +17,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 include_dir = "0.7.4"
 percent-encoding = "2.3.2"
 quick-xml = "0.42.0"
-rfd = "0.18.0"
+rfd = { version = "0.18.0", default-features = false, features = ["gtk3"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10"
@@ -26,6 +26,8 @@ ureq = "3.5.2"
 url = "2.5.9"
 wry = { version = "0.58.2", features = ["devtools"] }
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-future = "0.3"
@@ -48,6 +50,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Accessibility",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Globalization",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_SystemInformation",
@@ -55,6 +58,11 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_38"] }
+libc = "0.2"
 
 [profile.release]
 opt-level = 3
@@ -65,3 +73,6 @@ panic = "abort"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[build-dependencies]
+winresource = "0.1.34"

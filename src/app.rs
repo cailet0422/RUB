@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopWindowTarget};
-use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
+#[cfg(windows)]
+use tao::platform::windows::WindowBuilderExtWindows;
 use tao::window::{Fullscreen, ResizeDirection, Window, WindowBuilder};
-use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2DownloadOperation, ICoreWebView2Environment};
-use wry::{MemoryUsageLevel, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{Rect, WebContext, WebView};
 
 use crate::hooks::{self, Ctx, Proxy, Src, UserEvent, WinKind, build_tab, ctx, next_tab_id};
 use crate::popup::PopupWin;
@@ -21,7 +21,7 @@ use crate::protocol::{self, ORIGIN, ProtoCtx};
 use crate::store::{BmNode, SessionTab, SessionWin, Store};
 use crate::{defaultbrowser, docview, extensions, media, passwords, updater, util};
 
-pub const NEWTAB: &str = "http://rub.app/newtab";
+pub const NEWTAB: &str = if cfg!(windows) { "http://rub.app/newtab" } else { "rub://app/newtab" };
 
 pub struct Tab {
     pub id: u64,
@@ -105,6 +105,7 @@ pub struct App {
     pub cur: u64,
     pub next_win: u64,
     pub pending_wins: Vec<PendingWin>,
+    #[cfg(windows)]
     pub _web_context: WebContext,
     pub popup: PopupWin,
     pub ext_popup: PopupWin,
@@ -113,8 +114,8 @@ pub struct App {
     pub store: Store,
     pub proxy: Proxy,
     pub proto: Arc<ProtoCtx>,
-    pub env: ICoreWebView2Environment,
-    pub dl_ops: HashMap<u64, ICoreWebView2DownloadOperation>,
+    pub env: hooks::Env,
+    pub dl_ops: HashMap<u64, hooks::DlOp>,
     pub dl_cancel: HashMap<u64, Arc<AtomicBool>>,
     pub dl_last_push: Instant,
     pub omni_seq: u64,
@@ -124,6 +125,8 @@ pub struct App {
     pub tools: Tools,
     pub session_dirty: bool,
     pub jump_dirty: bool,
+    /// Restart RUB after shutting down (settings that need a new engine).
+    pub relaunch: bool,
     pub pw: passwords::PwState,
     pub update: updater::UpdateState,
 }
@@ -205,7 +208,8 @@ fn build_win(
     target: &EventLoopWindowTarget<UserEvent>,
     p: WinParams,
     first: Option<(&mut WebContext, String)>,
-    env: Option<&ICoreWebView2Environment>,
+    env: Option<&hooks::Env>,
+    hw_accel: bool,
 ) -> Win {
     let (dw, dh) = match p.kind {
         WinKind::Mobile => (420.0, 860.0),
@@ -221,17 +225,20 @@ fn build_win(
         WinKind::Normal => "RUB",
     };
     let icon = crate::icon::window_icon_for(p.kind);
-    let window = WindowBuilder::new()
+    let wb = WindowBuilder::new()
         .with_title(title)
-        .with_decorations(false)
-        .with_undecorated_shadow(true)
+        // Windows: RUB draws its own title bar. Linux: the desktop's title bar
+        // (undecorated GTK windows can't be resized from under a webview).
+        .with_decorations(!cfg!(windows))
         .with_inner_size(LogicalSize::new(w, h))
         .with_min_inner_size(if p.kind == WinKind::Mobile { LogicalSize::new(320.0, 420.0) } else { LogicalSize::new(480.0, 360.0) })
         .with_window_icon(Some(icon.clone()))
-        .with_taskbar_icon(Some(icon))
-        .with_visible(false)
-        .build(target)
-        .expect("window");
+        .with_visible(false);
+    #[cfg(windows)]
+    let wb = wb.with_undecorated_shadow(true).with_taskbar_icon(Some(icon));
+    #[cfg(not(windows))]
+    let _ = icon;
+    let window = wb.build(target).expect("window");
     // Position: saved, cascaded from the current window, or centered.
     let pos = match (p.session, p.near) {
         (Some(s), _) if s.has_pos => Some((s.x, s.y)),
@@ -252,38 +259,25 @@ fn build_win(
     if p.session.map(|s| s.maximized).unwrap_or(false) {
         window.set_maximized(true);
     }
-    let hwnd = window.hwnd();
+    let wid = p.id;
+    let hwnd = hooks::native_handle(&window, wid);
     let scale = window.scale_factor();
     let size = window.inner_size().to_logical::<f64>(scale);
-    let wid = p.id;
-    let p_ipc = p.proxy.clone();
-    let proto_ui = p.proto.clone();
-    let mut b = match first {
-        Some((ctx, args)) => WebViewBuilder::new_with_web_context(ctx).with_additional_browser_args(args),
-        None => WebViewBuilder::new(),
-    };
-    if let Some(e) = env {
-        b = b.with_environment(e.clone());
-    }
-    let ui = b
-        .with_url(format!("{ORIGIN}/chrome?kind={}&win={wid}", p.kind.as_str()))
-        .with_bounds(rect(0.0, 0.0, size.width, p.top))
-        .with_background_color(p.bg)
-        .with_devtools(cfg!(debug_assertions))
-        .with_hotkeys_zoom(false)
-        .with_default_context_menus(false)
-        .with_browser_accelerator_keys(false)
-        .with_browser_extensions_enabled(true)
-        .with_profile_name("brrrui")
-        .with_theme(hooks::theme_of(p.tcode))
-        .with_asynchronous_custom_protocol("rub".into(), move |_id, req, resp| protocol::handle(proto_ui.clone(), req, resp))
-        .with_ipc_handler(move |req| {
-            let url = req.uri().to_string();
-            let _ = p_ipc.send_event(UserEvent::Ipc { src: Src::Ui(wid), url, body: req.into_body() });
-        })
-        .build_as_child(&window)
-        .expect("ui webview");
-    hooks::attach_accel(&ui, Src::Ui(wid), p.proxy);
+    let ui = hooks::build_ui(
+        &window,
+        hooks::UiSpec {
+            url: format!("{ORIGIN}/chrome?kind={}&win={wid}&os={}", p.kind.as_str(), std::env::consts::OS),
+            bounds: rect(0.0, 0.0, size.width, p.top),
+            bg: p.bg,
+            theme: p.tcode,
+            proto: p.proto.clone(),
+            proxy: p.proxy.clone(),
+            wid,
+            first,
+            env,
+            hw_accel,
+        },
+    );
     Win {
         id: wid,
         kind: p.kind,
@@ -318,8 +312,12 @@ impl App {
             session_wins = session.windows().into_iter().take(1).map(|mut w| { w.tabs.clear(); w }).collect();
         }
 
+        #[cfg(windows)]
         let mut web_context = WebContext::new(Some(data_dir.join("webview")));
         let mut args = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+        if !store.settings.hw_accel {
+            args.push_str(" --disable-gpu --disable-gpu-compositing");
+        }
         if store.settings.force_dark_web {
             args.push_str(" --enable-features=WebContentsForceDark");
         }
@@ -339,13 +337,21 @@ impl App {
         let bg = Self::ui_bg(&store, tmp_theme, WinKind::Normal);
         let first_kind = launch.kind.unwrap_or(WinKind::Normal);
         let first_session = if first_kind == WinKind::Normal { session_wins.first().cloned() } else { None };
+        #[cfg(windows)]
+        let first = Some((&mut web_context, args));
+        #[cfg(not(windows))]
+        let first = {
+            let _ = args;
+            None
+        };
         let win = build_win(
             event_loop,
             WinParams { id: 1, kind: first_kind, session: first_session.as_ref(), near: None, proxy: &proxy, proto: &proto, tcode: tmp_theme, top, bg },
-            Some((&mut web_context, args)),
+            first,
             None,
+            store.settings.hw_accel,
         );
-        let env = win.ui.environment();
+        let env = hooks::env_of(&win.ui);
         if let Some(ua) = hooks::user_agent_of(&win.ui) {
             let _ = util::USER_AGENT.set(ua);
         }
@@ -355,12 +361,8 @@ impl App {
         let popup = PopupWin::new(event_loop, win.hwnd, "popup");
         let ext_popup = PopupWin::new(event_loop, win.hwnd, "ext");
         let tools = Tools {
-            ytdlp: if store.settings.ytdlp_path.trim().is_empty() {
-                util::which("yt-dlp")
-            } else {
-                Some(PathBuf::from(store.settings.ytdlp_path.trim())).filter(|p| p.is_file())
-            },
-            ffmpeg: util::which("ffmpeg"),
+            ytdlp: util::resolve_tool(&store.settings.ytdlp_path, "yt-dlp"),
+            ffmpeg: util::resolve_tool(&store.settings.ffmpeg_path, "ffmpeg"),
         };
 
         let mut app = App {
@@ -368,6 +370,7 @@ impl App {
             cur: 1,
             next_win: 2,
             pending_wins: vec![],
+            #[cfg(windows)]
             _web_context: web_context,
             popup,
             ext_popup,
@@ -387,6 +390,7 @@ impl App {
             tools,
             session_dirty: false,
             jump_dirty: true,
+            relaunch: false,
             pw: passwords::PwState::default(),
             update: updater::UpdateState::default(),
         };
@@ -410,9 +414,14 @@ impl App {
             }
         }
         crate::popup::install_foreground_hook(&proxy);
+        app.sync_dl_prefs();
         // Keep the browser registration pointing at this exe.
         if defaultbrowser::is_registered() {
             let _ = defaultbrowser::register();
+        }
+        #[cfg(windows)]
+        if !util::is_portable() {
+            crate::setup::refresh_installed_version();
         }
         let p = proxy.clone();
         std::thread::spawn(move || loop {
@@ -442,6 +451,9 @@ impl App {
         } else {
             self.store.settings.ui_str("frame").and_then(|c| parse_hex(&c))
         };
+        #[cfg(not(windows))]
+        let _ = color;
+        #[cfg(windows)]
         unsafe {
             use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute};
             // 0xFFFFFFFF = DWMWA_COLOR_DEFAULT
@@ -499,6 +511,7 @@ impl App {
                 WinParams { id, kind: req.kind, session: req.session.as_ref(), near: if req.session.is_some() { None } else { near }, proxy: &self.proxy, proto: &self.proto, tcode, top, bg },
                 None,
                 Some(&self.env),
+                self.store.settings.hw_accel,
             );
             self.wins.push(win);
             self.cur = id;
@@ -555,6 +568,13 @@ impl App {
                             }
                             self.session_dirty = true;
                         }
+                        WindowEvent::Focused(true) => {
+                            if self.cur != wid && self.popup_win == self.cur {
+                                // Another browser window came forward: its popups go away.
+                                self.on_foreground_window(wid);
+                            }
+                            self.cur = wid;
+                        }
                         WindowEvent::Moved(_) => {
                             if self.popup_win == wid {
                                 self.hide_popups();
@@ -563,7 +583,7 @@ impl App {
                         }
                         _ => {}
                     }
-                } else if window_id == self.popup.win.id() || window_id == self.ext_popup.win.id() {
+                } else if self.popup.owns(window_id) || self.ext_popup.owns(window_id) {
                     if let WindowEvent::CloseRequested = event {
                         self.hide_popups();
                     }
@@ -604,8 +624,11 @@ impl App {
             w.window.set_visible(false);
         }
         crate::jumplist::update_now(self);
+        crate::instance::cleanup();
         if self.update.restart {
             let _ = updater::apply_and_restart();
+        } else if self.relaunch {
+            updater::relaunch();
         }
     }
 
@@ -666,7 +689,7 @@ impl App {
 
     /// One-time offer to make RUB the default browser.
     fn maybe_ask_default(&mut self) {
-        if self.store.settings.default_asked || std::env::var_os("RUB_DATA_DIR").is_some() || defaultbrowser::is_default() {
+        if self.store.settings.default_asked || std::env::var_os("RUB_DATA_DIR").is_some() || util::is_portable() || defaultbrowser::is_default() {
             return;
         }
         self.toast("default_browser", json!({}));
@@ -916,6 +939,7 @@ impl App {
             "pinnedExt": self.pinned_ext_json(),
             "downloads": self.dl_summary(),
             "tools": { "ytdlp": self.tools.ytdlp.is_some(), "ffmpeg": self.tools.ffmpeg.is_some() },
+            "os": std::env::consts::OS,
         })
     }
 
@@ -1018,7 +1042,7 @@ impl App {
         if !activate {
             t.hidden_since = Some(Instant::now());
             if let Some(wv) = &t.wv {
-                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
+                hooks::set_memory_low(wv, true);
             }
         }
         let idx = self.insert_index(win, opener);
@@ -1071,7 +1095,7 @@ impl App {
                 t.hidden_since = Some(Instant::now());
                 if let Some(wv) = &t.wv {
                     let _ = wv.set_visible(false);
-                    let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
+                    hooks::set_memory_low(wv, true);
                 }
             }
         }
@@ -1091,7 +1115,7 @@ impl App {
             if let Some(wv) = &t.wv {
                 let _ = wv.set_bounds(r);
                 hooks::resume(wv);
-                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
+                hooks::set_memory_low(wv, false);
                 let _ = wv.set_visible(true);
                 let _ = wv.focus();
             }
@@ -1122,6 +1146,7 @@ impl App {
             let _ = wv.set_visible(false);
         }
         passwords::forget(id);
+        hooks::forget_tab(id);
         if self.pw.pending.as_ref().map(|p| p.tab == id).unwrap_or(false) {
             self.pw.pending = None;
         }
@@ -1175,6 +1200,7 @@ impl App {
             self.ext_popup.set_owner(next);
             self.popup_win = self.wins[0].id;
             drop(w);
+            hooks::unregister_window(win);
         }
         if self.cur == win {
             self.cur = self.wins[0].id;
@@ -1202,7 +1228,7 @@ impl App {
         }
         if let Some(wv) = &t.wv {
             let _ = wv.set_visible(false);
-            let _ = wv.reparent(thwnd);
+            hooks::reparent_tab(wv, thwnd);
         }
         t.opener = None;
         if let Some(tw) = self.win_mut(target) {
@@ -1331,9 +1357,12 @@ impl App {
                 if w.window.is_minimized() {
                     w.window.set_minimized(false);
                 }
+                #[cfg(windows)]
                 unsafe {
                     let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(windows::Win32::Foundation::HWND(w.hwnd as _));
                 }
+                #[cfg(not(windows))]
+                w.window.set_focus();
             }
         }
     }
@@ -1445,7 +1474,7 @@ impl App {
     pub fn on_tab_nav_start(&mut self, id: u64, url: String) {
         if url.starts_with("http") {
             if let Some(wv) = self.tab(id).and_then(|t| t.wv.as_ref()) {
-                passwords::inject(&wv.webview(), id);
+                passwords::inject_tab(wv, id);
             }
         }
         let Some(t) = self.tab_mut(id) else { return };
@@ -1573,6 +1602,10 @@ impl App {
             }
             "about" => self.open_page("about"),
             "update_restart" => self.update_restart(),
+            "restart_browser" => {
+                self.relaunch = true;
+                self.exiting = true;
+            }
             "set_default" => {
                 self.set_default_browser();
             }
@@ -1726,15 +1759,15 @@ impl App {
             }
             let th = hooks::theme_of(code);
             for w in &self.wins {
-                let _ = w.ui.set_theme(th);
+                hooks::set_theme(&w.ui, th);
                 for t in &w.tabs {
                     if let Some(wv) = &t.wv {
-                        let _ = wv.set_theme(hooks::theme_of(code));
+                        hooks::set_theme(wv, hooks::theme_of(code));
                     }
                 }
             }
             if let Some(wv) = &self.popup.wv {
-                let _ = wv.set_theme(hooks::theme_of(code));
+                hooks::set_theme(wv, hooks::theme_of(code));
             }
         }
         if s.theme != old.theme || s.ui != old.ui {
@@ -1755,12 +1788,12 @@ impl App {
             self.jump_dirty = true;
         }
         if s.ytdlp_path != old.ytdlp_path {
-            self.tools.ytdlp = if s.ytdlp_path.trim().is_empty() {
-                util::which("yt-dlp")
-            } else {
-                Some(PathBuf::from(s.ytdlp_path.trim())).filter(|p| p.is_file())
-            };
+            self.tools.ytdlp = util::resolve_tool(&s.ytdlp_path, "yt-dlp");
         }
+        if s.ffmpeg_path != old.ffmpeg_path {
+            self.tools.ffmpeg = util::resolve_tool(&s.ffmpeg_path, "ffmpeg");
+        }
+        self.sync_dl_prefs();
         if s.show_bookmark_bar != old.show_bookmark_bar || s.heights() != old.heights() {
             self.layout();
         }

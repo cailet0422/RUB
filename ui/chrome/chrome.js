@@ -4,7 +4,8 @@
   const S = { tabs: [], active: 0, state: {}, editing: false };
   const tabsEl = $("tabs"), addr = $("addr"), omni = $("omnibox");
   const KIND = new URLSearchParams(location.search).get("kind") || "normal";
-  document.body.classList.add("kind-" + KIND);
+  const OS = new URLSearchParams(location.search).get("os") || "windows";
+  document.body.classList.add("kind-" + KIND, "os-" + OS);
   const applyLook = (st) => BRRR.applySettings({ language: st.lang, theme: st.theme, ui: st.ui }, { chrome: true, kind: KIND });
   function renderBadge() {
     const b = $("wbadge");
@@ -42,7 +43,7 @@
   // ------------------------------------------------------------ tabs
   function tabIcon(tab) {
     if (tab.loading && !tab.sleeping) return '<div class="spinner"></div>';
-    if (tab.internal) return `<div class="logo-mini">${ic("sparkle", 11)}</div>`;
+    if (tab.internal) return '<div class="logo-mini"><img src="/shared/rub16.png" alt=""></div>';
     if (tab.favicon) return `<img src="${esc(tab.favicon)}" alt="">`;
     return ic("globe", 15);
   }
@@ -151,7 +152,7 @@
     if (!S.editing) addr.value = tab.url || "";
     const si = $("siteicon");
     si.className = "siteicon" + (tab.secure ? " secure" : "");
-    si.innerHTML = tab.internal ? `<div class="logo-mini">${ic("sparkle", 11)}</div>` : tab.raw && tab.raw.startsWith("file:") ? ic("file", 15) : ic(tab.secure ? "lock" : tab.newtab ? "search" : "globe", 15);
+    si.innerHTML = tab.internal ? '<div class="logo-mini"><img src="/shared/rub16.png" alt=""></div>' : tab.raw && tab.raw.startsWith("file:") ? ic("file", 15) : ic(tab.secure ? "lock" : tab.newtab ? "search" : "globe", 15);
     const key = $("keybtn");
     key.classList.toggle("hidden", !(tab.pw > 0 || tab.pwPending));
     key.classList.toggle("pending", !!tab.pwPending);

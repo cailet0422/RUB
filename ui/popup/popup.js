@@ -1,5 +1,7 @@
 (function () {
   const { ic, t, esc } = BRRR;
+  // Linux (WebKitGTK): no password manager, extensions or engine task manager yet.
+  const LINUX = new URLSearchParams(location.search).get("os") === "linux";
   const root = document.getElementById("root");
   let toastTimer = null;
   let sizeSeq = 0;
@@ -68,7 +70,7 @@
       up.style.color = "var(--accent-2)";
       box.append(up, sep());
     }
-    box.append(
+    box.append(...[
       mi("plus", t("m_new_tab"), { sc: "Ctrl+T", click: () => act("new_tab") }),
       mi("window", t("m_new_window"), { sc: "Ctrl+N", click: () => act("new_window") }),
       mi("incognito", t("m_new_incognito"), { sc: "Ctrl+Shift+N", click: () => act("new_incognito") }),
@@ -76,13 +78,13 @@
       mi("history", t("m_reopen"), { sc: "Ctrl+Shift+T", click: () => act("reopen_tab") }),
       sep(),
       mi("bookmark", t("m_bookmarks"), { sc: "Ctrl+Shift+O", click: () => act("bookmarks") }),
-      mi("key", t("m_passwords"), { click: () => act("passwords") }),
+      !LINUX && mi("key", t("m_passwords"), { click: () => act("passwords") }),
       mi("history", t("m_history"), { sc: "Ctrl+H", click: () => act("history") }),
       mi("download", t("m_downloads"), { sc: "Ctrl+J", click: () => act("downloads") }),
-      mi("puzzle", t("m_extensions"), { click: () => act("extensions") }),
+      !LINUX && mi("puzzle", t("m_extensions"), { click: () => act("extensions") }),
       mi("doc", t("m_open_file"), { sc: "Ctrl+O", click: () => act("open_file") }),
       sep()
-    );
+    ].filter(Boolean));
     const z = el(`<div class="mrow">${ic("search", 16)}<span class="lbl"></span><div class="zoomctl"><button data-z="zoom_out">${ic("minus", 14)}</button><span class="zoomval"></span><button data-z="zoom_in">${ic("plus", 14)}</button></div><button class="icon-btn" data-z="fullscreen" title="F11">${ic("fullscreen", 15)}</button></div>`);
     z.querySelector(".lbl").textContent = t("m_zoom");
     z.querySelector(".zoomval").textContent = Math.round((d.zoom || 1) * 100) + "%";
@@ -99,16 +101,16 @@
     bc.checked = !!d.bmBar;
     bc.onchange = () => act("toggle_bm_bar");
     const themeRow = mi("brush", t("m_theme"), { click: () => act("themes") });
-    box.append(dark, bar, themeRow, sep(),
+    box.append(...[dark, bar, themeRow, sep(),
       mi("camera", t("m_capture"), { sc: "Ctrl+Shift+S", click: () => act("capture_region") }),
       mi("printer", t("m_print"), { sc: "Ctrl+P", click: () => act("print") }),
       mi("code", t("m_devtools"), { sc: "F12", click: () => act("devtools") }),
-      mi("activity", t("m_task"), { click: () => act("task_manager") }),
+      !LINUX && mi("activity", t("m_task"), { click: () => act("task_manager") }),
       sep(),
       mi("settings", t("m_settings"), { click: () => act("settings") }),
       mi("info", t("m_about"), { click: () => act("about") }),
       mi("power", t("m_quit"), { click: () => act("quit") })
-    );
+    ].filter(Boolean));
     root.append(box);
   };
 

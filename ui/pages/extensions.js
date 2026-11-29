@@ -79,6 +79,14 @@
   BRRR.call("get_state").then((st) => {
     BRRR.applySettings(st.settings);
     document.title = t("e_title");
+    if (st.extensions === false) {
+      // WebKitGTK (Linux) has no extension host.
+      const n = document.createElement("div");
+      n.className = "muted";
+      n.style.cssText = "margin:12px 0 4px;padding:12px 14px;border-radius:10px;background:var(--surface-2,rgba(127,127,127,.12))";
+      n.textContent = t("linux_unsupported_ext");
+      document.querySelector(".topbar").after(n);
+    }
     return BRRR.call("get_extensions");
   }).then(render);
 })();

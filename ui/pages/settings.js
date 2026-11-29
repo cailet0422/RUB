@@ -2,7 +2,8 @@
   const { ic, t } = BRRR;
   const $ = (id) => document.getElementById(id);
   let S = {}, ST = {};
-  $("logo").innerHTML = ic("sparkle", 17);
+  $("logo").classList.add("ruby");
+  $("logo").innerHTML = '<img src="/shared/rub.png" alt="">';
 
   const ENGINES = [
     ["google", "Google", "google.com"], ["naver", "NAVER", "naver.com"], ["duckduckgo", "DuckDuckGo", "duckduckgo.com"],
@@ -21,7 +22,7 @@
     { id: "appearance", icon: "sun", title: "s_appearance", rows: [
       { type: "seg", key: "theme", label: "s_theme", options: () => [["system", t("s_theme_system")], ["light", t("s_theme_light")], ["dark", t("s_theme_dark")]] },
       { type: "switch", key: "show_bookmark_bar", label: "s_bm_bar" },
-      { type: "switch", key: "force_dark_web", label: "s_force_dark", desc: "s_force_dark_d" },
+      { type: "switch", key: "force_dark_web", label: "s_force_dark", desc: "s_force_dark_d", restart: true, when: () => ST.os !== "linux" },
     ] },
     { id: "theme", icon: "brush", title: "s_theme_custom", custom: (card) => ThemeEditor.build(card, S.ui || {}, (ui) => set({ ui: Object.assign({}, ui) })) },
     { id: "search", icon: "search", title: "s_search", custom: engines },
@@ -39,9 +40,10 @@
     ] },
     { id: "video", icon: "video", title: "s_video", custom: video },
     { id: "performance", icon: "activity", title: "s_performance", rows: [
+      { type: "switch", key: "hw_accel", label: "s_hw_accel", desc: "s_hw_accel_d", restart: true },
       { type: "select", key: "tab_sleep_minutes", num: true, label: "s_sleep", desc: "s_sleep_d", options: () => mins([0, 5, 10, 30, 60]) },
       { type: "select", key: "tab_discard_minutes", num: true, label: "s_discard", desc: "s_discard_d", options: () => mins([0, 30, 60, 120, 240]) },
-      { type: "button", label: "s_task", btn: "open", fn: () => BRRR.send("action", { name: "task_manager" }) },
+      { type: "button", label: "s_task", btn: "open", fn: () => BRRR.send("action", { name: "task_manager" }), when: () => ST.os !== "linux" },
     ] },
     { id: "passwords", icon: "key", title: "s_passwords", rows: [
       { type: "switch", key: "pw_offer_save", label: "pw_offer" },
@@ -70,7 +72,14 @@
       c.checked = !!v;
       c.onchange = () => {
         set({ [r.key]: c.checked });
-        if (r.key === "force_dark_web") BRRR.flash(t("s_restart"));
+        if (r.restart && !ctl.querySelector(".restart-btn")) {
+          // Engine-level settings: offer to restart right here.
+          const b = document.createElement("button");
+          b.className = "btn sm primary restart-btn";
+          b.textContent = t("s_restart_now");
+          b.onclick = () => BRRR.send("action", { name: "restart_browser" });
+          ctl.prepend(b);
+        }
       };
     } else if (r.type === "select") {
       const s = document.createElement("select");
@@ -145,44 +154,54 @@
     card.append(row({ type: "switch", key: "search_suggest", label: "s_suggest" }));
   }
 
-  function video(card) {
+  // A path field for an external program: type a path, browse, or find it automatically.
+  function toolRow(card, o) {
     const tools = ST.tools || {};
-    const r1 = document.createElement("div");
-    r1.className = "set-row";
-    r1.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"><input class="input" style="width:260px"><button class="btn sm" data-a="browse"></button><button class="btn sm" data-a="detect"></button></div>`;
-    r1.querySelector("b").textContent = t("s_ytdlp");
-    r1.querySelector("small").innerHTML = "";
-    const small = r1.querySelector("small");
-    small.append(document.createTextNode(t("s_ytdlp_d") + " "));
+    const found = tools[o.tool];
+    const r = document.createElement("div");
+    r.className = "set-row";
+    r.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"><input class="input" style="width:260px"><button class="btn sm" data-a="browse"></button><button class="btn sm" data-a="detect"></button></div>`;
+    r.querySelector("b").textContent = t(o.label);
+    const small = r.querySelector("small");
+    small.append(document.createTextNode(t(o.desc) + " "));
     const st = document.createElement("span");
-    st.className = tools.ytdlp ? "tag-ok" : "tag-no";
-    st.textContent = tools.ytdlp ? `${t("s_found")}: ${tools.ytdlp}` : t("s_not_found");
+    st.className = found ? "tag-ok" : "tag-no";
+    st.textContent = found ? `${t(S[o.key] ? "s_using" : "s_found_auto")}: ${found}` : (S[o.key] ? t("s_path_bad") : t("s_not_found"));
     small.append(st, document.createTextNode(" · "));
     const a = document.createElement("a");
-    a.href = "https://github.com/yt-dlp/yt-dlp/releases/latest";
+    a.href = o.link;
     a.target = "_blank";
-    a.textContent = "yt-dlp";
+    a.textContent = t("s_get_tool");
     small.append(a);
-    const inp = r1.querySelector("input");
-    inp.value = S.ytdlp_path || "";
-    inp.placeholder = "yt-dlp.exe";
-    inp.onchange = () => set({ ytdlp_path: inp.value.trim() });
-    r1.querySelector('[data-a="browse"]').textContent = t("s_browse");
-    r1.querySelector('[data-a="browse"]').onclick = async () => {
+    const inp = r.querySelector("input");
+    inp.value = S[o.key] || "";
+    inp.placeholder = t("s_auto_ph");
+    inp.onchange = () => { set({ [o.key]: inp.value.trim() }); setTimeout(refreshTools, 200); };
+    const browse = r.querySelector('[data-a="browse"]');
+    browse.textContent = t("s_browse");
+    browse.onclick = async () => {
       const res = await BRRR.call("pick_file");
-      if (res && res.path) { inp.value = res.path; set({ ytdlp_path: res.path }); setTimeout(refreshTools, 300); }
+      if (res && res.path) { inp.value = res.path; set({ [o.key]: res.path }); setTimeout(refreshTools, 200); }
     };
-    r1.querySelector('[data-a="detect"]').textContent = t("s_detect");
-    r1.querySelector('[data-a="detect"]').onclick = refreshTools;
-    card.append(r1);
-    const r2 = document.createElement("div");
-    r2.className = "set-row";
-    r2.innerHTML = `<div class="lbl"><b>ffmpeg</b><small></small></div>`;
-    const s2 = document.createElement("span");
-    s2.className = tools.ffmpeg ? "tag-ok" : "tag-no";
-    s2.textContent = tools.ffmpeg ? `${t("s_found")}: ${tools.ffmpeg}` : t("s_not_found");
-    r2.querySelector("small").append(s2);
-    card.append(r2);
+    // Auto-detect: search the usual places and use what was found (clears a broken manual path).
+    const det = r.querySelector('[data-a="detect"]');
+    det.textContent = t("s_detect_auto");
+    det.onclick = async () => {
+      const res = await BRRR.call("detect_tools", { auto: true });
+      if (res && res[o.tool]) {
+        set({ [o.key]: "" });
+        BRRR.flash(`${t("s_found")}: ${res[o.tool]}`);
+      } else {
+        BRRR.flash(t("s_not_found"));
+      }
+      setTimeout(refreshTools, 200);
+    };
+    card.append(r);
+  }
+
+  function video(card) {
+    toolRow(card, { tool: "ytdlp", key: "ytdlp_path", label: "s_ytdlp", desc: "s_ytdlp_d", link: "https://github.com/yt-dlp/yt-dlp/releases/latest" });
+    toolRow(card, { tool: "ffmpeg", key: "ffmpeg_path", label: "s_ffmpeg_path", desc: "s_ffmpeg_d", link: "https://ffmpeg.org/download.html" });
     const n = document.createElement("div");
     n.className = "set-row";
     n.innerHTML = `<div class="lbl"><small></small></div>`;
@@ -254,7 +273,7 @@
   }
 
   function about(card) {
-    [["s_version", ST.version], ["s_webview", "WebView2 " + (ST.webview || "")], ["s_data", ST.dataDir]].forEach(([k, v]) => {
+    [["s_version", ST.version], ["s_webview", (ST.engine || "WebView2") + " " + (ST.webview || "")], ["s_data", ST.dataDir]].forEach(([k, v]) => {
       const r = document.createElement("div");
       r.className = "set-row";
       r.innerHTML = `<div class="lbl"><b></b></div><div class="ctl"><span class="path" style="direction:ltr"></span></div>`;
@@ -271,7 +290,8 @@
     nav.innerHTML = "";
     content.innerHTML = `<div class="topbar"><h1></h1></div>`;
     content.querySelector("h1").textContent = t("s_title");
-    SECTIONS.forEach((sec) => {
+    // Features the engine on this OS doesn't have (passwords need Windows for now).
+    SECTIONS.filter((sec) => !(sec.id === "passwords" && ST.passwords === false)).forEach((sec) => {
       const a = document.createElement("a");
       a.innerHTML = `${ic(sec.icon, 16)}<span></span>`;
       a.querySelector("span").textContent = t(sec.title);
@@ -285,7 +305,7 @@
       s.querySelector("h2 span").textContent = t(sec.title);
       const card = s.querySelector(".set-card");
       if (sec.custom) sec.custom(card);
-      else sec.rows.forEach((r) => card.append(row(r)));
+      else sec.rows.filter((r) => !r.when || r.when()).forEach((r) => card.append(row(r)));
       content.append(s);
     });
     content.scrollTop = scrollY;

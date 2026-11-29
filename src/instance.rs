@@ -16,14 +16,31 @@ use crate::hooks::{Proxy, run};
 use crate::util;
 
 fn pipe_name() -> String {
+    pipe_name_for(&util::data_dir())
+}
+
+fn pipe_name_for(dir: &Path) -> String {
     // One pipe per data folder, so test profiles don't talk to the real one.
-    let d = util::data_dir().to_string_lossy().to_lowercase();
+    let d = dir.to_string_lossy().to_lowercase();
     let mut h: u64 = 0xcbf29ce484222325;
     for b in d.bytes() {
         h ^= b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
     format!(r"\\.\pipe\rub-{h:016x}")
+}
+
+/// Nothing to clean up: the named pipe goes away with the process.
+pub fn cleanup() {}
+
+/// Is a RUB using this profile folder running right now?
+pub fn is_running_for(dir: &Path) -> bool {
+    let name = pipe_name_for(dir);
+    match std::fs::OpenOptions::new().write(true).open(&name) {
+        Ok(_) => true,
+        // ERROR_PIPE_BUSY: it exists, just busy with another client.
+        Err(e) => e.raw_os_error() == Some(231),
+    }
 }
 
 /// Returns true when another RUB took over these arguments.

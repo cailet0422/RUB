@@ -1,4 +1,5 @@
-//! Procedurally drawn app icons (no binary assets needed).
+//! App icons, drawn from the 32x32 pixel-art rubies in `assets/icon`.
+//! (Regenerate the .ico/.png sets with `assets/icon/make_icons.py`.)
 
 use std::path::Path;
 
@@ -6,90 +7,70 @@ use tao::window::Icon;
 
 use crate::hooks::WinKind;
 
-const BOLT: [(f64, f64); 7] = [(0.60, 0.12), (0.27, 0.56), (0.47, 0.56), (0.39, 0.89), (0.74, 0.42), (0.53, 0.42), (0.64, 0.12)];
-const BOLT_SMALL: [(f64, f64); 7] = [(0.565, 0.30), (0.40, 0.53), (0.50, 0.53), (0.46, 0.71), (0.62, 0.47), (0.52, 0.47), (0.585, 0.30)];
+const RUBY: &[u8] = include_bytes!("../assets/icon/ruby32.png");
+const INCOGNITO: &[u8] = include_bytes!("../assets/icon/incognito32.png");
+const MOBILE: &[u8] = include_bytes!("../assets/icon/mobile32.png");
+/// Bump when the artwork changes so cached .ico files are rewritten.
+const ICON_VERSION: &str = "ruby-1";
 
-fn in_poly(x: f64, y: f64, p: &[(f64, f64)]) -> bool {
-    let mut inside = false;
-    let mut j = p.len() - 1;
-    for i in 0..p.len() {
-        let (xi, yi) = p[i];
-        let (xj, yj) = p[j];
-        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
+fn master(kind: WinKind) -> image::RgbaImage {
+    let bytes = match kind {
+        WinKind::Normal => RUBY,
+        WinKind::Incognito => INCOGNITO,
+        WinKind::Mobile => MOBILE,
+    };
+    image::load_from_memory_with_format(bytes, image::ImageFormat::Png).map(|i| i.to_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(32, 32))
 }
 
-fn in_rrect(x: f64, y: f64, x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> bool {
-    if x < x0 || x > x1 || y < y0 || y > y1 {
-        return false;
-    }
-    let cx = x.clamp(x0 + r, x1 - r);
-    let cy = y.clamp(y0 + r, y1 - r);
-    let (dx, dy) = (x - cx, y - cy);
-    dx * dx + dy * dy <= r * r
-}
-
-struct Style {
-    c1: (f64, f64, f64),
-    c2: (f64, f64, f64),
-    fg: (f64, f64, f64),
-    phone: bool,
-}
-
-fn style(kind: WinKind) -> Style {
-    match kind {
-        WinKind::Normal => Style { c1: (18.0, 186.0, 160.0), c2: (44.0, 120.0, 240.0), fg: (255.0, 255.0, 255.0), phone: false },
-        WinKind::Incognito => Style { c1: (74.0, 64.0, 110.0), c2: (28.0, 24.0, 44.0), fg: (196.0, 181.0, 253.0), phone: false },
-        WinKind::Mobile => Style { c1: (255.0, 140.0, 66.0), c2: (236.0, 72.0, 120.0), fg: (255.0, 255.0, 255.0), phone: true },
-    }
-}
-
+/// Crisp nearest-neighbour for multiples of 32, area average (premultiplied) otherwise.
 pub fn rgba_for(size: u32, kind: WinKind) -> Vec<u8> {
-    let st = style(kind);
+    let m = master(kind);
+    let n = m.width().max(1);
     let mut out = vec![0u8; (size * size * 4) as usize];
-    let ss = 4;
-    for py in 0..size {
-        for px in 0..size {
-            let (mut bg, mut fg) = (0.0, 0.0);
-            for sy in 0..ss {
-                for sx in 0..ss {
-                    let x = (px as f64 + (sx as f64 + 0.5) / ss as f64) / size as f64;
-                    let y = (py as f64 + (sy as f64 + 0.5) / ss as f64) / size as f64;
-                    if in_rrect(x, y, 0.0, 0.0, 1.0, 1.0, 0.22) {
-                        bg += 1.0;
-                        let on = if st.phone {
-                            let outer = in_rrect(x, y, 0.30, 0.14, 0.70, 0.86, 0.09);
-                            let inner = in_rrect(x, y, 0.36, 0.22, 0.64, 0.78, 0.04);
-                            (outer && !inner) || in_poly(x, y, &BOLT_SMALL)
-                        } else {
-                            in_poly(x, y, &BOLT)
-                        };
-                        if on {
-                            fg += 1.0;
-                        }
-                    }
+    if size % n == 0 {
+        let k = size / n;
+        for y in 0..size {
+            for x in 0..size {
+                let p = m.get_pixel(x / k, y / k).0;
+                let i = ((y * size + x) * 4) as usize;
+                out[i..i + 4].copy_from_slice(&p);
+            }
+        }
+        return out;
+    }
+    // Each output pixel covers `step` source pixels; add up exact overlaps.
+    let step = n as f64 / size as f64;
+    for y in 0..size {
+        for x in 0..size {
+            let (x0, y0) = (x as f64 * step, y as f64 * step);
+            let (x1, y1) = (x0 + step, y0 + step);
+            let mut acc = [0f64; 4];
+            let mut sy = y0.floor() as u32;
+            while (sy as f64) < y1 && sy < n {
+                let hy = (y1.min(sy as f64 + 1.0) - y0.max(sy as f64)).max(0.0);
+                let mut sx = x0.floor() as u32;
+                while (sx as f64) < x1 && sx < n {
+                    let wx = (x1.min(sx as f64 + 1.0) - x0.max(sx as f64)).max(0.0);
+                    let w = wx * hy;
+                    let p = m.get_pixel(sx, sy).0;
+                    let a = p[3] as f64 / 255.0;
+                    acc[0] += p[0] as f64 * a * w;
+                    acc[1] += p[1] as f64 * a * w;
+                    acc[2] += p[2] as f64 * a * w;
+                    acc[3] += a * w;
+                    sx += 1;
                 }
+                sy += 1;
             }
-            let n = (ss * ss) as f64;
-            let (bg, fg) = (bg / n, fg / n);
-            let t = (px + py) as f64 / (2 * size) as f64;
-            let mix = |a: f64, b: f64| a + (b - a) * t;
-            let (mut r, mut g, mut b) = (mix(st.c1.0, st.c2.0), mix(st.c1.1, st.c2.1), mix(st.c1.2, st.c2.2));
-            if bg > 0.0 {
-                let f = fg / bg;
-                r = r * (1.0 - f) + st.fg.0 * f;
-                g = g * (1.0 - f) + st.fg.1 * f;
-                b = b * (1.0 - f) + st.fg.2 * f;
+            let area = step * step;
+            let a = acc[3] / area;
+            let i = ((y * size + x) * 4) as usize;
+            if a > 0.0 {
+                out[i] = (acc[0] / acc[3]).round().clamp(0.0, 255.0) as u8;
+                out[i + 1] = (acc[1] / acc[3]).round().clamp(0.0, 255.0) as u8;
+                out[i + 2] = (acc[2] / acc[3]).round().clamp(0.0, 255.0) as u8;
+                out[i + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
             }
-            let i = ((py * size + px) * 4) as usize;
-            out[i] = r as u8;
-            out[i + 1] = g as u8;
-            out[i + 2] = b as u8;
-            out[i + 3] = (bg * 255.0) as u8;
         }
     }
     out
@@ -99,13 +80,51 @@ pub fn window_icon_for(kind: WinKind) -> Icon {
     Icon::from_rgba(rgba_for(64, kind), 64, 64).expect("icon")
 }
 
-/// Write the .ico files used by jump list tasks.
+fn png_of(size: u32, kind: WinKind) -> Option<Vec<u8>> {
+    let img = image::RgbaImage::from_raw(size, size, rgba_for(size, kind))?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+/// Multi-size .ico (PNG entries) for one window kind.
+pub fn ico_bytes(kind: WinKind) -> Vec<u8> {
+    let sizes = [16u32, 24, 32, 48, 64, 256];
+    let pngs: Vec<(u32, Vec<u8>)> = sizes.iter().filter_map(|&s| png_of(s, kind).map(|p| (s, p))).collect();
+    let mut out = Vec::new();
+    out.extend_from_slice(&[0, 0, 1, 0]);
+    out.extend_from_slice(&(pngs.len() as u16).to_le_bytes());
+    let mut offset = 6 + 16 * pngs.len() as u32;
+    for (s, p) in &pngs {
+        let d = if *s >= 256 { 0 } else { *s as u8 };
+        out.extend_from_slice(&[d, d, 0, 0, 1, 0, 32, 0]);
+        out.extend_from_slice(&(p.len() as u32).to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        offset += p.len() as u32;
+    }
+    for (_, p) in pngs {
+        out.extend_from_slice(&p);
+    }
+    out
+}
+
+/// Write the .ico files used by jump list tasks (rewritten when the artwork changes).
 pub fn ensure_icon_files(dir: &Path) {
     let _ = std::fs::create_dir_all(dir);
+    let marker = dir.join("version");
+    let fresh = std::fs::read_to_string(&marker).map(|v| v.trim() == ICON_VERSION).unwrap_or(false);
     for (name, kind) in [("rub.ico", WinKind::Normal), ("incognito.ico", WinKind::Incognito), ("mobile.ico", WinKind::Mobile)] {
         let p = dir.join(name);
-        if !p.is_file() {
-            crate::jumplist::write_ico_rgba(&p, rgba_for(48, kind), 48);
+        if !fresh || !p.is_file() {
+            let _ = crate::util::write_atomic(&p, &ico_bytes(kind));
         }
     }
+    if !fresh {
+        let _ = std::fs::write(&marker, ICON_VERSION);
+    }
+}
+
+/// PNG of the app icon for internal pages (`rub://` logo).
+pub fn logo_png(size: u32) -> Vec<u8> {
+    png_of(size, WinKind::Normal).unwrap_or_default()
 }

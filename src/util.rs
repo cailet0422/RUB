@@ -4,13 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Shell::{
-    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW,
-    SHFileOperationW, ShellExecuteW,
-};
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HSTRING, PCWSTR};
 
 pub static USER_AGENT: OnceLock<String> = OnceLock::new();
 
@@ -27,18 +20,51 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// A file with this name next to the executable makes RUB portable:
+/// everything is kept in a `Data` folder beside it.
+pub const PORTABLE_MARKER: &str = "RUB-portable.txt";
+
+/// `Data` folder of a portable copy, if this is one.
+pub fn portable_dir() -> Option<PathBuf> {
+    static P: OnceLock<Option<PathBuf>> = OnceLock::new();
+    P.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        dir.join(PORTABLE_MARKER).is_file().then(|| dir.join("Data"))
+    })
+    .clone()
+}
+
+pub fn is_portable() -> bool {
+    std::env::var_os("RUB_DATA_DIR").is_none() && portable_dir().is_some()
+}
+
+/// Where an installed RUB keeps its data (`%LOCALAPPDATA%\RUB`, `~/.local/share/RUB`).
+pub fn default_data_dir() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("RUB")
+}
+
+/// The profile folder (resolved once; created on first use).
 pub fn data_dir() -> PathBuf {
-    let d = match std::env::var_os("RUB_DATA_DIR") {
-        Some(p) => PathBuf::from(p),
-        None => {
-            let base = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
-            let d = base.join("RUB");
-            migrate_from_brrr(&base.join("BRRR"), &d);
-            d
-        }
-    };
-    let _ = std::fs::create_dir_all(&d);
-    d
+    static D: OnceLock<PathBuf> = OnceLock::new();
+    D.get_or_init(|| {
+        let d = match std::env::var_os("RUB_DATA_DIR") {
+            Some(p) => PathBuf::from(p),
+            None => match portable_dir() {
+                Some(p) => p,
+                None => {
+                    let d = default_data_dir();
+                    if let Some(base) = d.parent() {
+                        migrate_from_brrr(&base.join("BRRR"), &d);
+                    }
+                    d
+                }
+            },
+        };
+        let _ = std::fs::create_dir_all(&d);
+        d
+    })
+    .clone()
 }
 
 /// HTML-escape text for safe embedding in markup or attributes.
@@ -117,79 +143,78 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Opens a file with its default application.
-pub fn open_path(path: &Path) {
-    let file = HSTRING::from(path.as_os_str());
-    unsafe {
-        ShellExecuteW(
-            None,
-            &HSTRING::from("open"),
-            &file,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+fn exe_name(exe: &str) -> String {
+    if cfg!(windows) && !exe.to_ascii_lowercase().ends_with(".exe") { format!("{exe}.exe") } else { exe.to_string() }
 }
 
-pub fn show_in_folder(path: &Path) {
-    use std::os::windows::process::CommandExt;
-    if path.is_dir() {
-        let _ = std::process::Command::new("explorer").arg(path).spawn();
-    } else {
-        let _ = std::process::Command::new("explorer")
-            .raw_arg(format!("/select,\"{}\"", path.display()))
-            .spawn();
-    }
-}
-
-/// Moves a file to the recycle bin.
-pub fn recycle(path: &Path) -> bool {
-    let mut from: Vec<u16> = path.as_os_str().encode_wide_vec();
-    from.push(0);
-    from.push(0);
-    let mut op = SHFILEOPSTRUCTW {
-        hwnd: HWND::default(),
-        wFunc: FO_DELETE,
-        pFrom: PCWSTR(from.as_ptr()),
-        pTo: PCWSTR::null(),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
-        ..Default::default()
-    };
-    unsafe { SHFileOperationW(&mut op) == 0 }
-}
-
-trait EncodeWideVec {
-    fn encode_wide_vec(&self) -> Vec<u16>;
-}
-impl EncodeWideVec for std::ffi::OsStr {
-    fn encode_wide_vec(&self) -> Vec<u16> {
-        use std::os::windows::ffi::OsStrExt;
-        self.encode_wide().collect()
-    }
-}
-
-/// Local time stamp like `20261128_142530`.
-pub fn local_stamp() -> String {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    format!(
-        "{:04}{:02}{:02}_{:02}{:02}{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-    )
-}
-
-/// Find an executable on PATH (adds .exe automatically).
+/// Find an executable: PATH, next to RUB, RUB's tools folder, then the usual
+/// install locations (winget, scoop, chocolatey, C:\ffmpeg ...).
 pub fn which(exe: &str) -> Option<PathBuf> {
-    let name = if exe.ends_with(".exe") { exe.to_string() } else { format!("{exe}.exe") };
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let c = dir.join(&name);
-        if c.is_file() {
-            return Some(c);
+    let name = exe_name(exe);
+    let stem = exe.trim_end_matches(".exe");
+    let mut dirs_: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        dirs_.push(d.join("tools"));
+        dirs_.push(d);
+    }
+    dirs_.push(data_dir().join("tools"));
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    if cfg!(windows) {
+        for root in [Some(PathBuf::from("C:\\")), env("ProgramFiles"), env("ProgramFiles(x86)"), env("LOCALAPPDATA").map(|p| p.join("Programs"))].into_iter().flatten() {
+            dirs_.push(root.join(stem).join("bin"));
+            dirs_.push(root.join(stem));
+        }
+        if let Some(l) = env("LOCALAPPDATA") {
+            dirs_.push(l.join("Microsoft").join("WinGet").join("Links"));
+            // winget packages: Packages\<Id>\<version folder>\bin
+            if let Ok(rd) = std::fs::read_dir(l.join("Microsoft").join("WinGet").join("Packages")) {
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                    if n.contains(stem) {
+                        dirs_.push(e.path());
+                        if let Ok(sub) = std::fs::read_dir(e.path()) {
+                            for s in sub.flatten() {
+                                dirs_.push(s.path().join("bin"));
+                                dirs_.push(s.path());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(h) = env("USERPROFILE") {
+            dirs_.push(h.join("scoop").join("shims"));
+            dirs_.push(h.join("scoop").join("apps").join(stem).join("current").join("bin"));
+            dirs_.push(h.join("scoop").join("apps").join(stem).join("current"));
+        }
+        if let Some(p) = env("ProgramData") {
+            dirs_.push(p.join("chocolatey").join("bin"));
+        }
+    } else {
+        for d in ["/usr/local/bin", "/usr/bin", "/bin", "/snap/bin", "/var/lib/flatpak/exports/bin", "/home/linuxbrew/.linuxbrew/bin"] {
+            dirs_.push(PathBuf::from(d));
+        }
+        if let Some(h) = dirs::home_dir() {
+            dirs_.push(h.join(".local").join("bin"));
+            dirs_.push(h.join("bin"));
         }
     }
-    let local = data_dir().join("tools").join(&name);
-    local.is_file().then_some(local)
+    dirs_.into_iter().map(|d| d.join(&name)).find(|c| c.is_file())
+}
+
+/// A tool path from settings (if it exists) or found automatically.
+pub fn resolve_tool(setting: &str, exe: &str) -> Option<PathBuf> {
+    let s = setting.trim().trim_matches('"');
+    if s.is_empty() {
+        return which(exe);
+    }
+    let p = PathBuf::from(s);
+    // A folder is fine too: look for the exe inside it (or its bin folder).
+    if p.is_dir() {
+        let name = exe_name(exe);
+        return [p.join(&name), p.join("bin").join(&name)].into_iter().find(|c| c.is_file());
+    }
+    p.is_file().then_some(p)
 }
 
 pub fn strip_json_comments(s: &str) -> String {
@@ -299,13 +324,24 @@ pub fn category_folder(cat: &str, lang: &str) -> &'static str {
     }
 }
 
+/// Shared HTTP client. Cloning is cheap and every clone uses the same
+/// connection pool, so repeated requests (search suggestions, favicons)
+/// skip new TCP/TLS handshakes.
 pub fn agent() -> ureq::Agent {
-    let cfg = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .user_agent(user_agent())
-        .build();
-    cfg.into()
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(Duration::from_secs(15)))
+                .timeout_recv_response(Some(Duration::from_secs(30)))
+                .max_idle_connections(16)
+                .max_idle_connections_per_host(4)
+                .max_idle_age(Duration::from_secs(90))
+                .user_agent(user_agent())
+                .build()
+                .into()
+        })
+        .clone()
 }
 
 /// `file:///C:/a/b.txt`
@@ -375,29 +411,6 @@ pub fn human_size(n: i64) -> String {
     }
 }
 
-/// Windows accent color as `#rrggbb` (HKCU\Software\Microsoft\Windows\DWM\AccentColor, ABGR).
-pub fn system_accent() -> Option<String> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-    let mut v: u32 = 0;
-    let mut sz = 4u32;
-    let r = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(r"Software\Microsoft\Windows\DWM"),
-            &HSTRING::from("AccentColor"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut v as *mut u32 as *mut _),
-            Some(&mut sz),
-        )
-    };
-    if r.is_err() {
-        return None;
-    }
-    let (r, g, b) = (v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff);
-    Some(format!("#{r:02x}{g:02x}{b:02x}"))
-}
-
 /// The browser used to be called BRRR: move its profile to the new folder once.
 fn migrate_from_brrr(old: &Path, new: &Path) {
     if new.exists() || !old.is_dir() {
@@ -419,9 +432,174 @@ fn migrate_from_brrr(old: &Path, new: &Path) {
     let _ = std::fs::remove_dir_all(new.join("icons"));
 }
 
-/// Open a URI with its registered handler (ms-settings:, https:, ...).
-pub fn open_uri(uri: &str) {
-    unsafe {
-        ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+// ------------------------------------------------------------------ OS integration
+
+#[cfg(windows)]
+mod os {
+    use std::path::Path;
+
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW, ShellExecuteW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, PCWSTR};
+
+    /// Opens a file with its default application.
+    pub fn open_path(path: &Path) {
+        let file = HSTRING::from(path.as_os_str());
+        unsafe {
+            ShellExecuteW(
+                None,
+                &HSTRING::from("open"),
+                &file,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    pub fn show_in_folder(path: &Path) {
+        use std::os::windows::process::CommandExt;
+        if path.is_dir() {
+            let _ = std::process::Command::new("explorer").arg(path).spawn();
+        } else {
+            let _ = std::process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", path.display()))
+                .spawn();
+        }
+    }
+
+    /// Moves a file to the recycle bin.
+    pub fn recycle(path: &Path) -> bool {
+        let mut from: Vec<u16> = path.as_os_str().encode_wide_vec();
+        from.push(0);
+        from.push(0);
+        let mut op = SHFILEOPSTRUCTW {
+            hwnd: HWND::default(),
+            wFunc: FO_DELETE,
+            pFrom: PCWSTR(from.as_ptr()),
+            pTo: PCWSTR::null(),
+            fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+            ..Default::default()
+        };
+        unsafe { SHFileOperationW(&mut op) == 0 }
+    }
+
+    trait EncodeWideVec {
+        fn encode_wide_vec(&self) -> Vec<u16>;
+    }
+    impl EncodeWideVec for std::ffi::OsStr {
+        fn encode_wide_vec(&self) -> Vec<u16> {
+            use std::os::windows::ffi::OsStrExt;
+            self.encode_wide().collect()
+        }
+    }
+    /// Local time stamp like `20261128_142530`.
+    pub fn local_stamp() -> String {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        format!(
+            "{:04}{:02}{:02}_{:02}{:02}{:02}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        )
+    }
+    /// Windows accent color as `#rrggbb` (HKCU\Software\Microsoft\Windows\DWM\AccentColor, ABGR).
+    pub fn system_accent() -> Option<String> {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+        let mut v: u32 = 0;
+        let mut sz = 4u32;
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(r"Software\Microsoft\Windows\DWM"),
+                &HSTRING::from("AccentColor"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some(&mut v as *mut u32 as *mut _),
+                Some(&mut sz),
+            )
+        };
+        if r.is_err() {
+            return None;
+        }
+        let (r, g, b) = (v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff);
+        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+    }
+    /// Open a URI with its registered handler (ms-settings:, https:, ...).
+    pub fn open_uri(uri: &str) {
+        unsafe {
+            ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        }
     }
 }
+
+#[cfg(not(windows))]
+mod os {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    fn spawn(cmd: &str, args: &[&std::ffi::OsStr]) -> bool {
+        Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+    }
+
+    /// Opens a file with its default application.
+    pub fn open_path(path: &Path) {
+        spawn("xdg-open", &[path.as_os_str()]);
+    }
+
+    /// Show a file in the file manager (selected when the file manager supports it).
+    pub fn show_in_folder(path: &Path) {
+        if path.is_file() {
+            let uri = super::file_url(path);
+            let ok = Command::new("dbus-send")
+                .args([
+                    "--session",
+                    "--dest=org.freedesktop.FileManager1",
+                    "--type=method_call",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1.ShowItems",
+                    &format!("array:string:{uri}"),
+                    "string:",
+                ])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                return;
+            }
+            if let Some(d) = path.parent() {
+                spawn("xdg-open", &[d.as_os_str()]);
+            }
+        } else {
+            spawn("xdg-open", &[path.as_os_str()]);
+        }
+    }
+
+    /// Moves a file to the trash.
+    pub fn recycle(path: &Path) -> bool {
+        Command::new("gio").arg("trash").arg(path).status().map(|s| s.success()).unwrap_or(false)
+    }
+
+    /// Local time stamp like `20261128_142530`.
+    pub fn local_stamp() -> String {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as libc::time_t).unwrap_or(0);
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::localtime_r(&now, &mut tm);
+        }
+        format!("{:04}{:02}{:02}_{:02}{:02}{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+    }
+
+    /// No portable accent color on Linux desktops.
+    pub fn system_accent() -> Option<String> {
+        None
+    }
+
+    /// Open a URI with its registered handler.
+    pub fn open_uri(uri: &str) {
+        spawn("xdg-open", &[std::ffi::OsStr::new(uri)]);
+    }
+}
+
+pub use os::*;

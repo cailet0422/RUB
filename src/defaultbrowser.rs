@@ -4,49 +4,13 @@
 //! registers its capabilities (HKCU, no admin) and then opens the Settings page
 //! where the user confirms.
 
-use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW,
-};
 use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
-use windows::core::HSTRING;
+
+use crate::reg::{get_str as get, set_str as set};
 
 pub const PROGID: &str = "RUBHTML";
 const APP_KEY: &str = r"Software\Clients\StartMenuInternet\RUB";
 const FILE_TYPES: [&str; 8] = [".htm", ".html", ".shtml", ".xht", ".xhtml", ".pdf", ".svg", ".webp"];
-
-fn set(path: &str, name: Option<&str>, value: &str) -> Result<(), String> {
-    unsafe {
-        let mut key = HKEY::default();
-        let r = RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None);
-        if r.is_err() {
-            return Err(format!("registry {path}: {}", r.0));
-        }
-        let data: Vec<u8> = value.encode_utf16().chain(Some(0)).flat_map(|c| c.to_le_bytes()).collect();
-        let n = match name {
-            Some(n) => HSTRING::from(n),
-            None => HSTRING::new(),
-        };
-        let r2 = RegSetValueExW(key, &n, None, REG_SZ, Some(&data));
-        let _ = RegCloseKey(key);
-        if r2.is_err() {
-            return Err(format!("registry value {path}: {}", r2.0));
-        }
-    }
-    Ok(())
-}
-
-fn get(path: &str, name: &str) -> Option<String> {
-    let mut buf = vec![0u16; 512];
-    let mut size = (buf.len() * 2) as u32;
-    unsafe {
-        let r = RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(path), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size));
-        if r.is_err() {
-            return None;
-        }
-    }
-    let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-    Some(String::from_utf16_lossy(&buf[..len]))
-}
 
 /// Is RUB the user's choice for https links?
 pub fn is_default() -> bool {
@@ -61,9 +25,8 @@ pub fn is_registered() -> bool {
 pub fn register() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().to_string();
-    let icons = crate::util::data_dir().join("icons");
-    crate::icon::ensure_icon_files(&icons);
-    let icon = format!("{},0", icons.join("rub.ico").to_string_lossy());
+    // rub.exe carries the ruby icon as its first icon resource.
+    let icon = format!("{exe},0");
     let open = format!("\"{exe}\" --single-argument %1");
     let classes = format!(r"Software\Classes\{PROGID}");
     set(&classes, None, "RUB HTML Document")?;
@@ -93,6 +56,16 @@ pub fn register() -> Result<(), String> {
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
     }
     Ok(())
+}
+
+/// Remove everything `register` wrote (used by the uninstaller).
+pub fn unregister() {
+    crate::reg::delete_tree(&format!(r"Software\Classes\{PROGID}"));
+    crate::reg::delete_tree(APP_KEY);
+    crate::reg::delete_value(r"Software\RegisteredApplications", "RUB");
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
 }
 
 /// Open Windows Settings on RUB's default-app page.

@@ -18,6 +18,8 @@ use crate::hooks::run;
 use crate::util;
 
 pub const REPO: &str = "cailet0422/RUB";
+/// The release asset this build replaces itself with.
+pub const ASSET: &str = if cfg!(windows) { "rub.exe" } else { "rub-linux-x64" };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Default)]
@@ -90,8 +92,8 @@ pub fn check() -> Result<Option<Release>, String> {
     let asset = v
         .get("assets")
         .and_then(Value::as_array)
-        .and_then(|a| a.iter().find(|x| x.get("name").and_then(Value::as_str).map(|n| n.eq_ignore_ascii_case("rub.exe")).unwrap_or(false)))
-        .ok_or("릴리즈에 rub.exe가 없습니다")?;
+        .and_then(|a| a.iter().find(|x| x.get("name").and_then(Value::as_str).map(|n| n.eq_ignore_ascii_case(ASSET)).unwrap_or(false)))
+        .ok_or_else(|| format!("릴리즈에 {ASSET}가 없습니다"))?;
     Ok(Some(Release {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
         url: asset.get("browser_download_url").and_then(Value::as_str).unwrap_or("").to_string(),
@@ -138,6 +140,11 @@ pub fn download(rel: &Release, progress: &dyn Fn(f64)) -> Result<(), String> {
         return Err("다운로드한 파일의 SHA-256이 맞지 않아 설치하지 않았습니다".into());
     }
     let _ = std::fs::remove_file(&new);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
     std::fs::rename(&tmp, &new).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -163,10 +170,30 @@ pub fn apply_and_restart() -> Result<(), String> {
     Ok(())
 }
 
+/// Start a new copy of RUB that restores the session once this one has exited.
+pub fn relaunch() {
+    if let Ok(exe) = std::env::current_exe() {
+        let pid = std::process::id().to_string();
+        let _ = std::process::Command::new(exe).args(["--after-update", &pid, "--restore"]).spawn();
+    }
+}
+
 /// In a freshly started process: wait for the previous one, then clean up.
 pub fn after_update(args: &[String]) {
     if let Some(i) = args.iter().position(|a| a == "--after-update") {
         if let Some(pid) = args.get(i + 1).and_then(|p| p.parse::<u32>().ok()) {
+            #[cfg(not(windows))]
+            {
+                // The old process is gone once /proc/<pid> disappears.
+                let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+                for _ in 0..150 {
+                    if !proc.exists() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            #[cfg(windows)]
             unsafe {
                 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
                 if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {

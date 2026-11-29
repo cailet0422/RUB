@@ -1,4 +1,5 @@
-//! Password manager.
+//! Password manager (Windows; on Linux the vault format is shared but saving is off
+//! until there is an OS-backed key store and an isolated script world to watch forms).
 //!
 //! - Passwords are encrypted with Windows DPAPI (tied to the Windows account).
 //! - Login forms are watched by a script running in an isolated JavaScript world
@@ -11,15 +12,20 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
-use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler};
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
-use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
-use windows::core::HSTRING;
-use wry::{WebView, WebViewExtWindows};
+use wry::WebView;
+#[cfg(windows)]
+use {
+    crate::hooks::{Proxy, pwstr_get},
+    webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    webview2_com::{CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler},
+    windows::Win32::Foundation::{HLOCAL, LocalFree},
+    windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData},
+    windows::core::HSTRING,
+    wry::WebViewExtWindows,
+};
 
 use crate::app::App;
-use crate::hooks::{Proxy, Src, pwstr_get, run};
+use crate::hooks::{Src, run};
 use crate::util::{self, now_ms};
 
 // ------------------------------------------------------------------ vault
@@ -47,8 +53,23 @@ pub struct Vault {
     pub never: Vec<String>,
 }
 
+#[cfg(windows)]
 const ENTROPY: &[u8] = b"BRRR-password-vault-v1";
 
+/// Saving is only available where the OS protects the key (DPAPI on Windows).
+pub const SUPPORTED: bool = cfg!(windows);
+
+#[cfg(not(windows))]
+pub fn protect(_plain: &str) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn unprotect(_b64: &str) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
 pub fn protect(plain: &str) -> Option<String> {
     unsafe {
         let input = CRYPT_INTEGER_BLOB { cbData: plain.len() as u32, pbData: plain.as_ptr() as *mut u8 };
@@ -61,6 +82,7 @@ pub fn protect(plain: &str) -> Option<String> {
     }
 }
 
+#[cfg(windows)]
 pub fn unprotect(b64: &str) -> Option<String> {
     let data = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
     unsafe {
@@ -200,6 +222,7 @@ const PW_JS: &str = r#"(() => {
   try { new MutationObserver(() => { if (queries < 4 && document.querySelector('input[type=password]')) schedule(); }).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
 })();"#;
 
+#[cfg(windows)]
 fn cdp_fire(core: &ICoreWebView2, method: &str, params: &Value) {
     let m = method.to_string();
     unsafe {
@@ -217,6 +240,7 @@ fn cdp_fire(core: &ICoreWebView2, method: &str, params: &Value) {
     }
 }
 
+#[cfg(windows)]
 /// Install the login-form watcher in a tab.
 pub fn attach(wv: &WebView, tab: u64, proxy: &Proxy) {
     let core = wv.webview();
@@ -250,11 +274,13 @@ pub fn attach(wv: &WebView, tab: u64, proxy: &Proxy) {
     inject(&core, tab);
 }
 
+#[cfg(windows)]
 thread_local! {
     static RECEIVERS: std::cell::RefCell<std::collections::HashMap<u64, webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DevToolsProtocolEventReceiver>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static SCRIPT_IDS: std::cell::RefCell<std::collections::HashMap<u64, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+#[cfg(windows)]
 /// (Re)register the isolated-world script. Chromium drops it when a tab moves to
 /// another renderer process (cross-site navigation), so this runs on every navigation.
 pub fn inject(core: &ICoreWebView2, tab: u64) {
@@ -276,11 +302,34 @@ pub fn inject(core: &ICoreWebView2, tab: u64) {
     }
 }
 
+#[cfg(windows)]
 pub fn forget(tab: u64) {
     SCRIPT_IDS.with(|m| m.borrow_mut().remove(&tab));
     RECEIVERS.with(|m| m.borrow_mut().remove(&tab));
 }
 
+#[cfg(not(windows))]
+pub fn forget(_tab: u64) {}
+
+#[cfg(not(windows))]
+pub fn hello_available() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn hello_verify(_hwnd: isize, _message: &str) -> Result<bool, String> {
+    Ok(true)
+}
+
+/// Re-arm the form watcher when a tab navigates.
+pub fn inject_tab(wv: &WebView, tab: u64) {
+    #[cfg(windows)]
+    inject(&wv.webview(), tab);
+    #[cfg(not(windows))]
+    let _ = (wv, tab);
+}
+
+#[cfg(windows)]
 /// Ask Windows Hello to confirm the user (blocking; run off the UI thread).
 fn hello_verify(hwnd: isize, message: &str) -> Result<bool, String> {
     use windows_future::IAsyncOperation;
@@ -304,6 +353,7 @@ fn hello_verify(hwnd: isize, message: &str) -> Result<bool, String> {
     Ok(res == UserConsentVerificationResult::Verified)
 }
 
+#[cfg(windows)]
 pub fn hello_available() -> bool {
     use windows::Security::Credentials::UI::{UserConsentVerifier, UserConsentVerifierAvailability};
     std::thread::spawn(|| {
@@ -376,7 +426,10 @@ fn csv_field(s: &str) -> String {
 impl App {
     fn eval_in(&self, tab: u64, ctx: u64, expr: String) {
         if let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) {
+            #[cfg(windows)]
             cdp_fire(&wv.webview(), "Runtime.evaluate", &json!({ "expression": expr, "contextId": ctx }));
+            #[cfg(not(windows))]
+            let _ = (wv, ctx, expr);
         }
     }
 

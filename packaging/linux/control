@@ -1,0 +1,16 @@
+Package: rub
+Version: @VERSION@
+Section: web
+Priority: optional
+Architecture: amd64
+Installed-Size: @SIZE@
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libsoup-3.0-0
+Recommends: xdg-utils
+Suggests: ffmpeg, yt-dlp
+Provides: www-browser
+Maintainer: RUB <29687068+cailet0422@users.noreply.github.com>
+Homepage: https://github.com/cailet0422/RUB
+Description: Lightweight web browser written in Rust
+ RUB is a small, fast browser shell written in Rust on top of WebKitGTK,
+ with a document viewer, download organizer, capture tool, video saver,
+ bookmarks with folders, themes and a customizable start page.
