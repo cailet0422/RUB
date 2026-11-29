@@ -474,23 +474,21 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
         });
         util::log(|| format!("download {gid} started: {:?}", dl.request().and_then(|r| r.uri())));
         DOWNLOADS.with(|m| m.borrow_mut().insert(gid, dl.clone()));
+        let assigned = std::rc::Rc::new(Cell::new(false));
+        // Downloads that come from a page navigation already have their response:
+        // choose the destination now (WebKit then skips decide-destination).
+        if let Some(name) = dl.response().and_then(|r| r.suggested_filename()) {
+            assign_destination(dl, &name, gid, &p);
+            assigned.set(true);
+        }
         let p1 = p.clone();
+        let a1 = assigned.clone();
         dl.connect_decide_destination(move |d, suggested| {
-            let uri = d.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
-            let Some(path) = crate::downloads::destination_for(suggested, &uri) else {
-                util::log(|| format!("download {gid}: no destination (cancelled)"));
-                d.cancel();
-                return true;
-            };
-            util::log(|| format!("download {gid} -> {}", path.display()));
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+            util::log(|| format!("download {gid}: decide-destination ({suggested})"));
+            if !a1.get() {
+                a1.set(true);
+                assign_destination(d, suggested, gid, &p1);
             }
-            d.set_destination(&util::file_url(&path));
-            let resp = d.response();
-            let mime = resp.as_ref().and_then(|r| r.mime_type()).map(|m| m.to_string()).unwrap_or_default();
-            let total = resp.as_ref().map(|r| r.content_length() as i64).filter(|t| *t > 0).unwrap_or(-1);
-            run(&p1, move |app| app.on_gtk_download(gid, uri, path, mime, total));
             true
         });
         let p2 = p.clone();
@@ -515,14 +513,42 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
             run(&p3, move |app| app.on_gtk_download_done(gid, false, canceled, msg));
         });
         let p4 = p.clone();
-        dl.connect_finished(move |_| {
-            util::log(|| format!("download {gid} finished"));
+        dl.connect_finished(move |d| {
+            util::log(|| format!("download {gid} finished at {:?}", d.destination()));
+            if !assigned.get() {
+                // Saved by WebKit's own default: still list it in the organizer.
+                let path = d.destination().and_then(|u| util::path_from_file_url(&u)).unwrap_or_default();
+                let uri = d.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+                let total = d.received_data_length() as i64;
+                run(&p4, move |app| app.on_gtk_download(gid, uri, path, String::new(), total));
+            }
             if !failed.get() {
                 run(&p4, move |app| app.on_gtk_download_done(gid, true, false, String::new()));
             }
             DOWNLOADS.with(|m| m.borrow_mut().remove(&gid));
         });
     });
+}
+
+/// Pick the file for a download, tell WebKit, and register it with the organizer.
+fn assign_destination(d: &webkit2gtk::Download, suggested: &str, gid: u64, proxy: &Proxy) {
+    let uri = d.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+    let Some(path) = crate::downloads::destination_for(suggested, &uri) else {
+        util::log(|| format!("download {gid}: no destination (cancelled)"));
+        d.cancel();
+        return;
+    };
+    util::log(|| format!("download {gid} -> {}", path.display()));
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // GTK3 WebKit (webkit2gtk-4.1) takes a file URI here.
+    d.set_destination(&util::file_url(&path));
+    let resp = d.response();
+    let mime = resp.as_ref().and_then(|r| r.mime_type()).map(|m| m.to_string()).unwrap_or_default();
+    let total = resp.as_ref().map(|r| r.content_length() as i64).filter(|t| *t > 0).unwrap_or(-1);
+    let p = proxy.clone();
+    run(&p, move |app| app.on_gtk_download(gid, uri, path, mime, total));
 }
 
 pub fn cancel_download(gid: u64) {

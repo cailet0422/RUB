@@ -42,7 +42,7 @@ xdotool mousemove $((X + WIDTH - 58)) $((Y + 62)) click 1
 shot 7-downloads-popup 2
 key Escape
 # capture of the visible area (menu shortcut Ctrl+Shift+S opens region select; use the page action instead)
-find "$RUB_DATA_DIR" "$HOME/Downloads" -maxdepth 3 -name "*.zip" 2>/dev/null | tee shots/downloads.txt
+find "$RUB_DATA_DIR" "$HOME" -maxdepth 3 -name "*.zip" 2>/dev/null | tee shots/downloads.txt
 
 kill -0 $PID && echo RUNNING > shots/alive.txt
 kill $PID || true

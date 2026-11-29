@@ -375,7 +375,12 @@ pub fn path_from_file_url(u: &str) -> Option<PathBuf> {
     let rest = u.strip_prefix("file:///").or_else(|| u.strip_prefix("file://"))?;
     let rest = rest.split(['?', '#']).next()?;
     let dec = percent_encoding::percent_decode_str(rest).decode_utf8().ok()?;
-    Some(PathBuf::from(dec.replace('/', "\\")))
+    if cfg!(windows) {
+        Some(PathBuf::from(dec.replace('/', "\\")))
+    } else {
+        // `file:///home/a` -> `/home/a`
+        Some(PathBuf::from(format!("/{}", dec.trim_start_matches('/'))))
+    }
 }
 
 pub fn query_param(query: &str, key: &str) -> Option<String> {
