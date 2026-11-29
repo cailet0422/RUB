@@ -26,8 +26,10 @@ pub type Env = ();
 pub type DlOp = u64;
 
 thread_local! {
-    /// gtk::Fixed of each browser window, by window id.
+    /// gtk::Fixed of each browser window (toolbar + tabs), by window id.
     static CONTAINERS: RefCell<HashMap<isize, gtk::Fixed>> = RefCell::new(HashMap::new());
+    /// Layer above the tabs for menus/suggestions/toasts, by window id.
+    static POPUP_LAYERS: RefCell<HashMap<isize, gtk::Fixed>> = RefCell::new(HashMap::new());
     /// The persistent profile shared by every normal webview (leaked: lives as long as the process).
     static SHARED: RefCell<Option<&'static mut WebContext>> = const { RefCell::new(None) };
     /// WebKit view of each tab (for `window.open` related views).
@@ -91,12 +93,20 @@ pub fn build_ui(window: &Window, s: UiSpec) -> WebView {
     if s.first.is_some() {
         HW_ACCEL.with(|h| h.set(s.hw_accel));
     }
+    // Toolbar and tabs in a Fixed; popups in a second Fixed stacked on top of it.
+    // Pass-through lets clicks reach the pages except where a popup actually is.
+    let overlay = gtk::Overlay::new();
     let fixed = gtk::Fixed::new();
+    let layer = gtk::Fixed::new();
+    overlay.add(&fixed);
+    overlay.add_overlay(&layer);
+    overlay.set_overlay_pass_through(&layer, true);
     if let Some(vbox) = window.default_vbox() {
-        vbox.pack_start(&fixed, true, true, 0);
+        vbox.pack_start(&overlay, true, true, 0);
     }
-    fixed.show_all();
+    overlay.show_all();
     CONTAINERS.with(|m| m.borrow_mut().insert(s.wid as isize, fixed.clone()));
+    POPUP_LAYERS.with(|m| m.borrow_mut().insert(s.wid as isize, layer));
     let wid = s.wid;
     let p_ipc = s.proxy.clone();
     let proto = s.proto.clone();
@@ -150,19 +160,22 @@ pub fn reparent_tab(wv: &WebView, handle: isize) {
 
 pub fn unregister_window(id: u64) {
     CONTAINERS.with(|m| m.borrow_mut().remove(&(id as isize)));
+    POPUP_LAYERS.with(|m| m.borrow_mut().remove(&(id as isize)));
 }
 
-/// Put a webview above its siblings (popups over tabs).
-pub fn raise(wv: &WebView) {
-    // WebKitWebView has its own GdkWindow: restack it above the sibling tab views.
-    if let Some(gw) = wv.webview().window() {
-        gw.raise();
+/// Popups live in their own layer above the tabs, so nothing to restack.
+pub fn raise(_wv: &WebView) {}
+
+/// Move the popup webview into another window's popup layer.
+pub fn reparent_overlay(wv: &WebView, handle: isize) {
+    if let Some(f) = POPUP_LAYERS.with(|m| m.borrow().get(&handle).cloned()) {
+        let _ = wv.reparent(&f);
     }
 }
 
 /// Build the popup (menus, suggestions, toasts) webview inside a window.
 pub fn build_overlay(handle: isize, url: &str, bg: (u8, u8, u8, u8), theme: u8, proxy: &Proxy, src: Src) -> Option<WebView> {
-    let fixed = container(handle)?;
+    let fixed = POPUP_LAYERS.with(|m| m.borrow().get(&handle).cloned())?;
     let p = proxy.clone();
     let wv = with_shared(|wc| {
         WebViewBuilder::new_with_web_context(wc)

@@ -113,7 +113,7 @@ impl PopupWin {
         {
             if self.hwnd != owner {
                 if let Some(wv) = &self.wv {
-                    hooks::reparent_tab(wv, owner);
+                    hooks::reparent_overlay(wv, owner);
                 }
                 self.hwnd = owner;
             }
@@ -385,7 +385,17 @@ impl App {
 
     pub fn hide_popup(&mut self) {
         if self.popup.visible {
+            let had_focus = !self.popup.noactivate;
             self.popup.hide();
+            // Linux: the popup is a view inside the window; give the keyboard back to the page.
+            #[cfg(not(windows))]
+            if had_focus {
+                if let Some(wv) = self.active_wv() {
+                    let _ = wv.focus();
+                }
+            }
+            #[cfg(windows)]
+            let _ = had_focus;
             self.popup_eval("P.hidden()");
             if self.popup.kind == "capture_region" {
                 if let Ok(mut c) = self.proto.capture.lock() {
