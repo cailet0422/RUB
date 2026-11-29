@@ -74,6 +74,11 @@
       up.style.color = "var(--accent-2)";
       box.append(up, sep());
     }
+    // RUB + web engine memory in one number; opens the task manager.
+    if (d.mem) {
+      const mb = d.mem >= 1024 ** 3 ? (d.mem / 1024 ** 3).toFixed(2) + " GB" : Math.round(d.mem / 1024 ** 2) + " MB";
+      box.append(mi("activity", t("m_mem").replace("{v}", mb), { cls: "mem-line", click: () => act("task_manager") }), sep());
+    }
     box.append(...[
       mi("plus", t("m_new_tab"), { sc: "Ctrl+T", click: () => act("new_tab") }),
       mi("window", t("m_new_window"), { sc: "Ctrl+N", click: () => act("new_window") }),
@@ -109,7 +114,7 @@
       mi("camera", t("m_capture"), { sc: "Ctrl+Shift+S", click: () => act("capture_region") }),
       mi("printer", t("m_print"), { sc: "Ctrl+P", click: () => act("print") }),
       mi("code", t("m_devtools"), { sc: "F12", click: () => act("devtools") }),
-      !LINUX && mi("activity", t("m_task"), { click: () => act("task_manager") }),
+      mi("activity", t("m_task"), { click: () => act("task_manager") }),
       sep(),
       mi("settings", t("m_settings"), { click: () => act("settings") }),
       mi("info", t("m_about"), { click: () => act("about") }),

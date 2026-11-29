@@ -44,6 +44,10 @@ key Escape
 # capture of the visible area (menu shortcut Ctrl+Shift+S opens region select; use the page action instead)
 find "$RUB_DATA_DIR" "$HOME" -maxdepth 3 -name "*.zip" 2>/dev/null | tee shots/downloads.txt
 
+# RUB's task manager (total of RUB + WebKit processes)
+$B rub://task >> shots/rub.log 2>&1
+shot 8-task 6
+
 kill -0 $PID && echo RUNNING > shots/alive.txt
 kill $PID || true
 sleep 1

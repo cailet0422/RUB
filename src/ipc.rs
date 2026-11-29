@@ -75,6 +75,12 @@ impl App {
             }
             "accent_color" => Some(json!({ "color": crate::util::system_accent() })),
             "update_status" => Some(self.update_json()),
+            "task_info" => {
+                self.task_info(reply);
+                None
+            }
+            "task_tab" => Some(self.task_tab(u(m, "id"), &s(m, "action"))),
+            "task_sleep_all" => Some(self.task_sleep_all()),
             "update_check" => {
                 self.update_check(true);
                 Some(self.update_json())
@@ -389,8 +395,9 @@ impl App {
                 let align = if m.get("align").is_some() { s(m, "align") } else { "left".into() };
                 let data = match kind.as_str() {
                     "menu" => {
-                        let z = self.tab(self.active()).map(|t| t.zoom).unwrap_or(1.0);
-                        json!({ "update": if self.update.state == "ready" { self.update.release.as_ref().map(|r| r.version.clone()) } else { None }, "zoom": z, "theme": self.store.settings.theme, "dark": crate::app::theme_code(&self.store.settings.theme, &self.cw().window) == 2, "kind": self.cw().kind.as_str(), "bmBar": self.store.settings.show_bookmark_bar })
+                        // Refresh the memory total shown at the top of the menu.
+                        self.task_info(None);
+                        self.menu_data()
                     }
                     "media" => self.media_popup_data(),
                     "downloads" => self.dl_summary(),

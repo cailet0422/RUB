@@ -135,6 +135,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
         "/extensions" => Some("pages/extensions.html"),
         "/history" => Some("pages/history.html"),
         "/about" => Some("pages/about.html"),
+        "/task" => Some("pages/task.html"),
         "/passwords" => Some("pages/passwords.html"),
         "/chrome" => Some("chrome/index.html"),
         "/popup" => Some("popup/index.html"),

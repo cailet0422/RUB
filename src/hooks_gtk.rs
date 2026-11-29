@@ -597,9 +597,6 @@ pub fn stop(wv: &WebView) {
     wv.webview().stop_loading();
 }
 
-/// No engine task manager on Linux.
-pub fn open_task_manager(_wv: &WebView) {}
-
 pub fn clear_browsing_data(wv: &WebView) {
     let _ = wv.clear_all_browsing_data();
 }

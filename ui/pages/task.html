@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>작업 관리자</title>
+<link rel="stylesheet" href="/shared/theme.css">
+<link rel="stylesheet" href="/pages/pages.css">
+<script src="/shared/i18n.js"></script>
+<script src="/shared/brrr.js"></script>
+<script src="/pages/task.js" defer></script>
+</head>
+<body>
+<main class="content" style="height:100vh;max-width:1000px;margin:0 auto">
+  <div class="topbar">
+    <div class="logo" id="logo"></div><h1 data-i18n="tm_title">작업 관리자</h1>
+    <span class="spacer"></span>
+    <button class="btn" id="sleepall" data-i18n="tm_sleep_all"></button>
+  </div>
+
+  <section class="tm-summary">
+    <div class="tm-total"><b id="total">—</b><span id="sub"></span></div>
+    <div class="tm-bar" id="bar"></div>
+    <div class="tm-legend" id="legend"></div>
+  </section>
+
+  <h2 class="tm-h" data-i18n="tm_tabs"></h2>
+  <div class="rows tm-table" id="tabs"></div>
+
+  <h2 class="tm-h" data-i18n="tm_engine"></h2>
+  <div class="rows tm-table" id="engine"></div>
+
+  <p class="notebox tm-note" id="note"></p>
+</main>
+</body>
+</html>

@@ -501,14 +501,6 @@ pub fn stop(wv: &WebView) {
     }
 }
 
-pub fn open_task_manager(wv: &WebView) {
-    unsafe {
-        if let Ok(c6) = wv.webview().cast::<ICoreWebView2_6>() {
-            let _ = c6.OpenTaskManagerWindow();
-        }
-    }
-}
-
 pub fn clear_browsing_data(wv: &WebView) {
     let _ = wv.clear_all_browsing_data();
 }

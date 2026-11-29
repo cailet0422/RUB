@@ -43,7 +43,7 @@
       { type: "switch", key: "hw_accel", label: "s_hw_accel", desc: "s_hw_accel_d", restart: true },
       { type: "select", key: "tab_sleep_minutes", num: true, label: "s_sleep", desc: "s_sleep_d", options: () => mins([0, 5, 10, 30, 60]) },
       { type: "select", key: "tab_discard_minutes", num: true, label: "s_discard", desc: "s_discard_d", options: () => mins([0, 30, 60, 120, 240]) },
-      { type: "button", label: "s_task", btn: "open", fn: () => BRRR.send("action", { name: "task_manager" }), when: () => ST.os !== "linux" },
+      { type: "button", label: "s_task", desc: "s_task_d", btn: "open", fn: () => BRRR.send("action", { name: "task_manager" }) },
     ] },
     { id: "passwords", icon: "key", title: "s_passwords", rows: [
       { type: "switch", key: "pw_offer_save", label: "pw_offer" },

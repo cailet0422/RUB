@@ -161,3 +161,30 @@ body { background: var(--bg); overflow: hidden; }
 .th-sw button { width: 22px; height: 22px; border-radius: 11px; border: 2px solid transparent; padding: 0; }
 .th-sw button.on { border-color: var(--text); }
 .th-sep { height: 1px; background: var(--border); margin: 2px 0; }
+
+/* task manager */
+.tm-summary { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; margin-bottom: 22px; }
+.tm-total { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.tm-total b { font-size: 34px; font-weight: 800; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+.tm-total span { color: var(--text-3); font-size: 13px; }
+.tm-bar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: var(--surface-3); margin: 14px 0 10px; }
+.tm-bar > div { height: 100%; }
+.tm-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-2); }
+.tm-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.tm-legend i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+.tm-legend b { font-variant-numeric: tabular-nums; }
+.tm-h { font-size: 15px; margin: 0 0 10px; }
+.tm-table { margin-bottom: 22px; }
+.tm-row .tm-name { flex: 1; min-width: 0; }
+.tm-row .tm-name b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-row .tm-name small { display: block; color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-row .tm-state { width: 96px; flex: none; font-size: 12px; color: var(--text-3); }
+.tm-row .tm-state.s-active { color: var(--accent-2); font-weight: 600; }
+[data-theme="dark"] .tm-row .tm-state.s-active { color: var(--accent); }
+.tm-row .tm-mem { width: 110px; flex: none; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tm-row .tm-mini { height: 3px; border-radius: 2px; background: var(--surface-3); margin-top: 5px; overflow: hidden; }
+.tm-row .tm-mini i { display: block; height: 100%; background: var(--accent); }
+.tm-row .tm-cpu { width: 56px; flex: none; text-align: right; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tm-row .tm-act { width: 96px; flex: none; display: flex; justify-content: flex-end; gap: 2px; }
+.tm-row .tm-act button:disabled { opacity: .3; }
+.tm-note { margin-top: 4px; }

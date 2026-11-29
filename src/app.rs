@@ -130,6 +130,7 @@ pub struct App {
     shut_down: bool,
     pub pw: passwords::PwState,
     pub update: updater::UpdateState,
+    pub task: crate::taskman::TaskState,
 }
 
 pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -395,6 +396,7 @@ impl App {
             shut_down: false,
             pw: passwords::PwState::default(),
             update: updater::UpdateState::default(),
+            task: crate::taskman::TaskState::default(),
         };
         app.apply_window_chrome(1);
 
@@ -1663,11 +1665,8 @@ impl App {
                     wv.open_devtools();
                 }
             }
-            "task_manager" => {
-                if let Some(wv) = self.active_wv() {
-                    hooks::open_task_manager(wv);
-                }
-            }
+            // RUB's own task manager: RUB + engine memory in one place, per tab.
+            "task_manager" => self.open_page("task"),
             "print" => {
                 if let Some(wv) = self.active_wv() {
                     let _ = wv.print();

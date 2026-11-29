@@ -34,6 +34,7 @@ mod reg;
 #[cfg(windows)]
 mod setup;
 mod store;
+mod taskman;
 mod updater;
 mod util;
 mod xml;
