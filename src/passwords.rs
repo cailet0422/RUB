@@ -141,6 +141,8 @@ pub struct PwState {
     pub pending: Option<Pending>,
     pub verified_until: Option<Instant>,
     pub clip: Option<(Instant, String)>,
+    /// ID typed on the first step of a two-step login, per tab: (origin, ID, when).
+    pub step_user: std::collections::HashMap<u64, (String, String, Instant)>,
 }
 
 impl PwState {
@@ -159,11 +161,15 @@ impl PwState {
         if self.pending.as_ref().map(|p| p.at.elapsed() > Duration::from_secs(600)).unwrap_or(false) {
             self.pending = None;
         }
+        self.step_user.retain(|_, (_, _, at)| at.elapsed() < Duration::from_secs(STEP_USER_SECS));
     }
     pub fn verified(&self) -> bool {
         self.verified_until.map(|t| Instant::now() < t).unwrap_or(false)
     }
 }
+
+/// How long an ID from a login's first step waits for its password step.
+const STEP_USER_SECS: u64 = 15 * 60;
 
 // ------------------------------------------------------------------ page wiring
 
@@ -172,33 +178,71 @@ const PW_JS: &str = r#"(() => {
   const post = (o) => { try { __brrrPw(JSON.stringify(o)); } catch (e) {} };
   const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   const pwFields = () => [...document.querySelectorAll('input[type=password]')].filter(vis);
-  const isText = (i) => ['text', 'email', 'tel', ''].includes((i.getAttribute('type') || '').toLowerCase()) && vis(i) && !i.disabled;
+  const typeOf = (i) => (i.getAttribute('type') || '').toLowerCase();
+  const isText = (i) => ['text', 'email', 'tel', ''].includes(typeOf(i)) && vis(i) && !i.disabled;
+  const USER_RE = /user|login|mail|account|identifier|^id$|_id$|아이디|사용자/i;
+  const hint = (i) => (i.name || '') + ' ' + (i.id || '') + ' ' + (i.autocomplete || '') + ' ' + (i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '');
+  const looksUser = (i) => typeOf(i) === 'email' || USER_RE.test(hint(i));
   const userFieldFor = (pw) => {
     const scope = pw.form || document;
     const inputs = [...scope.querySelectorAll('input')].filter(isText);
     let best = null;
     for (const i of inputs) { if (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING) best = i; }
-    if (!best) best = inputs.find((i) => /user|login|mail|id|account|아이디/i.test((i.name || '') + (i.id || '') + (i.autocomplete || '') + (i.placeholder || '')));
+    if (!best) best = inputs.find(looksUser);
     return best || null;
+  };
+  // Two-step logins (Google, Microsoft...): on the password step the ID is no longer an
+  // editable box; it is kept in a hidden input or shown as a label.
+  const hiddenUser = () => {
+    for (const i of document.querySelectorAll('input')) {
+      const v = (i.value || '').trim();
+      if (!v || v.length > 200 || ['password', 'checkbox', 'radio', 'submit', 'button', 'image', 'file'].includes(typeOf(i))) continue;
+      if ((i.autocomplete || '').toLowerCase().includes('username') || /^(identifier|username|user_?name|email|login|loginfmt|user_?id|login_?id|account)$/i.test(i.name || '')) return v;
+    }
+    for (const el of document.querySelectorAll('[data-email],[data-identifier],[data-username]')) {
+      const v = (el.getAttribute('data-email') || el.getAttribute('data-identifier') || el.getAttribute('data-username') || '').trim();
+      if (v && v.length <= 200) return v;
+    }
+    return '';
+  };
+  // An ID box shown without a password box (first step of a two-step login).
+  // strict: only boxes the site marks as the login ID (autocomplete="username").
+  const userStep = (strict) => {
+    if (pwFields().length) return null;
+    const ins = [...document.querySelectorAll('input')].filter(isText);
+    return ins.find((i) => (i.autocomplete || '').toLowerCase().includes('username')) || (strict ? null : ins.find(looksUser)) || null;
   };
   let lastSent = '';
   const capture = () => {
     const pw = pwFields().find((p) => p.value);
     if (!pw || pw.autocomplete === 'one-time-code') return;
     const u = userFieldFor(pw);
-    const user = u ? u.value.trim() : '';
+    const user = (u ? u.value.trim() : '') || hiddenUser();
     const key = user + '\u0000' + pw.value;
     if (key === lastSent) return;
     lastSent = key;
     post({ t: 'capture', origin: location.origin, user, pass: pw.value });
   };
-  document.addEventListener('submit', () => capture(), true);
+  let lastUser = '';
+  const rememberUser = () => {
+    const f = userStep(false);
+    const v = f ? f.value.trim() : '';
+    if (!v || v.length > 200 || v === lastUser) return;
+    lastUser = v;
+    post({ t: 'user', origin: location.origin, user: v });
+  };
+  const onSubmitLike = () => { capture(); rememberUser(); };
+  document.addEventListener('submit', onSubmitLike, true);
+  // Read the fields right away (this capture-phase listener runs before the page's own
+  // handler, which may swap the form out) and once more after it (values it set).
   document.addEventListener('click', (e) => {
     const b = e.target && e.target.closest && e.target.closest('button,input[type=submit],input[type=button],input[type=image],[role=button],a');
-    if (b && pwFields().some((p) => p.value)) setTimeout(capture, 0);
+    if (!b) return;
+    if (pwFields().some((p) => p.value)) { capture(); setTimeout(capture, 0); }
+    else if (userStep(false)) { rememberUser(); setTimeout(rememberUser, 0); }
   }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') setTimeout(capture, 0); }, true);
-  window.addEventListener('pagehide', capture, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') { onSubmitLike(); setTimeout(onSubmitLike, 0); } }, true);
+  window.addEventListener('pagehide', onSubmitLike, true);
   const setVal = (el, v) => {
     const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
     el.focus();
@@ -208,7 +252,13 @@ const PW_JS: &str = r#"(() => {
   };
   window.__brrrPwFill = (user, pass, force) => {
     const pw = pwFields()[0];
-    if (!pw) return false;
+    if (!pw) {
+      // First step of a two-step login: only the ID.
+      const f = userStep(true);
+      if (!f || !user || (f.value && !force)) return false;
+      setVal(f, user);
+      return true;
+    }
     if (pw.value && !force) return false;
     const u = userFieldFor(pw);
     if (u && user && (!u.value || force)) setVal(u, user);
@@ -217,10 +267,10 @@ const PW_JS: &str = r#"(() => {
     return true;
   };
   let queries = 0, timer = null;
-  const query = () => { if (queries >= 4 || !pwFields().length) return; queries++; post({ t: 'query', origin: location.origin }); };
+  const query = () => { if (queries >= 4 || (!pwFields().length && !userStep(true))) return; queries++; post({ t: 'query', origin: location.origin }); };
   const schedule = () => { clearTimeout(timer); timer = setTimeout(query, 350); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule); else schedule();
-  try { new MutationObserver(() => { if (queries < 4 && document.querySelector('input[type=password]')) schedule(); }).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
+  try { new MutationObserver(() => { if (queries < 4 && document.querySelector('input[type=password],input[autocomplete*=username]')) schedule(); }).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
 })();"#;
 
 #[cfg(windows)]
@@ -458,11 +508,25 @@ impl App {
                     }
                 }
             }
+            Some("user") => {
+                // First step of a two-step login: keep the ID for the password step.
+                let user = v.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if !user.is_empty() && user.chars().count() <= 200 {
+                    self.pw.step_user.insert(tab, (origin, user, Instant::now()));
+                }
+            }
             Some("capture") => {
                 if !self.store.settings.pw_offer_save || self.store.vault.never.contains(&origin) {
                     return;
                 }
-                let user = v.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let mut user = v.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                // The password step of a two-step login no longer shows the ID box.
+                if let Some((o, u, at)) = self.pw.step_user.get(&tab) {
+                    if user.is_empty() && *o == origin && at.elapsed() < Duration::from_secs(STEP_USER_SECS) {
+                        user = u.clone();
+                    }
+                }
+                self.pw.step_user.remove(&tab);
                 let pass = v.get("pass").and_then(Value::as_str).unwrap_or("").to_string();
                 if pass.is_empty() || pass.len() > 512 {
                     return;
