@@ -28,15 +28,22 @@ shot 4-newtab 4
 
 # address bar suggestions
 key ctrl+l
+sleep 1
 xdotool type --delay 60 "rust"
 shot 5-suggest 3
 key Escape
 
 # a download (zip) goes to the organizer
 key ctrl+l
+sleep 1
 xdotool type --delay 20 "https://github.com/cailet0422/RUB/archive/refs/heads/main.zip"
 key Return
 shot 6-download 15
+# the download organizer popup (toolbar download button, third from the right)
+xdotool mousemove $((X + WIDTH - 58)) $((Y + 62)) click 1
+shot 7-downloads-popup 2
+key Escape
+# capture of the visible area (menu shortcut Ctrl+Shift+S opens region select; use the page action instead)
 find "$RUB_DATA_DIR" "$HOME/Downloads" -maxdepth 3 -name "*.zip" 2>/dev/null | tee shots/downloads.txt
 
 kill -0 $PID && echo RUNNING > shots/alive.txt
