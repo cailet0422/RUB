@@ -481,6 +481,18 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
             assign_destination(dl, &name, gid, &p);
             assigned.set(true);
         }
+        // Otherwise as soon as the response (and its file name) arrives.
+        let p0 = p.clone();
+        let a0 = assigned.clone();
+        dl.connect_response_notify(move |d| {
+            if a0.get() {
+                return;
+            }
+            let name = d.response().and_then(|r| r.suggested_filename()).map(|n| n.to_string()).unwrap_or_default();
+            util::log(|| format!("download {gid}: response ({name})"));
+            a0.set(true);
+            assign_destination(d, &name, gid, &p0);
+        });
         let p1 = p.clone();
         let a1 = assigned.clone();
         dl.connect_decide_destination(move |d, suggested| {
@@ -517,7 +529,7 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
             util::log(|| format!("download {gid} finished at {:?}", d.destination()));
             if !assigned.get() {
                 // Saved by WebKit's own default: still list it in the organizer.
-                let path = d.destination().and_then(|u| util::path_from_file_url(&u)).unwrap_or_default();
+                let path = d.destination().map(|u| dest_path(&u)).unwrap_or_default();
                 let uri = d.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
                 let total = d.received_data_length() as i64;
                 run(&p4, move |app| app.on_gtk_download(gid, uri, path, String::new(), total));
@@ -542,13 +554,18 @@ fn assign_destination(d: &webkit2gtk::Download, suggested: &str, gid: u64, proxy
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    // GTK3 WebKit (webkit2gtk-4.1) takes a file URI here.
-    d.set_destination(&util::file_url(&path));
+    // Current WebKitGTK takes (and reports) a plain path here; very old ones wanted a file URI.
+    d.set_destination(&path.to_string_lossy());
     let resp = d.response();
     let mime = resp.as_ref().and_then(|r| r.mime_type()).map(|m| m.to_string()).unwrap_or_default();
     let total = resp.as_ref().map(|r| r.content_length() as i64).filter(|t| *t > 0).unwrap_or(-1);
     let p = proxy.clone();
     run(&p, move |app| app.on_gtk_download(gid, uri, path, mime, total));
+}
+
+/// A download destination as WebKit reports it: a path, or a `file://` URI on old versions.
+fn dest_path(d: &str) -> std::path::PathBuf {
+    if d.starts_with("file:") { util::path_from_file_url(d).unwrap_or_default() } else { std::path::PathBuf::from(d) }
 }
 
 pub fn cancel_download(gid: u64) {
