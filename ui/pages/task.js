@@ -85,8 +85,9 @@
     box.innerHTML = "";
     // Everything that isn't a tab: RUB itself, its own screens, the engine's shared processes.
     const groups = {};
-    d.procs.filter((p) => p.group !== "tabs").forEach((p) => {
-      const key = p.group === "engine" ? p.kind : p.group;
+    // Linux: page processes can't be split per tab, so they are listed here as one row.
+    d.procs.filter((p) => p.group !== "tabs" || !d.perTab).forEach((p) => {
+      const key = p.group === "tabs" ? "pages" : p.group === "engine" ? p.kind : p.group;
       const g = (groups[key] = groups[key] || { mem: 0, cpu: 0, n: 0, group: p.group, kind: p.kind });
       g.mem += p.mem;
       g.cpu += p.cpu;
@@ -95,7 +96,7 @@
     Object.entries(groups).sort((a, b) => b[1].mem - a[1].mem).forEach(([key, g]) => {
       const r = document.createElement("div");
       r.className = "r tm-row";
-      const label = key === "ui" ? "tm_p_ui" : key === "ext" ? "tm_p_ext" : KIND[g.kind] || "tm_p_helper";
+      const label = key === "pages" ? "tm_p_pages" : key === "ui" ? "tm_p_ui" : key === "ext" ? "tm_p_ext" : KIND[g.kind] || "tm_p_helper";
       const icon = key === "rub" || key === "ui" ? '<img src="/shared/rub16.png" alt="">' : ic(g.kind === "gpu" ? "activity" : "settings", 16);
       r.innerHTML = `<div class="ico">${icon}</div><div class="tm-name"><b></b><small></small></div><span class="tm-state"></span>
         <div class="tm-mem"><span></span></div><span class="tm-cpu"></span><div class="tm-act"></div>`;

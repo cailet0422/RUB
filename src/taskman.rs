@@ -308,6 +308,8 @@ impl App {
         let mut rows = vec![];
         let (mut total, mut g_rub, mut g_ui, mut g_tabs, mut g_engine, mut g_ext) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
         let mut tab_mem: HashMap<u64, (u64, f64, bool)> = HashMap::new();
+        // Linux can't tell which page process serves which tab: they all count as "tabs".
+        let per_tab = cfg!(windows);
         let mut seen = std::collections::HashSet::new();
         for p in &procs {
             if !seen.insert(p.pid) {
@@ -338,6 +340,9 @@ impl App {
                 }
                 g_tabs += mem;
                 "tabs"
+            } else if !per_tab && p.kind == "renderer" {
+                g_tabs += mem;
+                "tabs"
             } else if p.owners.contains(&Owner::Ui) {
                 g_ui += mem;
                 "ui"
@@ -353,7 +358,6 @@ impl App {
         let live: std::collections::HashSet<u32> = procs.iter().map(|p| p.pid).collect();
         self.task.cpu.retain(|pid, _| live.contains(pid));
         self.task.last_total = Some(total);
-        let per_tab = cfg!(windows);
         let mut tabs = vec![];
         for w in &self.wins {
             for t in &w.tabs {
