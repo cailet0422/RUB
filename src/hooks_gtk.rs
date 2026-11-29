@@ -53,6 +53,23 @@ fn with_shared<R>(f: impl FnOnce(&mut WebContext) -> R) -> R {
     })
 }
 
+/// wry gives every webview a download handler; this one applies RUB's folder rules
+/// (default folder, sort by type, ask where to save).
+fn dl_started(url: String, path: &mut std::path::PathBuf) -> bool {
+    let suggested = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    match crate::downloads::destination_for(&suggested, &url) {
+        Some(p) => {
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            util::log(|| format!("download {url} -> {}", p.display()));
+            *path = p;
+            true
+        }
+        None => false,
+    }
+}
+
 fn container(handle: isize) -> Option<gtk::Fixed> {
     CONTAINERS.with(|m| m.borrow().get(&handle).cloned())
 }
@@ -118,6 +135,7 @@ pub fn build_ui(window: &Window, s: UiSpec) -> WebView {
             b = b.with_asynchronous_custom_protocol("rub".into(), move |_id, req, resp| protocol::handle(proto.clone(), req, resp));
         }
         b.with_url(s.url)
+            .with_download_started_handler(dl_started)
             .with_bounds(s.bounds)
             .with_background_color(s.bg)
             .with_devtools(cfg!(debug_assertions))
@@ -180,6 +198,7 @@ pub fn build_overlay(handle: isize, url: &str, bg: (u8, u8, u8, u8), theme: u8, 
     let wv = with_shared(|wc| {
         WebViewBuilder::new_with_web_context(wc)
             .with_url(url)
+            .with_download_started_handler(dl_started)
             // A real size while hidden, so the page lays out and can measure itself.
             .with_bounds(crate::app::rect(0.0, 0.0, 900.0, 760.0))
             .with_visible(false)
@@ -279,6 +298,7 @@ fn configure(b: WebViewBuilder<'_>, c: TabCfg) -> WebViewBuilder<'_> {
     let [p1, p2, p3, p4, p5] = proxies;
     let _ = dark; // GTK-wide dark preference, see set_theme
     let mut b = b
+        .with_download_started_handler(dl_started)
         .with_bounds(bounds)
         .with_visible(visible)
         .with_devtools(true)
@@ -475,33 +495,22 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
         util::log(|| format!("download {gid} started: {:?}", dl.request().and_then(|r| r.uri())));
         DOWNLOADS.with(|m| m.borrow_mut().insert(gid, dl.clone()));
         let assigned = std::rc::Rc::new(Cell::new(false));
-        // Downloads that come from a page navigation already have their response:
-        // choose the destination now (WebKit then skips decide-destination).
-        if let Some(name) = dl.response().and_then(|r| r.suggested_filename()) {
-            assign_destination(dl, &name, gid, &p);
-            assigned.set(true);
-        }
-        // Otherwise as soon as the response (and its file name) arrives.
-        let p0 = p.clone();
-        let a0 = assigned.clone();
-        dl.connect_response_notify(move |d| {
-            if a0.get() {
-                return;
-            }
-            let name = d.response().and_then(|r| r.suggested_filename()).map(|n| n.to_string()).unwrap_or_default();
-            util::log(|| format!("download {gid}: response ({name})"));
-            a0.set(true);
-            assign_destination(d, &name, gid, &p0);
-        });
+        // The destination is chosen by `dl_started` (through wry); list the download once it is.
         let p1 = p.clone();
         let a1 = assigned.clone();
-        dl.connect_decide_destination(move |d, suggested| {
-            util::log(|| format!("download {gid}: decide-destination ({suggested})"));
-            if !a1.get() {
-                a1.set(true);
-                assign_destination(d, suggested, gid, &p1);
+        dl.connect_destination_notify(move |d| {
+            let Some(dest) = d.destination() else { return };
+            if a1.get() {
+                return;
             }
-            true
+            a1.set(true);
+            let path = dest_path(&dest);
+            util::log(|| format!("download {gid} saving to {}", path.display()));
+            let uri = d.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+            let resp = d.response();
+            let mime = resp.as_ref().and_then(|r| r.mime_type()).map(|m| m.to_string()).unwrap_or_default();
+            let total = resp.as_ref().map(|r| r.content_length() as i64).filter(|t| *t > 0).unwrap_or(-1);
+            run(&p1, move |app| app.on_gtk_download(gid, uri, path, mime, total));
         });
         let p2 = p.clone();
         let last = Cell::new(std::time::Instant::now());
@@ -540,27 +549,6 @@ fn hook_downloads(wk: &webkit2gtk::WebView, proxy: &Proxy) {
             DOWNLOADS.with(|m| m.borrow_mut().remove(&gid));
         });
     });
-}
-
-/// Pick the file for a download, tell WebKit, and register it with the organizer.
-fn assign_destination(d: &webkit2gtk::Download, suggested: &str, gid: u64, proxy: &Proxy) {
-    let uri = d.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
-    let Some(path) = crate::downloads::destination_for(suggested, &uri) else {
-        util::log(|| format!("download {gid}: no destination (cancelled)"));
-        d.cancel();
-        return;
-    };
-    util::log(|| format!("download {gid} -> {}", path.display()));
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    // Current WebKitGTK takes (and reports) a plain path here; very old ones wanted a file URI.
-    d.set_destination(&path.to_string_lossy());
-    let resp = d.response();
-    let mime = resp.as_ref().and_then(|r| r.mime_type()).map(|m| m.to_string()).unwrap_or_default();
-    let total = resp.as_ref().map(|r| r.content_length() as i64).filter(|t| *t > 0).unwrap_or(-1);
-    let p = proxy.clone();
-    run(&p, move |app| app.on_gtk_download(gid, uri, path, mime, total));
 }
 
 /// A download destination as WebKit reports it: a path, or a `file://` URI on old versions.
