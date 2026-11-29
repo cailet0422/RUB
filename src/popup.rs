@@ -18,13 +18,17 @@ use {crate::hooks::run, crate::protocol, wry::WebViewBuilder};
 #[cfg(windows)]
 use {
     std::cell::RefCell,
-    tao::dpi::{LogicalPosition, LogicalSize},
+    tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
     tao::window::{Window, WindowBuilder},
     windows::Win32::Foundation::HWND,
     windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
+    windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook},
-    windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, ShowWindow, WINEVENT_OUTOFCONTEXT},
+    windows::Win32::UI::WindowsAndMessaging::{
+        EVENT_SYSTEM_FOREGROUND, GA_ROOT, GetAncestor, GetForegroundWindow, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+        SetForegroundWindow, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, WINEVENT_OUTOFCONTEXT,
+    },
     wry::{WebViewBuilderExtWindows, WebViewExtWindows},
 };
 
@@ -42,6 +46,8 @@ pub struct PopupWin {
     pub seq: u64,
     pub closed: Option<(String, Instant)>,
     pub ready: bool,
+    #[cfg(windows)]
+    focused_seq: Option<u64>,
     pub queue: Vec<String>,
 }
 
@@ -87,6 +93,8 @@ impl PopupWin {
             seq: 0,
             closed: None,
             ready: false,
+            #[cfg(windows)]
+            focused_seq: None,
             queue: vec![],
         }
     }
@@ -127,11 +135,12 @@ impl PopupWin {
             unsafe {
                 let _ = ShowWindow(HWND(self.hwnd as _), SW_HIDE);
             }
-            #[cfg(not(windows))]
             if let Some(wv) = &self.wv {
                 let _ = wv.set_visible(false);
             }
             self.visible = false;
+            #[cfg(windows)]
+            { self.focused_seq = None; }
             self.closed = Some((self.kind.clone(), Instant::now()));
         }
     }
@@ -143,11 +152,14 @@ thread_local! {
 }
 
 #[cfg(windows)]
-unsafe extern "system" fn fg_proc(_h: HWINEVENTHOOK, _ev: u32, hwnd: HWND, _o: i32, _c: i32, _t: u32, _time: u32) {
-    let h = hwnd.0 as isize;
+unsafe extern "system" fn fg_proc(_h: HWINEVENTHOOK, _ev: u32, _hwnd: HWND, _o: i32, _c: i32, _t: u32, _time: u32) {
     FG_PROXY.with(|p| {
         if let Some(p) = &*p.borrow() {
-            run(p, move |app| app.on_foreground(h));
+            run(p, |app| {
+                // A queued foreground notification can predate the popup it would dismiss.
+                let h = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) }.0 as isize;
+                app.on_foreground(h);
+            });
         }
     });
 }
@@ -167,7 +179,7 @@ pub fn install_foreground_hook(proxy: &Proxy) {
 
 /// Kinds that toggle closed when their button is clicked again.
 fn toggles(kind: &str) -> bool {
-    !matches!(kind, "omni" | "toast" | "capture_region")
+    !matches!(kind, "omni" | "toast" | "capture_region" | "find")
 }
 
 pub struct Origin {
@@ -197,11 +209,18 @@ impl App {
     fn popup_area(&self) -> Option<(f64, f64, f64, f64)> {
         #[cfg(windows)]
         {
-            let m = self.cw().window.current_monitor()?;
-            let ms = m.scale_factor();
-            let mp = m.position().to_logical::<f64>(ms);
-            let msz = m.size().to_logical::<f64>(ms);
-            Some((mp.x, mp.y, msz.width, msz.height))
+            let owner = self.win(self.popup_win).unwrap_or(self.cw());
+            let scale = owner.window.scale_factor();
+            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let monitor = unsafe { MonitorFromWindow(HWND(owner.hwnd as _), MONITOR_DEFAULTTONEAREST) };
+            if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+                return None;
+            }
+            let work = info.rcWork;
+            Some((
+                f64::from(work.left) / scale, f64::from(work.top) / scale,
+                f64::from(work.right - work.left) / scale, f64::from(work.bottom - work.top) / scale,
+            ))
         }
         #[cfg(not(windows))]
         {
@@ -230,13 +249,14 @@ impl App {
                 .with_browser_accelerator_keys(false)
                 .with_hotkeys_zoom(false)
                 .with_devtools(cfg!(debug_assertions))
+                .with_bounds(crate::app::rect(0.0, 0.0, 320.0, 200.0))
                 .with_url(format!("{ORIGIN}/popup"))
                 .with_asynchronous_custom_protocol("rub".into(), move |_id, req, resp| protocol::handle(proto.clone(), req, resp))
                 .with_ipc_handler(move |req| {
                     let url = req.uri().to_string();
                     let _ = p.send_event(UserEvent::Ipc { src: Src::Popup, url, body: req.into_body() });
                 })
-                .build(&hooks::Parent(self.popup.hwnd));
+                .build_as_child(&hooks::Parent(self.popup.hwnd));
             if let Ok(wv) = wv {
                 hooks::attach_accel(&wv, Src::Popup, &self.proxy);
                 self.popup.wv = Some(wv);
@@ -298,6 +318,9 @@ impl App {
             self.popup.set_owner(owner);
             self.ext_popup.set_owner(owner);
         }
+        if self.popup.visible && self.popup.kind == "find" && kind != "find" {
+            self.stop_find_highlight();
+        }
         self.ensure_popup_wv();
         self.popup.seq += 1;
         self.popup.kind = kind.to_string();
@@ -329,20 +352,48 @@ impl App {
             (ip.x + b[0], ip.y + b[1], b[2] - b[0], b[3] - b[1])
         } else {
             let a = self.popup.anchor;
-            let w = w.clamp(60.0, 900.0);
-            let h = h.clamp(20.0, 760.0);
+            let area = self.popup_area();
+            let max_w = area.map(|(_, _, mw, _)| (mw - 16.0).max(120.0)).unwrap_or(1200.0);
+            let max_h = area.map(|(_, _, _, mh)| (mh - 16.0).max(120.0)).unwrap_or(1200.0);
+            let w = w.clamp(60.0, max_w);
+            let mut h = h.clamp(20.0, max_h);
             let mut x = ip.x
                 + match self.popup.align.as_str() {
                     "right" => a[2] - w,
                     "center" => (a[0] + a[2]) / 2.0 - w / 2.0,
                     _ => a[0],
                 };
-            let mut y = ip.y + a[3] + 4.0;
-            if let Some((mx, my, mw, mh)) = self.popup_area() {
+            let gap = if self.popup.kind == "find" { 0.0 } else { 4.0 };
+            let y_below = ip.y + a[3] + gap;
+            let mut y = y_below;
+            if let Some((mx, my, mw, mh)) = area {
                 x = x.clamp(mx + 4.0, (mx + mw - w - 4.0).max(mx + 4.0));
-                if y + h > my + mh - 4.0 {
-                    let up = ip.y + a[1] - h - 4.0;
-                    y = if up > my { up } else { (my + mh - h - 4.0).max(my) };
+                let work_bottom = my + mh - 6.0;
+                let work_top = my + 6.0;
+                let space_below = (work_bottom - y_below).max(0.0);
+                let space_above = (ip.y + a[1] - gap - work_top).max(0.0);
+                let is_ctx = matches!(self.popup.kind.as_str(), "tab_menu" | "bm_menu" | "tabbar_menu");
+                if is_ctx {
+                    if h <= space_below {
+                        y = y_below.max(work_top);
+                    } else if h <= space_above {
+                        y = (ip.y + a[1] - gap - h).max(work_top);
+                    } else if space_below >= space_above {
+                        h = space_below.max(120.0).min(h);
+                        y = y_below.max(work_top);
+                    } else {
+                        h = space_above.max(120.0).min(h);
+                        y = (ip.y + a[1] - gap - h).max(work_top);
+                    }
+                } else if h <= space_below {
+                    y = y_below.max(work_top);
+                } else if space_below >= 180.0 || space_below >= space_above {
+                    // Keep toolbar panels anchored below their button and scroll internally.
+                    h = space_below.max(120.0).min(h);
+                    y = y_below.max(work_top);
+                } else {
+                    h = space_above.max(120.0).min(h);
+                    y = (ip.y + a[1] - gap - h).max(work_top);
                 }
             }
             (x, y, w, h)
@@ -351,22 +402,78 @@ impl App {
     }
 
     #[cfg(windows)]
-    fn show_popup_at(&mut self, x: f64, y: f64, w: f64, h: f64) {
-        self.popup.win.set_inner_size(LogicalSize::new(w, h));
-        self.popup.win.set_outer_position(LogicalPosition::new(x, y));
-        if !self.popup.visible || self.popup.noactivate {
-            let how = if self.popup.noactivate { SW_SHOWNOACTIVATE } else { SW_SHOW };
-            unsafe {
-                let _ = ShowWindow(HWND(self.popup.hwnd as _), how);
+    fn popup_frame_insets(hwnd: HWND) -> (i32, i32, i32, i32) {
+        use windows::Win32::Foundation::{POINT, RECT};
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
+        let mut wr = RECT::default();
+        let mut cr = RECT::default();
+        let mut origin = POINT { x: 0, y: 0 };
+        unsafe {
+            if GetWindowRect(hwnd, &mut wr).is_err() || GetClientRect(hwnd, &mut cr).is_err() {
+                return (0, 0, 0, 0);
             }
+            let _ = ClientToScreen(hwnd, &mut origin);
         }
-        if !self.popup.noactivate {
-            self.popup.win.set_focus();
+        let left = (origin.x - wr.left).max(0);
+        let top = (origin.y - wr.top).max(0);
+        let extra_w = ((wr.right - wr.left) - (cr.right - cr.left)).max(0);
+        let extra_h = ((wr.bottom - wr.top) - (cr.bottom - cr.top)).max(0);
+        (left, top, extra_w, extra_h)
+    }
+
+    #[cfg(windows)]
+    fn set_popup_client_rect(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+        let (left, top, extra_w, extra_h) = Self::popup_frame_insets(hwnd);
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, x - left, y - top, w + extra_w, h + extra_h, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+        let mut cr = RECT::default();
+        if unsafe { GetClientRect(hwnd, &mut cr) }.is_ok() {
+            let cw = cr.right - cr.left;
+            let ch = cr.bottom - cr.top;
+            if cw != w || ch != h {
+                // Re-adjust once if moving onto a monitor with a different DPI changed the non-client frame.
+                let (left2, top2, extra_w2, extra_h2) = Self::popup_frame_insets(hwnd);
+                unsafe {
+                    let _ = SetWindowPos(hwnd, None, x - left2, y - top2, w + extra_w2, h + extra_h2, SWP_NOACTIVATE | SWP_NOZORDER);
+                    let _ = GetClientRect(hwnd, &mut cr);
+                }
+            }
+            return ((cr.right - cr.left).max(1), (cr.bottom - cr.top).max(1));
+        }
+        (w.max(1), h.max(1))
+    }
+
+    #[cfg(windows)]
+    fn show_popup_at(&mut self, x: f64, y: f64, w: f64, h: f64) {
+        let owner = self.win(self.popup_win).unwrap_or(self.cw());
+        let scale = owner.window.scale_factor();
+        let position = LogicalPosition::new(x, y).to_physical::<i32>(scale);
+        let size = LogicalSize::new(w, h).to_physical::<i32>(scale);
+        let hwnd = HWND(self.popup.hwnd as _);
+        let (cw, ch) = Self::set_popup_client_rect(hwnd, position.x, position.y, size.width, size.height);
+        if let Some(wv) = &self.popup.wv {
+            let _ = wv.set_bounds(wry::Rect {
+                position: PhysicalPosition::<i32>::new(0, 0).into(),
+                size: PhysicalSize::<i32>::new(cw, ch).into(),
+            });
+            let _ = wv.set_visible(true);
+        }
+        if !self.popup.visible {
+            let how = if self.popup.noactivate { SW_SHOWNOACTIVATE } else { SW_SHOW };
+            unsafe { let _ = ShowWindow(hwnd, how); }
+        }
+        self.popup.visible = true;
+        if !self.popup.noactivate && self.popup.focused_seq != Some(self.popup.seq) {
+            self.popup.focused_seq = Some(self.popup.seq);
+            unsafe { let _ = SetForegroundWindow(hwnd); }
             if let Some(wv) = &self.popup.wv {
                 let _ = wv.focus();
             }
         }
-        self.popup.visible = true;
     }
 
     #[cfg(not(windows))]
@@ -384,23 +491,45 @@ impl App {
     }
 
     pub fn hide_popup(&mut self) {
-        if self.popup.visible {
-            let had_focus = !self.popup.noactivate;
+        // Always advance seq so an in-flight `popup_size` measurement cannot re-show a dismissed popup.
+        self.popup.seq += 1;
+        let had_active = self.popup.visible || !self.popup.kind.is_empty();
+        if !had_active {
+            return;
+        }
+        let had_focus = !self.popup.noactivate;
+        let was_visible = self.popup.visible;
+        let was_kind = std::mem::take(&mut self.popup.kind);
+        #[cfg(windows)]
+        let popup_was_fg = was_visible && unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT).0 as isize == self.popup.hwnd };
+        if was_visible {
+            self.popup.kind = was_kind.clone();
             self.popup.hide();
-            // Linux: the popup is a view inside the window; give the keyboard back to the page.
-            #[cfg(not(windows))]
-            if had_focus {
-                if let Some(wv) = self.active_wv() {
-                    let _ = wv.focus();
-                }
+            self.popup.kind.clear();
+        }
+        if was_kind == "find" {
+            self.stop_find_highlight();
+        }
+        // Return keyboard focus to the page when the popup itself was active.
+        #[cfg(not(windows))]
+        if had_focus && was_visible {
+            if let Some(wv) = self.active_wv() {
+                let _ = wv.focus();
             }
-            #[cfg(windows)]
-            let _ = had_focus;
-            self.popup_eval("P.hidden()");
-            if self.popup.kind == "capture_region" {
-                if let Ok(mut c) = self.proto.capture.lock() {
-                    *c = None;
-                }
+        }
+        #[cfg(windows)]
+        if had_focus && popup_was_fg {
+            if let Some(w) = self.win(self.popup_win) {
+                unsafe { let _ = SetForegroundWindow(HWND(w.hwnd as _)); }
+            }
+            if let Some(wv) = self.active_wv() {
+                let _ = wv.focus();
+            }
+        }
+        self.popup_eval("P.hidden()");
+        if was_kind == "capture_region" {
+            if let Ok(mut c) = self.proto.capture.lock() {
+                *c = None;
             }
         }
     }
@@ -419,7 +548,13 @@ impl App {
     }
 
     pub fn on_foreground(&mut self, h: isize) {
-        if self.popup.visible && !self.popup.noactivate && h != self.popup.hwnd {
+        if h == 0 {
+            return;
+        }
+        let owner = self.win(self.popup_win).map(|w| w.hwnd).unwrap_or(0);
+        // Windows can briefly activate the owner on a WebView2 popup click.
+        // Owner clicks are dismissed by their own input event instead.
+        if self.popup.visible && !self.popup.noactivate && h != self.popup.hwnd && h != owner {
             self.hide_popup();
         }
         if self.ext_popup.visible && h != self.ext_popup.hwnd {
@@ -428,8 +563,13 @@ impl App {
         if let Some(w) = self.wins.iter().find(|w| w.hwnd == h) {
             self.cur = w.id;
         }
-        let owner = self.win(self.popup_win).map(|w| w.hwnd).unwrap_or(0);
         if self.popup.visible && self.popup.noactivate && self.popup.kind == "omni" && h != owner && h != self.popup.hwnd {
+            self.hide_popup();
+        }
+    }
+
+    pub fn popup_owner_click(&mut self, win: u64) {
+        if self.popup_win == win && (self.popup.visible || !self.popup.kind.is_empty()) && !self.popup.noactivate && self.popup.kind != "find" {
             self.hide_popup();
         }
     }
@@ -542,12 +682,28 @@ impl App {
         let ip = self.client_origin();
         let a = self.ext_popup.anchor;
         let mut x = ip.x + a[2] - w;
-        let y = ip.y + a[3] + 4.0;
-        if let Some((mx, _, mw, _)) = self.popup_area() {
+        let mut y = ip.y + a[3] + 4.0;
+        let mut w = w;
+        let mut h = h;
+        if let Some((mx, my, mw, mh)) = self.popup_area() {
+            w = w.min((mw - 16.0).max(120.0));
+            let space_below = (my + mh - y - 6.0).max(120.0);
+            h = h.min(space_below);
             x = x.clamp(mx + 4.0, (mx + mw - w - 4.0).max(mx + 4.0));
+            y = y.clamp(my + 4.0, (my + mh - h - 4.0).max(my + 4.0));
         }
-        self.ext_popup.win.set_inner_size(LogicalSize::new(w, h));
-        self.ext_popup.win.set_outer_position(LogicalPosition::new(x, y));
+        let owner = self.win(self.popup_win).unwrap_or(self.cw());
+        let scale = owner.window.scale_factor();
+        let position = LogicalPosition::new(x, y).to_physical::<i32>(scale);
+        let size = LogicalSize::new(w, h).to_physical::<i32>(scale);
+        let (cw, ch) = Self::set_popup_client_rect(HWND(self.ext_popup.hwnd as _), position.x, position.y, size.width, size.height);
+        if let Some(wv) = &self.ext_popup.wv {
+            let _ = wv.set_bounds(wry::Rect {
+                position: PhysicalPosition::<i32>::new(0, 0).into(),
+                size: PhysicalSize::<i32>::new(cw, ch).into(),
+            });
+            let _ = wv.set_visible(true);
+        }
         if !self.ext_popup.visible {
             unsafe {
                 let _ = ShowWindow(HWND(self.ext_popup.hwnd as _), SW_SHOW);

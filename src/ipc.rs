@@ -137,6 +137,9 @@ impl App {
                         win.ui_ready = true;
                     }
                     self.push_state_win(w);
+                    if self.win(w).and_then(|win| self.tab(win.active)).is_some_and(|tab| tab.url == NEWTAB) {
+                        self.focus_address(w);
+                    }
                 }
                 self.ensure_popup_wv();
                 let p = self.proxy.clone();
@@ -179,8 +182,22 @@ impl App {
                 self.activate(u(m, "id"));
                 ok
             }
-            "move_tab" => {
-                self.move_tab(u(m, "id"), u(m, "index") as usize);
+            "search_tab_pick" => {
+                if src == Src::Popup && self.popup.kind == "search_tabs" {
+                    self.choose_search_tab(u(m, "id"));
+                }
+                ok
+            }
+            "tab_drag_start" => {
+                if let Src::Ui(win) = src {
+                    self.begin_tab_drag(win, u(m, "id"), u(m, "sequence"), f(m, "x"), f(m, "y"));
+                }
+                ok
+            }
+            "tab_drag_end" => {
+                if let Src::Ui(win) = src {
+                    self.finish_tab_drag(win, u(m, "sequence"), f(m, "x"), f(m, "y"), u(m, "index") as usize);
+                }
                 ok
             }
             "mute_tab" => {
@@ -190,11 +207,57 @@ impl App {
             "tab_menu" => {
                 let id = u(m, "id");
                 let (x, y) = (f(m, "x"), f(m, "y"));
-                let count = self.win_of_tab(id).and_then(|w| self.win(w)).map(|w| w.tabs.len()).unwrap_or(1);
-                let t = self.tab(id).map(|t| json!({ "id": t.id, "muted": t.muted, "audio": t.audio, "count": count, "wins": self.wins.len(), "closed": !self.closed.is_empty() }));
+                let win_id = self.win_of_tab(id).unwrap_or(self.cur_id());
+                let (count, kind, idx, has_left, has_right, has_others, active_id) = self
+                    .win(win_id)
+                    .map(|w| {
+                        let i = w.tabs.iter().position(|t| t.id == id).unwrap_or(0);
+                        let left = w.tabs[..i].iter().any(|t| !t.pinned);
+                        let right = w.tabs.get(i + 1..).is_some_and(|s| s.iter().any(|t| !t.pinned));
+                        let others = w.tabs.iter().any(|t| t.id != id && !t.pinned);
+                        (w.tabs.len(), w.kind, i, left, right, others, w.active)
+                    })
+                    .unwrap_or((1, crate::hooks::WinKind::Normal, 0, false, false, false, 0));
+                let _ = idx;
+                let other_wins: Vec<Value> = self
+                    .wins
+                    .iter()
+                    .filter(|w| w.id != win_id && w.kind == kind)
+                    .map(|w| {
+                        let active_title = w
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == w.active)
+                            .map(|t| if t.title.is_empty() { protocol::to_display(&t.url) } else { t.title.clone() })
+                            .unwrap_or_default();
+                        json!({ "id": w.id, "title": active_title, "count": w.tabs.len() })
+                    })
+                    .collect();
+                let t = self.tab(id).map(|t| {
+                    json!({
+                        "id": t.id,
+                        "muted": t.muted,
+                        "audio": t.audio,
+                        "pinned": t.pinned,
+                        "canSleep": id != active_id && t.wv.is_some() && kind != crate::hooks::WinKind::Incognito,
+                        "count": count,
+                        "hasLeft": has_left,
+                        "hasRight": has_right,
+                        "hasOthers": has_others,
+                        "wins": self.wins.len(),
+                        "otherWins": other_wins,
+                        "closed": kind != crate::hooks::WinKind::Incognito && !self.closed.is_empty()
+                    })
+                });
                 if let Some(d) = t {
                     self.open_popup("tab_menu", d, [x, y, x, y], "left", false);
                 }
+                ok
+            }
+            "tabbar_menu" => {
+                let (x, y) = (f(m, "x"), f(m, "y"));
+                let closed = self.cw().kind != crate::hooks::WinKind::Incognito && !self.closed.is_empty();
+                self.open_popup("tabbar_menu", json!({ "closed": closed }), [x, y, x, y], "left", false);
                 ok
             }
             "tab_action" => {
@@ -207,27 +270,61 @@ impl App {
                         }
                     }
                     "duplicate" => self.duplicate_tab(id),
+                    "pin" => self.toggle_pin_tab(id),
                     "mute" => self.toggle_mute(id),
+                    "sleep" => {
+                        self.discard_tab(id);
+                    }
+                    "copy_url" => {
+                        if let Some(url) = self.tab(id).map(|t| protocol::to_display(&t.url)) {
+                            if !url.is_empty() {
+                                if let Ok(mut c) = arboard::Clipboard::new() {
+                                    let _ = c.set_text(url);
+                                }
+                                self.toast("info", json!({ "text": "copied" }));
+                            }
+                        }
+                    }
                     "close" => self.close_tab(id),
-                    "move_new_window" => {
-                        self.pending_wins.push(crate::app::PendingWin { kind: self.kind_of_tab(id), urls: vec![], session: None, adopt_tab: Some(id) });
+                    "move_new_window" => self.detach_tab(id, None),
+                    "move_to_window" => {
+                        let target = u(m, "target");
+                        if self.move_tab_to_window(id, target, usize::MAX) {
+                            self.cw().window.set_focus();
+                        }
                     }
                     "close_others" => {
                         let w = self.win_of_tab(id).unwrap_or(self.cur_id());
-                        let ids: Vec<u64> = self.win(w).map(|w| w.tabs.iter().map(|t| t.id).filter(|x| *x != id).collect()).unwrap_or_default();
+                        let ids: Vec<u64> = self.win(w).map(|w| w.tabs.iter().filter(|t| t.id != id && !t.pinned).map(|t| t.id).collect()).unwrap_or_default();
                         self.activate(id);
+                        for x in ids {
+                            self.close_tab(x);
+                        }
+                    }
+                    "close_left" => {
+                        let w = self.win_of_tab(id).unwrap_or(self.cur_id());
+                        let ids: Vec<u64> = self
+                            .win(w)
+                            .and_then(|w| {
+                                let i = w.tabs.iter().position(|t| t.id == id)?;
+                                Some(w.tabs[..i].iter().filter(|t| !t.pinned).map(|t| t.id).collect())
+                            })
+                            .unwrap_or_default();
                         for x in ids {
                             self.close_tab(x);
                         }
                     }
                     "close_right" => {
                         let w = self.win_of_tab(id).unwrap_or(self.cur_id());
-                        let tabs: Vec<u64> = self.win(w).map(|w| w.tabs.iter().map(|t| t.id).collect()).unwrap_or_default();
-                        if let Some(i) = tabs.iter().position(|t| *t == id) {
-                            let ids: Vec<u64> = tabs[i + 1..].to_vec();
-                            for x in ids {
-                                self.close_tab(x);
-                            }
+                        let ids: Vec<u64> = self
+                            .win(w)
+                            .and_then(|w| {
+                                let i = w.tabs.iter().position(|t| t.id == id)?;
+                                Some(w.tabs[i + 1..].iter().filter(|t| !t.pinned).map(|t| t.id).collect())
+                            })
+                            .unwrap_or_default();
+                        for x in ids {
+                            self.close_tab(x);
                         }
                     }
                     "reopen" => self.reopen_tab(),
@@ -286,9 +383,20 @@ impl App {
                 ok
             }
             "back" | "forward" | "reload" | "stop" | "home" => {
+                if cmd == "home" && b(m, "newtab") {
+                    let h = self.store.settings.home_url.clone();
+                    self.new_tab(Some(&h), !b(m, "background"), Some(self.active()));
+                    return ok;
+                }
+                if cmd == "reload" && b(m, "duplicate") {
+                    let a = self.active();
+                    self.duplicate_tab(a);
+                    return ok;
+                }
                 let a: &'static str = match cmd {
                     "back" => "back",
                     "forward" => "forward",
+                    "reload" if b(m, "hard") => "hard_reload",
                     "reload" => "reload",
                     "stop" => "stop",
                     _ => "home",
@@ -296,16 +404,114 @@ impl App {
                 self.on_action(a, src);
                 ok
             }
+            "nav_history" => {
+                let dir = s(m, "dir");
+                let rect = rect4(m);
+                let Some(wv) = self.active_wv() else { return ok };
+                let proxy = self.proxy.clone();
+                crate::hooks::get_nav_history(wv, &proxy, move |app, res| {
+                    let Ok(text) = res else { return };
+                    let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
+                    let cur = v.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
+                    let Some(entries) = v.get("entries").and_then(Value::as_array) else { return };
+                    let mut items = vec![];
+                    if dir == "fwd" {
+                        for (i, e) in entries.iter().enumerate() {
+                            if (i as i64) > cur {
+                                items.push(json!({
+                                    "id": e.get("id").and_then(Value::as_i64).unwrap_or(0),
+                                    "title": e.get("title").and_then(Value::as_str).unwrap_or(""),
+                                    "url": protocol::to_display(e.get("url").and_then(Value::as_str).unwrap_or("")),
+                                }));
+                            }
+                        }
+                    } else {
+                        for (i, e) in entries.iter().enumerate().rev() {
+                            if (i as i64) < cur {
+                                items.push(json!({
+                                    "id": e.get("id").and_then(Value::as_i64).unwrap_or(0),
+                                    "title": e.get("title").and_then(Value::as_str).unwrap_or(""),
+                                    "url": protocol::to_display(e.get("url").and_then(Value::as_str).unwrap_or("")),
+                                }));
+                            }
+                        }
+                    }
+                    items.truncate(18);
+                    if !items.is_empty() {
+                        app.open_popup("nav_history", json!({ "items": items }), rect, "left", false);
+                    }
+                });
+                ok
+            }
+            "nav_history_go" => {
+                self.hide_popup();
+                let entry_id = m.get("id").and_then(Value::as_i64).unwrap_or(0);
+                if entry_id != 0 {
+                    if let Some(wv) = self.active_wv() {
+                        crate::hooks::nav_to_history_entry(wv, entry_id, &self.proxy);
+                    }
+                }
+                ok
+            }
+            "find_query" => {
+                self.find_query_update(s(m, "query"), b(m, "caseSensitive"));
+                ok
+            }
+            "find_next" => {
+                self.find_step(true);
+                ok
+            }
+            "find_prev" => {
+                self.find_step(false);
+                ok
+            }
+            "find_close" => {
+                self.hide_popup();
+                ok
+            }
+            "site_adblock_toggle" => {
+                let host = s(m, "host");
+                self.hide_popup();
+                self.toggle_site_adblock(&host);
+                ok
+            }
+            "clear_browsing_data" => {
+                self.hide_popup();
+                if b(m, "history") {
+                    self.store.history.entries.clear();
+                    self.store.save_history();
+                    self.jump_dirty = true;
+                }
+                if b(m, "closed") {
+                    self.closed.clear();
+                    self.store.save_closed(&self.closed);
+                    self.jump_dirty = true;
+                }
+                if b(m, "cookies") {
+                    if let Some(wv) = self.active_wv() {
+                        crate::hooks::clear_browsing_data(wv);
+                    }
+                }
+                if b(m, "zoom") {
+                    self.store.site_zoom.clear();
+                    self.store.save_site_zoom();
+                }
+                self.toast("info", json!({ "text": "cleared" }));
+                ok
+            }
             "action" => {
                 let name = s(m, "name");
-                let keep = name.starts_with("zoom_");
+                let keep = name.starts_with("zoom_") || name == "find";
                 if !keep {
                     self.hide_popup();
                 }
                 let leaked: &'static str = match name.as_str() {
                     "new_tab" => "new_tab",
                     "reopen_tab" => "reopen_tab",
+                    "search_tabs" => "search_tabs",
                     "bookmarks" => "bookmarks",
+                    "bookmark_page" => "bookmark_page",
+                    "bookmark_all_tabs" => "bookmark_all_tabs",
                     "downloads" => "downloads",
                     "history" => "history",
                     "extensions" => "extensions",
@@ -320,6 +526,15 @@ impl App {
                     "devtools" => "devtools",
                     "task_manager" => "task_manager",
                     "print" => "print",
+                    "find" => "find",
+                    "find_next" => "find_next",
+                    "find_prev" => "find_prev",
+                    "view_source" => "view_source",
+                    "save_page" => "save_page",
+                    "open_clear_data" => "open_clear_data",
+                    "hard_reload" => "hard_reload",
+                    "mute" => "mute",
+                    "duplicate" => "duplicate",
                     "zoom_in" => "zoom_in",
                     "zoom_out" => "zoom_out",
                     "zoom_reset" => "zoom_reset",
@@ -328,11 +543,14 @@ impl App {
                     "clear_data" => "clear_data",
                     "quit" => "quit",
                     "focus_address" => "focus_address",
+                    "open_menu" => "open_menu",
                     "home" => "home",
                     "new_window" => "new_window",
                     "new_incognito" => "new_incognito",
                     "new_mobile" => "new_mobile",
                     "close_window" => "close_window",
+                    "move_tab_left" => "move_tab_left",
+                    "move_tab_right" => "move_tab_right",
                     "passwords" => "passwords",
                     "themes" => "themes",
                     "update_restart" => "update_restart",
@@ -377,11 +595,17 @@ impl App {
                 ok
             }
             "omni_sel" => {
-                self.ui_send("omni_sel", json!(s(m, "value")));
+                self.ui_send("omni_sel", json!({ "value": s(m, "value"), "tabId": u(m, "tabId") }));
                 ok
             }
             "omni_pick" => {
                 self.hide_popup();
+                let tab_id = u(m, "tabId");
+                if tab_id > 0 {
+                    self.ui_send("omni_done", json!(""));
+                    self.choose_search_tab(tab_id);
+                    return ok;
+                }
                 let v = s(m, "value");
                 self.ui_send("omni_done", json!(v));
                 self.navigate_active(&v);
@@ -399,10 +623,11 @@ impl App {
                         self.task_info(None);
                         self.menu_data()
                     }
+                    "site_info" => self.site_info_data(),
                     "media" => self.media_popup_data(),
                     "downloads" => self.dl_summary(),
                     "extensions" => self.ext_popup_data(),
-                    "star" => self.star_data(),
+                    "star" => self.star_data(u(m, "id")),
                     "pw_save" | "pw_site" => self.pw_popup_data(&kind),
                     "bm_folder" => {
                         let id = u(m, "id");
@@ -425,6 +650,12 @@ impl App {
             }
             "popup_close" => {
                 self.hide_popup();
+                ok
+            }
+            "popup_owner_click" => {
+                if let Src::Ui(win) = src {
+                    self.popup_owner_click(win);
+                }
                 ok
             }
             "toast_action" => {
@@ -478,9 +709,14 @@ impl App {
             "bm_open" => {
                 let id = u(m, "id");
                 let url = self.store.bookmarks.get(id).map(|n| n.url.clone()).unwrap_or_default();
+                let win_mode = s(m, "window");
                 self.hide_popup();
                 if !url.is_empty() {
-                    if b(m, "newtab") {
+                    if win_mode == "new" {
+                        self.request_window(crate::hooks::WinKind::Normal, vec![url]);
+                    } else if win_mode == "incognito" {
+                        self.request_window(crate::hooks::WinKind::Incognito, vec![url]);
+                    } else if b(m, "newtab") {
                         self.new_tab(Some(&url), !b(m, "background"), Some(self.active()));
                     } else {
                         let a = self.active();
@@ -489,6 +725,28 @@ impl App {
                     }
                 }
                 ok
+            }
+            "bm_bar_menu" => {
+                let id = u(m, "id");
+                let (x, y) = (f(m, "x"), f(m, "y"));
+                let node = if id > 0 { self.store.bookmarks.get(id).cloned() } else { None };
+                let has_page = self.tab(self.active()).is_some_and(|t| !t.url.starts_with(NEWTAB) && !t.url.is_empty());
+                self.open_popup("bm_menu", json!({ "node": node, "hasPage": has_page }), [x, y, x, y], "left", false);
+                ok
+            }
+            "bm_export" => {
+                let picked = rfd::FileDialog::new()
+                    .set_file_name("RUB-bookmarks.html")
+                    .add_filter("HTML", &["html", "htm"])
+                    .save_file();
+                match picked {
+                    Some(path) => {
+                        let html = crate::bookmark_html::export(&self.store.bookmarks.bar, &self.store.bookmarks.other);
+                        let saved = std::fs::write(&path, html.as_bytes()).is_ok();
+                        Some(json!({ "ok": saved, "path": path.to_string_lossy() }))
+                    }
+                    None => Some(json!({ "ok": false, "error": "cancel" })),
+                }
             }
             "bm_open_all" => {
                 let id = u(m, "id");
@@ -508,7 +766,22 @@ impl App {
                 let kind = if s(m, "kind") == "folder" { "folder" } else { "url" };
                 let parent = if u(m, "parent") == 0 { 1 } else { u(m, "parent") };
                 let idx = m.get("index").and_then(Value::as_u64).map(|i| i as usize);
-                let id = self.store.bookmarks.add(parent, idx, kind, &s(m, "title"), &s(m, "url"));
+                let mut url = s(m, "url").trim().to_string();
+                if kind == "url" {
+                    if url.is_empty() {
+                        return Some(json!({ "ok": false }));
+                    }
+                    if url.starts_with("rub://") || url.starts_with("brrr://") {
+                        url = protocol::to_internal(&url);
+                    }
+                }
+                let title_raw = s(m, "title");
+                let title = if title_raw.trim().is_empty() && kind == "url" {
+                    protocol::to_display(&url)
+                } else {
+                    title_raw
+                };
+                let id = self.store.bookmarks.add(parent, idx, kind, &title, &url);
                 self.store.save_bookmarks();
                 self.push_bookmarks();
                 Some(json!({ "ok": id.is_some(), "id": id }))
@@ -605,6 +878,41 @@ impl App {
 
             // ---------------------------------------------------- history
             "get_history" => Some(self.history_json(&s(m, "q"))),
+            "get_recent_closed" => {
+                let items: Vec<Value> = self
+                    .closed
+                    .iter()
+                    .rev()
+                    .enumerate()
+                    .take(12)
+                    .map(|(idx, item)| match item {
+                        crate::store::ClosedItem::Tab { tab, .. } => json!({
+                            "idx": idx,
+                            "kind": "tab",
+                            "title": if tab.title.is_empty() { protocol::to_display(&tab.url) } else { tab.title.clone() },
+                            "url": protocol::to_display(&tab.url),
+                            "count": 1
+                        }),
+                        crate::store::ClosedItem::Window { window, .. } => {
+                            let active = window.tabs.get(window.active).or_else(|| window.tabs.first());
+                            let title = active.map(|t| if t.title.is_empty() { protocol::to_display(&t.url) } else { t.title.clone() }).unwrap_or_default();
+                            let url = active.map(|t| protocol::to_display(&t.url)).unwrap_or_default();
+                            json!({
+                                "idx": idx,
+                                "kind": "window",
+                                "title": title,
+                                "url": url,
+                                "count": window.tabs.len()
+                            })
+                        }
+                    })
+                    .collect();
+                Some(json!(items))
+            }
+            "reopen_closed_item" => {
+                self.reopen_closed_at(u(m, "idx") as usize);
+                ok
+            }
             "history_remove" => {
                 let url = s(m, "url");
                 self.store.history.entries.retain(|e| e.url != url);
@@ -612,8 +920,7 @@ impl App {
                 ok
             }
             "history_clear" => {
-                self.store.history.entries.clear();
-                self.store.save_history();
+                self.clear_history();
                 ok
             }
             "clear_data" => {
@@ -745,7 +1052,41 @@ impl App {
         }
     }
 
-    fn star_data(&mut self) -> Value {
+    fn site_info_data(&self) -> Value {
+        let Some(t) = self.tab(self.active()) else { return json!({}) };
+        let web = is_web(&t.url);
+        let host = crate::app::zoom_site(&t.url).unwrap_or_default();
+        json!({
+            "url": protocol::to_display(&t.url),
+            "raw": t.url,
+            "host": host,
+            "web": web,
+            "secure": t.url.starts_with("https://"),
+            "internal": protocol::is_internal(&t.url),
+            "file": t.url.starts_with("file:"),
+            "zoom": t.zoom,
+            "muted": t.muted,
+            "audio": t.audio,
+            "adBlocking": self.store.settings.ad_blocking,
+            "siteAllowed": self.is_site_adblock_allowed(&t.url),
+            "adsBlocked": t.ads_blocked,
+            "os": std::env::consts::OS,
+        })
+    }
+
+    fn star_data(&mut self, edit_id: u64) -> Value {
+        if edit_id > 0 {
+            let Some(n) = self.store.bookmarks.get(edit_id).cloned() else { return json!({ "none": true }) };
+            return json!({
+                "id": n.id,
+                "title": n.title,
+                "url": n.url,
+                "isFolder": n.kind == "folder",
+                "parent": self.store.bookmarks.parent_of(n.id),
+                "folders": self.folder_list(),
+                "created": false,
+            });
+        }
         let Some(t) = self.tab(self.active()) else { return json!({}) };
         let (url, title) = (t.url.clone(), t.title.clone());
         if url.starts_with(NEWTAB) || url.is_empty() {
@@ -766,6 +1107,7 @@ impl App {
             "id": id,
             "title": n.as_ref().map(|n| n.title.clone()).unwrap_or(title),
             "url": url,
+            "isFolder": false,
             "parent": self.store.bookmarks.parent_of(id),
             "folders": self.folder_list(),
             "created": created,
@@ -792,16 +1134,33 @@ impl App {
             "whale" => (local.join("Naver\\Naver Whale\\User Data\\Default\\Bookmarks"), "웨일에서 가져옴"),
             "chrome" => (local.join("Google\\Chrome\\User Data\\Default\\Bookmarks"), "Chrome에서 가져옴"),
             "edge" => (local.join("Microsoft\\Edge\\User Data\\Default\\Bookmarks"), "Edge에서 가져옴"),
-            _ => match rfd::FileDialog::new().pick_file() {
+            _ => match rfd::FileDialog::new()
+                .add_filter("HTML / JSON", &["html", "htm", "json"])
+                .add_filter("All files", &["*"])
+                .pick_file()
+            {
                 Some(p) => (p, "가져온 북마크"),
                 None => return json!({ "ok": false, "error": "cancel" }),
             },
         };
         let Ok(text) = std::fs::read_to_string(&path) else { return json!({ "ok": false, "error": "notfound" }) };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else { return json!({ "ok": false, "error": "format" }) };
-        let n = self.store.bookmarks.import_chromium(&v, label);
-        self.store.save_bookmarks();
-        self.push_bookmarks();
+        let mut bookmarks = self.store.bookmarks.clone();
+        let n = if let Ok(v) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
+            bookmarks.import_chromium(&v, label)
+        } else if let Some((nodes, count)) = crate::bookmark_html::parse(&text) {
+            if count > 0 {
+                bookmarks.import_html(nodes, label);
+            }
+            count
+        } else {
+            return json!({ "ok": false, "error": "format" });
+        };
+        if n > 0 {
+            if self.store.commit_bookmark_import(bookmarks).is_err() {
+                return json!({ "ok": false, "error": "save" });
+            }
+            self.push_bookmarks();
+        }
         json!({ "ok": n > 0, "count": n })
     }
 
@@ -822,12 +1181,26 @@ impl App {
         let strip = |u: &str| -> String {
             u.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").to_lowercase()
         };
-        let mut cands: Vec<(i64, String, String, &'static str)> = vec![];
+        let mut cands: Vec<(i64, String, String, &'static str, u64)> = vec![];
+        let private = self.cw().kind == crate::hooks::WinKind::Incognito;
+        let active_id = self.active();
+        for w in self.wins.iter().filter(|w| (w.kind == crate::hooks::WinKind::Incognito) == private) {
+            for tab in &w.tabs {
+                if tab.id == active_id || tab.url.starts_with(NEWTAB) || tab.url.is_empty() {
+                    continue;
+                }
+                let su = strip(&tab.url);
+                if su.contains(&lower) || tab.title.to_lowercase().contains(&lower) {
+                    let score = 900 + if su.starts_with(&lower) { 1000 } else { 0 };
+                    cands.push((score, protocol::to_display(&tab.url), tab.title.clone(), "tab", tab.id));
+                }
+            }
+        }
         for bm in self.store.bookmarks.all_urls() {
             let su = strip(&bm.url);
             if su.contains(&lower) || bm.title.to_lowercase().contains(&lower) {
                 let score = 500 + if su.starts_with(&lower) { 1000 } else { 0 };
-                cands.push((score, bm.url.clone(), bm.title.clone(), "bookmark"));
+                cands.push((score, bm.url.clone(), bm.title.clone(), "bookmark", 0));
             }
         }
         let now = util::now_ms();
@@ -836,17 +1209,17 @@ impl App {
             if su.contains(&lower) || h.title.to_lowercase().contains(&lower) {
                 let age_h = (now.saturating_sub(h.last) / 3_600_000) as i64;
                 let score = (h.visits as i64 * 20).min(400) - age_h.min(300) + if su.starts_with(&lower) { 1000 } else { 0 };
-                cands.push((score, h.url.clone(), h.title.clone(), "history"));
+                cands.push((score, h.url.clone(), h.title.clone(), "history", 0));
             }
         }
         cands.sort_by(|a, b| b.0.cmp(&a.0));
         let mut seen = std::collections::HashSet::new();
         seen.insert(url.clone());
-        for (_, u, title, kind) in cands {
-            if seen.insert(u.clone()) {
-                items.push(json!({ "type": kind, "text": title, "url": u }));
+        for (_, u, title, kind, tab_id) in cands {
+            if kind == "tab" || seen.insert(u.clone()) {
+                items.push(json!({ "type": kind, "text": title, "url": u, "tabId": tab_id }));
             }
-            if items.len() >= 7 {
+            if items.len() >= 8 {
                 break;
             }
         }

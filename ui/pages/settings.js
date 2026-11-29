@@ -18,6 +18,7 @@
       { type: "select", key: "language", label: "s_language", desc: "s_language_d", options: () => [["ko", "한국어"], ["en", "English"], ["ja", "日本語"]] },
       { type: "select", key: "startup", label: "s_startup", options: () => [["newtab", t("s_startup_new")], ["restore", t("s_startup_restore")]] },
       { type: "text", key: "home_url", label: "s_home" },
+      { type: "switch", key: "mouse_gestures", label: "s_mouse_gestures", desc: "s_mouse_gestures_d", when: () => ST.os === "windows" },
     ] },
     { id: "appearance", icon: "sun", title: "s_appearance", rows: [
       { type: "seg", key: "theme", label: "s_theme", options: () => [["system", t("s_theme_system")], ["light", t("s_theme_light")], ["dark", t("s_theme_dark")]] },
@@ -50,10 +51,7 @@
       { type: "switch", key: "pw_autofill", label: "pw_autofill" },
       { type: "button", label: "s_pw_open", desc: "pw_hello_off", btn: "open", fn: () => BRRR.send("open_page", { name: "passwords" }) },
     ] },
-    { id: "privacy", icon: "lock", title: "s_privacy", rows: [
-      { type: "button", label: "s_clear_history", btn: "remove", danger: true, fn: async () => { if (confirm(t("h_clear_confirm"))) { await BRRR.call("history_clear"); BRRR.flash(t("s_cleared")); } } },
-      { type: "button", label: "s_clear_data", btn: "remove", danger: true, fn: () => { if (confirm(t("s_clear_data") + "?")) { BRRR.send("clear_data"); BRRR.flash(t("s_cleared")); } } },
-    ] },
+    { id: "privacy", icon: "lock", title: "s_privacy", custom: privacy },
     { id: "system", icon: "download", title: "s_system", custom: system },
     { id: "about", icon: "info", title: "s_about", custom: about },
   ];
@@ -199,6 +197,50 @@
     card.append(r);
   }
 
+  function privacy(card) {
+    if (ST.os === "windows") {
+      card.append(row({ type: "switch", key: "ad_blocking", label: "s_ad_blocking", desc: "s_ad_blocking_d" }));
+      const allowRow = document.createElement("div");
+      allowRow.className = "set-row";
+      allowRow.style.flexWrap = "wrap";
+      allowRow.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl" style="flex-wrap:wrap;justify-content:flex-end"></div>`;
+      allowRow.querySelector("b").textContent = t("s_adblock_allow");
+      allowRow.querySelector("small").textContent = t("s_adblock_allow_d");
+      const ctl = allowRow.querySelector(".ctl");
+      const list = S.adblock_allowlist || [];
+      if (!list.length) {
+        const empty = document.createElement("span");
+        empty.className = "muted";
+        empty.style.fontSize = "12px";
+        empty.textContent = t("s_adblock_allow_none");
+        ctl.append(empty);
+      } else {
+        list.forEach((host) => {
+          const chip = document.createElement("span");
+          chip.className = "chip";
+          chip.style.gap = "6px";
+          const txt = document.createElement("span");
+          txt.textContent = host;
+          const x = document.createElement("button");
+          x.className = "icon-btn";
+          x.style.cssText = "width:18px;height:18px";
+          x.innerHTML = ic("x", 12);
+          x.title = t("remove");
+          x.onclick = () => {
+            const next = (S.adblock_allowlist || []).filter((h) => h !== host);
+            set({ adblock_allowlist: next });
+            build();
+          };
+          chip.append(txt, x);
+          ctl.append(chip);
+        });
+      }
+      card.append(allowRow);
+    }
+    card.append(row({ type: "button", label: "s_clear_history", btn: "remove", danger: true, fn: async () => { if (confirm(t("h_clear_confirm"))) { await BRRR.call("history_clear"); BRRR.flash(t("s_cleared")); } } }));
+    card.append(row({ type: "button", label: "s_clear_data", btn: "remove", danger: true, fn: () => BRRR.send("action", { name: "open_clear_data" }) }));
+  }
+
   function video(card) {
     toolRow(card, { tool: "ytdlp", key: "ytdlp_path", label: "s_ytdlp", desc: "s_ytdlp_d", link: "https://github.com/yt-dlp/yt-dlp/releases/latest" });
     toolRow(card, { tool: "ffmpeg", key: "ffmpeg_path", label: "s_ffmpeg_path", desc: "s_ffmpeg_d", link: "https://ffmpeg.org/download.html" });
@@ -333,9 +375,9 @@
     if (el) el.scrollIntoView({ behavior: "smooth" });
   });
   BRRR.on("settings", (s) => {
-    const langChanged = s.language !== S.language;
+    const rebuild = s.language !== S.language || JSON.stringify(s.adblock_allowlist || []) !== JSON.stringify(S.adblock_allowlist || []);
     S = s;
-    if (langChanged) build();
+    if (rebuild) build();
   });
 
   BRRR.call("get_state").then(async (st) => {

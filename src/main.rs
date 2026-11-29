@@ -2,7 +2,10 @@
 //! RUB — a lightweight browser shell written in Rust on top of the system web engine
 //! (WebView2 on Windows, WebKitGTK on Linux).
 
+#[cfg(windows)]
+mod adblock_win;
 mod app;
+mod bookmark_html;
 mod capture;
 #[cfg(windows)]
 mod defaultbrowser;
@@ -28,6 +31,8 @@ mod jumplist;
 mod media;
 mod passwords;
 mod popup;
+#[cfg(windows)]
+mod tab_preview_win;
 mod protocol;
 #[cfg(windows)]
 mod reg;
@@ -55,7 +60,8 @@ fn main() {
         setup::run(m, &args);
         return;
     }
-    let after_update = args.iter().any(|a| a == "--after-update");
+    let after_update = args.iter().take_while(|a| a.as_str() != "--single-argument")
+        .any(|a| a == "--after-update");
     if after_update {
         // Started by the updater: let the old version exit first.
         updater::after_update(&args);

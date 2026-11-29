@@ -65,6 +65,7 @@
     const el = tabEl(tab.id);
     el.classList.toggle("active", tab.id === S.active);
     el.classList.toggle("sleeping", !!tab.sleeping);
+    el.classList.toggle("pinned", !!tab.pinned);
     const title = tab.newtab ? t("new_tab") : tab.title || tab.url || t("new_tab");
     const tt = el.querySelector(".tab-title");
     if (tt.textContent !== title) tt.textContent = title;
@@ -83,6 +84,7 @@
     au.title = t(tab.muted ? "t_unmute" : "t_mute");
   }
 
+  let lastScrolledActive = 0;
   function renderTabs() {
     const ids = new Set(S.tabs.map((x) => x.id));
     tabsEl.querySelectorAll(".tab").forEach((el) => { if (!ids.has(+el.dataset.id)) el.remove(); });
@@ -92,50 +94,120 @@
       updateTab(tab);
     });
     sizeTabs();
+    if (S.active && S.active !== lastScrolledActive) {
+      lastScrolledActive = S.active;
+      const activeEl = tabsEl.querySelector(`.tab[data-id="${S.active}"]`);
+      if (activeEl) activeEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }
 
   function sizeTabs() {
     const els = tabsEl.querySelectorAll(".tab");
-    els.forEach((el) => el.classList.toggle("narrow", el.getBoundingClientRect().width < 70));
+    els.forEach((el) => el.classList.toggle("narrow", !el.classList.contains("pinned") && el.getBoundingClientRect().width < 70));
   }
+
+  const dropIndicator = $("tab-drop-indicator");
+  function showDropIndicator(x, moving = 0) {
+    if (x == null) {
+      dropIndicator.classList.add("hidden");
+      return;
+    }
+    const tabs = [...tabsEl.querySelectorAll(".tab")].filter((tab) => +tab.dataset.id !== moving);
+    const barLeft = tabbar.getBoundingClientRect().left;
+    let posX = tabsEl.getBoundingClientRect().left - barLeft + 4;
+    if (tabs.length) {
+      const idx = tabs.findIndex((tab) => {
+        const r = tab.getBoundingClientRect();
+        return x < r.left + r.width / 2;
+      });
+      if (idx < 0) posX = tabs[tabs.length - 1].getBoundingClientRect().right - barLeft;
+      else posX = tabs[idx].getBoundingClientRect().left - barLeft;
+    }
+    dropIndicator.style.left = Math.max(4, Math.round(posX) - 1) + "px";
+    dropIndicator.classList.remove("hidden");
+  }
+
+  BRRR.tabDropIndex = (x, moving = 0) => {
+    const tabs = [...tabsEl.querySelectorAll(".tab")].filter((tab) => +tab.dataset.id !== moving);
+    const index = tabs.findIndex((tab) => {
+      const rect = tab.getBoundingClientRect();
+      return x < rect.left + rect.width / 2;
+    });
+    return index < 0 ? tabs.length : index;
+  };
+
+  let dragSequence = 0;
+  BRRR.on("tab_drag_clear", () => {
+    showDropIndicator(null);
+    window.dispatchEvent(new Event("rub-tab-drag-clear"));
+  });
+  BRRR.on("tab_drag_indicator", (d) => showDropIndicator(d && d.x != null ? d.x : null, 0));
 
   function bindTab(el, id) {
     let drag = null;
-    el.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target.closest("button")) return;
-      drag = { x: e.clientX, moved: false, startLeft: el.offsetLeft };
-      el.setPointerCapture(e.pointerId);
-      if (id !== S.active) BRRR.send("activate_tab", { id });
-    });
-    el.addEventListener("pointermove", (e) => {
-      if (!drag) return;
+    const outside = (e) => {
+      const rect = tabbar.getBoundingClientRect();
+      return e.clientX < rect.left - 24 || e.clientX > rect.right + 24
+        || e.clientY < rect.top - 24 || e.clientY > rect.bottom + 26;
+    };
+    const clear = () => {
+      drag?.events.abort();
+      drag = null;
+      el.classList.remove("dragging", "tear-off");
+      el.style.transform = "";
+      showDropIndicator(null);
+    };
+    const move = (e) => {
+      if (!drag || drag.pointer !== e.pointerId) return;
+      if (!(e.buttons & 1)) { clear(); return; }
       const dx = e.clientX - drag.x;
-      if (!drag.moved && Math.abs(dx) < 6) return;
+      const dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
       drag.moved = true;
       el.classList.add("dragging");
-      el.style.transform = `translateX(${dx}px)`;
-    });
-    const end = (e) => {
-      if (!drag) return;
-      if (drag.moved) {
-        const others = [...tabsEl.querySelectorAll(".tab")].filter((x) => x !== el);
-        const cx = el.getBoundingClientRect().left + el.offsetWidth / 2;
-        let idx = others.findIndex((o) => cx < o.getBoundingClientRect().left + o.offsetWidth / 2);
-        if (idx < 0) idx = others.length;
-        el.classList.remove("dragging");
-        el.style.transform = "";
-        BRRR.send("move_tab", { id, index: idx });
-      }
-      drag = null;
+      const out = outside(e);
+      el.classList.toggle("tear-off", out);
+      el.style.transform = `translate(${dx}px, ${dy}px)`;
+      if (out) showDropIndicator(null);
+      else showDropIndicator(e.clientX, id);
     };
-    el.addEventListener("pointerup", end);
-    el.addEventListener("pointercancel", end);
+    const finish = (e) => {
+      if (!drag || drag.pointer !== e.pointerId) return;
+      const rect = el.getBoundingClientRect();
+      BRRR.send("tab_drag_end", {
+        sequence: drag.sequence, x: e.clientX, y: e.clientY,
+        index: BRRR.tabDropIndex(rect.left + rect.width / 2, id),
+      });
+      clear();
+    };
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest("button")) return;
+      if (S.active !== id) BRRR.send("activate_tab", { id });
+      clear();
+      const events = new AbortController();
+      const sequence = ++dragSequence;
+      drag = { x: e.clientX, y: e.clientY, moved: false, pointer: e.pointerId, events, sequence };
+      BRRR.send("tab_drag_start", { id, sequence, x: e.clientX, y: e.clientY });
+      const options = { signal: events.signal };
+      window.addEventListener("pointermove", move, options);
+      window.addEventListener("pointerup", finish, options);
+      window.addEventListener("pointercancel", clear, options);
+      window.addEventListener("rub-tab-drag-clear", clear, options);
+      try { el.setPointerCapture(e.pointerId); } catch {}
+    });
+    el.addEventListener("dragstart", (e) => e.preventDefault());
     el.addEventListener("auxclick", (e) => { if (e.button === 1) { e.preventDefault(); BRRR.send("close_tab", { id }); } });
     el.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });
-    el.addEventListener("contextmenu", (e) => { e.preventDefault(); BRRR.send("tab_menu", { id, x: e.clientX, y: e.clientY }); });
+    el.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); BRRR.send("tab_menu", { id, x: e.clientX, y: e.clientY }); });
     el.querySelector(".tab-close").addEventListener("click", (e) => { e.stopPropagation(); BRRR.send("close_tab", { id }); });
     el.querySelector(".tab-audio").addEventListener("click", (e) => { e.stopPropagation(); BRRR.send("mute_tab", { id }); });
   }
+  tabsEl.addEventListener("wheel", (e) => {
+    if (tabsEl.scrollWidth > tabsEl.clientWidth && e.deltaY) {
+      e.preventDefault();
+      tabsEl.scrollLeft += e.deltaY;
+    }
+  }, { passive: false });
 
   // ------------------------------------------------------------ toolbar state
   function activeTab() { return S.tabs.find((x) => x.id === S.active); }
@@ -151,8 +223,11 @@
     rl.title = t(rl.dataset.tip);
     if (!S.editing) addr.value = tab.url || "";
     const si = $("siteicon");
-    si.className = "siteicon" + (tab.secure ? " secure" : "");
-    si.innerHTML = tab.internal ? '<div class="logo-mini"><img src="/shared/rub16.png" alt=""></div>' : tab.raw && tab.raw.startsWith("file:") ? ic("file", 15) : ic(tab.secure ? "lock" : tab.newtab ? "search" : "globe", 15);
+    const canDragUrl = !!(tab.raw && !tab.newtab && !tab.raw.startsWith("about:"));
+    si.className = "siteicon" + (tab.secure ? " secure" : "") + (canDragUrl ? " draggable" : "");
+    si.draggable = canDragUrl;
+    si.title = t(canDragUrl ? "site_info_drag" : "site_info");
+    si.innerHTML = tab.internal ? '<div class="logo-mini"><img src="/shared/rub16.png" draggable="false" alt=""></div>' : tab.raw && tab.raw.startsWith("file:") ? ic("file", 15) : ic(tab.secure ? "lock" : tab.newtab ? "search" : "globe", 15);
     const key = $("keybtn");
     key.classList.toggle("hidden", !(tab.pw > 0 || tab.pwPending));
     key.classList.toggle("pending", !!tab.pwPending);
@@ -164,6 +239,14 @@
     const z = $("zoomchip");
     z.classList.toggle("hidden", Math.abs((tab.zoom || 1) - 1) < 0.01);
     z.textContent = Math.round((tab.zoom || 1) * 100) + "%";
+    const ac = $("adchip");
+    const showAd = OS === "windows" && !tab.internal && !tab.newtab && tab.raw && /^https?:/.test(tab.raw) && (tab.adsBlocked > 0 || tab.adblockAllowed);
+    ac.classList.toggle("hidden", !showAd);
+    ac.classList.toggle("paused", !!tab.adblockAllowed);
+    if (showAd) {
+      ac.innerHTML = `${ic("shield", 12)}<span>${tab.adblockAllowed ? "OFF" : tab.adsBlocked}</span>`;
+      ac.title = tab.adblockAllowed ? t("site_adblock_paused") : t("site_ads_blocked", { n: tab.adsBlocked });
+    }
     const mb = $("mediabadge");
     mb.classList.toggle("hidden", !tab.media);
     mb.textContent = tab.media > 9 ? "9+" : tab.media || "";
@@ -202,14 +285,50 @@
   }
 
   // ------------------------------------------------------------ bookmark bar
+  const bmDropInd = document.createElement("div");
+  bmDropInd.id = "bm-drop-indicator";
+  bmDropInd.className = "bm-drop-indicator hidden";
+
+  function clearBmDrop() {
+    const bar = $("bmbar");
+    bar.classList.remove("drop-active");
+    bar.querySelectorAll(".bm-item.drop-folder").forEach((el) => el.classList.remove("drop-folder"));
+    bmDropInd.classList.add("hidden");
+  }
+
+  function bmDropTarget(clientX) {
+    const bar = $("bmbar");
+    const barRect = bar.getBoundingClientRect();
+    const items = [...bar.querySelectorAll(".bm-item:not(.bm-overflow)")].filter((el) => el.style.display !== "none");
+    for (const el of items) {
+      if (el.dataset.type !== "folder") continue;
+      const r = el.getBoundingClientRect();
+      if (clientX >= r.left + r.width * 0.2 && clientX <= r.right - r.width * 0.2) {
+        return { mode: "folder", folderId: +el.dataset.id, folderEl: el };
+      }
+    }
+    if (!items.length) {
+      return { mode: "insert", parent: 1, index: 0, x: 10 };
+    }
+    for (let i = 0; i < items.length; i++) {
+      const r = items[i].getBoundingClientRect();
+      if (clientX < r.left + r.width / 2) {
+        return { mode: "insert", parent: 1, index: i, x: Math.max(4, r.left - barRect.left - 1) };
+      }
+    }
+    const last = items[items.length - 1].getBoundingClientRect();
+    return { mode: "insert", parent: 1, index: items.length, x: Math.min(barRect.width - 6, last.right - barRect.left + 1) };
+  }
+
   function bmIcon(n) {
     if (n.type === "folder") return `<span class="fi">${ic("folder", 15)}</span>`;
     const src = BRRR.favicon(n.url);
-    return src ? `<img src="${src}" alt="">` : ic("globe", 14);
+    return src ? `<img src="${src}" draggable="false" alt="">` : ic("globe", 14);
   }
 
   function renderBar() {
     const bar = $("bmbar");
+    clearBmDrop();
     bar.classList.toggle("hidden", !S.state.showBookmarkBar);
     if (!S.state.showBookmarkBar) return;
     const items = S.state.bar || [];
@@ -220,12 +339,15 @@
       const l = bar.querySelector(".bm-link");
       l.textContent = t("import");
       l.onclick = () => BRRR.send("open_page", { name: "bookmarks" });
+      bar.appendChild(bmDropInd);
       return;
     }
     items.forEach((n) => {
       const b = document.createElement("button");
       b.className = "bm-item";
       b.dataset.id = n.id;
+      b.dataset.type = n.type;
+      b.draggable = true;
       b.title = n.type === "folder" ? n.title : `${n.title}\n${n.url}`;
       b.innerHTML = `${bmIcon(n)}<span class="t"></span>`;
       b.querySelector(".t").textContent = n.title || BRRR.host(n.url);
@@ -237,8 +359,23 @@
         else BRRR.send("bm_open", { id: n.id, newtab: e.ctrlKey || e.metaKey, background: e.ctrlKey && !e.shiftKey });
       });
       b.addEventListener("auxclick", (e) => { if (e.button === 1 && n.type !== "folder") BRRR.send("bm_open", { id: n.id, newtab: true, background: true }); });
+      b.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); BRRR.send("bm_bar_menu", { id: n.id, x: e.clientX, y: e.clientY }); });
+      b.addEventListener("dragstart", (e) => {
+        e.dataTransfer.effectAllowed = "copyMove";
+        e.dataTransfer.setData("text/brrr-bm", String(n.id));
+        if (n.type === "url" && n.url) {
+          e.dataTransfer.setData("text/uri-list", n.url);
+          e.dataTransfer.setData("text/plain", n.url);
+        }
+        b.classList.add("dragging");
+      });
+      b.addEventListener("dragend", () => {
+        b.classList.remove("dragging");
+        clearBmDrop();
+      });
       bar.appendChild(b);
     });
+    bar.appendChild(bmDropInd);
     fitBar();
   }
 
@@ -264,19 +401,30 @@
   }
 
   // ------------------------------------------------------------ address bar
+  let addrJustFocused = false;
   addr.addEventListener("focus", () => {
     omni.classList.add("focus");
+    addrJustFocused = true;
     setTimeout(() => addr.select(), 0);
+  });
+  addr.addEventListener("mouseup", (e) => {
+    if (addrJustFocused) {
+      addrJustFocused = false;
+      e.preventDefault();
+    }
   });
   addr.addEventListener("blur", () => {
     omni.classList.remove("focus");
+    addrJustFocused = false;
     S.editing = false;
+    S.omniTabId = 0;
     const tab = activeTab();
     if (tab) addr.value = tab.url || "";
     setTimeout(() => BRRR.send("omni_close"), 160);
   });
   addr.addEventListener("input", () => {
     S.editing = true;
+    S.omniTabId = 0;
     BRRR.send("omni_input", { text: addr.value, rect: rectOf(omni) });
   });
   addr.addEventListener("keydown", (e) => {
@@ -285,8 +433,17 @@
       BRRR.send("omni_key", { dir: e.key === "ArrowDown" ? "down" : "up" });
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const v = addr.value.trim();
+      if (S.omniTabId) {
+        const tid = S.omniTabId;
+        S.omniTabId = 0;
+        S.editing = false;
+        BRRR.send("omni_pick", { value: "", tabId: tid });
+        addr.blur();
+        return;
+      }
+      let v = addr.value.trim();
       if (!v) return;
+      if (e.ctrlKey && !e.altKey && !/[\s.:/]/.test(v)) v = `https://www.${v}.com/`;
       BRRR.send("omni_close");
       BRRR.send("navigate", { text: v, newtab: e.altKey });
       S.editing = false;
@@ -301,12 +458,68 @@
   });
 
   // ------------------------------------------------------------ buttons
+  window.addEventListener("pointerdown", (e) => {
+    if (e.isTrusted) BRRR.send("popup_owner_click");
+  }, true);
+  window.addEventListener("mouseup", (e) => {
+    if (e.button === 3) { e.preventDefault(); BRRR.send("back"); }
+    else if (e.button === 4) { e.preventDefault(); BRRR.send("forward"); }
+  }, true);
   $("newtab").onclick = () => BRRR.send("new_tab");
   $("back").onclick = () => BRRR.send("back");
+  $("back").addEventListener("contextmenu", (e) => { e.preventDefault(); if (!$("back").disabled) BRRR.send("nav_history", { dir: "back", rect: rectOf($("back")) }); });
   $("fwd").onclick = () => BRRR.send("forward");
-  $("reload").onclick = () => { const tab = activeTab(); BRRR.send(tab && tab.loading ? "stop" : "reload"); };
-  $("home").onclick = () => BRRR.send("home");
+  $("fwd").addEventListener("contextmenu", (e) => { e.preventDefault(); if (!$("fwd").disabled) BRRR.send("nav_history", { dir: "fwd", rect: rectOf($("fwd")) }); });
+  $("reload").onclick = (e) => { const tab = activeTab(); BRRR.send(tab && tab.loading ? "stop" : "reload", { hard: e.shiftKey || e.ctrlKey }); };
+  $("reload").addEventListener("auxclick", (e) => { if (e.button === 1) { e.preventDefault(); BRRR.send("reload", { duplicate: true }); } });
+  $("home").onclick = (e) => BRRR.send("home", { newtab: e.ctrlKey || e.metaKey, background: e.ctrlKey && !e.shiftKey });
+  $("home").addEventListener("auxclick", (e) => { if (e.button === 1) { e.preventDefault(); BRRR.send("home", { newtab: true, background: true }); } });
+  $("siteicon").onclick = () => popup("site_info", $("siteicon"), "left");
+  $("siteicon").addEventListener("dragstart", (e) => {
+    const tab = activeTab();
+    if (!tab || tab.newtab || !tab.raw || tab.raw.startsWith("about:")) {
+      e.preventDefault();
+      return;
+    }
+    const url = tab.raw;
+    const display = tab.url || tab.raw;
+    const title = (tab.title || BRRR.host(display) || display).trim();
+    e.dataTransfer.effectAllowed = "copyLink";
+    e.dataTransfer.setData("application/x-rub-url", JSON.stringify({ url, title }));
+    e.dataTransfer.setData("text/uri-list", display);
+    e.dataTransfer.setData("text/plain", display);
+    BRRR.send("omni_close");
+  });
+  addr.addEventListener("dragstart", (e) => {
+    addrJustFocused = false;
+    BRRR.send("omni_close");
+    const sel = addr.value.slice(addr.selectionStart || 0, addr.selectionEnd || 0).trim();
+    const tab = activeTab();
+    if (!sel) return;
+    if (tab && !tab.newtab && (sel === (tab.url || "") || sel === (tab.raw || ""))) {
+      const title = (tab.title || BRRR.host(sel) || sel).trim();
+      e.dataTransfer.effectAllowed = "copyLink";
+      e.dataTransfer.setData("application/x-rub-url", JSON.stringify({ url: tab.raw || sel, title }));
+      e.dataTransfer.setData("text/uri-list", tab.url || sel);
+    }
+  });
+  $("adchip").onclick = () => popup("site_info", $("siteicon"), "left");
   $("star").onclick = () => popup("star", $("star"), "right");
+  $("star").addEventListener("dragover", (e) => {
+    if (!BRRR.hasDropUrl(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    $("star").classList.add("drop-target");
+  });
+  $("star").addEventListener("dragleave", () => $("star").classList.remove("drop-target"));
+  $("star").addEventListener("drop", (e) => {
+    $("star").classList.remove("drop-target");
+    if (!BRRR.hasDropUrl(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const bm = BRRR.extractDropBookmark(e.dataTransfer, activeTab());
+    if (bm) BRRR.send("bm_add", { kind: "url", parent: 1, title: bm.title, url: bm.url });
+  });
   $("keybtn").onclick = () => { const tab = activeTab(); popup(tab && tab.pwPending ? "pw_save" : "pw_site", $("keybtn"), "right"); };
   $("ext").onclick = () => popup("extensions", $("ext"), "right");
   $("media").onclick = () => popup("media", $("media"), "right");
@@ -315,6 +528,62 @@
   $("menu").onclick = () => popup("menu", $("menu"), "right");
   $("storebtn").onclick = () => BRRR.send("ext_install_current");
   $("zoomchip").onclick = () => BRRR.send("action", { name: "zoom_reset" });
+  const bmbar = $("bmbar");
+  bmbar.addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".bm-item")) return;
+    e.preventDefault();
+    BRRR.send("bm_bar_menu", { id: 0, x: e.clientX, y: e.clientY });
+  });
+  bmbar.addEventListener("dragover", (e) => {
+    const isBm = e.dataTransfer && e.dataTransfer.types.includes("text/brrr-bm");
+    const isUrl = BRRR.hasDropUrl(e.dataTransfer);
+    if (!isBm && !isUrl) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = isBm ? "move" : "copy";
+    const target = bmDropTarget(e.clientX);
+    bmbar.querySelectorAll(".bm-item.drop-folder").forEach((el) => {
+      if (el !== target.folderEl) el.classList.remove("drop-folder");
+    });
+    if (target.mode === "folder") {
+      bmbar.classList.remove("drop-active");
+      bmDropInd.classList.add("hidden");
+      target.folderEl.classList.add("drop-folder");
+    } else {
+      bmbar.classList.toggle("drop-active", !(S.state.bar && S.state.bar.length));
+      if (bmDropInd.parentElement !== bmbar) bmbar.appendChild(bmDropInd);
+      bmDropInd.style.left = target.x + "px";
+      bmDropInd.classList.remove("hidden");
+    }
+  });
+  bmbar.addEventListener("dragleave", (e) => {
+    if (!e.relatedTarget || !bmbar.contains(e.relatedTarget)) clearBmDrop();
+  });
+  bmbar.addEventListener("drop", (e) => {
+    const isBm = e.dataTransfer && e.dataTransfer.types.includes("text/brrr-bm");
+    const isUrl = BRRR.hasDropUrl(e.dataTransfer);
+    if (!isBm && !isUrl) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = bmDropTarget(e.clientX);
+    clearBmDrop();
+    if (isBm) {
+      const id = +e.dataTransfer.getData("text/brrr-bm");
+      if (!id) return;
+      if (target.mode === "folder") {
+        if (id !== target.folderId) BRRR.send("bm_move", { id, parent: target.folderId, index: 100000 });
+      } else {
+        BRRR.send("bm_move", { id, parent: 1, index: target.index });
+      }
+      return;
+    }
+    const bm = BRRR.extractDropBookmark(e.dataTransfer, activeTab());
+    if (!bm) return;
+    if (target.mode === "folder") {
+      BRRR.send("bm_add", { kind: "url", parent: target.folderId, title: bm.title, url: bm.url });
+    } else {
+      BRRR.send("bm_add", { kind: "url", parent: 1, index: target.index, title: bm.title, url: bm.url });
+    }
+  });
 
   document.querySelectorAll("[data-win]").forEach((b) => (b.onclick = () => BRRR.send("win", { action: b.dataset.win })));
   const tabbar = $("tabbar");
@@ -324,8 +593,40 @@
     if (e.detail === 2) BRRR.send("win", { action: "max" });
     else BRRR.send("win", { action: "drag" });
   });
+  tabbar.addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".tab") || e.target.closest("button")) return;
+    e.preventDefault();
+    BRRR.send("tabbar_menu", { x: e.clientX, y: e.clientY });
+  });
   tabbar.addEventListener("dblclick", (e) => {
     if (e.target === tabbar || e.target.classList.contains("drag-fill") || e.target === tabsEl) e.preventDefault();
+  });
+  tabbar.addEventListener("dragover", (e) => {
+    if (!BRRR.hasDropUrl(e.dataTransfer) || e.dataTransfer.types.includes("text/brrr-bm")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  tabbar.addEventListener("drop", (e) => {
+    if (!BRRR.hasDropUrl(e.dataTransfer) || e.dataTransfer.types.includes("text/brrr-bm")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const bm = BRRR.extractDropBookmark(e.dataTransfer, activeTab());
+    if (bm && bm.url) BRRR.send("navigate", { text: bm.url, newtab: true });
+  });
+  // Never let a missed URL drop navigate the chrome webview itself.
+  window.addEventListener("dragover", (e) => {
+    if (e.target === addr) return;
+    e.preventDefault();
+  });
+  window.addEventListener("drop", (e) => {
+    if (e.target === addr) return;
+    e.preventDefault();
+    clearBmDrop();
+    $("star").classList.remove("drop-target");
+  });
+  window.addEventListener("dragend", () => {
+    clearBmDrop();
+    $("star").classList.remove("drop-target");
   });
   $("edge-n").onmousedown = () => BRRR.send("win", { action: "resize", dir: "n" });
   $("edge-nw").onmousedown = () => BRRR.send("win", { action: "resize", dir: "nw" });
@@ -358,11 +659,15 @@
   BRRR.on("pinned_ext", (p) => { S.state.pinnedExt = p; renderPinned(); });
   BRRR.on("win", (w) => setMax(w.maximized));
   BRRR.on("focus_address", () => { addr.focus(); addr.select(); });
-  BRRR.on("open_star", () => popup("star", $("star"), "right"));
+  BRRR.on("open_menu", () => popup("menu", $("menu"), "right"));
+  BRRR.on("open_star", (d) => popup("star", $("star"), "right", d && d.id ? { id: d.id } : {}));
   BRRR.on("pw_prompt", () => setTimeout(() => { const k = $("keybtn"); if (!k.classList.contains("hidden")) popup("pw_save", k, "right"); }, 60));
   BRRR.on("settings", () => {});
-  BRRR.on("omni_sel", (v) => { addr.value = v; });
-  BRRR.on("omni_done", () => { S.editing = false; });
+  BRRR.on("omni_sel", (d) => {
+    if (typeof d === "string") { addr.value = d; S.omniTabId = 0; }
+    else { addr.value = d.value || ""; S.omniTabId = d.tabId || 0; }
+  });
+  BRRR.on("omni_done", () => { S.editing = false; S.omniTabId = 0; });
 
   BRRR.applyI18n();
   BRRR.uiOpts = { chrome: true, kind: KIND };

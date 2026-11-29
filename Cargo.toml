@@ -1,6 +1,6 @@
 [package]
 name = "rub"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 description = "RUB - a lightweight Rust web browser"
 
@@ -13,6 +13,7 @@ cfb = "0.16.0"
 dirs = "7.0.0"
 encoding_rs = "0.8"
 flate2 = "1.1.11"
+html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 include_dir = "0.7.4"
 percent-encoding = "2.3.2"
@@ -28,6 +29,7 @@ wry = { version = "0.58.2", features = ["devtools"] }
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+adblock = "0.13.6"
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-future = "0.3"
@@ -57,6 +59,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_SystemInformation",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

@@ -12,9 +12,12 @@ pub const PROGID: &str = "RUBHTML";
 const APP_KEY: &str = r"Software\Clients\StartMenuInternet\RUB";
 const FILE_TYPES: [&str; 8] = [".htm", ".html", ".shtml", ".xht", ".xhtml", ".pdf", ".svg", ".webp"];
 
-/// Is RUB the user's choice for https links?
+/// Is RUB the user's choice for web links?
 pub fn is_default() -> bool {
-    get(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId").map(|p| p == PROGID).unwrap_or(false)
+    ["http", "https"].into_iter().all(|scheme| {
+        let key = format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoice");
+        get(&key, "ProgId").is_some_and(|value| value.eq_ignore_ascii_case(PROGID))
+    })
 }
 
 pub fn is_registered() -> bool {
@@ -27,7 +30,7 @@ pub fn register() -> Result<(), String> {
     let exe = exe.to_string_lossy().to_string();
     // rub.exe carries the ruby icon as its first icon resource.
     let icon = format!("{exe},0");
-    let open = format!("\"{exe}\" --single-argument %1");
+    let open = format!("\"{exe}\" --single-argument \"%1\"");
     let classes = format!(r"Software\Classes\{PROGID}");
     set(&classes, None, "RUB HTML Document")?;
     set(&classes, Some("URL Protocol"), "")?;

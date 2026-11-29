@@ -1,5 +1,6 @@
 //! Persistent state: settings, bookmarks, downloads, history, session, extensions.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -35,6 +36,9 @@ pub struct Settings {
     pub language: String,
     pub theme: String,
     pub force_dark_web: bool,
+    pub ad_blocking: bool,
+    pub adblock_allowlist: Vec<String>,
+    pub mouse_gestures: bool,
     pub search_engine: String,
     pub custom_search: String,
     pub search_suggest: bool,
@@ -70,6 +74,9 @@ impl Default for Settings {
             language: "ko".into(),
             theme: "system".into(),
             force_dark_web: false,
+            ad_blocking: true,
+            adblock_allowlist: vec![],
+            mouse_gestures: true,
             search_engine: "google".into(),
             custom_search: String::new(),
             search_suggest: true,
@@ -316,6 +323,18 @@ impl Bookmarks {
         self.other.collect_urls(&mut v);
         v
     }
+    pub fn import_html(&mut self, mut nodes: Vec<BmNode>, folder_title: &str) {
+        fn assign_ids(bookmarks: &mut Bookmarks, nodes: &mut [BmNode]) {
+            for node in nodes {
+                node.id = bookmarks.alloc();
+                assign_ids(bookmarks, &mut node.children);
+            }
+        }
+        let mut folder = BmNode::folder(self.alloc(), folder_title);
+        assign_ids(self, &mut nodes);
+        folder.children = nodes;
+        self.other.children.push(folder);
+    }
     /// Import a Chromium-format `Bookmarks` file (Chrome, Edge, Whale).
     pub fn import_chromium(&mut self, json: &Value, folder_title: &str) -> usize {
         fn conv(b: &mut Bookmarks, v: &Value, count: &mut usize) -> Option<BmNode> {
@@ -498,13 +517,15 @@ impl History {
 
 // ---------------------------------------------------------------- session & extensions
 
-#[derive(Serialize, Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
+#[serde(default)]
 pub struct SessionTab {
     pub url: String,
     pub title: String,
+    pub pinned: bool,
 }
 
-#[derive(Serialize, Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct SessionWin {
     pub tabs: Vec<SessionTab>,
@@ -515,6 +536,51 @@ pub struct SessionWin {
     pub height: f64,
     pub maximized: bool,
     pub has_pos: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub enum ClosedItem {
+    Tab {
+        tab: SessionTab,
+        kind: crate::hooks::WinKind,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+    Window {
+        window: SessionWin,
+        kind: crate::hooks::WinKind,
+        last: bool,
+    },
+}
+
+impl ClosedItem {
+    pub fn tabs(&self) -> &[SessionTab] {
+        match self {
+            Self::Tab { tab, .. } => std::slice::from_ref(tab),
+            Self::Window { window, .. } => &window.tabs,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn closed_windows_and_tabs_keep_their_restore_order_after_serialization() {
+    use crate::hooks::WinKind;
+    let tab = |url: &str| SessionTab { url: url.to_string(), title: String::new(), pinned: false };
+    let window = SessionWin {
+        tabs: vec![tab("https://example.org/first"), tab("https://example.org/second")],
+        active: 1,
+        ..Default::default()
+    };
+    let items = [
+        ClosedItem::Window { window: window.clone(), kind: WinKind::Normal, last: true },
+        ClosedItem::Tab { tab: tab("https://example.org/recent"), kind: WinKind::Mobile, index: Some(2) },
+    ];
+    let bytes = serde_json::to_vec(&items).unwrap();
+    let mut reopened: Vec<ClosedItem> = serde_json::from_slice(&bytes).unwrap();
+    assert!(matches!(reopened.pop(), Some(ClosedItem::Tab { kind: WinKind::Mobile, index: Some(2), .. })));
+    assert!(matches!(reopened.pop(), Some(ClosedItem::Window { window: restored, kind: WinKind::Normal, last: true })
+        if restored == window));
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -579,6 +645,7 @@ pub struct Store {
     pub bookmarks: Bookmarks,
     pub downloads: Downloads,
     pub history: History,
+    pub site_zoom: HashMap<String, f64>,
     pub exts: ExtRegistry,
     pub vault: crate::passwords::Vault,
     pub history_dirty: bool,
@@ -602,6 +669,7 @@ impl Store {
             bookmarks,
             downloads,
             history: load(&dir.join("history.json")),
+            site_zoom: load(&dir.join("zoom.json")),
             exts: load(&dir.join("extensions.json")),
             vault: load(&dir.join("passwords.json")),
             dir,
@@ -612,8 +680,17 @@ impl Store {
     pub fn save_settings(&self) {
         save(&self.dir.join("settings.json"), &self.settings);
     }
+    pub fn save_site_zoom(&self) {
+        save_compact(&self.dir.join("zoom.json"), &self.site_zoom);
+    }
     pub fn save_bookmarks(&self) {
         save(&self.dir.join("bookmarks.json"), &self.bookmarks);
+    }
+    pub fn commit_bookmark_import(&mut self, bookmarks: Bookmarks) -> std::io::Result<()> {
+        let json = serde_json::to_vec_pretty(&bookmarks)?;
+        util::write_atomic(&self.dir.join("bookmarks.json"), &json)?;
+        self.bookmarks = bookmarks;
+        Ok(())
     }
     pub fn save_downloads(&mut self) {
         save_compact(&self.dir.join("downloads.json"), &self.downloads);
@@ -634,6 +711,12 @@ impl Store {
     }
     pub fn save_session(&self, s: &Session) {
         save_compact(&self.dir.join("session.json"), s);
+    }
+    pub fn load_closed(&self) -> Vec<ClosedItem> {
+        load(&self.dir.join("recently-closed.json"))
+    }
+    pub fn save_closed(&self, items: &[ClosedItem]) {
+        save_compact(&self.dir.join("recently-closed.json"), &items);
     }
     pub fn flush(&mut self) {
         if self.history_dirty {

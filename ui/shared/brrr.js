@@ -305,6 +305,62 @@
     fileIcon(cat) {
       return { doc: "doc", image: "image", video: "video", audio: "music", archive: "archive", program: "app" }[cat] || "file";
     },
+    hasDropUrl(dt) {
+      if (!dt || !dt.types) return false;
+      const ts = Array.from(dt.types);
+      return ts.includes("application/x-rub-url") || ts.includes("text/uri-list") || ts.includes("text/plain");
+    },
+    extractDropBookmark(dt, tab) {
+      if (!dt) return null;
+      const rawMeta = dt.getData("application/x-rub-url");
+      if (rawMeta) {
+        try {
+          const m = JSON.parse(rawMeta);
+          const u = String((m && m.url) || "").trim();
+          if (u) return { url: u, title: String((m && m.title) || "").trim() || host(u) || u };
+        } catch {}
+      }
+      const parseUrl = (s) => {
+        const v = String(s || "").trim();
+        if (!v || /[\r\n]/.test(v) || /\s/.test(v)) return "";
+        if (/^(https?|file|ftp|rub|brrr|view-source):/i.test(v)) return v;
+        if (/^(localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(:\d+)?(\/|$)/i.test(v)) return "https://" + v;
+        return "";
+      };
+      let url = "";
+      const uriList = dt.getData("text/uri-list") || "";
+      for (const line of uriList.split(/\r?\n/)) {
+        const item = line.trim();
+        if (!item || item.startsWith("#")) continue;
+        url = parseUrl(item);
+        if (url) break;
+      }
+      const plain = (dt.getData("text/plain") || "").trim();
+      if (!url && plain) {
+        url = parseUrl(plain.split(/\r?\n/)[0]);
+      }
+      if (!url) return null;
+      let title = "";
+      const html = dt.getData("text/html") || "";
+      if (html) {
+        try {
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          const a = doc.querySelector("a[href]");
+          const txt = (a ? a.textContent : "").replace(/\s+/g, " ").trim();
+          if (txt) title = txt;
+        } catch {}
+      }
+      if (!title && tab && (tab.raw === url || tab.url === url)) {
+        title = (tab.title || "").trim();
+      }
+      if (!title && plain && plain !== url && !parseUrl(plain) && plain.length <= 160 && !plain.includes("\n")) {
+        title = plain;
+      }
+      if (!title) {
+        title = host(url) || url;
+      }
+      return { url, title };
+    },
   };
 
   if (window.matchMedia) {

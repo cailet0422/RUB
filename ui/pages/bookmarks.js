@@ -80,13 +80,23 @@
         if (e.target.closest(".tw") && kids.length) { open.has(n.id) ? open.delete(n.id) : open.add(n.id); renderTree(); return; }
         cur = n.id; q = ""; $("q").value = ""; open.add(n.id); render();
       };
-      nv.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/brrr-bm")) { e.preventDefault(); nv.classList.add("drop"); } });
+      nv.addEventListener("dragover", (e) => {
+        if (e.dataTransfer.types.includes("text/brrr-bm") || BRRR.hasDropUrl(e.dataTransfer)) {
+          e.preventDefault();
+          nv.classList.add("drop");
+        }
+      });
       nv.addEventListener("dragleave", () => nv.classList.remove("drop"));
       nv.addEventListener("drop", async (e) => {
         e.preventDefault();
         nv.classList.remove("drop");
-        const id = +e.dataTransfer.getData("text/brrr-bm");
-        await BRRR.call("bm_move", { id, parent: n.id, index: 100000 });
+        if (e.dataTransfer.types.includes("text/brrr-bm")) {
+          const id = +e.dataTransfer.getData("text/brrr-bm");
+          await BRRR.call("bm_move", { id, parent: n.id, index: 100000 });
+        } else {
+          const bm = BRRR.extractDropBookmark(e.dataTransfer);
+          if (bm) await BRRR.call("bm_add", { kind: "url", parent: n.id, title: bm.title, url: bm.url });
+        }
       });
       nv.addEventListener("contextmenu", (e) => {
         e.preventDefault();
@@ -168,14 +178,25 @@
     r.addEventListener("auxclick", (e) => { if (e.button === 1 && !isF) BRRR.send("open_url", { url: n.url, newtab: true, background: true }); });
     r.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/brrr-bm", String(n.id)));
     if (!q) {
-      r.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/brrr-bm")) { e.preventDefault(); r.classList.add("drop-before"); } });
+      r.addEventListener("dragover", (e) => {
+        if (e.dataTransfer.types.includes("text/brrr-bm") || BRRR.hasDropUrl(e.dataTransfer)) {
+          e.preventDefault();
+          r.classList.add("drop-before");
+        }
+      });
       r.addEventListener("dragleave", () => r.classList.remove("drop-before"));
       r.addEventListener("drop", async (e) => {
         e.preventDefault();
+        e.stopPropagation();
         r.classList.remove("drop-before");
-        const id = +e.dataTransfer.getData("text/brrr-bm");
-        if (id === n.id) return;
-        await BRRR.call("bm_move", { id, parent: cur, index: i });
+        if (e.dataTransfer.types.includes("text/brrr-bm")) {
+          const id = +e.dataTransfer.getData("text/brrr-bm");
+          if (id === n.id) return;
+          await BRRR.call("bm_move", { id, parent: cur, index: i });
+        } else {
+          const bm = BRRR.extractDropBookmark(e.dataTransfer);
+          if (bm) await BRRR.call("bm_add", { kind: "url", parent: cur, index: i, title: bm.title, url: bm.url });
+        }
       });
     }
     r.addEventListener("contextmenu", (e) => {
@@ -207,17 +228,24 @@
   $("newfolder").querySelector("span").textContent = t("b_new_folder");
   $("add").innerHTML = `${ic("plus", 15)}<span></span>`;
   $("add").querySelector("span").textContent = t("b_add");
+  $("export").innerHTML = `${ic("download", 15)}<span></span>`;
+  $("export").querySelector("span").textContent = t("b_export");
   $("import").innerHTML = `${ic("upload", 15)}<span></span>`;
   $("import").querySelector("span").textContent = t("b_import");
 
   $("newfolder").onclick = () => dialog(t("b_new_folder"), [{ label: t("b_folder_name"), value: "" }], ([title]) => { if (title) BRRR.call("bm_add", { parent: cur, kind: "folder", title }); });
   $("add").onclick = () => dialog(t("b_add"), [{ label: t("name") }, { label: t("url"), value: "https://" }], ([title, url]) => { if (url) BRRR.call("bm_add", { parent: cur, kind: "url", title: title || url, url }); });
+  $("export").onclick = async () => {
+    const res = await BRRR.call("bm_export");
+    if (res && res.ok) BRRR.flash(t("b_exported"));
+    else if (!res || res.error !== "cancel") BRRR.flash(t("b_export_fail"));
+  };
   $("import").onclick = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const imp = async (browser) => {
       const res = await BRRR.call("bm_import", { browser });
       if (res && res.ok) BRRR.flash(`${res.count}${t("b_imported")}`);
-      else if (!res || res.error !== "cancel") BRRR.flash(t("b_import_fail"));
+      else if (!res || res.error !== "cancel") BRRR.flash(t(res?.error === "save" ? "b_import_save_fail" : "b_import_fail"));
     };
     menu(r.left, r.bottom + 6, [
       { icon: "download", label: t("b_import_whale"), fn: () => imp("whale") },
@@ -228,6 +256,16 @@
     ]);
   };
   $("q").addEventListener("input", () => { q = $("q").value.trim(); render(); });
+  $("list").addEventListener("dragover", (e) => {
+    if (q || !BRRR.hasDropUrl(e.dataTransfer) || e.dataTransfer.types.includes("text/brrr-bm")) return;
+    e.preventDefault();
+  });
+  $("list").addEventListener("drop", async (e) => {
+    if (q || !BRRR.hasDropUrl(e.dataTransfer) || e.dataTransfer.types.includes("text/brrr-bm")) return;
+    e.preventDefault();
+    const bm = BRRR.extractDropBookmark(e.dataTransfer);
+    if (bm) await BRRR.call("bm_add", { kind: "url", parent: cur, title: bm.title, url: bm.url });
+  });
 
   BRRR.on("bookmarks", (b) => { tree = b; if (!find(cur)) cur = 1; render(); });
   BRRR.on("settings", () => { document.title = t("b_title"); render(); });

@@ -307,12 +307,15 @@ pub fn attach(wv: &WebView, tab: u64, proxy: &Proxy) {
                         eprintln!("[pw] event {}", json.chars().take(120).collect::<String>());
                     }
                     let Ok(v) = serde_json::from_str::<Value>(&json) else { return Ok(()) };
-                    if v.get("name").and_then(Value::as_str) != Some("__brrrPw") {
-                        return Ok(());
-                    }
-                    let ctx = v.get("executionContextId").and_then(Value::as_u64).unwrap_or(0);
                     let payload = v.get("payload").and_then(Value::as_str).unwrap_or("").to_string();
-                    run(&p, move |app| app.on_pw_msg(tab, ctx, &payload));
+                    match v.get("name").and_then(Value::as_str) {
+                        Some("__brrrPw") => {
+                            let ctx = v.get("executionContextId").and_then(Value::as_u64).unwrap_or(0);
+                            run(&p, move |app| app.on_pw_msg(tab, ctx, &payload));
+                        }
+                        Some("__rubInput") => run(&p, move |app| crate::hooks::content_input(app, tab, &payload)),
+                        _ => {}
+                    }
                     Ok(())
                 })),
                 &mut tok,
@@ -339,7 +342,14 @@ pub fn inject(core: &ICoreWebView2, tab: u64) {
         cdp_fire(core, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": old }));
     }
     cdp_fire(core, "Runtime.addBinding", &json!({ "name": "__brrrPw", "executionContextName": "brrr" }));
-    let params = json!({ "source": PW_JS, "worldName": "brrr", "runImmediately": true });
+    cdp_fire(core, "Runtime.addBinding", &json!({ "name": "__rubInput", "executionContextName": "brrr" }));
+    let context = crate::hooks::ctx();
+    let enabled = context.as_ref().is_some_and(|c| c.mouse_gestures.get());
+    let language = context.and_then(|c| c.proto.lang.lock().ok().map(|lang| lang.clone()));
+    let language = serde_json::to_string(&language.as_deref().unwrap_or("en")).unwrap();
+    let gestures = include_str!("../ui/shared/mouse-gestures.js");
+    let source = format!("window.__rubGesturesEnabled = {enabled}; window.__rubGestureLanguage = {language};\n{gestures}\n{PW_JS};");
+    let params = json!({ "source": source, "worldName": "brrr", "runImmediately": true });
     unsafe {
         let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json| {
             if hr.is_ok() {

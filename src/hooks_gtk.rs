@@ -11,12 +11,12 @@ use gtk::prelude::*;
 use tao::platform::unix::WindowExtUnix;
 use tao::window::Window;
 use webkit2gtk::{
-    DownloadExt, HardwareAccelerationPolicy, LoadEvent, SettingsExt, URIRequestExt, URIResponseExt, WebContextExt as WkContextExt, WebResourceExt,
-    WebViewExt,
+    DownloadExt, FindControllerExt, HardwareAccelerationPolicy, LoadEvent, SettingsExt, URIRequestExt, URIResponseExt, WebContextExt as WkContextExt,
+    WebResourceExt, WebViewExt,
 };
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::{ADOPT, Ctx, MOBILE_UA, Proxy, Src, UserEvent, WinKind, ctx, map_key, next_tab_id, run, theme_of};
+use super::{ADOPT, Ctx, MOBILE_UA, Proxy, Src, TAB_PARENTS, UserEvent, WinKind, ctx, map_key, next_tab_id, run, theme_of};
 use crate::protocol::{self, ORIGIN, ProtoCtx};
 use crate::{docview, media, util};
 
@@ -170,10 +170,13 @@ pub fn env_of(_wv: &WebView) -> Env {}
 pub fn set_memory_low(_wv: &WebView, _low: bool) {}
 
 /// Move a tab into another window's container.
-pub fn reparent_tab(wv: &WebView, handle: isize) {
-    if let Some(f) = container(handle) {
-        let _ = wv.reparent(&f);
+pub fn reparent_tab(wv: &WebView, id: u64, handle: isize) -> bool {
+    let Some(f) = container(handle) else { return false };
+    if wv.reparent(&f).is_err() {
+        return false;
     }
+    TAB_PARENTS.with(|parents| parents.borrow_mut().insert(id, handle));
+    true
 }
 
 pub fn unregister_window(id: u64) {
@@ -275,6 +278,7 @@ fn build_tab_inner(
         })?
     };
     let wk = wv.webview();
+    TAB_PARENTS.with(|parents| parents.borrow_mut().insert(id, parent));
     apply_settings(&wk, true);
     TAB_VIEWS.with(|m| m.borrow_mut().insert(id, wk.clone()));
     attach_tab_hooks(&wk, id, &c.proxy);
@@ -328,6 +332,7 @@ fn configure(b: WebViewBuilder<'_>, c: TabCfg) -> WebViewBuilder<'_> {
         .with_new_window_req_handler(move |url, _features| {
             // Related views keep `window.opener` working (sign-in popups etc.).
             let opener = TAB_VIEWS.with(|m| m.borrow().get(&id).cloned());
+            let parent = TAB_PARENTS.with(|parents| parents.borrow().get(&id).copied()).unwrap_or(parent);
             if kind != WinKind::Incognito {
                 if let Some(op) = opener {
                     let new_id = next_tab_id();
@@ -335,7 +340,7 @@ fn configure(b: WebViewBuilder<'_>, c: TabCfg) -> WebViewBuilder<'_> {
                     if let Some(wv) = built {
                         let core = wv.webview();
                         ADOPT.with(|a| a.borrow_mut().insert(new_id, wv));
-                        run(&p5, move |app| app.adopt_tab(new_id, id, url));
+                        run(&p5, move |app| app.adopt_tab(new_id, id, url, true));
                         return NewWindowResponse::Create { webview: core };
                     }
                 }
@@ -354,9 +359,16 @@ fn configure(b: WebViewBuilder<'_>, c: TabCfg) -> WebViewBuilder<'_> {
 /// Forget per-tab state when a tab closes.
 pub fn forget_tab(id: u64) {
     TAB_VIEWS.with(|m| m.borrow_mut().remove(&id));
+    TAB_PARENTS.with(|parents| parents.borrow_mut().remove(&id));
 }
 
 fn attach_tab_hooks(wk: &webkit2gtk::WebView, id: u64, proxy: &Proxy) {
+    let p = proxy.clone();
+    wk.connect_zoom_level_notify(move |w| {
+        let Some(source) = w.uri().map(|uri| uri.to_string()) else { return };
+        let zoom = w.zoom_level();
+        run(&p, move |app| app.on_tab_native_zoom(id, &source, zoom));
+    });
     let p = proxy.clone();
     wk.connect_uri_notify(move |_| run(&p, move |app| app.on_tab_history(id)));
     let p = proxy.clone();
@@ -589,6 +601,14 @@ pub fn can_nav(wv: &WebView) -> (bool, bool) {
     (w.can_go_back(), w.can_go_forward())
 }
 
+pub fn go_back(wv: &WebView) {
+    wv.webview().go_back();
+}
+
+pub fn go_forward(wv: &WebView) {
+    wv.webview().go_forward();
+}
+
 pub fn source_of(wv: &WebView) -> String {
     wv.webview().uri().map(|u| u.to_string()).unwrap_or_default()
 }
@@ -599,6 +619,52 @@ pub fn stop(wv: &WebView) {
 
 pub fn clear_browsing_data(wv: &WebView) {
     let _ = wv.clear_all_browsing_data();
+}
+
+pub fn hard_reload(wv: &WebView, _proxy: &Proxy) {
+    wv.webview().reload_bypass_cache();
+}
+
+pub fn find_start(wv: &WebView, _tab: u64, query: &str, case_sensitive: bool, _proxy: &Proxy) {
+    if query.is_empty() {
+        find_stop(wv);
+        return;
+    }
+    if let Some(fc) = wv.webview().find_controller() {
+        let mut opts = webkit2gtk::FindOptions::WRAP_AROUND;
+        if !case_sensitive {
+            opts |= webkit2gtk::FindOptions::CASE_INSENSITIVE;
+        }
+        fc.search(query, opts.bits(), 1000);
+    }
+}
+
+pub fn find_next(wv: &WebView, _tab: u64, _query: &str, _case_sensitive: bool, _proxy: &Proxy) {
+    if let Some(fc) = wv.webview().find_controller() {
+        fc.search_next();
+    }
+}
+
+pub fn find_prev(wv: &WebView, _tab: u64, _query: &str, _case_sensitive: bool, _proxy: &Proxy) {
+    if let Some(fc) = wv.webview().find_controller() {
+        fc.search_previous();
+    }
+}
+
+pub fn find_stop(wv: &WebView) {
+    if let Some(fc) = wv.webview().find_controller() {
+        fc.search_finish();
+    }
+}
+
+pub fn get_nav_history(_wv: &WebView, proxy: &Proxy, f: impl FnOnce(&mut crate::app::App, Result<String, String>) + Send + 'static) {
+    run(proxy, move |app| f(app, Err("unsupported".into())));
+}
+
+pub fn nav_to_history_entry(_wv: &WebView, _entry_id: i64, _proxy: &Proxy) {}
+
+pub fn capture_mhtml(_wv: &WebView, proxy: &Proxy, f: impl FnOnce(&mut crate::app::App, Result<String, String>) + Send + 'static) {
+    run(proxy, move |app| f(app, Err("unsupported".into())));
 }
 
 /// Visible area or whole page as PNG (delivered on the main loop).

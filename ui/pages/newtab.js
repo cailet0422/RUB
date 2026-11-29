@@ -491,6 +491,5 @@
     if (fresh) save();
     document.title = t("new_tab");
     render();
-    $("q").focus();
   });
 })();

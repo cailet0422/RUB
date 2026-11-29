@@ -17,6 +17,7 @@
   <div id="tabbar" class="tabbar">
     <div id="wbadge" class="wbadge"></div>
     <div id="tabs" class="tabs"></div>
+    <div id="tab-drop-indicator" class="tab-drop-indicator hidden"></div>
     <button id="newtab" class="newtab-btn" data-tip="new_tab"></button>
     <div class="drag-fill"></div>
     <div class="winctl">
@@ -32,8 +33,9 @@
     <button id="reload" class="tb" data-tip="reload"></button>
     <button id="home" class="tb" data-tip="home"></button>
     <div id="omnibox" class="omnibox">
-      <span id="siteicon" class="siteicon"></span>
+      <button id="siteicon" class="siteicon" type="button" data-tip="site_info"></button>
       <input id="addr" spellcheck="false" autocomplete="off" data-i18n-ph="address_ph">
+      <button id="adchip" class="adchip hidden" type="button" data-tip="site_info"></button>
       <span id="zoomchip" class="zoomchip hidden"></span>
       <button id="keybtn" class="star key hidden" data-tip="pw_title"></button>
       <button id="star" class="star" data-tip="bookmark_this"></button>

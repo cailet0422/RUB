@@ -33,10 +33,11 @@ pub enum Mode {
 }
 
 pub fn mode(args: &[String]) -> Option<Mode> {
-    if args.iter().any(|a| a == "--uninstall") {
+    let flags = args.iter().take_while(|a| a.as_str() != "--single-argument");
+    if flags.clone().any(|a| a == "--uninstall") {
         return Some(Mode::Uninstall);
     }
-    if args.iter().any(|a| a == "--install") {
+    if flags.clone().any(|a| a == "--install") {
         return Some(Mode::Install);
     }
     let name = std::env::current_exe().ok()?.file_name()?.to_string_lossy().to_ascii_lowercase();
@@ -47,7 +48,10 @@ pub fn run(mode: Mode, args: &[String]) {
     match mode {
         Mode::Install => installer(),
         // --quiet: no questions (keeps user data unless --wipe-data is given too).
-        Mode::Uninstall => uninstall(args.iter().any(|a| a == "--quiet"), args.iter().any(|a| a == "--wipe-data")),
+        Mode::Uninstall => {
+            let flags = args.iter().take_while(|a| a.as_str() != "--single-argument");
+            uninstall(flags.clone().any(|a| a == "--quiet"), flags.clone().any(|a| a == "--wipe-data"));
+        }
     }
 }
 

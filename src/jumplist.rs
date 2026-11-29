@@ -96,6 +96,7 @@ fn plan(app: &App) -> Plan {
         .closed
         .iter()
         .rev()
+        .flat_map(|item| item.tabs().iter().rev())
         .filter(|t| t.url.starts_with("http") && seen.insert(t.url.clone()))
         .take(4)
         .map(|t| Item {

@@ -47,7 +47,8 @@ pub fn next_tab_id() -> u64 {
 }
 
 /// What kind of browser window a tab lives in.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WinKind {
     Normal,
     Incognito,
@@ -71,12 +72,19 @@ pub struct Ctx {
     pub proxy: Proxy,
     pub proto: Arc<ProtoCtx>,
     pub dark: std::cell::Cell<u8>,
+    #[cfg(windows)]
+    pub ad_blocking: Rc<std::cell::Cell<bool>>,
+    #[cfg(windows)]
+    pub adblock_allowlist: Rc<RefCell<std::collections::HashSet<String>>>,
+    #[cfg(windows)]
+    pub mouse_gestures: std::cell::Cell<bool>,
 }
 
 thread_local! {
     pub static CTX: RefCell<Option<Rc<Ctx>>> = const { RefCell::new(None) };
     /// Webviews created synchronously for `window.open`, waiting to be adopted as tabs.
     pub static ADOPT: RefCell<HashMap<u64, WebView>> = RefCell::new(HashMap::new());
+    pub(crate) static TAB_PARENTS: RefCell<HashMap<u64, isize>> = RefCell::new(HashMap::new());
 }
 
 pub fn ctx() -> Option<Rc<Ctx>> {
@@ -99,29 +107,44 @@ pub(crate) fn map_key(vk: u32, ctrl: bool, shift: bool, alt: bool, src: Src) -> 
         (0x4E, true, false, false) => "new_window",             // Ctrl+N
         (0x4E, true, true, false) => "new_incognito",           // Ctrl+Shift+N
         (0x54, true, true, false) => "reopen_tab",              // Ctrl+Shift+T
+        (0x57, true, true, false) => "close_window",            // Ctrl+Shift+W
+        (0x41, true, true, false) => "search_tabs",             // Ctrl+Shift+A
         (0x57, true, false, false) | (0x73, true, false, false) => "close_tab", // Ctrl+W / Ctrl+F4
-        (0x09, true, false, false) | (0x22, true, false, false) => "next_tab", // Ctrl+Tab / Ctrl+PgDn
-        (0x09, true, true, false) | (0x21, true, false, false) => "prev_tab",
+        (0x09, true, false, false) | (0x22, true, false, false) => "next_tab",  // Ctrl+Tab / Ctrl+PgDn
+        (0x09, true, true, false) | (0x21, true, false, false) => "prev_tab",   // Ctrl+Shift+Tab / Ctrl+PgUp
+        (0x21, true, true, false) => "move_tab_left",           // Ctrl+Shift+PgUp
+        (0x22, true, true, false) => "move_tab_right",          // Ctrl+Shift+PgDn
         (0x31..=0x38, true, false, false) => ["tab_1", "tab_2", "tab_3", "tab_4", "tab_5", "tab_6", "tab_7", "tab_8"][(vk - 0x31) as usize],
         (0x39, true, false, false) => "tab_last",
-        (0x4C, true, false, false) | (0x44, false, false, true) | (0x75, false, false, false) => "focus_address", // Ctrl+L / Alt+D / F6
+        (0x4C, true, false, false) | (0x44, false, false, true) | (0x75, false, false, false) | (0x45, true, false, false) => "focus_address", // Ctrl+L / Alt+D / F6 / Ctrl+E
+        (0x4B, true, false, false) if !content => "focus_address", // Ctrl+K (in chrome/popup)
         (0x44, true, false, false) => "bookmark_page",          // Ctrl+D
+        (0x44, true, true, false) => "bookmark_all_tabs",       // Ctrl+Shift+D
         (0x42, true, true, false) => "toggle_bm_bar",           // Ctrl+Shift+B
         (0x4F, true, true, false) => "bookmarks",               // Ctrl+Shift+O
         (0x4A, true, false, false) => "downloads",              // Ctrl+J
         (0x48, true, false, false) => "history",                // Ctrl+H
         (0x4F, true, false, false) => "open_file",              // Ctrl+O
+        (0x46, true, false, false) => "find",                   // Ctrl+F
+        (0x72, false, false, false) | (0x47, true, false, false) => "find_next", // F3 / Ctrl+G
+        (0x72, false, true, false) | (0x47, true, true, false) => "find_prev",   // Shift+F3 / Ctrl+Shift+G
+        (0x55, true, false, false) => "view_source",            // Ctrl+U
+        (0x53, true, false, false) => "save_page",              // Ctrl+S
+        (0x2E, true, true, false) => "open_clear_data",         // Ctrl+Shift+Delete
+        (0x1B, false, true, false) => "task_manager",           // Shift+Escape
         (0x7A, false, false, false) => "fullscreen",            // F11
         (0x53, true, true, false) => "capture_region",          // Ctrl+Shift+S
         (0x24, false, false, true) => "home",                   // Alt+Home
-        (0x74, false, _, false) | (0x52, true, _, false) if !content => "reload",
-        (0x25, false, false, true) if !content => "back",
-        (0x27, false, false, true) if !content => "forward",
-        (0x7B, false, false, false) if !content => "devtools",
-        (0x50, true, false, false) if !content => "print",
-        (0xBB | 0x6B, true, _, false) if !content => "zoom_in",
-        (0xBD | 0x6D, true, _, false) if !content => "zoom_out",
-        (0x30 | 0x60, true, false, false) if !content => "zoom_reset",
+        (0x46, false, false, true) | (0x45, false, false, true) => "open_menu", // Alt+F / Alt+E
+        (0x52, true, true, false) | (0x74, true, false, false) => "hard_reload", // Ctrl+Shift+R / Ctrl+F5
+        (0x74, false, false, false) | (0x52, true, false, false) if !content => "reload", // F5 / Ctrl+R
+        (0x25, false, false, true) if !content => "back",       // Alt+Left
+        (0x27, false, false, true) if !content => "forward",    // Alt+Right
+        (0x49, true, true, false) | (0x7B, false, false, false) => "devtools", // Ctrl+Shift+I / F12
+        (0x50, true, false, false) if !content => "print",      // Ctrl+P
+        (0xBB | 0x6B, true, _, false) if !content => "zoom_in", // Ctrl++
+        (0xBD | 0x6D, true, _, false) if !content => "zoom_out", // Ctrl+-
+        (0x30 | 0x60, true, false, false) if !content => "zoom_reset", // Ctrl+0
         (0x1B, false, false, false) if matches!(src, Src::Popup | Src::ExtPopup) => "close_popup",
         _ => return None,
     })

@@ -27,6 +27,23 @@
       const el = root.querySelector(".zoomval");
       if (el) el.textContent = Math.round(z * 100) + "%";
     },
+    menuMemory(bytes) {
+      const row = root.querySelector(".mem-line");
+      if (P.kind !== "menu" || !row) return;
+      row.querySelector(".lbl").textContent = menuMemoryText(bytes);
+    },
+    findStats(active, total) {
+      const el = root.querySelector(".find-count");
+      const inp = root.querySelector(".find-input");
+      if (P.kind !== "find" || !el) return;
+      const hasQuery = inp && inp.value.length > 0;
+      el.textContent = hasQuery ? `${total > 0 ? active : 0}/${total}` : "";
+      el.classList.toggle("none", hasQuery && total === 0);
+    },
+    findFocus() {
+      const inp = root.querySelector(".find-input");
+      if (inp) { inp.focus(); inp.select(); }
+    },
     omniMove(dir) {
       const items = omniItems();
       if (!items.length) return;
@@ -34,27 +51,30 @@
       else P.omniIdx = Math.max(-1, P.omniIdx - 1);
       root.querySelectorAll(".omni .mi").forEach((el, i) => el.classList.toggle("sel", i === P.omniIdx));
       const it = items[P.omniIdx];
-      BRRR.send("omni_sel", { value: it ? it.value : P.data.text });
+      BRRR.send("omni_sel", { value: it ? it.value : P.data.text, tabId: it ? (it.tabId || 0) : 0 });
     },
   });
 
   function sendSize() {
+    if (!P.kind || !root.childElementCount) return;
     const r = root.getBoundingClientRect();
-    BRRR.send("popup_size", { seq: P.seq, w: Math.ceil(r.width), h: Math.ceil(r.height) });
+    const w = P.kind === "capture_region" ? r.width : Math.max(r.width, root.scrollWidth);
+    const h = P.kind === "capture_region" ? r.height : Math.max(r.height, root.scrollHeight);
+    if (w > 0 && h > 0) {
+      BRRR.send("popup_size", { seq: P.seq, w: Math.ceil(w), h: Math.ceil(h) });
+    }
   }
   function resize() {
     const mine = ++sizeSeq;
-    let done = false;
-    const go = () => { if (!done && mine === sizeSeq) { done = true; sendSize(); } };
-    requestAnimationFrame(() => requestAnimationFrame(go));
-    // A hidden view gets no animation frames (WebKitGTK): measure on a timer as well.
-    setTimeout(go, 60);
+    sendSize();
+    requestAnimationFrame(() => { if (mine === sizeSeq) sendSize(); });
   }
   function close() { BRRR.send("popup_close"); }
   function act(name) { BRRR.send("action", { name }); }
 
   function mi(icon, label, opts = {}) {
-    const d = document.createElement("div");
+    const d = document.createElement(opts.click ? "button" : "div");
+    if (opts.click) d.type = "button";
     d.className = "mi" + (opts.cls ? " " + opts.cls : "");
     d.innerHTML = `${ic(icon, 16)}<span class="lbl"></span>${opts.sc ? `<span class="sc">${esc(opts.sc)}</span>` : ""}`;
     d.querySelector(".lbl").textContent = label;
@@ -66,6 +86,12 @@
 
   const R = {};
 
+  function menuMemoryText(bytes) {
+    if (!bytes) return t("m_mem_loading");
+    const amount = bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(2) + " GB" : Math.round(bytes / 1024 ** 2) + " MB";
+    return t("m_mem").replace("{v}", amount);
+  }
+
   // ------------------------------------------------------------ main menu
   R.menu = (d) => {
     const box = el('<div class="pad"></div>');
@@ -75,16 +101,14 @@
       box.append(up, sep());
     }
     // RUB + web engine memory in one number; opens the task manager.
-    if (d.mem) {
-      const mb = d.mem >= 1024 ** 3 ? (d.mem / 1024 ** 3).toFixed(2) + " GB" : Math.round(d.mem / 1024 ** 2) + " MB";
-      box.append(mi("activity", t("m_mem").replace("{v}", mb), { cls: "mem-line", click: () => act("task_manager") }), sep());
-    }
+    box.append(mi("activity", menuMemoryText(d.mem), { cls: "mem-line", click: () => act("task_manager") }), sep());
     box.append(...[
       mi("plus", t("m_new_tab"), { sc: "Ctrl+T", click: () => act("new_tab") }),
       mi("window", t("m_new_window"), { sc: "Ctrl+N", click: () => act("new_window") }),
       mi("incognito", t("m_new_incognito"), { sc: "Ctrl+Shift+N", click: () => act("new_incognito") }),
       mi("phone", t("m_new_mobile"), { click: () => act("new_mobile") }),
       mi("history", t("m_reopen"), { sc: "Ctrl+Shift+T", click: () => act("reopen_tab") }),
+      mi("search", t("m_search_tabs"), { sc: "Ctrl+Shift+A", click: () => act("search_tabs") }),
       sep(),
       mi("bookmark", t("m_bookmarks"), { sc: "Ctrl+Shift+O", click: () => act("bookmarks") }),
       !LINUX && mi("key", t("m_passwords"), { click: () => act("passwords") }),
@@ -102,43 +126,277 @@
     const dark = el(`<div class="mrow">${ic("moon", 16)}<span class="lbl"></span><label class="switch"><input type="checkbox"><span></span></label></div>`);
     dark.querySelector(".lbl").textContent = t("m_dark");
     const dc = dark.querySelector("input");
+    dc.setAttribute("aria-label", t("m_dark"));
     dc.checked = !!d.dark;
     dc.onchange = () => act("toggle_dark");
     const bar = el(`<div class="mrow">${ic("bookmark", 16)}<span class="lbl"></span><label class="switch"><input type="checkbox"><span></span></label></div>`);
     bar.querySelector(".lbl").textContent = t("m_bm_bar");
     const bc = bar.querySelector("input");
+    bc.setAttribute("aria-label", t("m_bm_bar"));
     bc.checked = !!d.bmBar;
     bc.onchange = () => act("toggle_bm_bar");
     const themeRow = mi("brush", t("m_theme"), { click: () => act("themes") });
     box.append(...[dark, bar, themeRow, sep(),
+      mi("search", t("m_find"), { sc: "Ctrl+F", click: () => act("find") }),
       mi("camera", t("m_capture"), { sc: "Ctrl+Shift+S", click: () => act("capture_region") }),
       mi("printer", t("m_print"), { sc: "Ctrl+P", click: () => act("print") }),
+      mi("download", t("m_save_page"), { sc: "Ctrl+S", click: () => act("save_page") }),
+      mi("code", t("m_view_source"), { sc: "Ctrl+U", click: () => act("view_source") }),
       mi("code", t("m_devtools"), { sc: "F12", click: () => act("devtools") }),
-      mi("activity", t("m_task"), { click: () => act("task_manager") }),
+      mi("activity", t("m_task"), { sc: "Shift+Esc", click: () => act("task_manager") }),
+      mi("trashSweep", t("m_clear_data"), { sc: "Ctrl+Shift+Del", click: () => act("open_clear_data") }),
       sep(),
       mi("settings", t("m_settings"), { click: () => act("settings") }),
       mi("info", t("m_about"), { click: () => act("about") }),
       mi("power", t("m_quit"), { click: () => act("quit") })
     ].filter(Boolean));
     root.append(box);
+    root.scrollTop = 0;
+  };
+
+  // ------------------------------------------------------------ find in page
+  R.find = (d) => {
+    let cs = !!d.caseSensitive;
+    const bar = el(`<div class="find-bar"><input class="find-input" spellcheck="false" autocomplete="off"><span class="find-count"></span><button class="icon-btn find-case" type="button">Aa</button><span class="find-sep"></span><button class="icon-btn" data-d="prev" type="button">${ic("chevL", 15)}</button><button class="icon-btn" data-d="next" type="button">${ic("chevR", 15)}</button><button class="icon-btn" data-d="close" type="button">${ic("x", 14)}</button></div>`);
+    const inp = bar.querySelector(".find-input");
+    const caseBtn = bar.querySelector(".find-case");
+    inp.placeholder = t("find_ph");
+    inp.value = d.query || "";
+    caseBtn.title = t("find_case");
+    caseBtn.classList.toggle("on", cs);
+    bar.querySelector('[data-d="prev"]').title = t("find_prev");
+    bar.querySelector('[data-d="next"]').title = t("find_next");
+    bar.querySelector('[data-d="close"]').title = t("close");
+    const runQuery = () => BRRR.send("find_query", { query: inp.value, caseSensitive: cs });
+    inp.addEventListener("input", runQuery);
+    inp.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        BRRR.send(e.shiftKey ? "find_prev" : "find_next");
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        BRRR.send("find_close");
+      }
+    });
+    caseBtn.onclick = () => { cs = !cs; caseBtn.classList.toggle("on", cs); runQuery(); inp.focus(); };
+    bar.querySelector('[data-d="prev"]').onclick = () => { BRRR.send("find_prev"); inp.focus(); };
+    bar.querySelector('[data-d="next"]').onclick = () => { BRRR.send("find_next"); inp.focus(); };
+    bar.querySelector('[data-d="close"]').onclick = () => BRRR.send("find_close");
+    root.append(bar);
+    setTimeout(() => { inp.focus(); inp.select(); }, 20);
+  };
+
+  // ------------------------------------------------------------ site info
+  R.site_info = (d) => {
+    const icon = d.internal ? "info" : d.file ? "file" : d.secure ? "lock" : "globe";
+    const status = d.internal ? t("site_internal") : d.file ? t("site_file") : d.secure ? t("site_secure") : t("site_insecure");
+    const cls = d.secure ? "ok" : d.web ? "warn" : "";
+    const head = el(`<div class="site-head"><div class="sico ${cls}">${ic(icon, 16)}</div><div class="stx"><div class="shost"></div><div class="sstat"></div></div></div>`);
+    head.querySelector(".shost").textContent = d.host || d.url || "RUB";
+    head.querySelector(".sstat").textContent = status;
+    root.append(head);
+
+    const box = el('<div class="pad" style="padding-top:0"></div>');
+    if (d.web && d.host && d.os === "windows") {
+      box.append(sep());
+      const ad = el(`<div class="mrow">${ic("shield", 16)}<div class="lbl" style="line-height:1.25"><div></div><small style="color:var(--text-3);font-size:11px"></small></div><label class="switch"><input type="checkbox"><span></span></label></div>`);
+      ad.querySelector(".lbl div").textContent = t("site_adblock");
+      ad.querySelector(".lbl small").textContent = !d.adBlocking
+        ? t("site_adblock_off")
+        : d.siteAllowed
+          ? t("site_adblock_paused")
+          : t("site_ads_blocked", { n: d.adsBlocked || 0 });
+      const sw = ad.querySelector("input");
+      sw.checked = !!(d.adBlocking && !d.siteAllowed);
+      sw.disabled = !d.adBlocking;
+      sw.onchange = () => BRRR.send("site_adblock_toggle", { host: d.host });
+      box.append(ad);
+    }
+    box.append(sep());
+    const z = el(`<div class="mrow">${ic("search", 16)}<span class="lbl"></span><div class="zoomctl"><button data-z="zoom_out">${ic("minus", 14)}</button><span class="zoomval" style="cursor:pointer"></span><button data-z="zoom_in">${ic("plus", 14)}</button></div></div>`);
+    z.querySelector(".lbl").textContent = t("m_zoom");
+    const zv = z.querySelector(".zoomval");
+    zv.textContent = Math.round((d.zoom || 1) * 100) + "%";
+    zv.onclick = () => act("zoom_reset");
+    z.querySelectorAll("[data-z]").forEach((b) => (b.onclick = () => act(b.dataset.z)));
+    box.append(z, sep());
+    box.append(mi(d.muted ? "volume" : "mute", t(d.muted ? "t_unmute" : "t_mute"), { click: () => act("mute") }));
+    if (d.url) {
+      box.append(mi("copy", t("t_copy_url"), { click: () => { BRRR.send("copy_text", { text: d.url }); close(); } }));
+    }
+    if (d.web) {
+      box.append(mi("code", t("m_view_source"), { sc: "Ctrl+U", click: () => act("view_source") }));
+    }
+    box.append(mi("trashSweep", t("m_clear_data"), { click: () => act("open_clear_data") }));
+    root.append(box);
+  };
+
+  // ------------------------------------------------------------ nav history
+  R.nav_history = (d) => {
+    const box = el('<div class="pad"></div>');
+    (d.items || []).forEach((it) => {
+      const row = mi("globe", it.title || it.url, { click: () => BRRR.send("nav_history_go", { id: it.id }) });
+      const src = BRRR.favicon(it.url);
+      if (src) {
+        const img = document.createElement("img");
+        img.src = src; img.width = 16; img.height = 16; img.style.borderRadius = "3px";
+        img.onerror = () => img.replaceWith(el(ic("globe", 16)));
+        row.querySelector(".ic").replaceWith(img);
+      }
+      row.title = it.url;
+      box.append(row);
+    });
+    root.append(box);
+  };
+
+  // ------------------------------------------------------------ clear browsing data
+  R.clear_data = () => {
+    const head = el(`<div class="head">${ic("trashSweep", 16)}<span></span></div>`);
+    head.children[1].textContent = t("cd_title");
+    const list = el('<div class="chk-list"></div>');
+    const checks = {};
+    [["history", "cd_history", true], ["closed", "cd_closed", true], ["cookies", "cd_cookies", true], ["zoom", "cd_zoom", false]].forEach(([k, lbl, def]) => {
+      const r = el('<label class="chk-row"><input type="checkbox"><span></span></label>');
+      const c = r.querySelector("input");
+      c.checked = def;
+      checks[k] = c;
+      r.querySelector("span").textContent = t(lbl);
+      list.append(r);
+    });
+    const btns = el('<div class="btns"><button class="btn" data-a="c"></button><button class="btn danger" data-a="ok"></button></div>');
+    btns.querySelector('[data-a="c"]').textContent = t("cancel");
+    btns.querySelector('[data-a="ok"]').textContent = t("cd_clear");
+    btns.querySelector('[data-a="c"]').onclick = close;
+    btns.querySelector('[data-a="ok"]').onclick = () => BRRR.send("clear_browsing_data", {
+      history: checks.history.checked,
+      closed: checks.closed.checked,
+      cookies: checks.cookies.checked,
+      zoom: checks.zoom.checked,
+    });
+    root.append(head, list, btns);
+  };
+
+  // ------------------------------------------------------------ tab bar & bookmark bar context menus
+  R.tabbar_menu = (d) => {
+    const box = el('<div class="pad"></div>');
+    box.append(mi("plus", t("m_new_tab"), { sc: "Ctrl+T", click: () => act("new_tab") }));
+    if (d.closed) box.append(mi("history", t("m_reopen"), { sc: "Ctrl+Shift+T", click: () => act("reopen_tab") }));
+    box.append(
+      mi("search", t("m_search_tabs"), { sc: "Ctrl+Shift+A", click: () => act("search_tabs") }),
+      sep(),
+      mi("bookmark", t("t_bookmark_all"), { sc: "Ctrl+Shift+D", click: () => act("bookmark_all_tabs") }),
+      mi("activity", t("m_task"), { sc: "Shift+Esc", click: () => act("task_manager") })
+    );
+    root.append(box);
+  };
+
+  R.bm_menu = (d) => {
+    const box = el('<div class="pad"></div>');
+    const n = d.node;
+    if (n) {
+      if (n.type === "folder") {
+        box.append(mi("external", t("open_all"), { click: () => BRRR.send("bm_open_all", { id: n.id }) }));
+      } else {
+        box.append(
+          mi("external", t("b_open_newtab"), { click: () => BRRR.send("bm_open", { id: n.id, newtab: true, background: false }) }),
+          mi("window", t("bm_open_new_win"), { click: () => BRRR.send("bm_open", { id: n.id, window: "new" }) }),
+          mi("incognito", t("bm_open_incognito"), { click: () => BRRR.send("bm_open", { id: n.id, window: "incognito" }) }),
+          mi("copy", t("t_copy_url"), { click: () => { BRRR.send("copy_text", { text: n.url }); close(); } })
+        );
+      }
+      box.append(
+        sep(),
+        mi("edit", t("b_edit"), { click: () => BRRR.send("popup", { kind: "star", id: n.id, rect: { left: 24, top: 80, right: 24, bottom: 80 }, align: "left" }) }),
+        mi("trash", t("remove"), { cls: "danger", click: () => BRRR.send("bm_remove", { id: n.id }) }),
+        sep()
+      );
+    }
+    if (d.hasPage) box.append(mi("star", t("bm_add_page"), { click: () => act("bookmark_page") }));
+    box.append(
+      mi("bookmark", t("m_bookmarks"), { sc: "Ctrl+Shift+O", click: () => act("bookmarks") }),
+      mi("x", t("bm_hide_bar"), { click: () => act("toggle_bm_bar") })
+    );
+    root.append(box);
+  };
+
+  R.search_tabs = (d) => {
+    const box = el('<div class="tab-search"><input class="input" type="search" role="combobox" aria-expanded="true" aria-controls="tab-search-results"><div id="tab-search-results" class="tab-search-results" role="listbox"></div><div class="tab-search-empty"></div></div>');
+    const input = box.querySelector("input"), list = box.querySelector(".tab-search-results");
+    const empty = box.querySelector(".tab-search-empty");
+    input.placeholder = t("m_search_tabs");
+    input.setAttribute("aria-label", input.placeholder);
+    empty.textContent = t("tabs_no_results");
+    let matches = [], selected = 0;
+    const displayTitle = (tab) => tab.newtab ? t("new_tab") : tab.title || tab.url;
+    function select(index) {
+      selected = index;
+      const row = list.children[index];
+      if (!row) { input.removeAttribute("aria-activedescendant"); return; }
+      input.setAttribute("aria-activedescendant", row.id);
+      [...list.children].forEach((item) => item.setAttribute("aria-selected", String(item === row)));
+      row.scrollIntoView({ block: "nearest" });
+    }
+    function renderMatches() {
+      const words = input.value.trim().toLocaleLowerCase().split(/\s+/);
+      matches = d.tabs.filter((tab) => {
+        const text = (displayTitle(tab) + " " + tab.url).toLocaleLowerCase();
+        return words.every((word) => text.includes(word));
+      });
+      list.replaceChildren(...matches.map((tab) => {
+        const row = el('<div class="mi" role="option"><span></span><small></small></div>');
+        row.id = "tab-match-" + tab.id;
+        row.firstElementChild.textContent = displayTitle(tab);
+        row.lastElementChild.textContent = tab.newtab ? "" : tab.url;
+        row.onclick = () => BRRR.send("search_tab_pick", { id: tab.id });
+        return row;
+      }));
+      empty.hidden = matches.length > 0;
+      select(0);
+      resize();
+    }
+    input.oninput = renderMatches;
+    input.onkeydown = (e) => {
+      if (e.isComposing) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        select(Math.max(0, Math.min(matches.length - 1, selected + (e.key === "ArrowDown" ? 1 : -1))));
+      } else if (e.key === "Enter" && matches[selected]) {
+        e.preventDefault();
+        BRRR.send("search_tab_pick", { id: matches[selected].id });
+      }
+    };
+    root.append(box);
+    renderMatches();
+    input.focus();
   };
 
   // ------------------------------------------------------------ tab menu
   R.tab_menu = (d) => {
-    const ta = (a) => () => BRRR.send("tab_action", { id: d.id, action: a });
+    const ta = (a, extra) => () => BRRR.send("tab_action", Object.assign({ id: d.id, action: a }, extra || {}));
     const box = el('<div class="pad"></div>');
     box.append(
       mi("plus", t("t_new"), { click: ta("new") }),
       mi("reload", t("t_reload"), { click: ta("reload") }),
       mi("copy", t("t_dup"), { click: ta("duplicate") }),
+      mi("pin", t(d.pinned ? "t_unpin" : "t_pin"), { click: ta("pin") }),
       mi(d.muted ? "volume" : "mute", t(d.muted ? "t_unmute" : "t_mute"), { click: ta("mute") }),
-      mi("star", t("t_bookmark"), { click: ta("bookmark") }),
-      sep(),
-      mi("x", t("t_close"), { sc: "Ctrl+W", click: ta("close") })
+      mi("link", t("t_copy_url"), { click: ta("copy_url") }),
+      mi("star", t("t_bookmark"), { click: ta("bookmark") })
     );
+    if (d.canSleep) box.append(mi("moon", t("t_sleep"), { click: ta("sleep") }));
+    box.append(sep());
     if (d.count > 1) box.append(mi("window", t("t_move_window"), { click: ta("move_new_window") }));
-    if (d.count > 1) box.append(mi("x", t("t_close_others"), { click: ta("close_others") }), mi("chevR", t("t_close_right"), { click: ta("close_right") }));
-    if (d.closed) box.append(sep(), mi("history", t("t_reopen"), { sc: "Ctrl+Shift+T", click: ta("reopen") }));
+    (d.otherWins || []).slice(0, 5).forEach((w) => {
+      const lbl = `${t("t_move_to_win")}: ${(w.title || "RUB").slice(0, 18)} (${w.count})`;
+      box.append(mi("external", lbl, { click: ta("move_to_window", { target: w.id }) }));
+    });
+    if (d.count > 1 || (d.otherWins && d.otherWins.length)) box.append(sep());
+    box.append(mi("x", t("t_close"), { sc: "Ctrl+W", click: ta("close") }));
+    if (d.hasOthers) box.append(mi("x", t("t_close_others"), { click: ta("close_others") }));
+    if (d.hasLeft) box.append(mi("chevL", t("t_close_left"), { click: ta("close_left") }));
+    if (d.hasRight) box.append(mi("chevR", t("t_close_right"), { click: ta("close_right") }));
+    if (d.closed) box.append(sep(), mi("history", t("m_reopen"), { sc: "Ctrl+Shift+T", click: ta("reopen") }));
     root.append(box);
   };
 
@@ -323,17 +581,25 @@
   // ------------------------------------------------------------ bookmark star
   R.star = (d) => {
     if (d.none) { close(); return; }
-    const head = el(`<div class="head">${ic("starFill", 16)}<span></span></div>`);
+    const head = el(`<div class="head">${ic(d.isFolder ? "folder" : "starFill", 16)}<span></span></div>`);
     head.querySelector(".ic").style.color = "#f5a524";
     head.children[1].textContent = t(d.created ? "star_added" : "star_edit");
-    const form = el(`<div class="form"><label><span></span><input class="input" id="bn"></label><label><span></span><select class="input" id="bf"></select></label></div>`);
+    const form = el(`<div class="form"><label><span></span><input class="input" id="bn"></label>${d.isFolder ? "" : '<label><span></span><input class="input" id="bu"></label>'}<label><span></span><select class="input" id="bf"></select></label></div>`);
     const labels = form.querySelectorAll("label > span");
     labels[0].textContent = t("name");
-    labels[1].textContent = t("folder");
+    if (!d.isFolder) {
+      labels[1].textContent = t("url");
+      labels[2].textContent = t("folder");
+    } else {
+      labels[1].textContent = t("folder");
+    }
     const inp = form.querySelector("#bn");
+    const urlInp = form.querySelector("#bu");
     inp.value = d.title || "";
+    if (urlInp) urlInp.value = d.url || "";
     const selF = form.querySelector("#bf");
     (d.folders || []).forEach((f) => {
+      if (d.isFolder && f.id === d.id) return;
       const o = document.createElement("option");
       o.value = f.id;
       o.textContent = "  ".repeat(f.depth) + (f.id === 1 ? t("b_bar") : f.id === 2 ? t("b_other") : f.title);
@@ -343,10 +609,15 @@
     const btns = el(`<div class="btns"><button class="btn danger"></button><button class="btn primary"></button></div>`);
     btns.children[0].textContent = t("remove");
     btns.children[1].textContent = t("done");
-    const save = () => BRRR.send("bm_save", { id: d.id, title: inp.value, parent: +selF.value });
+    const save = () => {
+      const payload = { id: d.id, title: inp.value, parent: +selF.value };
+      if (urlInp) payload.url = urlInp.value.trim();
+      BRRR.send("bm_save", payload);
+    };
     btns.children[0].onclick = () => BRRR.send("bm_remove", { id: d.id });
     btns.children[1].onclick = save;
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    if (urlInp) urlInp.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
     root.append(head, form, btns);
     setTimeout(() => { inp.focus(); inp.select(); }, 30);
   };
@@ -456,22 +727,34 @@
   function omniItems() {
     const d = P.data || {};
     const out = [];
-    (d.items || []).forEach((i) => out.push({ kind: i.type, main: i.type === "search" || i.type === "url" ? i.text : i.text || i.url, sub: i.type === "search" ? `${t("o_search")}` : i.url, value: i.type === "search" ? i.text : i.url }));
-    (d.suggest || []).forEach((s) => out.push({ kind: "suggest", main: s, sub: "", value: s }));
+    (d.items || []).forEach((i) => out.push({
+      kind: i.type,
+      tabId: i.tabId || 0,
+      main: i.type === "search" || i.type === "url" ? i.text : i.text || i.url,
+      sub: i.type === "search" ? `${t("o_search")}` : i.url,
+      value: i.type === "search" ? i.text : i.url,
+    }));
+    (d.suggest || []).forEach((s) => out.push({ kind: "suggest", tabId: 0, main: s, sub: "", value: s }));
     return out;
   }
   R.omni = (d) => {
     root.style.width = (d.width || 480) + "px";
     const box = el('<div class="omni"></div>');
     omniItems().forEach((it, i) => {
-      const icon = { search: "search", url: "globe", bookmark: "star", history: "history", suggest: "search" }[it.kind] || "globe";
+      const icon = { search: "search", url: "globe", bookmark: "star", history: "history", suggest: "search", tab: "window" }[it.kind] || "globe";
       const row = mi(icon, "", {});
       const lbl = row.querySelector(".lbl");
       lbl.innerHTML = `<span class="main"></span><span class="sub"></span>`;
       lbl.querySelector(".main").textContent = it.main;
       lbl.querySelector(".sub").textContent = it.kind === "search" ? "— " + t("o_search") : it.kind === "url" ? "— " + t("o_go") : it.sub ? "— " + it.sub : "";
+      if (it.kind === "tab") {
+        const b = document.createElement("span");
+        b.className = "omni-tab-badge";
+        b.textContent = t("o_switch_tab");
+        row.append(b);
+      }
       if (i === P.omniIdx) row.classList.add("sel");
-      row.addEventListener("mousedown", (e) => { e.preventDefault(); BRRR.send("omni_pick", { value: it.value }); });
+      row.addEventListener("mousedown", (e) => { e.preventDefault(); BRRR.send("omni_pick", { value: it.value, tabId: it.tabId || 0 }); });
       box.append(row);
     });
     root.append(box);
@@ -494,7 +777,7 @@
     else if (k === "capture") { icon = "camera"; title = t(d.path ? "cap_saved" : "cap_copied"); desc = d.path ? (d.copied ? t("cap_copied") : d.path) : ""; if (d.path) actions = [["dl_open", "open"], ["dl_folder", "folder"]]; }
     else if (k === "info") {
       title = t(d.text || "info");
-      if (d.text === "ext_failed") bad = true;
+      if (d.text === "ext_failed" || d.text === "save_page_failed") bad = true;
       if (d.error) desc = d.error === "already" ? t("ext_already") : d.error;
       if (d.text === "ext_installing") icon = "puzzle";
       if (d.text === "ext_installed") icon = "check";
@@ -595,6 +878,7 @@
     clearTimeout(toastTimer);
     root.onmouseenter = root.onmouseleave = null;
     root.innerHTML = "";
+    root.scrollTop = 0;
     root.removeAttribute("style");
     root.className = "k-" + P.kind;
     const fn = R[P.kind];

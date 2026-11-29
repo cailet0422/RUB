@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopWindowTarget};
 #[cfg(windows)]
@@ -18,7 +18,7 @@ use wry::{Rect, WebContext, WebView};
 use crate::hooks::{self, Ctx, Proxy, Src, UserEvent, WinKind, build_tab, ctx, next_tab_id};
 use crate::popup::PopupWin;
 use crate::protocol::{self, ORIGIN, ProtoCtx};
-use crate::store::{BmNode, SessionTab, SessionWin, Store};
+use crate::store::{BmNode, ClosedItem, SessionTab, SessionWin, Store};
 use crate::{defaultbrowser, docview, extensions, media, passwords, updater, util};
 
 pub const NEWTAB: &str = if cfg!(windows) { "http://rub.app/newtab" } else { "rub://app/newtab" };
@@ -38,7 +38,10 @@ pub struct Tab {
     pub suspended: bool,
     pub media: Vec<media::MediaItem>,
     pub zoom: f64,
+    zoom_site: Option<String>,
     pub opener: Option<u64>,
+    pub pinned: bool,
+    pub ads_blocked: u32,
     /// Saved logins offered on this page: (isolated world context id, origin, count)
     pub pw: Option<(u64, String, usize)>,
 }
@@ -60,7 +63,10 @@ impl Tab {
             suspended: false,
             media: vec![],
             zoom: 1.0,
+            zoom_site: None,
             opener: None,
+            pinned: false,
+            ads_blocked: 0,
             pw: None,
         }
     }
@@ -92,12 +98,45 @@ pub struct Win {
     pub maximized: bool,
 }
 
+impl Win {
+    fn session_snapshot(&self) -> SessionWin {
+        let mut session = SessionWin { maximized: self.window.is_maximized(), ..Default::default() };
+        for tab in self.tabs.iter().filter(|tab| !tab.url.is_empty() && !tab.url.starts_with("about:")) {
+            if tab.id == self.active {
+                session.active = session.tabs.len();
+            }
+            session.tabs.push(SessionTab { url: tab.url.clone(), title: tab.title.clone(), pinned: tab.pinned });
+        }
+        if !session.maximized && self.fs_mode.is_none() {
+            let scale = self.window.scale_factor();
+            let size = self.window.inner_size().to_logical::<f64>(scale);
+            session.width = size.width;
+            session.height = size.height;
+            if let Ok(point) = self.window.outer_position() {
+                let point = point.to_logical::<f64>(scale);
+                session.x = point.x;
+                session.y = point.y;
+                session.has_pos = true;
+            }
+        }
+        session
+    }
+}
+
 /// A window waiting to be created on the event loop (needs the window target).
 pub struct PendingWin {
     pub kind: WinKind,
     pub urls: Vec<String>,
     pub session: Option<SessionWin>,
     pub adopt_tab: Option<u64>,
+    pub position: Option<PhysicalPosition<i32>>,
+}
+
+struct TabDrag {
+    source: u64,
+    tab: u64,
+    sequence: u64,
+    start: (f64, f64),
 }
 
 pub struct App {
@@ -110,7 +149,12 @@ pub struct App {
     pub popup: PopupWin,
     pub ext_popup: PopupWin,
     pub popup_win: u64,
-    pub closed: Vec<SessionTab>,
+    pub closed: Vec<ClosedItem>,
+    tab_drag: Option<TabDrag>,
+    drag_hover_win: Option<u64>,
+    pub find_query: String,
+    pub find_case: bool,
+    pub find_tab: Option<u64>,
     pub store: Store,
     pub proxy: Proxy,
     pub proto: Arc<ProtoCtx>,
@@ -241,12 +285,23 @@ fn build_win(
     #[cfg(not(windows))]
     let _ = icon;
     let window = wb.build(target).expect("window");
-    // Position: saved, cascaded from the current window, or centered.
-    let pos = match (p.session, p.near) {
+    // Position: saved (if visible on a connected monitor), cascaded from current window, or centered.
+    let mut pos = match (p.session, p.near) {
         (Some(s), _) if s.has_pos => Some((s.x, s.y)),
         (_, Some((x, y))) => Some((x + 32.0, y + 32.0)),
         _ => None,
     };
+    if let Some((x, y)) = pos {
+        let on_any_monitor = window.available_monitors().any(|m| {
+            let s = m.scale_factor();
+            let mp = m.position().to_logical::<f64>(s);
+            let ms = m.size().to_logical::<f64>(s);
+            x + w > mp.x + 60.0 && x < mp.x + ms.width - 60.0 && y + 40.0 > mp.y && y < mp.y + ms.height - 40.0
+        });
+        if !on_any_monitor {
+            pos = None;
+        }
+    }
     match pos {
         Some((x, y)) => window.set_outer_position(LogicalPosition::new(x, y)),
         None => {
@@ -357,11 +412,32 @@ impl App {
         if let Some(ua) = hooks::user_agent_of(&win.ui) {
             let _ = util::USER_AGENT.set(ua);
         }
-        let c = std::rc::Rc::new(Ctx { env: env.clone(), proxy: proxy.clone(), proto: proto.clone(), dark: std::cell::Cell::new(tmp_theme) });
+        let c = std::rc::Rc::new(Ctx {
+            env: env.clone(),
+            proxy: proxy.clone(),
+            proto: proto.clone(),
+            dark: std::cell::Cell::new(tmp_theme),
+            #[cfg(windows)]
+            ad_blocking: std::rc::Rc::new(std::cell::Cell::new(store.settings.ad_blocking)),
+            #[cfg(windows)]
+            adblock_allowlist: std::rc::Rc::new(std::cell::RefCell::new(
+                store.settings.adblock_allowlist.iter().map(|h| crate::adblock_win::normalize_host(h)).collect(),
+            )),
+            #[cfg(windows)]
+            mouse_gestures: std::cell::Cell::new(store.settings.mouse_gestures),
+        });
         hooks::CTX.with(|x| *x.borrow_mut() = Some(c));
 
         let popup = PopupWin::new(event_loop, win.hwnd, "popup");
         let ext_popup = PopupWin::new(event_loop, win.hwnd, "ext");
+        let mut closed = store.load_closed();
+        // The last explicitly closed normal window can also be restored by startup settings.
+        if restore && matches!(closed.last(), Some(ClosedItem::Window { window, kind: WinKind::Normal, last: true })
+            if first_session.as_ref() == Some(window))
+        {
+            closed.pop();
+            store.save_closed(&closed);
+        }
         let tools = Tools {
             ytdlp: util::resolve_tool(&store.settings.ytdlp_path, "yt-dlp"),
             ffmpeg: util::resolve_tool(&store.settings.ffmpeg_path, "ffmpeg"),
@@ -377,7 +453,12 @@ impl App {
             popup,
             ext_popup,
             popup_win: 1,
-            closed: vec![],
+            closed,
+            tab_drag: None,
+            drag_hover_win: None,
+            find_query: String::new(),
+            find_case: false,
+            find_tab: None,
             store,
             proxy: proxy.clone(),
             proto,
@@ -414,13 +495,13 @@ impl App {
         // Extra restored windows.
         if first_kind == WinKind::Normal && restore {
             for sw in session_wins.iter().skip(1) {
-                app.pending_wins.push(PendingWin { kind: WinKind::Normal, urls: vec![], session: Some(sw.clone()), adopt_tab: None });
+                app.pending_wins.push(PendingWin { kind: WinKind::Normal, urls: vec![], session: Some(sw.clone()), adopt_tab: None, position: None });
             }
         }
         crate::popup::install_foreground_hook(&proxy);
         app.sync_dl_prefs();
         // Keep the browser registration pointing at this exe.
-        if defaultbrowser::is_registered() {
+        if std::env::var_os("RUB_DATA_DIR").is_none() && defaultbrowser::is_registered() {
             let _ = defaultbrowser::register();
         }
         #[cfg(windows)]
@@ -476,6 +557,7 @@ impl App {
             let id = next_tab_id();
             let mut t = Tab::new(id, st.url.clone(), st.title.clone(), None);
             t.loading = false;
+            t.pinned = st.pinned;
             t.hidden_since = Some(Instant::now());
             if let Some(w) = self.win_mut(win) {
                 w.tabs.push(t);
@@ -491,7 +573,201 @@ impl App {
 
     /// Queue a new browser window (created on the next event-loop turn).
     pub fn request_window(&mut self, kind: WinKind, urls: Vec<String>) {
-        self.pending_wins.push(PendingWin { kind, urls, session: None, adopt_tab: None });
+        self.pending_wins.push(PendingWin { kind, urls, session: None, adopt_tab: None, position: None });
+    }
+
+    pub fn begin_tab_drag(&mut self, source: u64, tab: u64, sequence: u64, x: f64, y: f64) {
+        if self.win_of_tab(tab) != Some(source) {
+            return;
+        }
+        self.clear_tab_drag_hover();
+        self.tab_drag = Some(TabDrag { source, tab, sequence, start: (x, y) });
+        #[cfg(windows)]
+        if let (Some(w), Some(t)) = (self.win(source), self.tab(tab)) {
+            if let Ok(origin) = w.window.inner_position() {
+                let scale = w.window.scale_factor();
+                let width = w.window.inner_size().to_logical::<f64>(scale).width;
+                let strip_height = self.store.settings.heights().0;
+                let title = if t.title.is_empty() { protocol::to_display(&t.url) } else { t.title.clone() };
+                let dark = ctx().is_some_and(|c| c.dark.get() == 2);
+                hooks::watch_tab_release(&self.proxy, source, sequence, origin, strip_height, width, scale, title, dark);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn on_tab_drag_hover(&mut self, source: u64, sequence: u64, point: PhysicalPosition<i32>) {
+        let Some(drag) = &self.tab_drag else { return };
+        if drag.source != source || drag.sequence != sequence {
+            return;
+        }
+        let Some(source_kind) = self.win(source).map(|w| w.kind) else { return };
+        let strip_height = self.store.settings.heights().0;
+        let hit = self.tab_strip_at(point, source, source_kind, strip_height);
+        match hit {
+            Some((target, x)) => {
+                if self.drag_hover_win != Some(target) {
+                    self.clear_tab_drag_hover();
+                    self.drag_hover_win = Some(target);
+                }
+                self.ui_send_to(target, "tab_drag_indicator", json!({ "x": x }));
+            }
+            None => self.clear_tab_drag_hover(),
+        }
+    }
+
+    fn clear_tab_drag_hover(&mut self) {
+        if let Some(prev) = self.drag_hover_win.take() {
+            self.ui_send_to(prev, "tab_drag_indicator", json!({ "x": Value::Null }));
+        }
+    }
+
+    pub fn finish_tab_drag(&mut self, source: u64, sequence: u64, x: f64, y: f64, index: usize) {
+        let Some(drag) = self.take_tab_drag(source, sequence) else { return };
+        let screen = self.win(source).and_then(|w| {
+            let origin = w.window.inner_position().ok()?;
+            let scale = w.window.scale_factor();
+            Some(PhysicalPosition::new(
+                origin.x.saturating_add((x * scale).round() as i32),
+                origin.y.saturating_add((y * scale).round() as i32),
+            ))
+        });
+        self.drop_tab(drag, x, y, screen, Some(index));
+    }
+
+    #[cfg(windows)]
+    pub fn finish_native_tab_drag(&mut self, source: u64, sequence: u64, point: Option<PhysicalPosition<i32>>) {
+        let Some(drag) = self.take_tab_drag(source, sequence) else { return };
+        self.ui_send_to(source, "tab_drag_clear", json!({}));
+        let (Some(point), Some(w)) = (point, self.win(source)) else { return };
+        let Ok(origin) = w.window.inner_position() else { return };
+        let scale = w.window.scale_factor();
+        let x = (f64::from(point.x) - f64::from(origin.x)) / scale;
+        let y = (f64::from(point.y) - f64::from(origin.y)) / scale;
+        self.drop_tab(drag, x, y, Some(point), None);
+    }
+
+    fn take_tab_drag(&mut self, source: u64, sequence: u64) -> Option<TabDrag> {
+        let drag = self.tab_drag.as_ref()?;
+        if drag.source != source || drag.sequence != sequence {
+            return None;
+        }
+        self.clear_tab_drag_hover();
+        self.tab_drag.take().filter(|drag| self.win_of_tab(drag.tab) == Some(source))
+    }
+
+    fn drop_tab(&mut self, drag: TabDrag, x: f64, y: f64, point: Option<PhysicalPosition<i32>>, index: Option<usize>) {
+        let Some(source) = self.win(drag.source) else { return };
+        let source_kind = source.kind;
+        let sole_tab = source.tabs.len() <= 1;
+        if (x - drag.start.0).hypot(y - drag.start.1) < 6.0 {
+            if source.active != drag.tab {
+                self.activate(drag.tab);
+            }
+            return;
+        }
+        let strip_height = self.store.settings.heights().0;
+        let width = source.window.inner_size().to_logical::<f64>(source.window.scale_factor()).width;
+        if let Some((target, target_x)) = point.and_then(|point| self.tab_strip_at(point, drag.source, source_kind, strip_height)) {
+            self.drop_tab_in_strip(drag, target, target_x);
+        } else if x < -24.0 || x > width + 24.0 || y < -24.0 || y > strip_height + 26.0 {
+            if sole_tab {
+                // Dragging the only tab onto empty desktop moves this window instead of recreating it.
+                if let Some(pos) = self.detach_position_for(drag.source, (x, y)) {
+                    if let Some(w) = self.win(drag.source) {
+                        if w.window.is_maximized() {
+                            w.window.set_maximized(false);
+                        }
+                        w.window.set_outer_position(pos);
+                        w.window.set_focus();
+                    }
+                }
+            } else {
+                self.detach_tab(drag.tab, Some((x, y)));
+            }
+        } else if let Some(index) = index {
+            self.move_tab(drag.tab, index);
+            self.activate(drag.tab);
+        } else {
+            let target = drag.source;
+            self.drop_tab_in_strip(drag, target, x);
+        }
+    }
+
+    fn tab_strip_at(&self, point: PhysicalPosition<i32>, source: u64, source_kind: WinKind, height: f64) -> Option<(u64, f64)> {
+        #[cfg(windows)]
+        let root = hooks::root_at(point);
+        self.wins.iter().rev().find_map(|w| {
+            if w.id == source || w.kind != source_kind || !w.ui_ready || w.fs_mode.is_some() || w.window.is_minimized() {
+                return None;
+            }
+            #[cfg(windows)]
+            if w.hwnd != root {
+                return None;
+            }
+            let origin = w.window.inner_position().ok()?;
+            let scale = w.window.scale_factor();
+            let x = (f64::from(point.x) - f64::from(origin.x)) / scale;
+            let y = (f64::from(point.y) - f64::from(origin.y)) / scale;
+            let width = w.window.inner_size().to_logical::<f64>(scale).width;
+            (x >= 0.0 && x < width && y >= 0.0 && y < height + 14.0).then_some((w.id, x))
+        })
+    }
+
+    fn detach_position_for(&self, win_id: u64, (x, y): (f64, f64)) -> Option<PhysicalPosition<i32>> {
+        let window = self.win(win_id)?;
+        let origin = window.window.inner_position().ok()?;
+        let scale = window.window.scale_factor();
+        let cursor = PhysicalPosition::new(
+            origin.x.saturating_add((x * scale).round() as i32),
+            origin.y.saturating_add((y * scale).round() as i32),
+        );
+        let monitor = window
+            .window
+            .available_monitors()
+            .find(|monitor| {
+                let pos = monitor.position();
+                let size = monitor.size();
+                cursor.x >= pos.x
+                    && cursor.y >= pos.y
+                    && i64::from(cursor.x) < i64::from(pos.x) + i64::from(size.width)
+                    && i64::from(cursor.y) < i64::from(pos.y) + i64::from(size.height)
+            })
+            .or_else(|| window.window.current_monitor());
+        let (min_x, min_y) = monitor.map(|m| (m.position().x, m.position().y)).unwrap_or((i32::MIN, i32::MIN));
+        Some(PhysicalPosition::new(
+            cursor.x.saturating_sub((75.0 * scale) as i32).max(min_x),
+            cursor.y.saturating_sub((18.0 * scale) as i32).max(min_y),
+        ))
+    }
+
+    fn drop_tab_in_strip(&mut self, drag: TabDrag, target: u64, x: f64) {
+        let Some(w) = self.win(target) else { return };
+        let proxy = self.proxy.clone();
+        let script = format!("window.BRRR?.tabDropIndex?.({x}, {})", if target == drag.source { drag.tab } else { 0 });
+        let _ = w.ui.evaluate_script_with_callback(&script, move |value| {
+            let index = value.parse().unwrap_or(usize::MAX);
+            hooks::run(&proxy, move |app| {
+                if app.win_of_tab(drag.tab) != Some(drag.source) {
+                    return;
+                }
+                if target == drag.source {
+                    app.move_tab(drag.tab, index);
+                    app.activate(drag.tab);
+                } else if app.move_tab_to_window(drag.tab, target, index) {
+                    app.cw().window.set_focus();
+                }
+            });
+        });
+    }
+
+    pub fn detach_tab(&mut self, tab: u64, point: Option<(f64, f64)>) {
+        let Some(win_id) = self.win_of_tab(tab) else { return };
+        let Some(kind) = self.win(win_id).map(|w| w.kind) else { return };
+        let position = point.and_then(|pt| self.detach_position_for(win_id, pt));
+        self.pending_wins.push(PendingWin {
+            kind, urls: vec![], session: None, adopt_tab: Some(tab), position,
+        });
     }
 
     fn create_pending(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
@@ -517,11 +793,17 @@ impl App {
                 Some(&self.env),
                 self.store.settings.hw_accel,
             );
+            if let Some(position) = req.position {
+                win.window.set_outer_position(position);
+            }
             self.wins.push(win);
             self.cur = id;
             self.apply_window_chrome(id);
             if let Some(tab) = req.adopt_tab {
-                self.move_tab_to_window(tab, id);
+                if !self.move_tab_to_window(tab, id, usize::MAX) {
+                    self.close_window(id);
+                    continue;
+                }
             }
             if let Some(sw) = req.session.as_ref() {
                 self.restore_tabs(id, sw);
@@ -642,30 +924,8 @@ impl App {
     }
 
     pub fn save_session(&mut self) {
-        let mut windows = vec![];
-        for w in self.wins.iter().filter(|w| w.kind == WinKind::Normal) {
-            let tabs: Vec<SessionTab> = w
-                .tabs
-                .iter()
-                .filter(|t| !t.url.is_empty() && !t.url.starts_with("about:"))
-                .map(|t| SessionTab { url: t.url.clone(), title: t.title.clone() })
-                .collect();
-            let active = w.tabs.iter().position(|t| t.id == w.active).unwrap_or(0);
-            let scale = w.window.scale_factor();
-            let mut sw = SessionWin { tabs, active, maximized: w.window.is_maximized(), ..Default::default() };
-            if !sw.maximized && w.fs_mode.is_none() {
-                let sz = w.window.inner_size().to_logical::<f64>(scale);
-                sw.width = sz.width;
-                sw.height = sz.height;
-                if let Ok(p) = w.window.outer_position() {
-                    let l = p.to_logical::<f64>(scale);
-                    sw.x = l.x;
-                    sw.y = l.y;
-                    sw.has_pos = true;
-                }
-            }
-            windows.push(sw);
-        }
+        let windows: Vec<_> = self.wins.iter().filter(|w| w.kind == WinKind::Normal)
+            .map(Win::session_snapshot).collect();
         if windows.is_empty() {
             // Only incognito/mobile windows are open: keep the old session.
             self.session_dirty = false;
@@ -843,6 +1103,13 @@ impl App {
         self.ui_send_to(self.cur_id(), ty, data);
     }
 
+    pub fn focus_address(&self, win: u64) {
+        if let Some(w) = self.win(win).filter(|w| w.ui_ready) {
+            let _ = w.ui.focus();
+            self.ui_send_to(win, "focus_address", json!({}));
+        }
+    }
+
     pub fn ui_send_all(&self, ty: &str, data: Value) {
         for w in &self.wins {
             self.ui_send_to(w.id, ty, data.clone());
@@ -896,6 +1163,9 @@ impl App {
             "loading": t.loading,
             "audio": t.audio,
             "muted": t.muted,
+            "pinned": t.pinned,
+            "adsBlocked": t.ads_blocked,
+            "adblockAllowed": self.is_site_adblock_allowed(&t.url),
             "sleeping": t.suspended || t.wv.is_none(),
             "internal": internal,
             "newtab": newtab,
@@ -1007,6 +1277,9 @@ impl App {
         if !t.contains(char::is_whitespace) {
             let host = t.split(['/', '?', '#']).next().unwrap_or("");
             let host_only = host.rsplit_once('@').map(|(_, h)| h).unwrap_or(host);
+            if host_only.starts_with('[') && host_only.contains(']') {
+                return format!("http://{t}");
+            }
             let (h, port) = match host_only.rsplit_once(':') {
                 Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => (h, Some(p)),
                 _ => (host_only, None),
@@ -1032,6 +1305,7 @@ impl App {
     }
 
     pub fn new_tab_in(&mut self, win: u64, url: Option<&str>, activate: bool, opener: Option<u64>) -> u64 {
+        let focus_address = url.is_none() && activate;
         let id = next_tab_id();
         let url = url.map(|u| self.resolve_input(u)).unwrap_or_else(|| NEWTAB.to_string());
         if let Some(p) = util::path_from_file_url(&url) {
@@ -1040,7 +1314,11 @@ impl App {
                 return self.insert_tab(win, id, vurl, activate, opener);
             }
         }
-        self.insert_tab(win, id, url, activate, opener)
+        let id = self.insert_tab(win, id, url, activate, opener);
+        if focus_address && id != 0 {
+            self.focus_address(win);
+        }
+        id
     }
 
     fn insert_tab(&mut self, win: u64, id: u64, url: String, activate: bool, opener: Option<u64>) -> u64 {
@@ -1069,32 +1347,50 @@ impl App {
 
     fn insert_index(&self, win: u64, opener: Option<u64>) -> usize {
         let Some(w) = self.win(win) else { return 0 };
+        let pinned = w.tabs.iter().take_while(|t| t.pinned).count();
         let Some(o) = opener else { return w.tabs.len() };
         let Some(i) = w.tabs.iter().position(|t| t.id == o) else { return w.tabs.len() };
-        // Keep tabs opened from the same tab in the order they were opened.
-        let mut j = i + 1;
+        // Keep tabs opened from the same tab in order, never inside the pinned section.
+        let mut j = (i + 1).max(pinned);
         while j < w.tabs.len() && w.tabs[j].opener == Some(o) {
             j += 1;
         }
         j
     }
 
-    pub fn adopt_tab(&mut self, id: u64, opener: u64, url: String) {
+    pub fn adopt_tab(&mut self, id: u64, opener: u64, url: String, activate: bool) {
         let wv = hooks::ADOPT.with(|a| a.borrow_mut().remove(&id));
         let Some(wv) = wv else { return };
         let win = self.win_of_tab(opener).unwrap_or(self.cur_id());
+        let bounds = self.content_rect_of(win);
         let mut t = Tab::new(id, url, String::new(), Some(wv));
         t.loading = true;
         t.opener = Some(opener);
+        if !activate {
+            t.hidden_since = Some(Instant::now());
+            if let Some(wv) = &t.wv {
+                let _ = wv.set_bounds(bounds);
+                let _ = wv.set_visible(false);
+                hooks::set_memory_low(wv, true);
+            }
+        }
         let idx = self.insert_index(win, Some(opener));
         if let Some(w) = self.win_mut(win) {
             w.tabs.insert(idx, t);
         }
-        self.activate(id);
+        if activate {
+            self.activate(id);
+        } else {
+            self.push_tabs_win(win);
+        }
     }
 
     pub fn activate(&mut self, id: u64) {
         let Some(win) = self.win_of_tab(id) else { return };
+        let prev_active = self.win(win).map(|w| w.active).unwrap_or(0);
+        if prev_active != id && self.popup.visible && self.popup.kind == "find" {
+            self.hide_popup();
+        }
         let r = self.content_rect_of(win);
         let Some((hwnd, kind)) = self.win(win).map(|w| (w.hwnd, w.kind)) else { return };
         let w = self.win_mut(win).unwrap();
@@ -1134,7 +1430,12 @@ impl App {
 
     pub fn close_tab(&mut self, id: u64) {
         let Some(win) = self.win_of_tab(id) else { return };
+        if self.find_tab == Some(id) && self.popup.visible && self.popup.kind == "find" {
+            self.hide_popup();
+        }
         let kind = self.win(win).map(|w| w.kind).unwrap_or(WinKind::Normal);
+        let only_window = self.wins.len() == 1;
+        let last_tab_snapshot = self.win(win).filter(|w| w.tabs.len() == 1).map(Win::session_snapshot);
         let w = self.win_mut(win).unwrap();
         let Some(i) = w.tabs.iter().position(|t| t.id == id) else { return };
         let t = w.tabs.remove(i);
@@ -1144,12 +1445,16 @@ impl App {
         if was_active {
             w.active = 0;
         }
-        if kind != WinKind::Incognito && !t.url.starts_with(NEWTAB) && !t.url.is_empty() {
-            self.closed.push(SessionTab { url: t.url.clone(), title: t.title.clone() });
-            if self.closed.len() > 25 {
-                self.closed.remove(0);
+        let meaningful = !t.url.starts_with(NEWTAB) && !t.url.is_empty();
+        if kind != WinKind::Incognito && meaningful {
+            if remaining == 0 && only_window {
+                if let Some(window) = last_tab_snapshot.filter(|s| !s.tabs.is_empty()) {
+                    self.remember_closed(ClosedItem::Window { window, kind, last: true });
+                }
+            } else {
+                let tab = SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned };
+                self.remember_closed(ClosedItem::Tab { tab, kind, index: Some(i) });
             }
-            self.jump_dirty = true;
         }
         if let Some(wv) = &t.wv {
             let _ = wv.set_visible(false);
@@ -1174,29 +1479,22 @@ impl App {
     }
 
     pub fn close_window(&mut self, win: u64) {
-        if self.wins.len() == 1 && self.wins[0].id == win {
+        let Some(w) = self.win(win) else { return };
+        let last = self.wins.len() == 1;
+        let kind = w.kind;
+        if kind != WinKind::Incognito && !w.tabs.is_empty() {
+            let window = w.session_snapshot();
+            let only_blank_newtab = window.tabs.len() == 1 && window.tabs[0].url.starts_with(NEWTAB);
+            if !window.tabs.is_empty() && !only_blank_newtab {
+                self.remember_closed(ClosedItem::Window { window, kind, last });
+            }
+        }
+        if last {
             self.exiting = true;
             return;
         }
         if self.popup_win == win {
             self.hide_popups();
-        }
-        // Remember the tabs of a closed normal window as closed tabs.
-        let urls: Vec<SessionTab> = self
-            .win(win)
-            .filter(|w| w.kind != WinKind::Incognito)
-            .map(|w| {
-                w.tabs
-                    .iter()
-                    .filter(|t| !t.url.starts_with(NEWTAB))
-                    .map(|t| SessionTab { url: t.url.clone(), title: t.title.clone() })
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.closed.extend(urls);
-        let n = self.closed.len();
-        if n > 25 {
-            self.closed.drain(0..n - 25);
         }
         if let Some(w) = self.win(win) {
             w.window.set_visible(false);
@@ -1204,6 +1502,10 @@ impl App {
         // Popups are owned by a window; re-own them before it is destroyed.
         if let Some(i) = self.wins.iter().position(|w| w.id == win) {
             let w = self.wins.remove(i);
+            for tab in &w.tabs {
+                hooks::forget_tab(tab.id);
+                passwords::forget(tab.id);
+            }
             let next = self.wins[0].hwnd;
             self.popup.set_owner(next);
             self.ext_popup.set_owner(next);
@@ -1220,29 +1522,42 @@ impl App {
     }
 
     /// Move a tab into another window (creating the webview's new parent link).
-    pub fn move_tab_to_window(&mut self, tab: u64, target: u64) {
-        let Some(src) = self.win_of_tab(tab) else { return };
+    pub fn move_tab_to_window(&mut self, tab: u64, target: u64, index: usize) -> bool {
+        let Some(src) = self.win_of_tab(tab) else { return false };
         if src == target {
-            return;
+            return false;
         }
-        let Some(thwnd) = self.win(target).map(|w| w.hwnd) else { return };
+        let Some((thwnd, kind)) = self.win(target).map(|w| (w.hwnd, w.kind)) else { return false };
         let w = self.win_mut(src).unwrap();
-        let Some(i) = w.tabs.iter().position(|t| t.id == tab) else { return };
+        if w.kind != kind {
+            return false;
+        }
+        let Some(i) = w.tabs.iter().position(|t| t.id == tab) else { return false };
+        let was_active = w.active == tab;
+        if let Some(wv) = &w.tabs[i].wv {
+            let _ = wv.set_visible(false);
+            if !hooks::reparent_tab(wv, tab, thwnd) {
+                let _ = wv.set_visible(was_active);
+                return false;
+            }
+        }
         let mut t = w.tabs.remove(i);
         let src_empty = w.tabs.is_empty();
         let next = if !src_empty { Some(w.tabs[i.min(w.tabs.len() - 1)].id) } else { None };
-        let was_active = w.active == tab;
         if was_active {
             w.active = 0;
         }
-        if let Some(wv) = &t.wv {
-            let _ = wv.set_visible(false);
-            hooks::reparent_tab(wv, thwnd);
-        }
         t.opener = None;
         if let Some(tw) = self.win_mut(target) {
-            tw.tabs.push(t);
+            let pinned_n = tw.tabs.iter().take_while(|x| x.pinned).count();
+            let pos = if t.pinned {
+                index.min(pinned_n)
+            } else {
+                index.clamp(pinned_n, tw.tabs.len())
+            };
+            tw.tabs.insert(pos, t);
         }
+        self.cur = target;
         self.activate(tab);
         if src_empty {
             self.close_window(src);
@@ -1253,6 +1568,7 @@ impl App {
         } else {
             self.push_tabs_win(src);
         }
+        true
     }
 
     pub fn navigate(&mut self, id: u64, url: &str) {
@@ -1353,10 +1669,12 @@ impl App {
             Some(kind) => self.request_window(kind, l.targets),
             None if l.targets.is_empty() => self.request_window(WinKind::Normal, vec![]),
             None => {
-                // Prefer a normal window for links.
-                if self.cw().kind == WinKind::Incognito {
-                    if let Some(w) = self.wins.iter().find(|w| w.kind == WinKind::Normal) {
+                if self.cw().kind != WinKind::Normal {
+                    if let Some(w) = self.wins.iter().rev().find(|w| w.kind == WinKind::Normal) {
                         self.cur = w.id;
+                    } else {
+                        self.request_window(WinKind::Normal, l.targets);
+                        return;
                     }
                 }
                 for t in &l.targets {
@@ -1376,12 +1694,88 @@ impl App {
         }
     }
 
-    pub fn reopen_tab(&mut self) {
-        if let Some(t) = self.closed.pop() {
-            let a = self.active();
-            self.new_tab(Some(&t.url), true, Some(a));
-            self.jump_dirty = true;
+    fn remember_closed(&mut self, item: ClosedItem) {
+        self.closed.push(item);
+        if self.closed.len() > 25 {
+            self.closed.drain(..self.closed.len() - 25);
         }
+        self.store.save_closed(&self.closed);
+        self.jump_dirty = true;
+    }
+
+    pub fn clear_history(&mut self) {
+        self.store.history.entries.clear();
+        self.store.save_history();
+        self.closed.clear();
+        self.store.save_closed(&self.closed);
+        self.jump_dirty = true;
+    }
+
+    pub fn reopen_tab(&mut self) {
+        if self.cw().kind == WinKind::Incognito {
+            return;
+        }
+        let Some(item) = self.closed.pop() else { return };
+        self.restore_closed_item(item);
+        self.store.save_closed(&self.closed);
+        self.jump_dirty = true;
+    }
+
+    pub fn reopen_closed_at(&mut self, rev_index: usize) {
+        if self.cw().kind == WinKind::Incognito || rev_index >= self.closed.len() {
+            return;
+        }
+        let idx = self.closed.len() - 1 - rev_index;
+        let item = self.closed.remove(idx);
+        self.restore_closed_item(item);
+        self.store.save_closed(&self.closed);
+        self.jump_dirty = true;
+    }
+
+    fn restore_closed_item(&mut self, item: ClosedItem) {
+        match item {
+            ClosedItem::Window { window, kind, .. } => {
+                self.pending_wins.push(PendingWin {
+                    kind, urls: vec![], session: Some(window), adopt_tab: None, position: None,
+                });
+            }
+            ClosedItem::Tab { tab, kind, index } => {
+                let target = if self.cw().kind == kind { Some(self.cw()) }
+                    else { self.wins.iter().rev().find(|w| w.kind == kind) };
+                if let Some(w) = target {
+                    let win = w.id;
+                    let opener = w.active;
+                    self.cur = win;
+                    let id = self.new_tab_in(win, Some(&tab.url), true, Some(opener));
+                    if id != 0 {
+                        if tab.pinned {
+                            if let Some(t) = self.tab_mut(id) {
+                                t.pinned = true;
+                            }
+                        }
+                        if let Some(orig) = index {
+                            self.move_tab(id, orig);
+                        } else if tab.pinned {
+                            self.move_tab(id, 0);
+                        }
+                    }
+                    self.cw().window.set_focus();
+                } else {
+                    self.request_window(kind, vec![tab.url]);
+                }
+            }
+        }
+    }
+
+    pub fn toggle_pin_tab(&mut self, id: u64) {
+        let Some(win) = self.win_of_tab(id) else { return };
+        let Some(w) = self.win_mut(win) else { return };
+        let Some(i) = w.tabs.iter().position(|t| t.id == id) else { return };
+        let mut t = w.tabs.remove(i);
+        t.pinned = !t.pinned;
+        let pinned_n = w.tabs.iter().take_while(|x| x.pinned).count();
+        w.tabs.insert(pinned_n, t);
+        self.push_tabs_win(win);
     }
 
     pub fn move_tab(&mut self, id: u64, index: usize) {
@@ -1389,9 +1783,24 @@ impl App {
         let w = self.win_mut(win).unwrap();
         let Some(i) = w.tabs.iter().position(|t| t.id == id) else { return };
         let t = w.tabs.remove(i);
-        let idx = index.min(w.tabs.len());
+        let pinned_n = w.tabs.iter().take_while(|x| x.pinned).count();
+        let idx = if t.pinned {
+            index.min(pinned_n)
+        } else {
+            index.clamp(pinned_n, w.tabs.len())
+        };
         w.tabs.insert(idx, t);
         self.push_tabs_win(win);
+    }
+
+    pub fn move_tab_relative(&mut self, id: u64, delta: isize) {
+        let Some(win) = self.win_of_tab(id) else { return };
+        let Some(w) = self.win(win) else { return };
+        let Some(i) = w.tabs.iter().position(|t| t.id == id) else { return };
+        let target = (i as isize + delta).clamp(0, w.tabs.len().saturating_sub(1) as isize) as usize;
+        if target != i {
+            self.move_tab(id, target);
+        }
     }
 
     pub fn cycle_tab(&mut self, delta: i64) {
@@ -1403,6 +1812,33 @@ impl App {
         let i = w.tabs.iter().position(|t| t.id == w.active).unwrap_or(0) as i64;
         let j = ((i + delta) % n + n) % n;
         let id = w.tabs[j as usize].id;
+        self.activate(id);
+    }
+
+    fn search_tabs(&mut self) {
+        let private = self.cw().kind == WinKind::Incognito;
+        let tabs: Vec<_> = self.wins.iter().filter(|w| (w.kind == WinKind::Incognito) == private)
+            .flat_map(|w| &w.tabs)
+            .map(|t| json!({
+                "id": t.id, "title": t.title, "url": protocol::to_display(&t.url),
+                "newtab": t.url.starts_with(NEWTAB),
+            }))
+            .collect();
+        let w = self.cw();
+        let x = w.window.inner_size().to_logical::<f64>(w.window.scale_factor()).width / 2.0;
+        let y = self.store.settings.heights().0;
+        self.open_popup("search_tabs", json!({ "tabs": tabs }), [x, y, x, y], "center", false);
+    }
+
+    pub fn choose_search_tab(&mut self, id: u64) {
+        let Some(win) = self.win_of_tab(id) else { return };
+        if (self.cw().kind == WinKind::Incognito) != (self.kind_of_tab(id) == WinKind::Incognito) {
+            return;
+        }
+        self.hide_popup();
+        self.cur = win;
+        self.cw().window.set_minimized(false);
+        self.cw().window.set_focus();
         self.activate(id);
     }
 
@@ -1443,7 +1879,7 @@ impl App {
     pub fn on_tab_load(&mut self, id: u64, finished: bool, url: String) {
         let incognito = self.kind_of_tab(id) == WinKind::Incognito;
         let Some(t) = self.tab_mut(id) else { return };
-        if !url.is_empty() {
+        if !url.is_empty() && !same_view_source(&t.url, &url) {
             t.url = url.clone();
         }
         t.loading = !finished;
@@ -1451,11 +1887,11 @@ impl App {
             let (b, f) = hooks::can_nav(wv);
             t.can_back = b;
             t.can_fwd = f;
-            if finished {
-                t.zoom = hooks::zoom_of(wv);
-            }
         }
         let title = t.title.clone();
+        if finished {
+            self.restore_tab_zoom(id);
+        }
         if finished && is_web(&url) && !incognito {
             self.store.history.visit(&url, &title);
             self.store.history_dirty = true;
@@ -1466,11 +1902,83 @@ impl App {
         self.push_tab(id);
     }
 
+    fn restore_tab_zoom(&mut self, id: u64) {
+        let Some(tab) = self.tab(id) else { return };
+        let site = zoom_site(&tab.url);
+        let private = self.kind_of_tab(id) == WinKind::Incognito;
+        let zoom = if private || site.is_none() {
+            if tab.zoom_site == site { tab.zoom } else { 1.0 }
+        } else {
+            site.as_ref().and_then(|host| self.store.site_zoom.get(host)).copied()
+                .filter(|zoom| (0.25..=5.0).contains(zoom)).unwrap_or(1.0)
+        };
+        if let Some(tab) = self.tab_mut(id) {
+            tab.zoom_site = site;
+            Self::apply_tab_zoom(tab, zoom);
+        }
+    }
+
+    fn apply_tab_zoom(tab: &mut Tab, zoom: f64) {
+        tab.zoom = zoom;
+        if let Some(wv) = &tab.wv {
+            if (hooks::zoom_of(wv) - zoom).abs() >= 0.001 {
+                hooks::set_zoom(wv, zoom);
+            }
+        }
+    }
+
+    pub fn on_tab_native_zoom(&mut self, id: u64, source: &str, zoom: f64) {
+        let Some(tab) = self.tab(id) else { return };
+        // The engine can reset its zoom as part of navigation.
+        if !tab.loading && strip_hash(&tab.url) == strip_hash(source) {
+            self.record_tab_zoom(id, zoom);
+        }
+    }
+
+    fn record_tab_zoom(&mut self, id: u64, zoom: f64) {
+        if !zoom.is_finite() {
+            return;
+        }
+        let zoom = zoom.clamp(0.25, 5.0);
+        let Some(tab) = self.tab(id) else { return };
+        if (tab.zoom - zoom).abs() < 0.001 {
+            return;
+        }
+        let site = zoom_site(&tab.url);
+        if let Some(tab) = self.tab_mut(id) {
+            tab.zoom_site = site.clone();
+            Self::apply_tab_zoom(tab, zoom);
+        }
+        if let Some(site) = site.filter(|_| self.kind_of_tab(id) != WinKind::Incognito) {
+            if (zoom - 1.0).abs() < 0.001 {
+                self.store.site_zoom.remove(&site);
+            } else {
+                self.store.site_zoom.insert(site.clone(), zoom);
+            }
+            self.store.save_site_zoom();
+            let mut updated = Vec::new();
+            for w in self.wins.iter_mut().filter(|w| w.kind != WinKind::Incognito) {
+                for tab in w.tabs.iter_mut().filter(|t| t.id != id && zoom_site(&t.url).as_ref() == Some(&site)) {
+                    tab.zoom_site = Some(site.clone());
+                    Self::apply_tab_zoom(tab, zoom);
+                    updated.push(tab.id);
+                }
+            }
+            for id in updated {
+                self.push_tab(id);
+            }
+        }
+        self.push_tab(id);
+        if self.active() == id && self.popup.visible && self.popup.kind == "menu" {
+            self.popup_eval(&format!("P.zoom({zoom})"));
+        }
+    }
+
     pub fn on_tab_history(&mut self, id: u64) {
         let Some(t) = self.tab_mut(id) else { return };
         if let Some(wv) = &t.wv {
             let src = hooks::source_of(wv);
-            if !src.is_empty() {
+            if !src.is_empty() && !same_view_source(&t.url, &src) {
                 t.url = src;
             }
             let (b, f) = hooks::can_nav(wv);
@@ -1481,10 +1989,13 @@ impl App {
     }
 
     pub fn on_tab_nav_start(&mut self, id: u64, url: String) {
-        if url.starts_with("http") {
+        if url.starts_with("http") || url.starts_with("file:") {
             if let Some(wv) = self.tab(id).and_then(|t| t.wv.as_ref()) {
                 passwords::inject_tab(wv, id);
             }
+        }
+        if self.find_tab == Some(id) && self.popup.visible && self.popup.kind == "find" {
+            self.popup_eval("P.findStats(0,0)");
         }
         let Some(t) = self.tab_mut(id) else { return };
         t.loading = true;
@@ -1494,10 +2005,188 @@ impl App {
                 t.media.clear();
                 t.favicon.clear();
                 t.pw = None;
+                t.ads_blocked = 0;
             }
-            t.url = url;
+            if !same_view_source(&t.url, &url) {
+                t.url = url;
+            }
         }
         self.push_tab(id);
+    }
+
+    pub fn on_tab_ad_blocked(&mut self, id: u64) {
+        if let Some(t) = self.tab_mut(id) {
+            t.ads_blocked = t.ads_blocked.saturating_add(1);
+        }
+        self.push_tab(id);
+    }
+
+    pub fn is_site_adblock_allowed(&self, url: &str) -> bool {
+        let Some(host) = zoom_site(url) else { return false };
+        #[cfg(windows)]
+        {
+            let set: std::collections::HashSet<String> = self
+                .store
+                .settings
+                .adblock_allowlist
+                .iter()
+                .map(|h| crate::adblock_win::normalize_host(h))
+                .collect();
+            crate::adblock_win::is_allowlisted(&set, &host)
+        }
+        #[cfg(not(windows))]
+        {
+            let h = host.to_ascii_lowercase();
+            self.store.settings.adblock_allowlist.iter().any(|e| {
+                let e = e.to_ascii_lowercase();
+                h == e || h.ends_with(&format!(".{e}"))
+            })
+        }
+    }
+
+    pub fn toggle_site_adblock(&mut self, host: &str) {
+        let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if h.is_empty() {
+            return;
+        }
+        let mut list = self.store.settings.adblock_allowlist.clone();
+        let before = list.len();
+        list.retain(|e| {
+            let el = e.trim().trim_end_matches('.').to_ascii_lowercase();
+            el != h && !h.ends_with(&format!(".{el}"))
+        });
+        if list.len() == before {
+            list.push(h);
+        }
+        self.apply_settings(json!({ "adblock_allowlist": list }));
+        if let Some(wv) = self.active_wv() {
+            let _ = wv.reload();
+        }
+    }
+
+    pub fn open_find(&mut self) {
+        let (w, _) = self.size();
+        let top = self.top_h();
+        let tab = self.active();
+        self.find_tab = Some(tab);
+        let q = self.find_query.clone();
+        let cs = self.find_case;
+        if self.popup.visible && self.popup.kind == "find" {
+            self.popup_eval("P.findFocus()");
+            return;
+        }
+        self.open_popup("find", json!({ "query": q, "caseSensitive": cs }), [w - 16.0, top + 6.0, w - 16.0, top + 6.0], "right", false);
+        if !self.find_query.is_empty() {
+            if let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) {
+                hooks::find_start(wv, tab, &self.find_query, self.find_case, &self.proxy);
+            }
+        }
+    }
+
+    pub fn find_query_update(&mut self, query: String, case_sensitive: bool) {
+        let tab = self.active();
+        self.find_query = query;
+        self.find_case = case_sensitive;
+        self.find_tab = Some(tab);
+        if let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) {
+            hooks::find_start(wv, tab, &self.find_query, self.find_case, &self.proxy);
+        }
+    }
+
+    pub fn find_step(&mut self, forward: bool) {
+        if self.find_query.is_empty() {
+            self.open_find();
+            return;
+        }
+        let tab = self.active();
+        self.find_tab = Some(tab);
+        if !self.popup.visible || self.popup.kind != "find" {
+            self.open_find();
+            return;
+        }
+        if let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) {
+            if forward {
+                hooks::find_next(wv, tab, &self.find_query, self.find_case, &self.proxy);
+            } else {
+                hooks::find_prev(wv, tab, &self.find_query, self.find_case, &self.proxy);
+            }
+        }
+    }
+
+    pub fn stop_find_highlight(&mut self) {
+        if let Some(tab) = self.find_tab.take() {
+            if let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) {
+                hooks::find_stop(wv);
+            }
+        }
+    }
+
+    pub fn on_find_stats(&mut self, tab: u64, active: u32, total: u32) {
+        if self.find_tab == Some(tab) && self.popup.kind == "find" {
+            self.popup_eval(&format!("P.findStats({active},{total})"));
+        }
+    }
+
+    pub fn save_page(&mut self) {
+        let a = self.active();
+        let Some(t) = self.tab(a) else { return };
+        let title = if t.title.trim().is_empty() { "page".to_string() } else { t.title.clone() };
+        let suggested = format!("{}.mhtml", util::sanitize_filename(&title));
+        let Some(wv) = t.wv.as_ref() else { return };
+        let proxy = self.proxy.clone();
+        hooks::capture_mhtml(wv, &proxy, move |app, res| {
+            let mhtml = res
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .and_then(|v| v.get("data").and_then(Value::as_str).map(String::from));
+            let Some(data) = mhtml else {
+                app.toast("info", json!({ "text": "save_page_failed" }));
+                return;
+            };
+            let dir = app.store.settings.download_dir();
+            let picked = rfd::FileDialog::new()
+                .set_directory(&dir)
+                .set_file_name(&suggested)
+                .add_filter("Web Archive (*.mhtml)", &["mhtml", "mht"])
+                .add_filter("HTML (*.html)", &["html", "htm"])
+                .save_file();
+            if let Some(path) = picked {
+                if std::fs::write(&path, data.as_bytes()).is_ok() {
+                    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    app.toast("dl_done", json!({ "name": name, "path": path.to_string_lossy(), "id": 0 }));
+                } else {
+                    app.toast("info", json!({ "text": "save_page_failed" }));
+                }
+            }
+        });
+    }
+
+    pub fn bookmark_all_tabs(&mut self) {
+        let urls: Vec<(String, String)> = self
+            .cw()
+            .tabs
+            .iter()
+            .filter(|t| !t.url.starts_with(NEWTAB) && !t.url.is_empty())
+            .map(|t| (if t.title.is_empty() { protocol::to_display(&t.url) } else { t.title.clone() }, t.url.clone()))
+            .collect();
+        if urls.is_empty() {
+            return;
+        }
+        let folder_name = format!("Tabs {}", util::local_stamp().get(..10).unwrap_or(""));
+        if let Some(fid) = self.store.bookmarks.add(2, None, "folder", &folder_name, "") {
+            for (title, url) in &urls {
+                self.store.bookmarks.add(fid, None, "url", title, url);
+            }
+            self.store.save_bookmarks();
+            self.push_bookmarks();
+            self.toast("info", json!({ "text": "bm_all_saved", "name": format!("{} ({})", folder_name, urls.len()) }));
+        }
+    }
+
+    pub fn open_clear_data(&mut self) {
+        let (w, _) = self.size();
+        let top = self.top_h();
+        self.open_popup("clear_data", json!({}), [w / 2.0, top, w / 2.0, top], "center", false);
     }
 
     pub fn on_tab_favicon(&mut self, id: u64, data: String) {
@@ -1531,14 +2220,18 @@ impl App {
     pub fn toggle_browser_fullscreen(&mut self) {
         let win = self.cur_id();
         let w = self.win_mut(win).unwrap();
-        if w.fs_mode.is_some() {
-            w.fs_mode = None;
-            w.window.set_fullscreen(None);
-        } else {
+        let entering = w.fs_mode.is_none();
+        if entering {
             w.fs_mode = Some(FsMode::Browser);
             w.window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        } else {
+            w.fs_mode = None;
+            w.window.set_fullscreen(None);
         }
         self.layout_win(win);
+        if entering {
+            self.toast("info", json!({ "text": "fullscreen_hint" }));
+        }
     }
 
     // ------------------------------------------------------------ actions
@@ -1565,8 +2258,11 @@ impl App {
                 self.close_tab(id)
             }
             "reopen_tab" => self.reopen_tab(),
+            "search_tabs" => self.search_tabs(),
             "next_tab" => self.cycle_tab(1),
             "prev_tab" => self.cycle_tab(-1),
+            "move_tab_left" => self.move_tab_relative(a, -1),
+            "move_tab_right" => self.move_tab_relative(a, 1),
             "tab_last" => {
                 if let Some(t) = self.cw().tabs.last() {
                     let id = t.id;
@@ -1581,11 +2277,23 @@ impl App {
                     }
                 }
             }
-            "focus_address" => {
-                let _ = self.cw().ui.focus();
-                self.ui_send("focus_address", json!({}));
-            }
+            "focus_address" => self.focus_address(self.cur_id()),
+            "open_menu" => self.ui_send("open_menu", json!({})),
             "bookmark_page" => self.ui_send("open_star", json!({})),
+            "bookmark_all_tabs" => self.bookmark_all_tabs(),
+            "find" => self.open_find(),
+            "find_next" => self.find_step(true),
+            "find_prev" => self.find_step(false),
+            "view_source" => {
+                if let Some(url) = self.tab(a).map(|t| t.url.clone()) {
+                    if !url.is_empty() && !url.starts_with("view-source:") {
+                        let vs = format!("view-source:{url}");
+                        self.new_tab(Some(&vs), true, Some(a));
+                    }
+                }
+            }
+            "save_page" => self.save_page(),
+            "open_clear_data" => self.open_clear_data(),
             "toggle_bm_bar" => {
                 self.store.settings.show_bookmark_bar = !self.store.settings.show_bookmark_bar;
                 self.store.save_settings();
@@ -1645,6 +2353,11 @@ impl App {
                     let _ = wv.reload();
                 }
             }
+            "hard_reload" => {
+                if let Some(wv) = self.active_wv() {
+                    hooks::hard_reload(wv, &self.proxy);
+                }
+            }
             "stop" => {
                 if let Some(wv) = self.active_wv() {
                     hooks::stop(wv);
@@ -1652,12 +2365,12 @@ impl App {
             }
             "back" => {
                 if let Some(wv) = self.active_wv() {
-                    let _ = wv.evaluate_script("history.back()");
+                    hooks::go_back(wv);
                 }
             }
             "forward" => {
                 if let Some(wv) = self.active_wv() {
-                    let _ = wv.evaluate_script("history.forward()");
+                    hooks::go_forward(wv);
                 }
             }
             "devtools" => {
@@ -1674,22 +2387,14 @@ impl App {
             }
             "zoom_in" | "zoom_out" | "zoom_reset" => {
                 let steps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
-                if let Some(t) = self.tab_mut(a) {
-                    if let Some(wv) = &t.wv {
-                        let z = hooks::zoom_of(wv);
-                        let nz = match action {
-                            "zoom_in" => steps.iter().copied().find(|s| *s > z + 0.001).unwrap_or(5.0),
-                            "zoom_out" => steps.iter().rev().copied().find(|s| *s < z - 0.001).unwrap_or(0.25),
-                            _ => 1.0,
-                        };
-                        hooks::set_zoom(wv, nz);
-                        t.zoom = nz;
-                    }
-                }
-                self.push_tab(a);
-                if self.popup.visible && self.popup.kind == "menu" {
-                    let z = self.tab(a).map(|t| t.zoom).unwrap_or(1.0);
-                    self.popup_eval(&format!("P.zoom({z})"));
+                if let Some(wv) = self.active_wv() {
+                    let z = hooks::zoom_of(wv);
+                    let nz = match action {
+                        "zoom_in" => steps.iter().copied().find(|s| *s > z + 0.001).unwrap_or(5.0),
+                        "zoom_out" => steps.iter().rev().copied().find(|s| *s < z - 0.001).unwrap_or(0.25),
+                        _ => 1.0,
+                    };
+                    self.record_tab_zoom(a, nz);
                 }
             }
             "toggle_dark" => {
@@ -1704,9 +2409,7 @@ impl App {
                 if let Some(wv) = self.active_wv() {
                     hooks::clear_browsing_data(wv);
                 }
-                self.store.history.entries.clear();
-                self.store.save_history();
-                self.jump_dirty = true;
+                self.clear_history();
                 self.toast("info", json!({ "text": "cleared" }));
             }
             "quit" => self.exiting = true,
@@ -1758,6 +2461,30 @@ impl App {
         }
         self.store.save_settings();
         let s = self.store.settings.clone();
+        if s.language != old.language {
+            if let Ok(mut l) = self.proto.lang.lock() {
+                *l = s.language.clone();
+            }
+            self.jump_dirty = true;
+        }
+        #[cfg(windows)]
+        if let Some(c) = ctx() {
+            c.ad_blocking.set(s.ad_blocking);
+            if s.adblock_allowlist != old.adblock_allowlist {
+                let mut set = c.adblock_allowlist.borrow_mut();
+                set.clear();
+                for h in &s.adblock_allowlist {
+                    set.insert(crate::adblock_win::normalize_host(h));
+                }
+            }
+            if c.mouse_gestures.replace(s.mouse_gestures) != s.mouse_gestures || s.language != old.language {
+                for tab in self.wins.iter().flat_map(|w| &w.tabs) {
+                    if let Some(wv) = &tab.wv {
+                        passwords::inject_tab(wv, tab.id);
+                    }
+                }
+            }
+        }
         if s.theme != old.theme {
             let code = theme_code(&s.theme, &self.cw().window);
             if let Some(c) = ctx() {
@@ -1786,12 +2513,6 @@ impl App {
             for id in ids {
                 self.apply_window_chrome(id);
             }
-        }
-        if s.language != old.language {
-            if let Ok(mut l) = self.proto.lang.lock() {
-                *l = s.language.clone();
-            }
-            self.jump_dirty = true;
         }
         if s.ytdlp_path != old.ytdlp_path {
             self.tools.ytdlp = util::resolve_tool(&s.ytdlp_path, "yt-dlp");
@@ -1833,6 +2554,17 @@ pub fn is_web(url: &str) -> bool {
     (url.starts_with("http://") || url.starts_with("https://")) && !protocol::is_internal(url)
 }
 
+pub(crate) fn zoom_site(url: &str) -> Option<String> {
+    if !is_web(url) {
+        return None;
+    }
+    url::Url::parse(url).ok()?.host_str().map(|host| host.trim_end_matches('.').to_string())
+}
+
 fn strip_hash(u: &str) -> &str {
     u.split('#').next().unwrap_or(u)
+}
+
+fn same_view_source(cur: &str, incoming: &str) -> bool {
+    cur.strip_prefix("view-source:").is_some_and(|inner| incoming == "about:blank" || strip_hash(inner) == strip_hash(incoming))
 }

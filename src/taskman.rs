@@ -280,8 +280,7 @@ impl App {
             // A refresh for the menu: update its memory line in place.
             None => {
                 if self.popup.visible && self.popup.kind == "menu" {
-                    let d = self.menu_data();
-                    self.update_popup("menu", d);
+                    self.popup_eval(&format!("P.menuMemory({})", self.task.last_total.unwrap_or(0)));
                 }
             }
         }

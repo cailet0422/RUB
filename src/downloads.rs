@@ -312,7 +312,7 @@ impl App {
         }
         self.dl_last_push = Instant::now();
         let s = self.dl_summary();
-        self.ui_send("downloads", s.clone());
+        self.ui_send_all("downloads", s.clone());
         if self.popup.visible && self.popup.kind == "downloads" {
             self.update_popup("downloads", s);
         }
