@@ -77,6 +77,8 @@ pub struct Ctx {
     #[cfg(windows)]
     pub adblock_allowlist: Rc<RefCell<std::collections::HashSet<String>>>,
     #[cfg(windows)]
+    pub adblock_custom_rules: Rc<RefCell<HashMap<String, Vec<String>>>>,
+    #[cfg(windows)]
     pub mouse_gestures: std::cell::Cell<bool>,
 }
 

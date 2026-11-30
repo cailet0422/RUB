@@ -204,6 +204,60 @@ pub fn apply_cosmetic_css(wv: &WebView, url: &str, enabled: bool, allowlist: &Ha
     let _ = wv.evaluate_script(&js);
 }
 
+pub fn custom_selectors_for(url: &str, custom_rules: &HashMap<String, Vec<String>>) -> Vec<String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) || custom_rules.is_empty() {
+        return Vec::new();
+    }
+    let Ok(parsed) = url::Url::parse(url) else { return Vec::new() };
+    let Some(host) = parsed.host_str() else { return Vec::new() };
+    let h = normalize_host(host);
+    if h.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut cur = h.as_str();
+    loop {
+        if let Some(list) = custom_rules.get(cur) {
+            for sel in list {
+                let s = sel.trim();
+                if !s.is_empty() && s.len() <= 400 && seen.insert(s.to_string()) {
+                    out.push(s.to_string());
+                }
+            }
+        }
+        let Some((_, rest)) = cur.split_once('.') else { break };
+        cur = rest;
+    }
+    out
+}
+
+pub fn apply_custom_css(
+    wv: &WebView,
+    url: &str,
+    enabled: bool,
+    allowlist: &HashSet<String>,
+    custom_rules: &HashMap<String, Vec<String>>,
+) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    let allowed = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| is_allowlisted(allowlist, h)))
+        .unwrap_or(false);
+    let sels = if enabled && !allowed { custom_selectors_for(url, custom_rules) } else { Vec::new() };
+    if sels.is_empty() {
+        let _ = wv.evaluate_script("(()=>{const s=document.getElementById('rub-custom-adblock');if(s)s.remove();})()");
+        return;
+    }
+    let arr = serde_json::json!(sels);
+    let js = format!(
+        "(()=>{{const sels={arr};const valid=sels.filter(s=>{{try{{return CSS.supports('selector('+s+')');}}catch{{return false;}}}});let st=document.getElementById('rub-custom-adblock');if(!valid.length){{if(st)st.remove();return;}}if(!st){{st=document.createElement('style');st.id='rub-custom-adblock';(document.head||document.documentElement).appendChild(st);}}st.textContent=valid.join(',\\n')+' {{ display: none !important; }}';}})()"
+    );
+    let _ = wv.evaluate_script(&js);
+}
+
 fn blocked(url: &str, source: &str, kind: &str, method: &str) -> bool {
     if is_googlevideo_ad_stream(url) {
         return true;
@@ -212,14 +266,20 @@ fn blocked(url: &str, source: &str, kind: &str, method: &str) -> bool {
     ENGINE.with(|engine| engine.as_ref().is_some_and(|e| e.check_network_request(&request).should_block()))
 }
 
-fn install_video_script(core: &ICoreWebView2, tab: u64, enabled: bool, allowlist: &HashSet<String>) {
+fn install_video_script(
+    core: &ICoreWebView2,
+    tab: u64,
+    enabled: bool,
+    allowlist: &HashSet<String>,
+    custom_rules: &HashMap<String, Vec<String>>,
+) {
     if let Some(old_id) = VIDEO_SCRIPTS.with(|m| m.borrow_mut().remove(&tab)) {
         unsafe {
             let _ = core.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old_id));
         }
     }
     let list: Vec<&String> = allowlist.iter().collect();
-    let cfg = serde_json::json!({ "enabled": enabled, "allowlist": list });
+    let cfg = serde_json::json!({ "enabled": enabled, "allowlist": list, "customRules": custom_rules });
     let script = format!("window.__rubAdblockCfg = {cfg};\n{VIDEO_ADBLOCK_JS}");
     unsafe {
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |hr, id| {
@@ -232,18 +292,31 @@ fn install_video_script(core: &ICoreWebView2, tab: u64, enabled: bool, allowlist
     }
 }
 
-pub fn update_tab_script(wv: &WebView, tab: u64, enabled: bool, allowlist: &HashSet<String>) {
-    install_video_script(&wv.webview(), tab, enabled, allowlist);
+pub fn update_tab_script(
+    wv: &WebView,
+    tab: u64,
+    enabled: bool,
+    allowlist: &HashSet<String>,
+    custom_rules: &HashMap<String, Vec<String>>,
+) {
+    install_video_script(&wv.webview(), tab, enabled, allowlist, custom_rules);
 }
 
 pub fn forget(tab: u64) {
     VIDEO_SCRIPTS.with(|m| m.borrow_mut().remove(&tab));
 }
 
-pub fn attach(wv: &WebView, tab: u64, proxy: Proxy, enabled: Rc<Cell<bool>>, allowlist: Rc<RefCell<HashSet<String>>>) {
+pub fn attach(
+    wv: &WebView,
+    tab: u64,
+    proxy: Proxy,
+    enabled: Rc<Cell<bool>>,
+    allowlist: Rc<RefCell<HashSet<String>>>,
+    custom_rules: Rc<RefCell<HashMap<String, Vec<String>>>>,
+) {
     let core = wv.webview();
     let environment = wv.environment();
-    install_video_script(&core, tab, enabled.get(), &allowlist.borrow());
+    install_video_script(&core, tab, enabled.get(), &allowlist.borrow(), &custom_rules.borrow());
     unsafe {
         let filter = w!("http*://*");
         let context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
@@ -388,5 +461,15 @@ mod tests {
         assert!(naver_sels.iter().any(|s| s.contains("veta_top")));
         let yt_sels = super::cosmetic_selectors_for("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
         assert!(!yt_sels.is_empty());
+    }
+
+    #[test]
+    fn custom_rules_match_exact_and_parent_domains() {
+        let mut rules = std::collections::HashMap::new();
+        rules.insert("gall.dcinside.com".into(), vec![".ad_box".into(), "#side_ad".into()]);
+        rules.insert("dcinside.com".into(), vec![".global_ad".into(), ".ad_box".into()]);
+        let got = super::custom_selectors_for("https://gall.dcinside.com/board/lists/?id=test", &rules);
+        assert_eq!(got, vec![".ad_box", "#side_ad", ".global_ad"]);
+        assert!(super::custom_selectors_for("https://example.com/", &rules).is_empty());
     }
 }

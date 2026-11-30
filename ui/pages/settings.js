@@ -351,6 +351,53 @@
         });
       }
       card.append(allowRow);
+
+      const customRow = document.createElement("div");
+      customRow.className = "set-row";
+      customRow.dataset.kw = "adblock custom element picker 직접 차단 광고 규칙 선택자";
+      customRow.style.flexWrap = "wrap";
+      customRow.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl" style="flex-wrap:wrap;justify-content:flex-end;max-width:440px"></div>`;
+      customRow.querySelector("b").textContent = t("s_adblock_custom");
+      customRow.querySelector("small").textContent = t("s_adblock_custom_d");
+      const cctl = customRow.querySelector(".ctl");
+      const rulesMap = S.adblock_custom_rules || {};
+      const entries = [];
+      Object.keys(rulesMap).sort().forEach((host) => {
+        (rulesMap[host] || []).forEach((sel) => entries.push([host, sel]));
+      });
+      if (!entries.length) {
+        const empty = document.createElement("span");
+        empty.className = "muted";
+        empty.style.fontSize = "12px";
+        empty.textContent = t("s_adblock_custom_none");
+        cctl.append(empty);
+      } else {
+        entries.forEach(([host, sel]) => {
+          const chip = document.createElement("span");
+          chip.className = "chip";
+          chip.style.cssText = "gap:6px;max-width:260px";
+          chip.title = `${host} · ${sel}`;
+          const txt = document.createElement("span");
+          txt.className = "ellipsis";
+          txt.textContent = `${host} · ${sel}`;
+          const x = document.createElement("button");
+          x.className = "icon-btn";
+          x.style.cssText = "width:18px;height:18px;flex:none";
+          x.innerHTML = ic("x", 12);
+          x.title = t("remove");
+          x.onclick = () => {
+            const next = Object.assign({}, S.adblock_custom_rules || {});
+            const arr = (next[host] || []).filter((s) => s !== sel);
+            if (arr.length) next[host] = arr;
+            else delete next[host];
+            set({ adblock_custom_rules: next });
+            build();
+          };
+          chip.append(txt, x);
+          cctl.append(chip);
+        });
+      }
+      card.append(customRow);
     }
     card.append(row({ type: "button", label: "s_clear_history", btn: "remove", danger: true, kw: "history clear 방문 기록 삭제", fn: async () => { if (confirm(t("h_clear_confirm"))) { await BRRR.call("history_clear"); BRRR.flash(t("s_cleared")); } } }));
     card.append(row({ type: "button", label: "s_clear_data", btn: "remove", danger: true, kw: "cookies cache data clear 쿠키 캐시 기록 삭제", fn: () => BRRR.send("action", { name: "open_clear_data" }) }));
@@ -702,7 +749,8 @@
   BRRR.on("settings", (s) => {
     const rebuild = s.language !== S.language
       || s.show_bookmark_bar !== S.show_bookmark_bar
-      || JSON.stringify(s.adblock_allowlist || []) !== JSON.stringify(S.adblock_allowlist || []);
+      || JSON.stringify(s.adblock_allowlist || []) !== JSON.stringify(S.adblock_allowlist || [])
+      || JSON.stringify(s.adblock_custom_rules || {}) !== JSON.stringify(S.adblock_custom_rules || {});
     S = s;
     if (rebuild) build();
   });

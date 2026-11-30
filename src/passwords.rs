@@ -369,6 +369,48 @@ pub fn forget(tab: u64) {
     RECEIVERS.with(|m| m.borrow_mut().remove(&tab));
 }
 
+#[cfg(windows)]
+pub fn start_ad_picker(wv: &WebView, lang: &str) {
+    const PICKER_JS: &str = include_str!("../ui/shared/adblock-picker.js");
+    let core = wv.webview();
+    let lang_js = serde_json::to_string(lang).unwrap_or_else(|_| "\"ko\"".into());
+    let expr = format!("window.__rubPickerLang = {lang_js};\n{PICKER_JS}");
+    cdp_fire(&core, "Runtime.addBinding", &json!({ "name": "__rubInput", "executionContextName": "brrr" }));
+    let core2 = core.clone();
+    unsafe {
+        let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, tree_json| {
+            if !hr.is_ok() {
+                return Ok(());
+            }
+            let frame_id = serde_json::from_str::<Value>(&tree_json)
+                .ok()
+                .and_then(|v| v.pointer("/frameTree/frame/id").and_then(Value::as_str).map(String::from));
+            let Some(frame_id) = frame_id else { return Ok(()) };
+            let core3 = core2.clone();
+            let expr2 = expr.clone();
+            let params = json!({ "frameId": frame_id, "worldName": "brrr" });
+            let h2 = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr2, world_json| {
+                if !hr2.is_ok() {
+                    return Ok(());
+                }
+                let ctx_id = serde_json::from_str::<Value>(&world_json)
+                    .ok()
+                    .and_then(|v| v.get("executionContextId").and_then(Value::as_u64));
+                if let Some(ctx_id) = ctx_id {
+                    cdp_fire(&core3, "Runtime.evaluate", &json!({ "expression": expr2, "contextId": ctx_id }));
+                }
+                Ok(())
+            }));
+            let _ = core2.CallDevToolsProtocolMethod(&HSTRING::from("Page.createIsolatedWorld"), &HSTRING::from(params.to_string()), &h2);
+            Ok(())
+        }));
+        let _ = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.getFrameTree"), &HSTRING::from("{}"), &h);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn start_ad_picker(_wv: &WebView, _lang: &str) {}
+
 #[cfg(not(windows))]
 pub fn forget(_tab: u64) {}
 

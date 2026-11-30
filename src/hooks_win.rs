@@ -221,6 +221,15 @@ pub fn content_input(app: &mut App, tab: u64, action: &str) {
         app.popup_owner_click(win);
         return;
     }
+    if action.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(action) {
+            if v.get("type").and_then(|t| t.as_str()) == Some("adblock_add_rule") {
+                let sel = v.get("selector").and_then(|s| s.as_str()).unwrap_or("");
+                app.add_custom_adblock_rule(tab, sel);
+            }
+        }
+        return;
+    }
     if action == "link_bg" {
         LAST_BG_CLICK.with(|c| c.set(Some(Instant::now())));
         return;
@@ -324,7 +333,7 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
         b = b.with_user_agent(MOBILE_UA);
     }
     let wv = b.build_as_child(&Parent(parent))?;
-    crate::adblock_win::attach(&wv, id, c.proxy.clone(), c.ad_blocking.clone(), c.adblock_allowlist.clone());
+    crate::adblock_win::attach(&wv, id, c.proxy.clone(), c.ad_blocking.clone(), c.adblock_allowlist.clone(), c.adblock_custom_rules.clone());
     attach_tab_hooks(&wv, id, &c.proxy);
     attach_accel(&wv, Src::Tab(id), &c.proxy);
     crate::passwords::attach(&wv, id, &c.proxy);

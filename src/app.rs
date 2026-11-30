@@ -426,6 +426,10 @@ impl App {
                 store.settings.adblock_allowlist.iter().map(|h| crate::adblock_win::normalize_host(h)).collect(),
             )),
             #[cfg(windows)]
+            adblock_custom_rules: std::rc::Rc::new(std::cell::RefCell::new(
+                store.settings.adblock_custom_rules.iter().map(|(h, v)| (crate::adblock_win::normalize_host(h), v.clone())).collect(),
+            )),
+            #[cfg(windows)]
             mouse_gestures: std::cell::Cell::new(store.settings.mouse_gestures),
         });
         hooks::CTX.with(|x| *x.borrow_mut() = Some(c));
@@ -1903,8 +1907,10 @@ impl App {
             {
                 let ad_on = self.store.settings.ad_blocking;
                 let allow = ctx().map(|c| c.adblock_allowlist.borrow().clone()).unwrap_or_default();
+                let custom = ctx().map(|c| c.adblock_custom_rules.borrow().clone()).unwrap_or_default();
                 if let Some(wv) = self.tab(id).and_then(|t| t.wv.as_ref()) {
                     crate::adblock_win::apply_cosmetic_css(wv, &url, ad_on, &allow);
+                    crate::adblock_win::apply_custom_css(wv, &url, ad_on, &allow, &custom);
                 }
                 self.sync_store_tab(id);
             }
@@ -2086,6 +2092,56 @@ impl App {
         self.apply_settings(json!({ "adblock_allowlist": list }));
         if let Some(wv) = self.active_wv() {
             let _ = wv.reload();
+        }
+    }
+
+    pub fn custom_adblock_rule_count(&self, url: &str) -> usize {
+        let Some(host) = zoom_site(url) else { return 0 };
+        let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        self.store.settings.adblock_custom_rules.get(&h).map(|v| v.len()).unwrap_or(0)
+    }
+
+    pub fn start_adblock_picker(&mut self) {
+        let Some(tab) = self.tab(self.active()) else { return };
+        if !is_web(&tab.url) || !self.store.settings.ad_blocking || self.is_site_adblock_allowed(&tab.url) {
+            return;
+        }
+        let lang = self.store.settings.language.clone();
+        if let Some(wv) = &tab.wv {
+            passwords::start_ad_picker(wv, &lang);
+        }
+    }
+
+    pub fn add_custom_adblock_rule(&mut self, tab: u64, selector: &str) {
+        let sel = selector.trim();
+        if sel.is_empty() || sel.len() > 400 || matches!(sel.to_ascii_lowercase().as_str(), "html" | "body" | "*") {
+            return;
+        }
+        let Some(url) = self.tab(tab).map(|t| t.url.clone()) else { return };
+        let Some(host) = zoom_site(&url) else { return };
+        let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if h.is_empty() {
+            return;
+        }
+        let mut rules = self.store.settings.adblock_custom_rules.clone();
+        let entry = rules.entry(h).or_default();
+        if !entry.iter().any(|s| s == sel) {
+            entry.push(sel.to_string());
+        }
+        self.apply_settings(json!({ "adblock_custom_rules": rules }));
+        self.on_tab_ad_blocked(tab);
+        self.toast("info", json!({ "text": "site_adblock_added" }));
+    }
+
+    pub fn clear_site_adblock_rules(&mut self, host: &str) {
+        let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if h.is_empty() {
+            return;
+        }
+        let mut rules = self.store.settings.adblock_custom_rules.clone();
+        if rules.remove(&h).is_some() {
+            self.apply_settings(json!({ "adblock_custom_rules": rules }));
+            self.toast("info", json!({ "text": "site_adblock_cleared" }));
         }
     }
 
@@ -2494,7 +2550,9 @@ impl App {
         }
         #[cfg(windows)]
         if let Some(c) = ctx() {
-            let ad_changed = s.ad_blocking != old.ad_blocking || s.adblock_allowlist != old.adblock_allowlist;
+            let ad_changed = s.ad_blocking != old.ad_blocking
+                || s.adblock_allowlist != old.adblock_allowlist
+                || s.adblock_custom_rules != old.adblock_custom_rules;
             c.ad_blocking.set(s.ad_blocking);
             if s.adblock_allowlist != old.adblock_allowlist {
                 let mut set = c.adblock_allowlist.borrow_mut();
@@ -2503,12 +2561,24 @@ impl App {
                     set.insert(crate::adblock_win::normalize_host(h));
                 }
             }
+            if s.adblock_custom_rules != old.adblock_custom_rules {
+                let mut map = c.adblock_custom_rules.borrow_mut();
+                map.clear();
+                for (h, v) in &s.adblock_custom_rules {
+                    let nh = crate::adblock_win::normalize_host(h);
+                    if !nh.is_empty() && !v.is_empty() {
+                        map.insert(nh, v.clone());
+                    }
+                }
+            }
             if ad_changed {
                 let allow_snapshot = c.adblock_allowlist.borrow().clone();
+                let custom_snapshot = c.adblock_custom_rules.borrow().clone();
                 for tab in self.wins.iter().flat_map(|w| &w.tabs) {
                     if let Some(wv) = &tab.wv {
-                        crate::adblock_win::update_tab_script(wv, tab.id, s.ad_blocking, &allow_snapshot);
+                        crate::adblock_win::update_tab_script(wv, tab.id, s.ad_blocking, &allow_snapshot, &custom_snapshot);
                         crate::adblock_win::apply_cosmetic_css(wv, &tab.url, s.ad_blocking, &allow_snapshot);
+                        crate::adblock_win::apply_custom_css(wv, &tab.url, s.ad_blocking, &allow_snapshot, &custom_snapshot);
                     }
                 }
             }

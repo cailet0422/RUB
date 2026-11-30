@@ -488,6 +488,17 @@ impl App {
                 self.toggle_site_adblock(&host);
                 ok
             }
+            "site_adblock_pick" => {
+                self.hide_popup();
+                self.start_adblock_picker();
+                ok
+            }
+            "site_adblock_clear_rules" => {
+                let host = s(m, "host");
+                self.hide_popup();
+                self.clear_site_adblock_rules(&host);
+                ok
+            }
             "clear_browsing_data" => {
                 self.hide_popup();
                 if b(m, "history") {
@@ -1094,6 +1105,7 @@ impl App {
             "adBlocking": self.store.settings.ad_blocking,
             "siteAllowed": self.is_site_adblock_allowed(&t.url),
             "adsBlocked": t.ads_blocked,
+            "customRules": self.custom_adblock_rule_count(&t.url),
             "os": std::env::consts::OS,
         })
     }

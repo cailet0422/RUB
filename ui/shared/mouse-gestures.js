@@ -161,7 +161,7 @@
   }
 
   window.addEventListener("mousedown", (e) => {
-    if (!e.isTrusted || e.button !== 2) return;
+    if (window.__rubPickerActive || !e.isTrusted || e.button !== 2) return;
     menuUntil = 0;
     stop();
     if (window.__rubGesturesEnabled && e.buttons === 2) {

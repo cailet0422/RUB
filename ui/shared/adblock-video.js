@@ -13,6 +13,39 @@
   });
   if (allowed) return;
 
+  // Apply user-defined manual ad-block CSS rules before first paint.
+  const customMap = cfg.customRules || {};
+  const customSels = [];
+  let curHost = host;
+  while (curHost) {
+    const arr = customMap[curHost];
+    if (Array.isArray(arr)) {
+      for (const s of arr) {
+        if (typeof s === "string" && s.trim() && !customSels.includes(s)) customSels.push(s);
+      }
+    }
+    const dot = curHost.indexOf(".");
+    if (dot < 0) break;
+    curHost = curHost.slice(dot + 1);
+  }
+  if (customSels.length) {
+    const addCustom = () => {
+      const valid = customSels.filter((s) => {
+        try { return CSS.supports("selector(" + s + ")"); } catch { return false; }
+      });
+      if (!valid.length) return;
+      let st = document.getElementById("rub-custom-adblock");
+      if (!st) {
+        st = document.createElement("style");
+        st.id = "rub-custom-adblock";
+        (document.head || document.documentElement).appendChild(st);
+      }
+      st.textContent = valid.join(",\n") + " { display: none !important; }";
+    };
+    if (document.head || document.documentElement) addCustom();
+    else document.addEventListener("DOMContentLoaded", addCustom, { once: true });
+  }
+
   const isYouTube = host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be";
   const isNaver = host === "chzzk.naver.com" || host === "tv.naver.com" || host.endsWith(".naver.com");
   const isSoop = host === "sooplive.co.kr" || host.endsWith(".sooplive.co.kr")

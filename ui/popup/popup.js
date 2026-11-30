@@ -237,6 +237,12 @@
       sw.disabled = !d.adBlocking;
       sw.onchange = () => BRRR.send("site_adblock_toggle", { host: d.host });
       box.append(ad);
+      if (d.adBlocking && !d.siteAllowed) {
+        box.append(mi("crop", t("site_adblock_pick"), { click: () => BRRR.send("site_adblock_pick") }));
+      }
+      if (d.customRules > 0) {
+        box.append(mi("trash", t("site_adblock_clear", { n: d.customRules }), { cls: "danger", click: () => BRRR.send("site_adblock_clear_rules", { host: d.host }) }));
+      }
     }
     box.append(sep());
     const z = el(`<div class="mrow">${ic("search", 16)}<span class="lbl"></span><div class="zoomctl"><button data-z="zoom_out">${ic("minus", 14)}</button><span class="zoomval" style="cursor:pointer"></span><button data-z="zoom_in">${ic("plus", 14)}</button></div></div>`);
