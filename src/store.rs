@@ -317,34 +317,46 @@ impl Bookmarks {
         p.children.insert(i, node);
         true
     }
-    pub fn all_urls(&self) -> Vec<&BmNode> {
-        let mut v = vec![];
-        self.bar.collect_urls(&mut v);
-        self.other.collect_urls(&mut v);
-        v
+}
+
+#[derive(Clone, Default)]
+pub struct ImportedBookmarks {
+    pub bar: Vec<BmNode>,
+    pub other: Vec<BmNode>,
+    pub count: usize,
+}
+
+impl Bookmarks {
+    pub fn has_any(&self) -> bool {
+        !self.bar.children.is_empty() || !self.other.children.is_empty()
     }
-    pub fn import_html(&mut self, mut nodes: Vec<BmNode>, folder_title: &str) {
+
+    pub fn apply_import(&mut self, mut imported: ImportedBookmarks, replace: bool) {
         fn assign_ids(bookmarks: &mut Bookmarks, nodes: &mut [BmNode]) {
             for node in nodes {
                 node.id = bookmarks.alloc();
                 assign_ids(bookmarks, &mut node.children);
             }
         }
-        let mut folder = BmNode::folder(self.alloc(), folder_title);
-        assign_ids(self, &mut nodes);
-        folder.children = nodes;
-        self.other.children.push(folder);
+        assign_ids(self, &mut imported.bar);
+        assign_ids(self, &mut imported.other);
+        if replace {
+            self.bar.children = imported.bar;
+            self.other.children = imported.other;
+        } else {
+            self.bar.children.extend(imported.bar);
+            self.other.children.extend(imported.other);
+        }
     }
-    /// Import a Chromium-format `Bookmarks` file (Chrome, Edge, Whale).
-    pub fn import_chromium(&mut self, json: &Value, folder_title: &str) -> usize {
-        fn conv(b: &mut Bookmarks, v: &Value, count: &mut usize) -> Option<BmNode> {
+
+    pub fn parse_chromium(json: &Value) -> ImportedBookmarks {
+        fn conv(v: &Value, count: &mut usize) -> Option<BmNode> {
             let kind = v.get("type")?.as_str()?;
             let title = v.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-            let id = b.alloc();
             if kind == "url" {
                 *count += 1;
                 Some(BmNode {
-                    id,
+                    id: 0,
                     kind: "url".into(),
                     title,
                     url: v.get("url").and_then(Value::as_str).unwrap_or("").to_string(),
@@ -352,10 +364,10 @@ impl Bookmarks {
                     added: now_ms(),
                 })
             } else {
-                let mut f = BmNode::folder(id, &title);
+                let mut f = BmNode::folder(0, &title);
                 if let Some(ch) = v.get("children").and_then(Value::as_array) {
                     for c in ch {
-                        if let Some(n) = conv(b, c, count) {
+                        if let Some(n) = conv(c, count) {
                             f.children.push(n);
                         }
                     }
@@ -364,27 +376,35 @@ impl Bookmarks {
             }
         }
         let mut count = 0;
-        let fid = self.alloc();
-        let mut root = BmNode::folder(fid, folder_title);
+        let mut bar = Vec::new();
+        let mut other = Vec::new();
         if let Some(roots) = json.get("roots").and_then(Value::as_object) {
-            for key in ["bookmark_bar", "other", "synced"] {
+            if let Some(r) = roots.get("bookmark_bar") {
+                if let Some(n) = conv(r, &mut count) {
+                    bar.extend(n.children);
+                }
+            }
+            for key in ["other", "synced"] {
                 if let Some(r) = roots.get(key) {
-                    if let Some(mut n) = conv(self, r, &mut count) {
-                        if n.children.is_empty() {
-                            continue;
-                        }
-                        if n.title.is_empty() {
-                            n.title = key.into();
-                        }
-                        root.children.push(n);
+                    if let Some(n) = conv(r, &mut count) {
+                        other.extend(n.children);
                     }
                 }
             }
         }
-        if count > 0 {
-            self.other.children.push(root);
+        if bar.is_empty() && !other.is_empty() {
+            bar = std::mem::take(&mut other);
         }
-        count
+        ImportedBookmarks { bar, other, count }
+    }
+}
+
+impl Bookmarks {
+    pub fn all_urls(&self) -> Vec<&BmNode> {
+        let mut v = vec![];
+        self.bar.collect_urls(&mut v);
+        self.other.collect_urls(&mut v);
+        v
     }
     pub fn fix_ids(&mut self) {
         let m = self.bar.max_id().max(self.other.max_id());
@@ -725,5 +745,32 @@ impl Store {
         if self.downloads_dirty {
             self.save_downloads();
         }
+    }
+}
+
+#[cfg(test)]
+mod bookmark_import_tests {
+    use super::{BmNode, Bookmarks, ImportedBookmarks};
+
+    #[test]
+    fn bookmark_import_replace_and_append_behave_correctly() {
+        let mut bm = Bookmarks::default();
+        assert!(!bm.has_any());
+        bm.add(1, None, "url", "Existing", "https://existing.example/");
+        assert!(bm.has_any());
+
+        let incoming = ImportedBookmarks {
+            bar: vec![BmNode { kind: "url".into(), title: "Imported".into(), url: "https://imported.example/".into(), ..Default::default() }],
+            other: vec![],
+            count: 1,
+        };
+        bm.apply_import(incoming.clone(), false);
+        assert_eq!(bm.bar.children.len(), 2);
+        assert_eq!(bm.bar.children[0].title, "Existing");
+        assert_eq!(bm.bar.children[1].title, "Imported");
+
+        bm.apply_import(incoming, true);
+        assert_eq!(bm.bar.children.len(), 1);
+        assert_eq!(bm.bar.children[0].title, "Imported");
     }
 }

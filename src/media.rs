@@ -784,6 +784,7 @@ impl App {
             ..Default::default()
         });
         self.dl_cancel.insert(dl_id, req.cancel.clone());
+        self.dl_stats.insert(dl_id, crate::downloads::DlStat::new());
         self.store.downloads_dirty = true;
         self.hide_popup();
         self.toast("dl_start", json!({ "name": title }));
@@ -841,6 +842,7 @@ impl App {
     }
 
     pub fn on_job_progress(&mut self, id: u64, got: i64, total: i64) {
+        let mut track_bytes = false;
         if let Some(it) = self.store.downloads.get_mut(id) {
             if it.state != "progress" {
                 return;
@@ -849,12 +851,17 @@ impl App {
             if total > 0 {
                 it.total = total;
             }
+            track_bytes = it.source != "hls" && it.source != "ytdlp";
+        }
+        if track_bytes {
+            self.record_dl_sample(id, got);
         }
         self.push_downloads(false);
     }
 
     pub fn on_job_done(&mut self, id: u64, res: Result<PathBuf, String>) {
         self.dl_cancel.remove(&id);
+        self.dl_stats.remove(&id);
         let mut toast = None;
         if let Some(it) = self.store.downloads.get_mut(id) {
             it.finished = util::now_ms();

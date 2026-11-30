@@ -155,12 +155,14 @@ pub struct App {
     pub find_query: String,
     pub find_case: bool,
     pub find_tab: Option<u64>,
+    pub pending_bm_import: Option<crate::store::ImportedBookmarks>,
     pub store: Store,
     pub proxy: Proxy,
     pub proto: Arc<ProtoCtx>,
     pub env: hooks::Env,
     pub dl_ops: HashMap<u64, hooks::DlOp>,
     pub dl_cancel: HashMap<u64, Arc<AtomicBool>>,
+    pub dl_stats: HashMap<u64, crate::downloads::DlStat>,
     pub dl_last_push: Instant,
     pub omni_seq: u64,
     pub tick: u64,
@@ -459,12 +461,14 @@ impl App {
             find_query: String::new(),
             find_case: false,
             find_tab: None,
+            pending_bm_import: None,
             store,
             proxy: proxy.clone(),
             proto,
             env,
             dl_ops: HashMap::new(),
             dl_cancel: HashMap::new(),
+            dl_stats: HashMap::new(),
             dl_last_push: Instant::now(),
             omni_seq: 0,
             tick: 0,
@@ -938,6 +942,7 @@ impl App {
 
     fn on_tick(&mut self) {
         self.tick += 1;
+        self.poll_downloads();
         if self.tick % 30 == 0 {
             self.sleep_tabs();
             self.store.flush();
@@ -1891,6 +1896,15 @@ impl App {
         let title = t.title.clone();
         if finished {
             self.restore_tab_zoom(id);
+            #[cfg(windows)]
+            {
+                let ad_on = self.store.settings.ad_blocking;
+                let allow = ctx().map(|c| c.adblock_allowlist.borrow().clone()).unwrap_or_default();
+                if let Some(wv) = self.tab(id).and_then(|t| t.wv.as_ref()) {
+                    crate::adblock_win::apply_cosmetic_css(wv, &url, ad_on, &allow);
+                }
+                self.sync_store_tab(id);
+            }
         }
         if finished && is_web(&url) && !incognito {
             self.store.history.visit(&url, &title);
@@ -2469,12 +2483,22 @@ impl App {
         }
         #[cfg(windows)]
         if let Some(c) = ctx() {
+            let ad_changed = s.ad_blocking != old.ad_blocking || s.adblock_allowlist != old.adblock_allowlist;
             c.ad_blocking.set(s.ad_blocking);
             if s.adblock_allowlist != old.adblock_allowlist {
                 let mut set = c.adblock_allowlist.borrow_mut();
                 set.clear();
                 for h in &s.adblock_allowlist {
                     set.insert(crate::adblock_win::normalize_host(h));
+                }
+            }
+            if ad_changed {
+                let allow_snapshot = c.adblock_allowlist.borrow().clone();
+                for tab in self.wins.iter().flat_map(|w| &w.tabs) {
+                    if let Some(wv) = &tab.wv {
+                        crate::adblock_win::update_tab_script(wv, tab.id, s.ad_blocking, &allow_snapshot);
+                        crate::adblock_win::apply_cosmetic_css(wv, &tab.url, s.ad_blocking, &allow_snapshot);
+                    }
                 }
             }
             if c.mouse_gestures.replace(s.mouse_gestures) != s.mouse_gestures || s.language != old.language {

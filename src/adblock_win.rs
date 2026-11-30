@@ -1,5 +1,5 @@
 use std::cell::{Cell, LazyCell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::rc::Rc;
 
@@ -7,25 +7,105 @@ use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
 use adblock::request::Request;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::WebResourceRequestedEventHandler;
+use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, WebResourceRequestedEventHandler};
 use windows::Win32::System::Com::IStream;
-use windows::core::{Interface, w};
+use windows::Win32::UI::Shell::SHCreateMemStream;
+use windows::core::{HSTRING, Interface, w};
 use wry::{WebView, WebViewExtWindows};
 
 use crate::hooks::{Proxy, pwstr_get, run};
 use crate::protocol;
+
+const EXTRA_AD_RULES: &str = r#"
+! YouTube video & tracking ad endpoints
+||youtube.com/api/stats/ads
+||youtube.com/pagead/
+||youtube.com/ptracking
+||youtube.com/get_midroll_info
+||youtube.com/youtubei/v1/ad_break
+||youtube.com/pcs/activeview
+||m.youtube.com/api/stats/ads
+||m.youtube.com/pagead/
+||m.youtube.com/ptracking
+||m.youtube.com/get_midroll_info
+||m.youtube.com/youtubei/v1/ad_break
+||ads.youtube.com^
+||googleads.g.doubleclick.net^
+||pubads.g.doubleclick.net^
+||securepubads.g.doubleclick.net^
+||pagead2.googlesyndication.com^
+||tpc.googlesyndication.com^
+||adservice.google.com^
+||adservice.google.co.kr^
+||imasdk.googleapis.com^
+||static.doubleclick.net^
+! Global display & native ad networks
+||criteo.com^
+||criteo.net^
+||taboola.com^
+||outbrain.com^
+||mgid.com^
+||amazon-adsystem.com^
+! Naver / Chzzk / Kakao / Korean ad networks
+||gfp.veta.naver.com^
+||nam.veta.naver.com^
+||siape.veta.naver.com^
+||glad.naver.com^
+||glad-vod.pstatic.net^
+||tivan.naver.com^
+||adcr.naver.com^
+||ssl.pstatic.net/tveta/
+||ads.naver.com^
+||ad.daum.net^
+||display.ad.daum.net^
+||tr.ad.daum.net^
+||t1.daumcdn.net/kas/
+||adex.ednplus.com^
+||dable.io^
+||api.dable.io^
+||static.dable.io^
+||mobon.net^
+||img.mobon.net^
+||www.mediacategory.com^
+||realclick.co.kr^
+||tenping.kr^
+||ad.widerplanet.com^
+||cdn-aitg.widerplanet.com^
+||ad4989.co.kr^
+||ads.tapzin.com^
+||admaru.com^
+||adnmore.co.kr^
+||interworksmedia.co.kr^
+! SOOP / AfreecaTV video ad endpoints
+||ads.afreecatv.com^
+||ad.sooplive.co.kr^
+||ad.sooplive.com^
+||vidstat.afreecatv.com/ad
+! Korean portal / community cosmetic rules
+naver.com###veta_top
+naver.com###ad_timeboard
+naver.com##.veta_bd
+daum.net##[id^="kakaoAd"]
+dcinside.com##.ad_bottom_list
+dcinside.com##.right_banner
+"#;
+
+const VIDEO_ADBLOCK_JS: &str = include_str!("../ui/shared/adblock-video.js");
 
 fn load_engine() -> Option<Engine> {
     let compressed = include_bytes!("../assets/adblock/easylist.txt.gz");
     let mut rules = String::new();
     flate2::read::GzDecoder::new(&compressed[..]).read_to_string(&mut rules).ok()?;
     let mut set = FilterSet::new(false);
-    set.add_filter_list(rules, ParseOptions { rule_types: RuleTypes::NetworkOnly, ..ParseOptions::default() });
+    let opts = ParseOptions { rule_types: RuleTypes::All, ..ParseOptions::default() };
+    set.add_filter_list(rules, opts.clone());
+    set.add_filter_list(EXTRA_AD_RULES.to_string(), opts);
     Some(Engine::new_with_filter_set(set))
 }
 
 thread_local! {
     static ENGINE: LazyCell<Option<Engine>> = LazyCell::new(load_engine);
+    static VIDEO_SCRIPTS: RefCell<HashMap<u64, String>> = RefCell::new(HashMap::new());
 }
 
 pub fn normalize_host(host: &str) -> String {
@@ -50,14 +130,120 @@ pub fn is_allowlisted(allowlist: &HashSet<String>, host: &str) -> bool {
     false
 }
 
+fn is_googlevideo_ad_stream(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else { return false };
+    let Some(host) = parsed.host_str() else { return false };
+    if !(host == "googlevideo.com" || host.ends_with(".googlevideo.com")) {
+        return false;
+    }
+    if !parsed.path().contains("/videoplayback") {
+        return false;
+    }
+    parsed.query_pairs().any(|(k, _)| matches!(k.as_ref(), "oad" | "adformat"))
+}
+
+fn is_vast_ad_request(url: &str, kind: &str) -> bool {
+    if !matches!(kind, "xmlhttprequest" | "other") {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    lower.contains("gampad/ads")
+        || lower.contains("veta.naver.com")
+        || lower.contains("glad.naver.com")
+        || lower.contains("/vast")
+        || lower.contains("vast.xml")
+}
+
+fn is_yt_empty_json_ad(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    (lower.contains("youtube.com/") || lower.contains("m.youtube.com/"))
+        && (lower.contains("/youtubei/v1/ad_break")
+            || lower.contains("/get_midroll_info")
+            || lower.contains("/api/stats/ads")
+            || lower.contains("/ptracking"))
+}
+
+fn is_ad_status_surrogate(url: &str) -> bool {
+    url.to_ascii_lowercase().contains("static.doubleclick.net/instream/ad_status.js")
+}
+
+pub fn cosmetic_selectors_for(url: &str) -> Vec<String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Vec::new();
+    }
+    ENGINE.with(|engine| {
+        let Some(e) = engine.as_ref() else { return Vec::new() };
+        let res = e.url_cosmetic_resources(url);
+        let mut sels: Vec<String> = res.hide_selectors.into_iter().filter(|s| !s.is_empty() && s.len() <= 240).collect();
+        sels.sort();
+        sels.truncate(600);
+        sels
+    })
+}
+
+pub fn apply_cosmetic_css(wv: &WebView, url: &str, enabled: bool, allowlist: &HashSet<String>) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    let allowed = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| is_allowlisted(allowlist, h)))
+        .unwrap_or(false);
+    if !enabled || allowed {
+        let _ = wv.evaluate_script("(()=>{const s=document.getElementById('rub-easylist-cosmetic');if(s)s.remove();})()");
+        return;
+    }
+    let sels = cosmetic_selectors_for(url);
+    if sels.is_empty() {
+        return;
+    }
+    let arr = serde_json::json!(sels);
+    let js = format!(
+        "(()=>{{const sels={arr};const valid=sels.filter(s=>{{try{{return CSS.supports('selector('+s+')');}}catch{{return false;}}}});let st=document.getElementById('rub-easylist-cosmetic');if(!valid.length){{if(st)st.remove();return;}}if(!st){{st=document.createElement('style');st.id='rub-easylist-cosmetic';(document.head||document.documentElement).appendChild(st);}}st.textContent=valid.join(',\\n')+' {{ display: none !important; }}';}})()"
+    );
+    let _ = wv.evaluate_script(&js);
+}
+
 fn blocked(url: &str, source: &str, kind: &str, method: &str) -> bool {
+    if is_googlevideo_ad_stream(url) {
+        return true;
+    }
     let Ok(request) = Request::new(url, source, kind, method) else { return false };
     ENGINE.with(|engine| engine.as_ref().is_some_and(|e| e.check_network_request(&request).should_block()))
+}
+
+fn install_video_script(core: &ICoreWebView2, tab: u64, enabled: bool, allowlist: &HashSet<String>) {
+    if let Some(old_id) = VIDEO_SCRIPTS.with(|m| m.borrow_mut().remove(&tab)) {
+        unsafe {
+            let _ = core.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old_id));
+        }
+    }
+    let list: Vec<&String> = allowlist.iter().collect();
+    let cfg = serde_json::json!({ "enabled": enabled, "allowlist": list });
+    let script = format!("window.__rubAdblockCfg = {cfg};\n{VIDEO_ADBLOCK_JS}");
+    unsafe {
+        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |hr, id| {
+            if hr.is_ok() && !id.is_empty() {
+                VIDEO_SCRIPTS.with(|m| m.borrow_mut().insert(tab, id));
+            }
+            Ok(())
+        }));
+        let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler);
+    }
+}
+
+pub fn update_tab_script(wv: &WebView, tab: u64, enabled: bool, allowlist: &HashSet<String>) {
+    install_video_script(&wv.webview(), tab, enabled, allowlist);
+}
+
+pub fn forget(tab: u64) {
+    VIDEO_SCRIPTS.with(|m| m.borrow_mut().remove(&tab));
 }
 
 pub fn attach(wv: &WebView, tab: u64, proxy: Proxy, enabled: Rc<Cell<bool>>, allowlist: Rc<RefCell<HashSet<String>>>) {
     let core = wv.webview();
     let environment = wv.environment();
+    install_video_script(&core, tab, enabled.get(), &allowlist.borrow());
     unsafe {
         let filter = w!("http*://*");
         let context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
@@ -116,10 +302,38 @@ pub fn attach(wv: &WebView, tab: u64, proxy: Proxy, enabled: Rc<Cell<bool>>, all
                 let source = if referer.is_empty() { page_url } else { referer };
                 let method = pwstr_get(|out| request.Method(out));
                 if blocked(&uri, &source, kind, &method) {
-                    let response = environment.CreateWebResourceResponse(
-                        None::<&IStream>, 403, w!("Blocked by RUB"),
-                        w!("Content-Type: text/plain\r\nCache-Control: no-store"),
-                    )?;
+                    let response = if is_ad_status_surrogate(&uri) {
+                        let stream = SHCreateMemStream(Some(b"window.google_ad_status = 1;"));
+                        environment.CreateWebResourceResponse(
+                            stream.as_ref(),
+                            200,
+                            w!("OK"),
+                            w!("Content-Type: application/javascript\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store"),
+                        )?
+                    } else if is_yt_empty_json_ad(&uri) {
+                        let stream = SHCreateMemStream(Some(b"{}"));
+                        environment.CreateWebResourceResponse(
+                            stream.as_ref(),
+                            200,
+                            w!("OK"),
+                            w!("Content-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store"),
+                        )?
+                    } else if is_vast_ad_request(&uri, kind) {
+                        let stream = SHCreateMemStream(Some(b"<VAST version=\"3.0\"/>"));
+                        environment.CreateWebResourceResponse(
+                            stream.as_ref(),
+                            200,
+                            w!("OK"),
+                            w!("Content-Type: application/xml\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store"),
+                        )?
+                    } else {
+                        environment.CreateWebResourceResponse(
+                            None::<&IStream>,
+                            403,
+                            w!("Blocked by RUB"),
+                            w!("Content-Type: text/plain\r\nCache-Control: no-store"),
+                        )?
+                    };
                     args.SetResponse(&response)?;
                     run(&proxy, move |app| app.on_tab_ad_blocked(tab));
                 }
@@ -144,10 +358,35 @@ mod tests {
     }
 
     #[test]
+    fn video_ad_rules_block_ads_without_breaking_playback() {
+        let yt = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        assert!(blocked("https://www.youtube.com/api/stats/ads?adformat=15_2_1", yt, "xmlhttprequest", "GET"));
+        assert!(blocked("https://www.youtube.com/youtubei/v1/ad_break?prettyPrint=false", yt, "xmlhttprequest", "POST"));
+        assert!(blocked("https://rr1---sn.googlevideo.com/videoplayback?expire=1&oad=1", yt, "media", "GET"));
+        assert!(!blocked("https://rr1---sn.googlevideo.com/videoplayback?expire=1&itag=251", yt, "media", "GET"));
+        assert!(!blocked("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", yt, "xmlhttprequest", "POST"));
+
+        let chzzk = "https://chzzk.naver.com/live/123";
+        assert!(blocked("https://gfp.veta.naver.com/adcall?unit=test", chzzk, "xmlhttprequest", "GET"));
+        assert!(blocked("https://imasdk.googleapis.com/js/sdkloader/ima3.js", chzzk, "script", "GET"));
+        assert!(!blocked("https://api.chzzk.naver.com/service/v2/channels/123/live-detail", chzzk, "xmlhttprequest", "GET"));
+    }
+
+    #[test]
     fn adblock_allowlist_matches_exact_and_subdomains() {
         let set: HashSet<String> = [normalize_host("Example.ORG.")].into_iter().collect();
         assert!(is_allowlisted(&set, "example.org"));
         assert!(is_allowlisted(&set, "shop.example.org"));
         assert!(!is_allowlisted(&set, "notexample.org"));
+    }
+
+    #[test]
+    fn korean_and_cosmetic_rules_work() {
+        assert!(blocked("https://api.dable.io/widgets/123", "https://news.example.co.kr/", "script", "GET"));
+        assert!(blocked("https://t1.daumcdn.net/kas/static/ba.min.js", "https://www.daum.net/", "script", "GET"));
+        let naver_sels = super::cosmetic_selectors_for("https://www.naver.com/");
+        assert!(naver_sels.iter().any(|s| s.contains("veta_top")));
+        let yt_sels = super::cosmetic_selectors_for("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        assert!(!yt_sels.is_empty());
     }
 }

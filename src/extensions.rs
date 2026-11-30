@@ -35,6 +35,9 @@ pub struct ExtState {
     pub enabled: bool,
 }
 
+#[cfg(windows)]
+pub const STORE_BRIDGE_JS: &str = include_str!("../ui/shared/store-bridge.js");
+
 pub fn store_kind(url: &str) -> &'static str {
     if (url.contains("chromewebstore.google.com/detail/") || url.contains("chrome.google.com/webstore/detail/")) && chrome_id_from(url).is_some() {
         "chrome"
@@ -46,9 +49,16 @@ pub fn store_kind(url: &str) -> &'static str {
 }
 
 pub fn chrome_id_from(s: &str) -> Option<String> {
-    s.split(['/', '?', '#', '&', '='])
-        .find(|p| p.len() == 32 && p.chars().all(|c| ('a'..='p').contains(&c)))
-        .map(String::from)
+    let decoded = percent_encoding::percent_decode_str(s).decode_utf8_lossy();
+    decoded
+        .split(['/', '\\', '?', '#', '&', '=', '_', '.', '-'])
+        .find_map(|p| {
+            if p.len() == 32 && p.bytes().all(|b| matches!(b.to_ascii_lowercase(), b'a'..=b'p')) {
+                Some(p.to_ascii_lowercase())
+            } else {
+                None
+            }
+        })
 }
 
 pub fn amo_slug_from(s: &str) -> Option<String> {
@@ -487,20 +497,61 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn ext_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(20)))
+        .timeout_recv_response(Some(std::time::Duration::from_secs(60)))
+        .timeout_recv_body(Some(std::time::Duration::from_secs(180)))
+        .user_agent(util::user_agent())
+        .build()
+        .into()
+}
+
+fn fetch_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
+    let mut r = agent.get(url).call().map_err(|e| format!("다운로드 실패: {e}"))?;
+    r.body_mut()
+        .with_config()
+        .limit(200 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|e| format!("다운로드 실패: {e}"))
+}
+
 fn prepare(source: &str, value: &str, lang: &str) -> Result<(PathBuf, ExtInfo), String> {
-    let agent = util::agent();
+    let agent = ext_agent();
     match source {
         "chrome" => {
             let id = chrome_id_from(value).ok_or("크롬 웹스토어 주소나 확장앱 ID(32자)를 입력하세요")?;
-            let url = format!(
-                "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0&acceptformat=crx2,crx3&x=id%3D{id}%26uc"
-            );
-            let mut r = agent.get(&url).call().map_err(|e| format!("다운로드 실패: {e}"))?;
-            let b = r.body_mut().with_config().limit(200 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
-            if b.len() < 100 {
-                return Err("웹스토어에서 확장앱을 받지 못했습니다".into());
+            let urls = [
+                format!(
+                    "https://clients2.google.com/service/update2/crx?response=redirect&os=win&arch=x64&prod=chromecrx&prodchannel=stable&prodversion=135.0.0.0&acceptformat=crx2,crx3&x=id%3D{id}%26installsource%3Dondemand%26uc"
+                ),
+                format!(
+                    "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0&acceptformat=crx2,crx3&x=id%3D{id}%26uc"
+                ),
+            ];
+            let mut last_err = String::from("웹스토어에서 확장앱을 받지 못했습니다");
+            for url in &urls {
+                match fetch_bytes(&agent, url) {
+                    Ok(b) if b.len() >= 100 && (b.starts_with(b"Cr24") || b.starts_with(b"PK")) => {
+                        return install_package(&b, Some(&id), "chrome", lang);
+                    }
+                    Ok(b) => {
+                        last_err = format!("웹스토어에서 확장앱을 받지 못했습니다 ({} bytes)", b.len());
+                    }
+                    Err(e) => {
+                        last_err = e;
+                    }
+                }
             }
-            install_package(&b, Some(&id), "chrome", lang)
+            Err(last_err)
+        }
+        "url" => {
+            let b = fetch_bytes(&agent, value)?;
+            if b.len() < 100 {
+                return Err("확장앱 파일을 받지 못했습니다".into());
+            }
+            let hint = chrome_id_from(value);
+            install_package(&b, hint.as_deref(), if hint.is_some() { "chrome" } else { "local" }, lang)
         }
         "firefox" => {
             let slug = amo_slug_from(value).ok_or("Firefox 부가기능 주소를 입력하세요")?;
@@ -509,8 +560,7 @@ fn prepare(source: &str, value: &str, lang: &str) -> Result<(PathBuf, ExtInfo), 
             let v: Value = serde_json::from_slice(&r.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
             let file = v.pointer("/current_version/file/url").and_then(Value::as_str).ok_or("다운로드 주소 없음")?.to_string();
-            let mut r = agent.get(&file).call().map_err(|e| format!("다운로드 실패: {e}"))?;
-            let b = r.body_mut().with_config().limit(200 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
+            let b = fetch_bytes(&agent, &file)?;
             let safe: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
             let (dir, mut info) = install_package(&b, Some(&format!("ff-{safe}")), "firefox", lang)?;
             info.source = "firefox".into();
@@ -659,21 +709,78 @@ impl App {
     }
 
     #[cfg(windows)]
-    pub fn ext_install(&mut self, source: &str, value: &str, reply: Option<(Src, u64)>) {
-        if source == "chrome" {
-            if let Some(id) = chrome_id_from(value) {
-                if self.store.exts.items.iter().any(|e| e.store_id == id || e.id == id) {
-                    if let Some((s, r)) = reply {
-                        self.respond(s, r, json!({ "ok": false, "error": "already" }));
+    pub fn sync_store_tab(&self, tab_id: u64) {
+        let Some(t) = self.tab(tab_id) else { return };
+        let installed = match store_kind(&t.url) {
+            "chrome" => chrome_id_from(&t.url).is_some_and(|id| self.store.exts.items.iter().any(|e| e.store_id == id || e.id == id)),
+            "firefox" => amo_slug_from(&t.url).is_some_and(|slug| self.store.exts.items.iter().any(|e| e.source == "firefox" && e.store_id.eq_ignore_ascii_case(&slug))),
+            _ => false,
+        };
+        if installed {
+            if let Some(wv) = &t.wv {
+                let _ = wv.evaluate_script("window.__rubStoreState&&window.__rubStoreState(\"installed\")");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn notify_store_tabs(&self, store_id: &str, state: &str) {
+        if store_id.is_empty() {
+            return;
+        }
+        let target = store_id.to_ascii_lowercase();
+        let js = format!("window.__rubStoreState&&window.__rubStoreState({})", json!(state));
+        for w in &self.wins {
+            for t in &w.tabs {
+                let kind = store_kind(&t.url);
+                let matched = match kind {
+                    "chrome" => chrome_id_from(&t.url).is_some_and(|id| id == target),
+                    "firefox" => amo_slug_from(&t.url).is_some_and(|slug| slug.eq_ignore_ascii_case(&target)),
+                    _ => false,
+                };
+                if matched {
+                    if let Some(wv) = &t.wv {
+                        let _ = wv.evaluate_script(&js);
                     }
-                    return;
                 }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn ext_install(&mut self, source: &str, value: &str, reply: Option<(Src, u64)>) {
+        let store_id = match source {
+            "chrome" => chrome_id_from(value).unwrap_or_default(),
+            "firefox" => amo_slug_from(value).unwrap_or_default(),
+            _ => String::new(),
+        };
+        if source == "chrome" && !store_id.is_empty() {
+            if self.store.exts.items.iter().any(|e| e.store_id == store_id || e.id == store_id) {
+                if let Some((s, r)) = reply {
+                    self.respond(s, r, json!({ "ok": false, "error": "already" }));
+                } else {
+                    self.toast("info", json!({ "text": "ext_already" }));
+                }
+                self.notify_store_tabs(&store_id, "installed");
+                return;
+            }
+        }
+        if source == "firefox" && !store_id.is_empty() {
+            if self.store.exts.items.iter().any(|e| e.source == "firefox" && e.store_id.eq_ignore_ascii_case(&store_id)) {
+                if let Some((s, r)) = reply {
+                    self.respond(s, r, json!({ "ok": false, "error": "already" }));
+                } else {
+                    self.toast("info", json!({ "text": "ext_already" }));
+                }
+                self.notify_store_tabs(&store_id, "installed");
+                return;
             }
         }
         let lang = self.store.settings.language.clone();
         let proxy = self.proxy.clone();
         let (source, value) = (source.to_string(), value.to_string());
         self.toast("info", json!({ "text": "ext_installing" }));
+        self.notify_store_tabs(&store_id, "installing");
         std::thread::spawn(move || {
             let res = prepare(&source, &value, &lang);
             if let Err(e) = &res {
@@ -685,6 +792,7 @@ impl App {
                     if let Some((s, r)) = reply {
                         app.respond(s, r, json!({ "ok": false, "error": e.clone() }));
                     }
+                    app.notify_store_tabs(&store_id, "error");
                     app.toast("info", json!({ "text": "ext_failed", "error": e }));
                 }
             });
@@ -748,6 +856,8 @@ impl App {
                 if !silent {
                     self.toast("info", json!({ "text": "ext_installed", "name": info.name }));
                 }
+                let sid = if !info.store_id.is_empty() { info.store_id.clone() } else { id.clone() };
+                self.notify_store_tabs(&sid, "installed");
                 self.push_extensions();
             }
             Err(e) => {
@@ -761,6 +871,8 @@ impl App {
                 if !silent {
                     self.toast("info", json!({ "text": "ext_failed", "error": e }));
                 }
+                let sid = if !info.store_id.is_empty() { info.store_id.clone() } else { info.id.clone() };
+                self.notify_store_tabs(&sid, "error");
             }
         }
     }
@@ -952,9 +1064,8 @@ fn rgb_hex(v: &Value) -> Option<String> {
 
 fn prepare_theme(value: &str, lang: &str) -> Result<Value, String> {
     let id = chrome_id_from(value).ok_or("크롬 웹스토어 테마 주소나 ID(32자)를 입력하세요")?;
-    let url = format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0&acceptformat=crx2,crx3&x=id%3D{id}%26uc");
-    let mut r = util::agent().get(&url).call().map_err(|e| format!("다운로드 실패: {e}"))?;
-    let b = r.body_mut().with_config().limit(100 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
+    let url = format!("https://clients2.google.com/service/update2/crx?response=redirect&os=win&arch=x64&prod=chromecrx&prodchannel=stable&prodversion=135.0.0.0&acceptformat=crx2,crx3&x=id%3D{id}%26uc");
+    let b = fetch_bytes(&ext_agent(), &url)?;
     let (_, zip, _) = parse_crx(&b)?;
     let dir = util::data_dir().join("themes").join(&id);
     extract_zip(zip, &dir)?;
@@ -1006,5 +1117,23 @@ impl App {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{chrome_id_from, store_kind};
+
+    #[test]
+    fn extracts_chrome_id_from_store_crx_and_encoded_urls() {
+        let id = "bgnkhhnnamicmpeenaelnjfhikgbkllg";
+        assert_eq!(chrome_id_from("https://chromewebstore.google.com/detail/adguard-adblocker/bgnkhhnnamicmpeenaelnjfhikgbkllg?hl=ko").as_deref(), Some(id));
+        assert_eq!(chrome_id_from("BGNKHHNNAMICMPEENAELNJFHIKGBKLLG_5_6_2_9.crx").as_deref(), Some(id));
+        assert_eq!(chrome_id_from("bgnkhhnnamicmpeenaelnjfhikgbkllg_150_abc.crx").as_deref(), Some(id));
+        assert_eq!(
+            chrome_id_from("https://clients2.google.com/service/update2/crx?response=redirect&x=id%3Dbgnkhhnnamicmpeenaelnjfhikgbkllg%26uc").as_deref(),
+            Some(id)
+        );
+        assert_eq!(store_kind("https://chromewebstore.google.com/detail/adguard-adblocker/bgnkhhnnamicmpeenaelnjfhikgbkllg?hl=ko"), "chrome");
     }
 }

@@ -282,6 +282,22 @@
       if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
       return (n / 1073741824).toFixed(2) + " GB";
     },
+    fmtSpeed(bps) {
+      if (!bps || bps < 1) return "";
+      return BRRR.fmtBytes(Math.round(bps)) + "/s";
+    },
+    fmtEta(secs) {
+      if (secs == null || secs < 0 || !Number.isFinite(secs)) return "";
+      const s = Math.max(1, Math.round(secs));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = s % 60;
+      let dur = "";
+      if (h > 0) dur = BRRR.t("eta_hm", { h, m });
+      else if (m > 0) dur = BRRR.t("eta_ms", { m, s: sec });
+      else dur = BRRR.t("eta_s", { s: sec });
+      return BRRR.t("eta_left", { v: dur });
+    },
     fmtDate(ms) {
       if (!ms) return "";
       const d = new Date(ms);

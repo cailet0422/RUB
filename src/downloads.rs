@@ -49,7 +49,135 @@ pub fn destination_for(suggested: &str, uri: &str) -> Option<PathBuf> {
     Some(util::unique_path(dir.join(&filename)))
 }
 
+/// Per-download runtime speed tracker (in-memory only; not persisted).
+#[derive(Clone)]
+pub struct DlStat {
+    pub started_at: Instant,
+    pub last_at: Instant,
+    pub last_bytes: i64,
+    pub speed_bps: f64,
+}
+
+impl DlStat {
+    pub fn new() -> Self {
+        let now = Instant::now();
+        Self { started_at: now, last_at: now, last_bytes: 0, speed_bps: 0.0 }
+    }
+
+    pub fn update(&mut self, got: i64, now: Instant) {
+        let got = got.max(0);
+        let dt = now.duration_since(self.last_at).as_secs_f64();
+        if dt >= 0.25 {
+            let delta = (got - self.last_bytes).max(0) as f64;
+            let inst = delta / dt;
+            self.speed_bps = if self.speed_bps <= 0.0 {
+                inst
+            } else if delta == 0.0 && dt >= 1.0 {
+                self.speed_bps * 0.4
+            } else {
+                self.speed_bps * 0.6 + inst * 0.4
+            };
+            if self.speed_bps < 1.0 {
+                self.speed_bps = 0.0;
+            }
+            self.last_at = now;
+            self.last_bytes = got;
+        } else if self.speed_bps <= 0.0 && got > self.last_bytes {
+            let elapsed = now.duration_since(self.started_at).as_secs_f64().max(0.15);
+            self.speed_bps = got as f64 / elapsed;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn dl_interrupt_label(reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON, lang: &str) -> String {
+    let ko = lang.starts_with("ko");
+    let ja = lang.starts_with("ja");
+    match reason {
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED => if ko { "네트워크 오류" } else if ja { "ネットワークエラー" } else { "Network error" }.into(),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT => if ko { "시간 초과" } else if ja { "タイムアウト" } else { "Timed out" }.into(),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED => if ko { "연결 끊김" } else if ja { "切断されました" } else { "Disconnected" }.into(),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN => if ko { "서버 응답 없음" } else if ja { "サーバー応答なし" } else { "Server unreachable" }.into(),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED => if ko { "파일 접근 거부" } else if ja { "アクセス拒否" } else { "Access denied" }.into(),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => if ko { "저장 공간 부족" } else if ja { "容量不足" } else { "Disk full" }.into(),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED => {
+            if ko { "보안 정책으로 차단됨" } else if ja { "セキュリティによりブロック" } else { "Blocked by security" }.into()
+        }
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_BAD_CONTENT
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNAUTHORIZED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CERTIFICATE_PROBLEM
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNEXPECTED_RESPONSE
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH => {
+            if ko { "서버 오류" } else if ja { "サーバーエラー" } else { "Server error" }.into()
+        }
+        _ => format!("{} ({})", if ko { "오류" } else if ja { "エラー" } else { "Error" }, reason.0),
+    }
+}
+
 impl App {
+    pub fn record_dl_sample(&mut self, id: u64, got: i64) {
+        let now = Instant::now();
+        self.dl_stats.entry(id).or_insert_with(DlStat::new).update(got, now);
+    }
+
+    pub fn poll_downloads(&mut self) {
+        if self.dl_ops.is_empty() && self.dl_cancel.is_empty() {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            let ids: Vec<u64> = self.dl_ops.keys().copied().collect();
+            let mut state_changes = Vec::new();
+            for id in ids {
+                let Some(op) = self.dl_ops.get(&id).cloned() else { continue };
+                let (mut got, mut total) = (0i64, -1i64);
+                let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                unsafe {
+                    let _ = op.BytesReceived(&mut got);
+                    let _ = op.TotalBytesToReceive(&mut total);
+                    let _ = op.State(&mut state);
+                }
+                let mut is_progress = false;
+                if let Some(it) = self.store.downloads.get_mut(id) {
+                    if got >= 0 {
+                        it.received = got;
+                    }
+                    if total > 0 || it.total <= 0 {
+                        it.total = total;
+                    }
+                    is_progress = it.state == "progress";
+                }
+                if is_progress {
+                    self.record_dl_sample(id, got);
+                    if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED || state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                        state_changes.push(id);
+                    }
+                }
+            }
+            for id in state_changes {
+                self.on_dl_state(id);
+            }
+        }
+        let media_ids: Vec<(u64, i64)> = self
+            .store
+            .downloads
+            .items
+            .iter()
+            .filter(|i| i.state == "progress" && self.dl_cancel.contains_key(&i.id) && i.source != "hls" && i.source != "ytdlp")
+            .map(|i| (i.id, i.received))
+            .collect();
+        for (id, got) in media_ids {
+            self.record_dl_sample(id, got);
+        }
+        if !self.dl_ops.is_empty() || !self.dl_cancel.is_empty() {
+            self.push_downloads(true);
+        }
+    }
+
     pub fn sync_dl_prefs(&self) {
         let s = &self.store.settings;
         if let Ok(mut p) = DL_PREFS.lock() {
@@ -77,6 +205,7 @@ impl App {
             ..Default::default()
         });
         self.dl_ops.insert(id, gid);
+        self.dl_stats.insert(id, DlStat::new());
         self.store.downloads_dirty = true;
         self.toast("dl_start", json!({ "name": fname }));
         self.push_downloads(true);
@@ -97,6 +226,7 @@ impl App {
                 it.total = total;
             }
         }
+        self.record_dl_sample(id, got);
         self.push_downloads(false);
     }
 
@@ -104,6 +234,7 @@ impl App {
     pub fn on_gtk_download_done(&mut self, gid: u64, ok: bool, canceled: bool, error: String) {
         let Some(id) = self.dl_id_of(gid) else { return };
         self.dl_ops.remove(&id);
+        self.dl_stats.remove(&id);
         let mut toast = None;
         if let Some(it) = self.store.downloads.get_mut(id) {
             it.finished = util::now_ms();
@@ -155,6 +286,37 @@ impl App {
             filename = "download".into();
         }
         let ext = util::ext_of(&filename);
+        let page = self.tab(tab).map(|t| t.url.clone()).unwrap_or_default();
+        let lower_mime = mime.to_ascii_lowercase();
+        let lower_uri = uri.to_ascii_lowercase();
+        let is_crx = lower_mime == "application/x-chrome-extension"
+            || ext == "crx"
+            || lower_uri.contains("clients2.google.com/service/update2/crx")
+            || lower_uri.contains("clients2.googleusercontent.com/crx/");
+        let is_xpi = lower_mime == "application/x-xpinstall"
+            || (ext == "xpi" && (lower_uri.contains("addons.mozilla.org") || page.contains("addons.mozilla.org")));
+        if is_crx || is_xpi {
+            unsafe {
+                let _ = args.SetCancel(true);
+                let _ = args.SetHandled(true);
+            }
+            finish(&deferral);
+            if is_crx {
+                if let Some(id) = crate::extensions::chrome_id_from(&uri)
+                    .or_else(|| crate::extensions::chrome_id_from(&filename))
+                    .or_else(|| crate::extensions::chrome_id_from(&page))
+                {
+                    self.ext_install("chrome", &id, None);
+                } else {
+                    self.ext_install("url", &uri, None);
+                }
+            } else if let Some(slug) = crate::extensions::amo_slug_from(&page) {
+                self.ext_install("firefox", &slug, None);
+            } else {
+                self.ext_install("url", &uri, None);
+            }
+            return;
+        }
         let cat = util::category_for(&ext);
         let s = &self.store.settings;
         let mut dir = s.download_dir();
@@ -180,8 +342,6 @@ impl App {
             let _ = args.SetResultFilePath(&HSTRING::from(path.as_os_str()));
             let _ = args.SetHandled(true);
         }
-        finish(&deferral);
-        let page = self.tab(tab).map(|t| t.url.clone()).unwrap_or_default();
         let fname = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or(filename);
         let id = self.store.downloads.add(DlItem {
             url: uri,
@@ -196,6 +356,9 @@ impl App {
             page,
             ..Default::default()
         });
+        // Register op, stats, and event handlers BEFORE completing deferral so no early progress/completion is lost.
+        self.dl_ops.insert(id, op.clone());
+        self.dl_stats.insert(id, DlStat::new());
         unsafe {
             let mut tok = 0i64;
             let p = self.proxy.clone();
@@ -215,7 +378,7 @@ impl App {
                 &mut tok,
             );
         }
-        self.dl_ops.insert(id, op);
+        finish(&deferral);
         self.store.downloads_dirty = true;
         self.toast("dl_start", json!({ "name": fname }));
         self.push_downloads(true);
@@ -231,9 +394,14 @@ impl App {
             let _ = op.TotalBytesToReceive(&mut total);
         }
         if let Some(it) = self.store.downloads.get_mut(id) {
-            it.received = got;
-            it.total = total;
+            if got >= 0 {
+                it.received = got;
+            }
+            if total > 0 || it.total <= 0 {
+                it.total = total;
+            }
         }
+        self.record_dl_sample(id, got);
         self.push_downloads(false);
     }
 
@@ -247,6 +415,7 @@ impl App {
             let _ = op.InterruptReason(&mut reason);
         }
         let path = pwstr_get(|p| unsafe { op.ResultFilePath(p) });
+        let lang = self.store.settings.language.clone();
         let mut toast = None;
         if let Some(it) = self.store.downloads.get_mut(id) {
             if !path.is_empty() {
@@ -269,7 +438,7 @@ impl App {
                     it.finished = util::now_ms();
                 } else {
                     it.state = "failed".into();
-                    it.error = format!("{}", reason.0);
+                    it.error = dl_interrupt_label(reason, &lang);
                     it.finished = util::now_ms();
                     toast = Some(("dl_failed", json!({ "name": it.filename })));
                 }
@@ -280,6 +449,7 @@ impl App {
         let st = self.store.downloads.get(id).map(|i| i.state.clone()).unwrap_or_default();
         if st == "done" || st == "canceled" || st == "failed" {
             self.dl_ops.remove(&id);
+            self.dl_stats.remove(&id);
         }
         self.store.save_downloads();
         self.push_downloads(true);
@@ -289,19 +459,49 @@ impl App {
         }
     }
 
+    fn dl_item_json(&self, it: &DlItem) -> Value {
+        let mut v = json!(it);
+        let speed = if it.state == "progress" {
+            self.dl_stats.get(&it.id).map(|s| s.speed_bps.round()).unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let eta = if it.state == "progress" && it.total > it.received && speed >= 1.0 && it.source != "hls" && it.source != "ytdlp" {
+            ((it.total - it.received) as f64 / speed).ceil() as i64
+        } else {
+            -1
+        };
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("speed".into(), json!(speed));
+            obj.insert("eta".into(), json!(eta));
+        }
+        v
+    }
+
     pub fn dl_summary(&self) -> Value {
         let active: Vec<&DlItem> = self.store.downloads.items.iter().filter(|i| i.state == "progress").collect();
-        let (mut got, mut tot) = (0i64, 0i64);
+        let (mut got, mut tot, mut total_speed, mut any_got) = (0i64, 0i64, 0.0f64, 0i64);
         for i in &active {
+            if i.source != "hls" && i.source != "ytdlp" {
+                any_got += i.received.max(0);
+            }
             if i.total > 0 {
                 got += i.received.min(i.total);
                 tot += i.total;
             }
+            if let Some(st) = self.dl_stats.get(&i.id) {
+                total_speed += st.speed_bps;
+            }
         }
-        let recent: Vec<&DlItem> = self.store.downloads.items.iter().rev().take(6).collect();
+        let has_history = self.store.downloads.items.iter().any(|i| i.state != "progress" && i.state != "paused");
+        let recent: Vec<Value> = self.store.downloads.items.iter().rev().take(6).map(|i| self.dl_item_json(i)).collect();
         json!({
             "active": active.len(),
             "progress": if tot > 0 { got as f64 / tot as f64 } else { -1.0 },
+            "speed": total_speed.round(),
+            "received": any_got,
+            "total": tot,
+            "hasHistory": has_history,
             "recent": recent,
         })
     }
@@ -313,10 +513,17 @@ impl App {
         self.dl_last_push = Instant::now();
         let s = self.dl_summary();
         self.ui_send_all("downloads", s.clone());
-        if self.popup.visible && self.popup.kind == "downloads" {
-            self.update_popup("downloads", s);
+        if self.popup.kind == "downloads" {
+            self.popup_eval(&format!("P.downloadsUpdate({s})"));
         }
-        let progress: Vec<&DlItem> = self.store.downloads.items.iter().filter(|i| i.state == "progress" || i.state == "paused").collect();
+        let progress: Vec<Value> = self
+            .store
+            .downloads
+            .items
+            .iter()
+            .filter(|i| i.state == "progress" || i.state == "paused")
+            .map(|i| self.dl_item_json(i))
+            .collect();
         if !progress.is_empty() {
             let v = json!(progress);
             self.pages_send("dl_progress", v);
@@ -324,7 +531,8 @@ impl App {
     }
 
     pub fn downloads_json(&self) -> Value {
-        json!({ "items": self.store.downloads.items, "labels": self.store.downloads.labels })
+        let items: Vec<Value> = self.store.downloads.items.iter().map(|i| self.dl_item_json(i)).collect();
+        json!({ "items": items, "labels": self.store.downloads.labels })
     }
 
     pub fn dl_action(&mut self, id: u64, action: &str) -> Value {
@@ -356,7 +564,9 @@ impl App {
                 }
             }
             "cancel" => {
+                let mut signaled = false;
                 if let Some(op) = self.dl_ops.get(&id) {
+                    signaled = true;
                     #[cfg(windows)]
                     unsafe {
                         let _ = op.Cancel();
@@ -365,7 +575,15 @@ impl App {
                     crate::hooks::cancel_download(*op);
                 }
                 if let Some(c) = self.dl_cancel.get(&id) {
+                    signaled = true;
                     c.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                if !signaled {
+                    self.dl_stats.remove(&id);
+                    if let Some(i) = self.store.downloads.get_mut(id) {
+                        i.state = "canceled".into();
+                        i.finished = util::now_ms();
+                    }
                 }
             }
             // WebKitGTK can't pause a download.
@@ -378,6 +596,9 @@ impl App {
                     if let Some(i) = self.store.downloads.get_mut(id) {
                         i.state = "paused".into();
                     }
+                    if let Some(st) = self.dl_stats.get_mut(&id) {
+                        st.speed_bps = 0.0;
+                    }
                 }
             }
             #[cfg(windows)]
@@ -386,9 +607,12 @@ impl App {
                     unsafe {
                         let _ = op.Resume();
                     }
+                    let got = self.store.downloads.get(id).map(|i| i.received).unwrap_or(0);
                     if let Some(i) = self.store.downloads.get_mut(id) {
                         i.state = "progress".into();
                     }
+                    let now = Instant::now();
+                    self.dl_stats.insert(id, DlStat { started_at: now, last_at: now, last_bytes: got, speed_bps: 0.0 });
                 }
             }
             "retry" => {
@@ -500,5 +724,34 @@ impl App {
         self.pages_send("downloads_changed", json!({}));
         self.push_downloads(true);
         json!({ "ok": true, "removed": n })
+    }
+
+    /// Clear completed/failed/canceled download history records without deleting files on disk.
+    pub fn dl_clear_history(&mut self) -> Value {
+        let before = self.store.downloads.items.len();
+        self.store.downloads.items.retain(|i| i.state == "progress" || i.state == "paused");
+        let n = before - self.store.downloads.items.len();
+        self.store.save_downloads();
+        self.pages_send("downloads_changed", json!({}));
+        self.push_downloads(true);
+        json!({ "ok": true, "removed": n })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DlStat;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn download_speed_stat_computes_and_decays_smoothly() {
+        let t0 = Instant::now();
+        let mut st = DlStat { started_at: t0, last_at: t0, last_bytes: 0, speed_bps: 0.0 };
+        st.update(512 * 1024, t0 + Duration::from_millis(500));
+        assert!((st.speed_bps - 1024.0 * 1024.0).abs() < 2048.0, "expected ~1MB/s, got {}", st.speed_bps);
+        st.update(1024 * 1024, t0 + Duration::from_millis(1000));
+        assert!((st.speed_bps - 1024.0 * 1024.0).abs() < 2048.0);
+        st.update(1024 * 1024, t0 + Duration::from_millis(2500));
+        assert!(st.speed_bps < 600_000.0, "stalled speed should decay, got {}", st.speed_bps);
     }
 }

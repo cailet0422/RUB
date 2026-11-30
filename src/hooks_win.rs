@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler, ContainsFullScreenElementChangedEventHandler,
-    DownloadStartingEventHandler, FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
-    FindStartCompletedHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
-    NavigationStartingEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler, WebResourceResponseReceivedEventHandler,
-    WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler, take_pwstr,
+    AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler, GetFaviconCompletedHandler,
+    HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler, SourceChangedEventHandler,
+    TrySuspendCompletedHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
+    take_pwstr,
 };
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MBUTTON, VK_MENU, VK_SHIFT};
@@ -127,6 +128,7 @@ pub fn unregister_window(_id: u64) {}
 pub fn forget_tab(id: u64) {
     TAB_PARENTS.with(|parents| parents.borrow_mut().remove(&id));
     FIND_HOOKED.with(|hooked| hooked.borrow_mut().remove(&id));
+    crate::adblock_win::forget(id);
 }
 
 pub fn root_at(point: tao::dpi::PhysicalPosition<i32>) -> isize {
@@ -359,6 +361,10 @@ fn attach_tab_hooks(wv: &WebView, id: u64, proxy: &Proxy) {
     let core = wv.webview();
     let mut token = 0i64;
     unsafe {
+        let _ = core.AddScriptToExecuteOnDocumentCreated(
+            &HSTRING::from(crate::extensions::STORE_BRIDGE_JS),
+            &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))),
+        );
         let p = proxy.clone();
         let _ = wv.controller().add_ZoomFactorChanged(
             &ZoomFactorChangedEventHandler::create(Box::new(move |controller, _| {

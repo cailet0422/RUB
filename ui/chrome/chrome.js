@@ -266,7 +266,17 @@
     ring.classList.toggle("indet", active && d.progress < 0);
     const p = d.progress < 0 ? 0.25 : d.progress;
     fg.setAttribute("stroke-dashoffset", String(69.1 * (1 - p)));
-    b.title = active ? `${t("downloads")} · ${d.progress >= 0 ? Math.round(d.progress * 100) + "%" : t("st_progress")}` : t("downloads");
+    if (active) {
+      const parts = [t("downloads")];
+      if (d.progress >= 0) parts.push(Math.round(d.progress * 100) + "%");
+      else if (d.received > 0) parts.push(BRRR.fmtBytes(d.received));
+      else parts.push(t("st_progress"));
+      const sp = BRRR.fmtSpeed(d.speed);
+      if (sp) parts.push(sp);
+      b.title = parts.join(" · ");
+    } else {
+      b.title = t("downloads");
+    }
   }
 
   function renderPinned() {
@@ -535,7 +545,7 @@
     BRRR.send("bm_bar_menu", { id: 0, x: e.clientX, y: e.clientY });
   });
   bmbar.addEventListener("dragover", (e) => {
-    const isBm = e.dataTransfer && e.dataTransfer.types.includes("text/brrr-bm");
+    const isBm = S.draggingBmId > 0 || (e.dataTransfer && e.dataTransfer.types.includes("text/brrr-bm"));
     const isUrl = BRRR.hasDropUrl(e.dataTransfer);
     if (!isBm && !isUrl) return;
     e.preventDefault();
@@ -559,7 +569,7 @@
     if (!e.relatedTarget || !bmbar.contains(e.relatedTarget)) clearBmDrop();
   });
   bmbar.addEventListener("drop", (e) => {
-    const isBm = e.dataTransfer && e.dataTransfer.types.includes("text/brrr-bm");
+    const isBm = S.draggingBmId > 0 || (e.dataTransfer && e.dataTransfer.types.includes("text/brrr-bm"));
     const isUrl = BRRR.hasDropUrl(e.dataTransfer);
     if (!isBm && !isUrl) return;
     e.preventDefault();
@@ -567,7 +577,8 @@
     const target = bmDropTarget(e.clientX);
     clearBmDrop();
     if (isBm) {
-      const id = +e.dataTransfer.getData("text/brrr-bm");
+      const id = +(e.dataTransfer.getData("text/brrr-bm") || S.draggingBmId || 0);
+      S.draggingBmId = 0;
       if (!id) return;
       if (target.mode === "folder") {
         if (id !== target.folderId) BRRR.send("bm_move", { id, parent: target.folderId, index: 100000 });
@@ -655,6 +666,7 @@
     if (tab.id === S.active) renderNav();
   });
   BRRR.on("bar", (bar) => { S.state.bar = bar; renderBar(); });
+  BRRR.on("bm_drag", (d) => { S.draggingBmId = (d && d.id) || 0; });
   BRRR.on("downloads", renderDl);
   BRRR.on("pinned_ext", (p) => { S.state.pinnedExt = p; renderPinned(); });
   BRRR.on("win", (w) => setMax(w.maximized));

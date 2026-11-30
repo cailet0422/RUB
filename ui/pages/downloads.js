@@ -134,9 +134,19 @@
   function sub(i) {
     const parts = [];
     if (isActive(i)) {
-      if (i.source === "hls" || i.source === "ytdlp") parts.push(i.total > 0 ? Math.round((i.received / i.total) * 100) + "%" : t("st_progress"));
-      else parts.push(BRRR.fmtBytes(i.received) + (i.total > 0 ? " / " + BRRR.fmtBytes(i.total) : ""));
-      if (i.state === "paused") parts.unshift(t("st_paused"));
+      if (i.state === "paused") parts.push(t("st_paused"));
+      if (i.source === "hls" || i.source === "ytdlp") {
+        parts.push(i.total > 0 ? Math.round((i.received / i.total) * 100) + "%" : t("st_progress"));
+      } else {
+        if (i.total > 0) parts.push(Math.min(100, Math.round((i.received / i.total) * 100)) + "%");
+        parts.push(BRRR.fmtBytes(i.received) + (i.total > 0 ? " / " + BRRR.fmtBytes(i.total) : ""));
+        if (i.state === "progress") {
+          const sp = BRRR.fmtSpeed(i.speed);
+          if (sp) parts.push(sp);
+          const eta = BRRR.fmtEta(i.eta);
+          if (eta) parts.push(eta);
+        }
+      }
     } else {
       if (i.state !== "done") parts.push(t("st_" + i.state));
       if (i.total > 0 && i.state === "done") parts.push(BRRR.fmtBytes(i.total));
@@ -319,16 +329,33 @@
   }
 
   function patchProgress(arr) {
+    let needRender = false;
     arr.forEach((p) => {
       const i = items.find((x) => x.id === p.id);
-      if (i) Object.assign(i, p); else items.push(p);
+      if (i) {
+        if (i.state !== p.state) needRender = true;
+        Object.assign(i, p);
+      } else {
+        items.push(p);
+        needRender = true;
+      }
       const r = document.querySelector(`.r[data-id="${p.id}"]`);
       if (r) {
         r.querySelector(".sub").textContent = sub(p);
         const bar = r.querySelector(".progress i");
-        if (bar && p.total > 0) { bar.parentElement.classList.remove("indet"); bar.style.width = (p.received / p.total) * 100 + "%"; }
+        if (bar) {
+          if (p.total > 0) {
+            bar.parentElement.classList.remove("indet");
+            bar.style.width = Math.min(100, (p.received / p.total) * 100) + "%";
+          } else {
+            bar.parentElement.classList.add("indet");
+          }
+        }
+      } else {
+        needRender = true;
       }
     });
+    if (needRender) render();
   }
 
   async function load() {
@@ -348,6 +375,10 @@
   });
   sortSel.onchange = () => { sort = sortSel.value; render(); };
   $("q").addEventListener("input", () => { q = $("q").value.trim(); render(); });
+  $("clearhistory").innerHTML = `${ic("x", 15)}<span></span>`;
+  $("clearhistory").querySelector("span").textContent = t("dl_clear_history");
+  $("clearhistory").title = t("dl_clear_history_tip");
+  $("clearhistory").onclick = async () => { const r = await BRRR.call("dl_clear_history"); BRRR.flash(`${r.removed}${t("d_removed")}`); };
   $("cleanup").innerHTML = `${ic("trashSweep", 15)}<span></span>`;
   $("cleanup").querySelector("span").textContent = t("d_cleanup");
   $("cleanup").onclick = async () => { const r = await BRRR.call("dl_cleanup"); BRRR.flash(`${r.removed}${t("d_removed")}`); };
@@ -355,8 +386,16 @@
   $("openfolder").querySelector("span").textContent = t("dl_folder");
   $("openfolder").onclick = () => BRRR.send("show_in_folder", { path: downloadDir });
 
-  let pending = null;
-  BRRR.on("downloads_changed", () => { clearTimeout(pending); pending = setTimeout(load, 120); });
+  let loading = false, reloadQueued = false;
+  async function reloadSoon() {
+    if (loading) { reloadQueued = true; return; }
+    loading = true;
+    try { await load(); } finally {
+      loading = false;
+      if (reloadQueued) { reloadQueued = false; reloadSoon(); }
+    }
+  }
+  BRRR.on("downloads_changed", reloadSoon);
   BRRR.on("dl_progress", patchProgress);
   BRRR.on("settings", (s) => { BRRR.applySettings(s); document.title = t("d_title"); render(); });
   BRRR.call("get_state").then((st) => {

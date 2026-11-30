@@ -46,6 +46,19 @@ impl App {
 
     pub fn on_ipc(&mut self, src: Src, url: &str, body: &str) {
         if !protocol::is_internal(url) {
+            if let Src::Tab(tab_id) = src {
+                let kind = extensions::store_kind(url);
+                if !kind.is_empty() {
+                    if let Ok(m) = serde_json::from_str::<Value>(body) {
+                        if s(&m, "cmd") == "store_install" {
+                            let tab_url = self.tab(tab_id).map(|t| t.url.clone()).unwrap_or_default();
+                            if extensions::store_kind(&tab_url) == kind {
+                                self.ext_install(kind, &tab_url, None);
+                            }
+                        }
+                    }
+                }
+            }
             return;
         }
         let Ok(m) = serde_json::from_str::<Value>(body) else { return };
@@ -819,7 +832,16 @@ impl App {
                 self.push_bookmarks();
                 Some(json!({ "ok": r }))
             }
-            "bm_import" => Some(self.bm_import(&s(m, "browser"))),
+            "bm_import" => Some(self.bm_import(&s(m, "browser"), &s(m, "mode"))),
+            "bm_import_apply" => Some(self.bm_import_apply(&s(m, "mode"))),
+            "bm_drag_start" => {
+                self.ui_send_all("bm_drag", json!({ "id": u(m, "id") }));
+                ok
+            }
+            "bm_drag_end" => {
+                self.ui_send_all("bm_drag", json!({ "id": 0 }));
+                ok
+            }
 
             // ---------------------------------------------------- downloads
             "get_downloads" => Some(self.downloads_json()),
@@ -875,6 +897,7 @@ impl App {
                 ok
             }
             "dl_cleanup" => Some(self.dl_cleanup()),
+            "dl_clear_history" => Some(self.dl_clear_history()),
 
             // ---------------------------------------------------- history
             "get_history" => Some(self.history_json(&s(m, "q"))),
@@ -1128,40 +1151,93 @@ impl App {
         json!(v)
     }
 
-    fn bm_import(&mut self, browser: &str) -> Value {
+    fn commit_imported_bookmarks(&mut self, imported: crate::store::ImportedBookmarks, replace: bool) -> Value {
+        let count = imported.count;
+        if count == 0 {
+            return json!({ "ok": false, "count": 0 });
+        }
+        let mut bookmarks = self.store.bookmarks.clone();
+        bookmarks.apply_import(imported, replace);
+        if self.store.commit_bookmark_import(bookmarks).is_err() {
+            return json!({ "ok": false, "error": "save" });
+        }
+        if !self.store.settings.show_bookmark_bar {
+            self.apply_settings(json!({ "show_bookmark_bar": true }));
+        }
+        self.push_bookmarks();
+        json!({ "ok": true, "count": count, "mode": if replace { "replace" } else { "append" } })
+    }
+
+    fn bm_import(&mut self, browser: &str, mode: &str) -> Value {
         let local = dirs::data_local_dir().unwrap_or_default();
-        let (path, label) = match browser {
-            "whale" => (local.join("Naver\\Naver Whale\\User Data\\Default\\Bookmarks"), "웨일에서 가져옴"),
-            "chrome" => (local.join("Google\\Chrome\\User Data\\Default\\Bookmarks"), "Chrome에서 가져옴"),
-            "edge" => (local.join("Microsoft\\Edge\\User Data\\Default\\Bookmarks"), "Edge에서 가져옴"),
-            _ => match rfd::FileDialog::new()
-                .add_filter("HTML / JSON", &["html", "htm", "json"])
-                .add_filter("All files", &["*"])
-                .pick_file()
-            {
-                Some(p) => (p, "가져온 북마크"),
-                None => return json!({ "ok": false, "error": "cancel" }),
-            },
+        let path = match browser {
+            "whale" => local.join("Naver\\Naver Whale\\User Data\\Default\\Bookmarks"),
+            "chrome" => local.join("Google\\Chrome\\User Data\\Default\\Bookmarks"),
+            "edge" => local.join("Microsoft\\Edge\\User Data\\Default\\Bookmarks"),
+            _ => {
+                if std::env::var_os("RUB_DATA_DIR").is_some() {
+                    if let Some(test_file) = std::env::var_os("RUB_TEST_IMPORT_FILE") {
+                        std::path::PathBuf::from(test_file)
+                    } else {
+                        match rfd::FileDialog::new()
+                            .add_filter("HTML / JSON", &["html", "htm", "json"])
+                            .add_filter("All files", &["*"])
+                            .pick_file()
+                        {
+                            Some(p) => p,
+                            None => return json!({ "ok": false, "error": "cancel" }),
+                        }
+                    }
+                } else {
+                    match rfd::FileDialog::new()
+                        .add_filter("HTML / JSON", &["html", "htm", "json"])
+                        .add_filter("All files", &["*"])
+                        .pick_file()
+                    {
+                        Some(p) => p,
+                        None => return json!({ "ok": false, "error": "cancel" }),
+                    }
+                }
+            }
         };
         let Ok(text) = std::fs::read_to_string(&path) else { return json!({ "ok": false, "error": "notfound" }) };
-        let mut bookmarks = self.store.bookmarks.clone();
-        let n = if let Ok(v) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
-            bookmarks.import_chromium(&v, label)
-        } else if let Some((nodes, count)) = crate::bookmark_html::parse(&text) {
-            if count > 0 {
-                bookmarks.import_html(nodes, label);
-            }
-            count
+        let imported = if let Ok(v) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
+            crate::store::Bookmarks::parse_chromium(&v)
+        } else if let Some(parsed) = crate::bookmark_html::parse_split(&text) {
+            parsed
         } else {
             return json!({ "ok": false, "error": "format" });
         };
-        if n > 0 {
-            if self.store.commit_bookmark_import(bookmarks).is_err() {
-                return json!({ "ok": false, "error": "save" });
-            }
-            self.push_bookmarks();
+        if imported.count == 0 {
+            return json!({ "ok": false, "count": 0 });
         }
-        json!({ "ok": n > 0, "count": n })
+        let m = if mode.is_empty() { "auto" } else { mode };
+        if m == "auto" && self.store.bookmarks.has_any() {
+            let count = imported.count;
+            let existing_bar = self.store.bookmarks.bar.children.len();
+            let existing_total = self.store.bookmarks.all_urls().len().max(existing_bar);
+            self.pending_bm_import = Some(imported);
+            return json!({
+                "ok": false,
+                "confirm": true,
+                "count": count,
+                "existingBar": existing_bar,
+                "existingTotal": existing_total
+            });
+        }
+        self.pending_bm_import = None;
+        self.commit_imported_bookmarks(imported, m == "replace")
+    }
+
+    fn bm_import_apply(&mut self, mode: &str) -> Value {
+        let Some(imported) = self.pending_bm_import.take() else {
+            return json!({ "ok": false, "error": "cancel" });
+        };
+        match mode {
+            "replace" => self.commit_imported_bookmarks(imported, true),
+            "append" => self.commit_imported_bookmarks(imported, false),
+            _ => json!({ "ok": false, "error": "cancel" }),
+        }
     }
 
     fn omni(&mut self, text: &str, rect: [f64; 4]) {

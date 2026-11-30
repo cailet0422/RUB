@@ -15,6 +15,8 @@ struct Parser {
     too_deep: bool,
     lists: Vec<(bool, Vec<BmNode>)>,
     entry: Option<BmNode>,
+    entry_is_bar: bool,
+    personal_toolbar_idx: Option<usize>,
     folder_list_pending: bool,
     links: usize,
 }
@@ -22,6 +24,7 @@ struct Parser {
 impl Parser {
     fn finish_entry(&mut self) {
         let Some(mut entry) = self.entry.take() else { return };
+        let is_bar = std::mem::take(&mut self.entry_is_bar);
         entry.title = entry.title.trim().to_string();
         self.folder_list_pending = entry.kind == "folder";
         if !self.folder_list_pending {
@@ -30,7 +33,12 @@ impl Parser {
             }
             self.links += 1;
         }
-        self.lists.last_mut().unwrap().1.push(entry);
+        let is_top = self.lists.len() == 2;
+        let target = &mut self.lists.last_mut().unwrap().1;
+        if is_bar && is_top && self.personal_toolbar_idx.is_none() {
+            self.personal_toolbar_idx = Some(target.len());
+        }
+        target.push(entry);
     }
 
     fn close_list(&mut self) {
@@ -63,6 +71,9 @@ impl Parser {
                 return;
             }
         };
+        self.entry_is_bar = folder
+            && attr("personal_toolbar_folder")
+                .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
         self.entry = Some(BmNode {
             kind: if folder { "folder" } else { "url" }.into(),
             url: url.into(),
@@ -131,7 +142,16 @@ impl TokenSink for Sink {
     }
 }
 
-pub fn parse(html: &str) -> Option<(Vec<BmNode>, usize)> {
+fn is_bar_folder_name(title: &str) -> bool {
+    let t = title.trim().to_ascii_lowercase();
+    matches!(
+        t.as_str(),
+        "북마크바" | "북마크 바" | "즐겨찾기 모음" | "즐겨찾기 바"
+            | "bookmarks bar" | "favorites bar" | "bookmarks toolbar" | "bookmark bar"
+    )
+}
+
+fn parse_raw(html: &str) -> Option<(Vec<BmNode>, usize, Option<usize>)> {
     let input = BufferQueue::default();
     input.push_back(StrTendril::from(html.trim_start_matches('\u{feff}')));
     let parser = Parser { lists: vec![(false, Vec::new())], ..Parser::default() };
@@ -146,7 +166,30 @@ pub fn parse(html: &str) -> Option<(Vec<BmNode>, usize)> {
     while parser.lists.len() > 1 {
         parser.close_list();
     }
-    Some((parser.lists.pop().unwrap().1, parser.links))
+    Some((parser.lists.pop().unwrap().1, parser.links, parser.personal_toolbar_idx))
+}
+
+#[allow(dead_code)]
+pub fn parse(html: &str) -> Option<(Vec<BmNode>, usize)> {
+    let (nodes, links, _) = parse_raw(html)?;
+    Some((nodes, links))
+}
+
+pub fn parse_split(html: &str) -> Option<crate::store::ImportedBookmarks> {
+    let (mut nodes, count, toolbar_idx) = parse_raw(html)?;
+    let bar_idx = toolbar_idx
+        .filter(|&i| nodes.get(i).is_some_and(|n| n.kind == "folder"))
+        .or_else(|| nodes.iter().position(|n| n.kind == "folder" && is_bar_folder_name(&n.title)));
+    let (mut bar, mut other) = if let Some(idx) = bar_idx {
+        let bar_folder = nodes.remove(idx);
+        (bar_folder.children, nodes)
+    } else {
+        (nodes, Vec::new())
+    };
+    if bar.is_empty() && !other.is_empty() {
+        bar = std::mem::take(&mut other);
+    }
+    Some(crate::store::ImportedBookmarks { bar, other, count })
 }
 
 pub fn export(bar: &BmNode, other: &BmNode) -> String {
@@ -254,5 +297,26 @@ mod tests {
         assert_eq!(nodes[0].children[0].url, "https://example.org/?x=1&y=2");
         assert_eq!(nodes[1].title, "읽을거리");
         assert_eq!(nodes[1].children[0].title, "Rust <Docs>");
+
+        let split = super::parse_split(&html).expect("split parse");
+        assert_eq!(split.count, 2);
+        assert_eq!(split.bar.len(), 1);
+        assert_eq!(split.bar[0].title, "Example & Co");
+        assert_eq!(split.other.len(), 1);
+        assert_eq!(split.other[0].title, "읽을거리");
+    }
+
+    #[test]
+    fn html_without_toolbar_folder_imports_directly_into_bar() {
+        let split = super::parse_split(r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
+          <DL><p>
+            <DT><A HREF="https://naver.com/">Naver</A>
+            <DT><H3>Work</H3><DL><p><DT><A HREF="https://github.com/">GitHub</A></DL><p>
+          </DL><p>"#).unwrap();
+        assert_eq!(split.count, 2);
+        assert_eq!(split.bar.len(), 2);
+        assert!(split.other.is_empty());
+        assert_eq!(split.bar[0].title, "Naver");
+        assert_eq!(split.bar[1].title, "Work");
     }
 }

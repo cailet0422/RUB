@@ -32,6 +32,31 @@
       if (P.kind !== "menu" || !row) return;
       row.querySelector(".lbl").textContent = menuMemoryText(bytes);
     },
+    downloadsUpdate(d) {
+      if (P.kind !== "downloads" || !d) return;
+      const prevHist = !!(P.data && P.data.hasHistory);
+      P.data = d;
+      const recent = d.recent || [];
+      const rows = [...root.querySelectorAll(".list > .item[data-id]")];
+      const sameStructure = prevHist === !!d.hasHistory && rows.length === recent.length && recent.every((it, idx) =>
+        String(it.id) === rows[idx].dataset.id && it.state === rows[idx].dataset.state
+      );
+      if (!sameStructure) {
+        render();
+        return;
+      }
+      recent.forEach((it, idx) => {
+        const row = rows[idx];
+        const meta = row.querySelector(".meta");
+        if (meta) meta.textContent = dlMetaText(it);
+        const pb = row.querySelector(".progress");
+        if (pb) {
+          const pct = it.total > 0 ? Math.min(1, Math.max(0, it.received / it.total)) : -1;
+          pb.classList.toggle("indet", pct < 0);
+          pb.querySelector("i").style.width = Math.max(0, pct) * 100 + "%";
+        }
+      });
+    },
     findStats(active, total) {
       const el = root.querySelector(".find-count");
       const inp = root.querySelector(".find-input");
@@ -490,25 +515,45 @@
   };
 
   // ------------------------------------------------------------ downloads
-  function dlRow(it, compact) {
-    const row = el(`<div class="item"><div class="fic">${ic(BRRR.fileIcon(it.category), 18)}</div><div class="tx"><div class="nm"></div><div class="meta"></div></div><div class="acts"></div></div>`);
+  function dlMetaText(it) {
+    if (it.state === "progress" || it.state === "paused") {
+      const parts = [];
+      if (it.state === "paused") parts.push(t("st_paused"));
+      if (it.source === "hls" || it.source === "ytdlp") {
+        parts.push(it.total > 0 ? Math.round((it.received / it.total) * 100) + "%" : t("st_progress"));
+      } else {
+        if (it.total > 0) parts.push(Math.min(100, Math.round((it.received / it.total) * 100)) + "%");
+        parts.push(`${BRRR.fmtBytes(it.received)}${it.total > 0 ? " / " + BRRR.fmtBytes(it.total) : ""}`);
+        if (it.state === "progress") {
+          const sp = BRRR.fmtSpeed(it.speed);
+          if (sp) parts.push(sp);
+          const eta = BRRR.fmtEta(it.eta);
+          if (eta) parts.push(eta);
+        }
+      }
+      return parts.filter(Boolean).join(" · ");
+    }
+    return it.state === "done"
+      ? [BRRR.fmtBytes(it.total), [it.page, it.url].map(BRRR.host).find((x) => x && x !== "rub.app")].filter(Boolean).join(" · ")
+      : t("st_" + it.state) + (it.error && it.state === "failed" ? " · " + it.error.slice(0, 40) : "");
+  }
+
+  function dlRow(it) {
+    const row = el(`<div class="item" data-id="${it.id}" data-state="${esc(it.state || "")}"><div class="fic">${ic(BRRR.fileIcon(it.category), 18)}</div><div class="tx"><div class="nm"></div><div class="meta"></div></div><div class="acts"></div></div>`);
     row.querySelector(".nm").textContent = it.filename || it.url;
     const meta = row.querySelector(".meta");
     const acts = row.querySelector(".acts");
     const btn = (icon, tip, fn) => { const b = el(`<button class="icon-btn">${ic(icon, 15)}</button>`); b.title = t(tip); b.onclick = (e) => { e.stopPropagation(); fn(); }; acts.append(b); };
     const dla = (a) => () => BRRR.send("dl_action", { id: it.id, action: a });
+    meta.textContent = dlMetaText(it);
     if (it.state === "progress" || it.state === "paused") {
-      const pct = it.source === "hls" || it.source === "ytdlp" ? (it.total > 0 ? it.received / it.total : -1) : it.total > 0 ? it.received / it.total : -1;
-      const txt = it.source === "hls" || it.source === "ytdlp" ? (pct >= 0 ? Math.round(pct * 100) + "%" : t("st_progress")) : `${BRRR.fmtBytes(it.received)}${it.total > 0 ? " / " + BRRR.fmtBytes(it.total) : ""}`;
-      meta.textContent = it.state === "paused" ? t("st_paused") + " · " + txt : txt;
+      const pct = it.total > 0 ? Math.min(1, Math.max(0, it.received / it.total)) : -1;
       const pb = el(`<div class="progress${pct < 0 ? " indet" : ""}"><i></i></div>`);
       pb.querySelector("i").style.width = Math.max(0, pct) * 100 + "%";
       row.querySelector(".tx").append(pb);
       if (it.source === "web") btn(it.state === "paused" ? "play" : "pause", it.state === "paused" ? "dl_resume" : "dl_pause", dla(it.state === "paused" ? "resume" : "pause"));
       btn("x", "dl_cancel", dla("cancel"));
     } else {
-      const st = it.state === "done" ? [BRRR.fmtBytes(it.total), [it.page, it.url].map(BRRR.host).find((x) => x && x !== "rub.app")].filter(Boolean).join(" · ") : t("st_" + it.state) + (it.error && it.state === "failed" ? " · " + it.error.slice(0, 40) : "");
-      meta.textContent = st;
       if (it.state === "done") {
         if (/\.(docx|pptx|xlsx|hwpx|hwp|txt|md|csv)$/i.test(it.filename)) btn("doc", "dl_viewer", dla("viewer"));
         btn("folder", "dl_folder", dla("folder"));
@@ -516,13 +561,19 @@
       } else if (it.state === "failed" && it.source === "web") {
         btn("reload", "dl_retry", dla("retry"));
       }
+      btn("x", "d_remove", dla("remove"));
     }
     return row;
   }
   R.downloads = (d) => {
-    const head = el(`<div class="head">${ic("download", 16)}<span></span><span class="spacer"></span><span class="link"></span></div>`);
+    const head = el(`<div class="head">${ic("download", 16)}<span></span><span class="spacer"></span><span class="link" data-a="clear"></span><span class="link" data-a="all"></span></div>`);
     head.children[1].textContent = t("dl_title");
-    const link = head.querySelector(".link");
+    const clr = head.querySelector('[data-a="clear"]');
+    clr.textContent = t("dl_clear_history");
+    clr.title = t("dl_clear_history_tip");
+    clr.hidden = !d.hasHistory;
+    clr.onclick = () => BRRR.send("dl_clear_history");
+    const link = head.querySelector('[data-a="all"]');
     link.textContent = t("dl_all");
     link.onclick = () => BRRR.send("open_page", { name: "downloads" });
     root.append(head);
