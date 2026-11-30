@@ -128,11 +128,13 @@ window.ThemeEditor = (function () {
     // presets
     const pl = document.createElement("div");
     pl.className = "lbl";
+    pl.dataset.thFollow = "presets";
     pl.style.fontWeight = "700";
     pl.textContent = t("th_presets");
     wrap.append(pl);
     const grid = document.createElement("div");
     grid.className = "th-presets";
+    grid.dataset.thGroup = "presets";
     THEMES.forEach((th) => {
       const dark = document.documentElement.dataset.theme === "dark";
       const f = th.frame || (dark ? "#1d1f23" : "#e6eaef"), tb = th.toolbar || (dark ? "#2c2f35" : "#ffffff"), ac = th.accent || (dark ? "#2ec5b1" : "#10a493");
@@ -208,8 +210,12 @@ window.ThemeEditor = (function () {
       fs.append(o);
     });
     fs.onchange = () => setKey("font", fs.value || null, true);
-    wrap.append(row("th_font", fs));
-    wrap.append(row("th_font_size", range("fontSize", 11, 15, 12.5, "px")));
+    const fontRow = row("th_font", fs);
+    fontRow.dataset.kw = "폰트 글꼴 font";
+    wrap.append(fontRow);
+    const fsRow = row("th_font_size", range("fontSize", 11, 15, 12.5, "px"));
+    fsRow.dataset.kw = "폰트 글꼴 글자 크기 font size";
+    wrap.append(fsRow);
     wrap.append(sep());
 
     // frame image
@@ -267,11 +273,15 @@ window.ThemeEditor = (function () {
     };
     cws.append(ci, ntp, go);
     const cwsRow = row("th_chrome", cws);
+    cwsRow.dataset.thGroup = "cws";
+    cwsRow.dataset.kw = "크롬 chrome 웹스토어 web store theme 테마";
     wrap.append(cwsRow);
     const cd = document.createElement("div");
     cd.className = "note";
+    cd.dataset.thFollow = "cws";
     cd.style.cssText = "font-size:12px;color:var(--text-3);margin:-8px 0 0 162px";
     cd.textContent = t("th_chrome_d");
+    st.dataset.thFollow = "cws";
     wrap.append(cd, st);
     wrap.append(sep());
 

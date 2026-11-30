@@ -13,7 +13,17 @@
 <body>
 <div class="page">
   <aside class="side"><div class="brand"><div class="logo" id="logo"></div><span data-i18n="s_title">설정</span></div><nav class="nav" id="nav"></nav></aside>
-  <main class="content narrow" id="content"></main>
+  <main class="content narrow" id="content">
+    <div class="topbar settings-topbar">
+      <h1 id="title" data-i18n="s_title">설정</h1>
+      <div class="searchbox">
+        <span id="sic"></span>
+        <input id="q" type="search" data-i18n-ph="s_search_ph" autocomplete="off">
+        <button class="icon-btn sm hidden" id="qclear" type="button" data-tip="s_search_clear"></button>
+      </div>
+    </div>
+    <div id="sections"></div>
+  </main>
 </div>
 </body>
 </html>

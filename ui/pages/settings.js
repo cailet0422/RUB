@@ -1,9 +1,12 @@
 (function () {
   const { ic, t } = BRRR;
   const $ = (id) => document.getElementById(id);
-  let S = {}, ST = {};
+  let S = {}, ST = {}, BM = null;
+  let bmCard = null, bmImportSrc = "whale";
   $("logo").classList.add("ruby");
   $("logo").innerHTML = '<img src="/shared/rub.png" alt="">';
+  $("sic").innerHTML = ic("search", 15);
+  $("qclear").innerHTML = ic("x", 13);
 
   const ENGINES = [
     ["google", "Google", "google.com"], ["naver", "NAVER", "naver.com"], ["duckduckgo", "DuckDuckGo", "duckduckgo.com"],
@@ -14,51 +17,52 @@
   const mins = (arr) => arr.map((n) => [n, n === 0 ? t("s_off") : n + t("s_min")]);
 
   const SECTIONS = [
-    { id: "general", icon: "settings", title: "s_general", rows: [
-      { type: "select", key: "language", label: "s_language", desc: "s_language_d", options: () => [["ko", "한국어"], ["en", "English"], ["ja", "日本語"]] },
-      { type: "select", key: "startup", label: "s_startup", options: () => [["newtab", t("s_startup_new")], ["restore", t("s_startup_restore")]] },
-      { type: "text", key: "home_url", label: "s_home" },
-      { type: "switch", key: "mouse_gestures", label: "s_mouse_gestures", desc: "s_mouse_gestures_d", when: () => ST.os === "windows" },
+    { id: "general", icon: "settings", title: "s_general", kw: "general 기본 일반", rows: [
+      { type: "select", key: "language", label: "s_language", desc: "s_language_d", kw: "language lang 언어", options: () => [["ko", "한국어"], ["en", "English"], ["ja", "日本語"]] },
+      { type: "select", key: "startup", label: "s_startup", kw: "startup restore newtab 시작 복원", options: () => [["newtab", t("s_startup_new")], ["restore", t("s_startup_restore")]] },
+      { type: "text", key: "home_url", label: "s_home", kw: "home homepage url 홈페이지 주소" },
+      { type: "switch", key: "mouse_gestures", label: "s_mouse_gestures", desc: "s_mouse_gestures_d", kw: "mouse gesture 우클릭 드래그 제스처", when: () => ST.os === "windows" },
     ] },
-    { id: "appearance", icon: "sun", title: "s_appearance", rows: [
-      { type: "seg", key: "theme", label: "s_theme", options: () => [["system", t("s_theme_system")], ["light", t("s_theme_light")], ["dark", t("s_theme_dark")]] },
-      { type: "switch", key: "show_bookmark_bar", label: "s_bm_bar" },
-      { type: "switch", key: "force_dark_web", label: "s_force_dark", desc: "s_force_dark_d", restart: true, when: () => ST.os !== "linux" },
+    { id: "appearance", icon: "sun", title: "s_appearance", kw: "appearance 외관 모양", rows: [
+      { type: "seg", key: "theme", label: "s_theme", kw: "theme dark light system 다크모드 라이트 테마", options: () => [["system", t("s_theme_system")], ["light", t("s_theme_light")], ["dark", t("s_theme_dark")]] },
+      { type: "switch", key: "force_dark_web", label: "s_force_dark", desc: "s_force_dark_d", kw: "dark mode web 다크모드 웹페이지", restart: true, when: () => ST.os !== "linux" },
     ] },
-    { id: "theme", icon: "brush", title: "s_theme_custom", custom: (card) => ThemeEditor.build(card, S.ui || {}, (ui) => set({ ui: Object.assign({}, ui) })) },
-    { id: "search", icon: "search", title: "s_search", custom: engines },
-    { id: "newtab", icon: "grid", title: "s_newtab", rows: [
-      { type: "button", label: "s_newtab_open", desc: "s_newtab_d", btn: "s_newtab_open", fn: () => BRRR.send("navigate", { text: "rub://newtab#customize" }) },
+    { id: "theme", icon: "brush", title: "s_theme_custom", kw: "theme customize 테마 꾸미기", custom: (card) => ThemeEditor.build(card, S.ui || {}, (ui) => set({ ui: Object.assign({}, ui) })) },
+    { id: "search", icon: "search", title: "s_search", kw: "search 검색", custom: engines },
+    { id: "newtab", icon: "grid", title: "s_newtab", kw: "newtab start page 새 탭 시작 페이지", rows: [
+      { type: "button", label: "s_newtab_open", desc: "s_newtab_d", btn: "s_newtab_open", kw: "newtab shortcut background ai 바로가기 배경 새 탭", fn: () => BRRR.send("navigate", { text: "rub://newtab#customize" }) },
     ] },
-    { id: "downloads", icon: "download", title: "s_downloads", rows: [
-      { type: "path", key: "download_dir", label: "s_dl_dir", def: () => ST.downloadDir },
-      { type: "switch", key: "ask_download", label: "s_ask_dl" },
-      { type: "switch", key: "auto_sort_downloads", label: "s_auto_sort" },
+    { id: "bookmarks", icon: "bookmark", title: "s_bookmarks", kw: "bookmark bookmarks favorites 북마크 즐겨찾기", custom: bookmarks },
+    { id: "downloads", icon: "download", title: "s_downloads", kw: "download downloads 다운로드", rows: [
+      { type: "path", key: "download_dir", label: "s_dl_dir", kw: "download path folder 저장 위치 폴더", def: () => ST.downloadDir },
+      { type: "switch", key: "ask_download", label: "s_ask_dl", kw: "ask download location 저장 위치 묻기" },
+      { type: "switch", key: "auto_sort_downloads", label: "s_auto_sort", kw: "auto sort folder 자동 정리 폴더" },
     ] },
-    { id: "capture", icon: "camera", title: "s_capture", rows: [
-      { type: "path", key: "capture_dir", label: "s_cap_dir", def: () => ST.captureDir },
-      { type: "switch", key: "capture_copy", label: "s_cap_copy", desc: "s_cap_keys" },
+    { id: "capture", icon: "camera", title: "s_capture", kw: "capture screenshot 캡처 스크린샷", rows: [
+      { type: "path", key: "capture_dir", label: "s_cap_dir", kw: "capture path folder 캡처 저장 위치", def: () => ST.captureDir },
+      { type: "switch", key: "capture_copy", label: "s_cap_copy", desc: "s_cap_keys", kw: "clipboard shortcut copy 클립보드 복사 단축키" },
     ] },
-    { id: "video", icon: "video", title: "s_video", custom: video },
-    { id: "performance", icon: "activity", title: "s_performance", rows: [
-      { type: "switch", key: "hw_accel", label: "s_hw_accel", desc: "s_hw_accel_d", restart: true },
-      { type: "select", key: "tab_sleep_minutes", num: true, label: "s_sleep", desc: "s_sleep_d", options: () => mins([0, 5, 10, 30, 60]) },
-      { type: "select", key: "tab_discard_minutes", num: true, label: "s_discard", desc: "s_discard_d", options: () => mins([0, 30, 60, 120, 240]) },
-      { type: "button", label: "s_task", desc: "s_task_d", btn: "open", fn: () => BRRR.send("action", { name: "task_manager" }) },
+    { id: "video", icon: "video", title: "s_video", kw: "video 동영상 비디오", custom: video },
+    { id: "performance", icon: "activity", title: "s_performance", kw: "performance 성능", rows: [
+      { type: "switch", key: "hw_accel", label: "s_hw_accel", desc: "s_hw_accel_d", kw: "gpu hardware acceleration 하드웨어 가속 그래픽", restart: true },
+      { type: "select", key: "tab_sleep_minutes", num: true, label: "s_sleep", desc: "s_sleep_d", kw: "sleep tab cpu memory 절전", options: () => mins([0, 5, 10, 30, 60]) },
+      { type: "select", key: "tab_discard_minutes", num: true, label: "s_discard", desc: "s_discard_d", kw: "discard unload memory 메모리 해제", options: () => mins([0, 30, 60, 120, 240]) },
+      { type: "button", label: "s_task", desc: "s_task_d", btn: "open", kw: "task manager memory 작업 관리자", fn: () => BRRR.send("action", { name: "task_manager" }) },
     ] },
-    { id: "passwords", icon: "key", title: "s_passwords", rows: [
-      { type: "switch", key: "pw_offer_save", label: "pw_offer" },
-      { type: "switch", key: "pw_autofill", label: "pw_autofill" },
-      { type: "button", label: "s_pw_open", desc: "pw_hello_off", btn: "open", fn: () => BRRR.send("open_page", { name: "passwords" }) },
+    { id: "passwords", icon: "key", title: "s_passwords", kw: "password passwords 비밀번호 패스워드", rows: [
+      { type: "switch", key: "pw_offer_save", label: "pw_offer", kw: "password save 비밀번호 저장" },
+      { type: "switch", key: "pw_autofill", label: "pw_autofill", kw: "autofill login 자동 입력" },
+      { type: "button", label: "s_pw_open", desc: "pw_hello_off", btn: "open", kw: "password manager windows hello 비밀번호 관리자", fn: () => BRRR.send("open_page", { name: "passwords" }) },
     ] },
-    { id: "privacy", icon: "lock", title: "s_privacy", custom: privacy },
-    { id: "system", icon: "download", title: "s_system", custom: system },
-    { id: "about", icon: "info", title: "s_about", custom: about },
+    { id: "privacy", icon: "lock", title: "s_privacy", kw: "privacy 프라이버시 개인정보", custom: privacy },
+    { id: "system", icon: "download", title: "s_system", kw: "system 시스템", custom: system },
+    { id: "about", icon: "info", title: "s_about", kw: "about 정보", custom: about },
   ];
 
   function row(r) {
     const el = document.createElement("div");
     el.className = "set-row";
+    if (r.kw) el.dataset.kw = r.kw;
     el.innerHTML = `<div class="lbl"><b></b>${r.desc ? "<small></small>" : ""}</div><div class="ctl"></div>`;
     el.querySelector("b").textContent = t(r.label);
     if (r.desc) el.querySelector("small").textContent = t(r.desc);
@@ -130,9 +134,118 @@
     return el;
   }
 
+  function countBookmarks(tree) {
+    let urls = 0, folders = 0;
+    const walk = (n) => {
+      for (const c of (n && n.children) || []) {
+        if (c.type === "folder") { folders++; walk(c); }
+        else urls++;
+      }
+    };
+    if (tree) { walk(tree.bar); walk(tree.other); }
+    return { urls, folders };
+  }
+
+  function confirmImportDialog(info) {
+    return new Promise((resolve) => {
+      const back = document.createElement("div");
+      back.className = "modal-back";
+      back.innerHTML = `<div class="modal" style="width:min(460px,calc(100vw - 40px))"><header></header><div class="body" style="line-height:1.55;color:var(--text-2)"></div><footer><button class="btn" data-m="cancel"></button><button class="btn" data-m="append"></button><button class="btn primary" data-m="replace"></button></footer></div>`;
+      back.querySelector("header").textContent = t("b_import_exists_title");
+      back.querySelector(".body").textContent = t("b_import_exists_msg", { existing: info.existingTotal || info.existingBar || 0, count: info.count || 0 });
+      back.querySelector('[data-m="cancel"]').textContent = t("cancel");
+      back.querySelector('[data-m="append"]').textContent = t("b_import_append");
+      back.querySelector('[data-m="replace"]').textContent = t("b_import_replace");
+      const done = (mode) => { back.remove(); resolve(mode); };
+      back.querySelectorAll("footer button").forEach((b) => (b.onclick = () => done(b.dataset.m)));
+      back.addEventListener("mousedown", (e) => { if (e.target === back) done("cancel"); });
+      document.addEventListener("keydown", function onKey(e) {
+        if (!back.isConnected) { document.removeEventListener("keydown", onKey); return; }
+        if (e.key === "Escape") { document.removeEventListener("keydown", onKey); done("cancel"); }
+      });
+      document.body.append(back);
+    });
+  }
+
+  function bookmarks(card) {
+    bmCard = card;
+    card.innerHTML = "";
+    card.append(row({
+      type: "switch",
+      key: "show_bookmark_bar",
+      label: "s_bm_bar",
+      desc: "s_bm_bar_d",
+      kw: "북마크바 즐겨찾기 bookmark bar Ctrl+Shift+B",
+    }));
+
+    const { urls, folders } = countBookmarks(BM);
+    const openRow = document.createElement("div");
+    openRow.className = "set-row";
+    openRow.dataset.kw = "북마크 관리 즐겨찾기 bookmark manager";
+    openRow.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"><button class="btn sm"></button></div>`;
+    openRow.querySelector("b").textContent = t("s_bm_open");
+    openRow.querySelector("small").textContent = (urls || folders)
+      ? `${t("s_bm_count", { n: urls, f: folders })} · ${t("s_bm_open_d")}`
+      : t("s_bm_open_d");
+    const openBtn = openRow.querySelector("button");
+    openBtn.textContent = t("open");
+    openBtn.onclick = () => BRRR.send("open_page", { name: "bookmarks" });
+    card.append(openRow);
+
+    const impRow = document.createElement("div");
+    impRow.className = "set-row";
+    impRow.dataset.kw = "북마크 가져오기 import whale chrome edge html json 웨일 크롬 엣지";
+    impRow.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"><select class="input"></select><button class="btn sm primary"></button></div>`;
+    impRow.querySelector("b").textContent = t("s_bm_import");
+    impRow.querySelector("small").textContent = t("s_bm_import_d");
+    const sel = impRow.querySelector("select");
+    [
+      ["whale", t("b_import_whale")],
+      ["chrome", t("b_import_chrome")],
+      ["edge", t("b_import_edge")],
+      ["file", t("b_import_file")],
+    ].forEach(([val, label]) => {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = label;
+      if (val === bmImportSrc) o.selected = true;
+      sel.append(o);
+    });
+    sel.onchange = () => { bmImportSrc = sel.value; };
+    const impBtn = impRow.querySelector("button");
+    impBtn.textContent = t("b_import");
+    impBtn.onclick = async () => {
+      let res = await BRRR.call("bm_import", { browser: sel.value });
+      if (res && res.confirm) {
+        const mode = await confirmImportDialog(res);
+        res = await BRRR.call("bm_import_apply", { mode });
+      }
+      if (res && res.ok) {
+        BRRR.flash(`${res.count}${t("b_imported")}`);
+      } else if (!res || res.error !== "cancel") {
+        BRRR.flash(t(res?.error === "save" ? "b_import_save_fail" : "b_import_fail"));
+      }
+    };
+    card.append(impRow);
+
+    card.append(row({
+      type: "button",
+      label: "s_bm_export",
+      desc: "s_bm_export_d",
+      btn: "b_export",
+      kw: "북마크 내보내기 백업 export backup html",
+      fn: async () => {
+        const res = await BRRR.call("bm_export");
+        if (res && res.ok) BRRR.flash(t("b_exported"));
+        else if (!res || res.error !== "cancel") BRRR.flash(t("b_export_fail"));
+      },
+    }));
+  }
+
   function engines(card) {
     const g = document.createElement("div");
     g.className = "engines-grid";
+    g.dataset.kw = `${t("s_engine")} search engine 검색 엔진 구글 네이버 다음 빙`;
     ENGINES.forEach(([k, name, dom]) => {
       const b = document.createElement("button");
       b.className = "engine-card" + (S.search_engine === k ? " on" : "");
@@ -145,11 +258,11 @@
     });
     card.append(g);
     if (S.search_engine === "custom") {
-      const r = row({ type: "text", key: "custom_search", label: "s_custom_engine" });
+      const r = row({ type: "text", key: "custom_search", label: "s_custom_engine", kw: "custom search url 사용자 지정 검색" });
       r.querySelector("input").placeholder = "https://example.com/search?q=%s";
       card.append(r);
     }
-    card.append(row({ type: "switch", key: "search_suggest", label: "s_suggest" }));
+    card.append(row({ type: "switch", key: "search_suggest", label: "s_suggest", kw: "suggest autocomplete 검색어 추천 자동완성" }));
   }
 
   // A path field for an external program: type a path, browse, or find it automatically.
@@ -158,6 +271,7 @@
     const found = tools[o.tool];
     const r = document.createElement("div");
     r.className = "set-row";
+    if (o.kw) r.dataset.kw = o.kw;
     r.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"><input class="input" style="width:260px"><button class="btn sm" data-a="browse"></button><button class="btn sm" data-a="detect"></button></div>`;
     r.querySelector("b").textContent = t(o.label);
     const small = r.querySelector("small");
@@ -199,9 +313,10 @@
 
   function privacy(card) {
     if (ST.os === "windows") {
-      card.append(row({ type: "switch", key: "ad_blocking", label: "s_ad_blocking", desc: "s_ad_blocking_d" }));
+      card.append(row({ type: "switch", key: "ad_blocking", label: "s_ad_blocking", desc: "s_ad_blocking_d", kw: "adblock easylist 광고 차단 애드블록" }));
       const allowRow = document.createElement("div");
       allowRow.className = "set-row";
+      allowRow.dataset.kw = "adblock allowlist whitelist 광고 차단 예외 사이트 애드블록";
       allowRow.style.flexWrap = "wrap";
       allowRow.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl" style="flex-wrap:wrap;justify-content:flex-end"></div>`;
       allowRow.querySelector("b").textContent = t("s_adblock_allow");
@@ -237,13 +352,13 @@
       }
       card.append(allowRow);
     }
-    card.append(row({ type: "button", label: "s_clear_history", btn: "remove", danger: true, fn: async () => { if (confirm(t("h_clear_confirm"))) { await BRRR.call("history_clear"); BRRR.flash(t("s_cleared")); } } }));
-    card.append(row({ type: "button", label: "s_clear_data", btn: "remove", danger: true, fn: () => BRRR.send("action", { name: "open_clear_data" }) }));
+    card.append(row({ type: "button", label: "s_clear_history", btn: "remove", danger: true, kw: "history clear 방문 기록 삭제", fn: async () => { if (confirm(t("h_clear_confirm"))) { await BRRR.call("history_clear"); BRRR.flash(t("s_cleared")); } } }));
+    card.append(row({ type: "button", label: "s_clear_data", btn: "remove", danger: true, kw: "cookies cache data clear 쿠키 캐시 기록 삭제", fn: () => BRRR.send("action", { name: "open_clear_data" }) }));
   }
 
   function video(card) {
-    toolRow(card, { tool: "ytdlp", key: "ytdlp_path", label: "s_ytdlp", desc: "s_ytdlp_d", link: "https://github.com/yt-dlp/yt-dlp/releases/latest" });
-    toolRow(card, { tool: "ffmpeg", key: "ffmpeg_path", label: "s_ffmpeg_path", desc: "s_ffmpeg_d", link: "https://ffmpeg.org/download.html" });
+    toolRow(card, { tool: "ytdlp", key: "ytdlp_path", label: "s_ytdlp", desc: "s_ytdlp_d", kw: "yt-dlp ytdlp youtube 유튜브 동영상", link: "https://github.com/yt-dlp/yt-dlp/releases/latest" });
+    toolRow(card, { tool: "ffmpeg", key: "ffmpeg_path", label: "s_ffmpeg_path", desc: "s_ffmpeg_d", kw: "ffmpeg hls 동영상", link: "https://ffmpeg.org/download.html" });
     const n = document.createElement("div");
     n.className = "set-row";
     n.innerHTML = `<div class="lbl"><small></small></div>`;
@@ -259,6 +374,7 @@
     // version + update
     const r1 = document.createElement("div");
     r1.className = "set-row";
+    r1.dataset.kw = "update version 업데이트 버전";
     r1.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
     r1.querySelector("b").textContent = `${t("up_current")} · v${u.current || ST.version || ""}`;
     const st = {
@@ -272,14 +388,15 @@
     if (u.state === "ready") btn("up_restart_long", () => BRRR.send("update_restart"), true);
     else if (u.state === "available") btn("up_download", () => BRRR.send("update_download"), true);
     else if (u.state === "manual") btn("up_page", () => BRRR.send("update_page"), true);
-    const c = btn("up_check", async () => { UP = await BRRR.call("update_check"); system(card); });
+    const c = btn("up_check", async () => { UP = await BRRR.call("update_check"); system(card); applySearch(); });
     c.disabled = u.state === "checking" || u.state === "downloading";
     card.append(r1);
-    const r2 = row({ type: "switch", key: "auto_update", label: "up_auto", desc: "up_auto_d" });
+    const r2 = row({ type: "switch", key: "auto_update", label: "up_auto", desc: "up_auto_d", kw: "auto update 자동 업데이트" });
     card.append(r2);
     // default browser
     const r3 = document.createElement("div");
     r3.className = "set-row";
+    r3.dataset.kw = "default browser 기본 브라우저";
     r3.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
     r3.querySelector("b").textContent = t("db_title");
     const isDef = DEF && DEF.isDefault;
@@ -294,7 +411,7 @@
         let n = 0;
         const poll = setInterval(async () => {
           DEF = await BRRR.call("default_status");
-          if (DEF.isDefault || ++n > 60) { clearInterval(poll); system(card); }
+          if (DEF.isDefault || ++n > 60) { clearInterval(poll); system(card); applySearch(); }
         }, 2000);
       };
       r3.querySelector(".ctl").append(b);
@@ -306,7 +423,7 @@
     }
     card.append(r3);
   }
-  BRRR.on("update", (u) => { UP = u; if (sysCard) system(sysCard); });
+  BRRR.on("update", (u) => { UP = u; if (sysCard) { system(sysCard); applySearch(); } });
 
   async function refreshTools() {
     const r = await BRRR.call("detect_tools");
@@ -315,9 +432,10 @@
   }
 
   function about(card) {
-    [["s_version", ST.version], ["s_webview", (ST.engine || "WebView2") + " " + (ST.webview || "")], ["s_data", ST.dataDir]].forEach(([k, v]) => {
+    [["s_version", ST.version, "version 버전"], ["s_webview", (ST.engine || "WebView2") + " " + (ST.webview || ""), "webview webkit engine 엔진"], ["s_data", ST.dataDir, "data folder path 데이터 폴더"]].forEach(([k, v, kw]) => {
       const r = document.createElement("div");
       r.className = "set-row";
+      r.dataset.kw = kw;
       r.innerHTML = `<div class="lbl"><b></b></div><div class="ctl"><span class="path" style="direction:ltr"></span></div>`;
       r.querySelector("b").textContent = t(k);
       r.querySelector(".path").textContent = v || "";
@@ -325,33 +443,207 @@
     });
   }
 
+  // ---------------------------------------------------------------- search
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  function matchesTokens(text, tokens) {
+    const low = text.toLowerCase();
+    const compact = low.replace(/\s+/g, "");
+    return tokens.every((tok) => low.includes(tok) || compact.includes(tok));
+  }
+  function collectText(el) {
+    let txt = (el.textContent || "") + " " + (el.dataset.kw || "");
+    el.querySelectorAll("input").forEach((i) => {
+      if (i.value) txt += " " + i.value;
+      if (i.placeholder) txt += " " + i.placeholder;
+    });
+    return txt;
+  }
+  function clearHighlights(root) {
+    root.querySelectorAll("[data-orig]").forEach((el) => {
+      el.textContent = el.dataset.orig;
+      delete el.dataset.orig;
+    });
+  }
+  function highlightLeaf(el, re) {
+    if (!el || el.children.length > 0) return;
+    const orig = el.dataset.orig != null ? el.dataset.orig : el.textContent;
+    if (!orig) return;
+    re.lastIndex = 0;
+    if (!re.test(orig)) return;
+    el.dataset.orig = orig;
+    re.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let last = 0, m;
+    while ((m = re.exec(orig))) {
+      if (!m[0]) break;
+      if (m.index > last) frag.append(document.createTextNode(orig.slice(last, m.index)));
+      const mark = document.createElement("mark");
+      mark.className = "hl";
+      mark.textContent = m[0];
+      frag.append(mark);
+      last = m.index + m[0].length;
+    }
+    if (last < orig.length) frag.append(document.createTextNode(orig.slice(last)));
+    el.textContent = "";
+    el.append(frag);
+  }
+  function buildHighlightRe(tokens) {
+    const parts = tokens
+      .slice()
+      .sort((a, b) => b.length - a.length)
+      .map((tok) => [...tok].map(escRe).join("\\s*"));
+    return new RegExp(`(${parts.join("|")})`, "gi");
+  }
+
+  function applySearch(resetScroll) {
+    const qInput = $("q");
+    const raw = (qInput ? qInput.value : "").trim();
+    const tokens = raw.toLowerCase().split(/\s+/).filter(Boolean);
+    $("qclear").classList.toggle("hidden", !raw);
+
+    const container = $("sections");
+    const nav = $("nav");
+    const oldEmpty = $("search-empty");
+    if (oldEmpty) oldEmpty.remove();
+
+    const hlRe = tokens.length ? buildHighlightRe(tokens) : null;
+    let visibleSections = 0;
+
+    container.querySelectorAll("section.section").forEach((sec) => {
+      clearHighlights(sec);
+      sec.querySelectorAll(".first-vis").forEach((el) => el.classList.remove("first-vis"));
+      const id = sec.dataset.id;
+      const navItem = nav.querySelector(`a[data-id="${id}"]`);
+      const card = sec.querySelector(".set-card");
+
+      if (!tokens.length) {
+        sec.classList.remove("hidden");
+        sec.querySelectorAll(".hidden").forEach((el) => {
+          if (el.closest(".set-card") === card) el.classList.remove("hidden");
+        });
+        if (navItem) navItem.classList.remove("hidden");
+        visibleSections++;
+        return;
+      }
+
+      const titleSpan = sec.querySelector("h2 span");
+      const secText = (titleSpan ? titleSpan.textContent : "") + " " + (sec.dataset.kw || "");
+      const secMatch = matchesTokens(secText, tokens);
+      let anyVisible = false;
+
+      const thWrap = card.querySelector(".th-wrap");
+      if (thWrap) {
+        const preview = thWrap.querySelector(".th-preview");
+        const seps = thWrap.querySelectorAll(".th-sep");
+        if (secMatch) {
+          anyVisible = true;
+          thWrap.querySelectorAll(":scope > *").forEach((el) => el.classList.remove("hidden"));
+        } else {
+          seps.forEach((s) => s.classList.add("hidden"));
+          const groupHit = {};
+          thWrap.querySelectorAll(":scope > .th-presets, :scope > .th-row").forEach((item) => {
+            const grp = item.dataset.thGroup;
+            let txt = collectText(item);
+            if (grp) {
+              thWrap.querySelectorAll(`[data-th-follow="${grp}"]`).forEach((f) => { txt += " " + collectText(f); });
+            }
+            const hit = matchesTokens(txt, tokens);
+            item.classList.toggle("hidden", !hit);
+            if (grp) groupHit[grp] = hit;
+            if (hit) anyVisible = true;
+          });
+          thWrap.querySelectorAll("[data-th-follow]").forEach((f) => {
+            f.classList.toggle("hidden", !groupHit[f.dataset.thFollow]);
+          });
+          if (preview) preview.classList.toggle("hidden", !anyVisible);
+        }
+      } else {
+        const grid = card.querySelector(":scope > .engines-grid");
+        const rows = [...card.querySelectorAll(":scope > .set-row")];
+        if (secMatch) {
+          anyVisible = true;
+          if (grid) grid.classList.remove("hidden");
+          rows.forEach((r) => r.classList.remove("hidden"));
+        } else {
+          let gridVisible = false;
+          if (grid) {
+            gridVisible = matchesTokens(collectText(grid), tokens);
+            grid.classList.toggle("hidden", !gridVisible);
+            if (gridVisible) anyVisible = true;
+          }
+          let firstRowMarked = gridVisible;
+          rows.forEach((r) => {
+            const hit = matchesTokens(collectText(r), tokens);
+            r.classList.toggle("hidden", !hit);
+            if (hit) {
+              anyVisible = true;
+              if (!firstRowMarked) { r.classList.add("first-vis"); firstRowMarked = true; }
+            }
+          });
+        }
+      }
+
+      sec.classList.toggle("hidden", !anyVisible);
+      if (navItem) navItem.classList.toggle("hidden", !anyVisible);
+      if (anyVisible) {
+        visibleSections++;
+        highlightLeaf(titleSpan, hlRe);
+        sec.querySelectorAll(".set-row:not(.hidden) .lbl b, .set-row:not(.hidden) .lbl small, .th-row:not(.hidden) > .lbl, .th-wrap > .lbl:not(.hidden)").forEach((el) => {
+          highlightLeaf(el, hlRe);
+        });
+      }
+    });
+
+    if (tokens.length && visibleSections === 0) {
+      const empty = document.createElement("div");
+      empty.id = "search-empty";
+      empty.className = "empty";
+      empty.innerHTML = `${ic("search", 40)}<div style="margin-bottom:14px"></div><button class="btn sm" type="button"></button>`;
+      empty.querySelector("div").textContent = t("s_search_empty");
+      const btn = empty.querySelector("button");
+      btn.textContent = t("s_search_clear");
+      btn.onclick = () => { $("q").value = ""; applySearch(true); $("q").focus(); };
+      container.append(empty);
+    }
+
+    if (resetScroll) $("content").scrollTop = 0;
+    spy();
+  }
+
   function build() {
     document.title = t("s_title");
-    const nav = $("nav"), content = $("content");
+    $("title").textContent = t("s_title");
+    const nav = $("nav"), container = $("sections"), content = $("content");
     const scrollY = content.scrollTop;
     nav.innerHTML = "";
-    content.innerHTML = `<div class="topbar"><h1></h1></div>`;
-    content.querySelector("h1").textContent = t("s_title");
+    container.innerHTML = "";
+    bmCard = null;
+    sysCard = null;
     // Features the engine on this OS doesn't have (passwords need Windows for now).
     SECTIONS.filter((sec) => !(sec.id === "passwords" && ST.passwords === false)).forEach((sec) => {
       const a = document.createElement("a");
       a.innerHTML = `${ic(sec.icon, 16)}<span></span>`;
       a.querySelector("span").textContent = t(sec.title);
       a.dataset.id = sec.id;
-      a.onclick = () => document.getElementById("sec-" + sec.id).scrollIntoView({ behavior: "smooth" });
+      a.onclick = () => {
+        const el = document.getElementById("sec-" + sec.id);
+        if (el) el.scrollIntoView({ behavior: "smooth" });
+      };
       nav.append(a);
       const s = document.createElement("section");
       s.className = "section";
       s.id = "sec-" + sec.id;
+      s.dataset.id = sec.id;
+      if (sec.kw) s.dataset.kw = sec.kw;
       s.innerHTML = `<h2>${ic(sec.icon, 16)}<span></span></h2><div class="set-card"></div>`;
       s.querySelector("h2 span").textContent = t(sec.title);
       const card = s.querySelector(".set-card");
       if (sec.custom) sec.custom(card);
       else sec.rows.filter((r) => !r.when || r.when()).forEach((r) => card.append(row(r)));
-      content.append(s);
+      container.append(s);
     });
     content.scrollTop = scrollY;
-    spy();
+    applySearch(false);
     if (location.hash && !build.done) {
       const el = document.getElementById("sec-" + location.hash.slice(1));
       if (el) el.scrollIntoView();
@@ -361,29 +653,67 @@
 
   function spy() {
     const content = $("content");
-    let cur = SECTIONS[0].id;
+    let cur = null;
     SECTIONS.forEach((s) => {
       const el = document.getElementById("sec-" + s.id);
-      if (el && el.offsetTop - content.scrollTop < 120) cur = s.id;
+      if (!el || el.classList.contains("hidden")) return;
+      if (cur === null || el.offsetTop - content.scrollTop < 140) cur = s.id;
     });
     $("nav").querySelectorAll("a").forEach((a) => a.classList.toggle("on", a.dataset.id === cur));
   }
   $("content").addEventListener("scroll", spy);
 
+  $("q").addEventListener("input", () => applySearch(true));
+  $("q").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("q").value) {
+      e.preventDefault();
+      $("q").value = "";
+      applySearch(true);
+    }
+  });
+  $("qclear").onclick = () => {
+    $("q").value = "";
+    applySearch(true);
+    $("q").focus();
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName)) {
+      e.preventDefault();
+      $("q").focus();
+      $("q").select();
+    }
+  });
+
   BRRR.on("goto_section", (id) => {
+    if ($("q").value) {
+      $("q").value = "";
+      applySearch(false);
+    }
     const el = document.getElementById("sec-" + id);
     if (el) el.scrollIntoView({ behavior: "smooth" });
   });
+  BRRR.on("bookmarks", (b) => {
+    BM = b;
+    if (bmCard) {
+      bookmarks(bmCard);
+      applySearch(false);
+    }
+  });
   BRRR.on("settings", (s) => {
-    const rebuild = s.language !== S.language || JSON.stringify(s.adblock_allowlist || []) !== JSON.stringify(S.adblock_allowlist || []);
+    const rebuild = s.language !== S.language
+      || s.show_bookmark_bar !== S.show_bookmark_bar
+      || JSON.stringify(s.adblock_allowlist || []) !== JSON.stringify(S.adblock_allowlist || []);
     S = s;
     if (rebuild) build();
   });
 
   BRRR.call("get_state").then(async (st) => {
     ST = st;
-    UP = await BRRR.call("update_status");
-    DEF = await BRRR.call("default_status");
+    [UP, DEF, BM] = await Promise.all([
+      BRRR.call("update_status"),
+      BRRR.call("default_status"),
+      BRRR.call("get_bookmarks"),
+    ]);
     S = st.settings;
     BRRR.applySettings(S);
     document.title = t("s_title");
