@@ -698,7 +698,8 @@ impl App {
             }
             "media_ytdlp" => {
                 let t = u(m, "tab");
-                self.ytdlp_download(if t == 0 { self.active() } else { t });
+                let q = s(m, "quality");
+                self.ytdlp_download(if t == 0 { self.active() } else { t }, if q.is_empty() { None } else { Some(q) });
                 ok
             }
 

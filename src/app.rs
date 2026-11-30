@@ -1174,7 +1174,7 @@ impl App {
             "sleeping": t.suspended || t.wv.is_none(),
             "internal": internal,
             "newtab": newtab,
-            "media": media::visible_count(&t.media),
+            "media": media::tab_media_count(&t.media, &t.url, &t.title),
             "back": t.can_back,
             "fwd": t.can_fwd,
             "zoom": t.zoom,
@@ -1879,6 +1879,9 @@ impl App {
             self.store.history_dirty = true;
         }
         self.push_tab(id);
+        if self.active() == id {
+            self.refresh_media_popup();
+        }
     }
 
     pub fn on_tab_load(&mut self, id: u64, finished: bool, url: String) {
@@ -1989,10 +1992,15 @@ impl App {
     }
 
     pub fn on_tab_history(&mut self, id: u64) {
+        let mut page_changed = false;
         let Some(t) = self.tab_mut(id) else { return };
         if let Some(wv) = &t.wv {
             let src = hooks::source_of(wv);
             if !src.is_empty() && !same_view_source(&t.url, &src) {
+                if strip_hash(&t.url) != strip_hash(&src) {
+                    t.media.clear();
+                    page_changed = true;
+                }
                 t.url = src;
             }
             let (b, f) = hooks::can_nav(wv);
@@ -2000,6 +2008,9 @@ impl App {
             t.can_fwd = f;
         }
         self.push_tab(id);
+        if page_changed && self.active() == id {
+            self.refresh_media_popup();
+        }
     }
 
     pub fn on_tab_nav_start(&mut self, id: u64, url: String) {

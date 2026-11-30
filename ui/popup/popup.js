@@ -441,6 +441,7 @@
 
   // ------------------------------------------------------------ media
   function mediaName(m) {
+    if (m.kind === "page") return m.title || m.url;
     try {
       const u = new URL(m.url);
       let n = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || u.hostname);
@@ -449,24 +450,27 @@
     } catch (e) { return m.title || m.url; }
   }
   R.media = (d) => {
+    const items = d.items || [];
+    const hasPageVideo = items.some((m) => m.kind === "page");
     const head = el(`<div class="head">${ic("video", 16)}<span></span><span class="badge accent"></span></div>`);
     head.children[1].textContent = t("media_title");
-    head.children[2].textContent = String((d.items || []).length);
+    head.children[2].textContent = String(items.length);
     root.append(head);
     const list = el('<div class="list"></div>');
-    if (!d.items || !d.items.length) {
+    if (!items.length) {
       const e = el(`<div class="emptyp">${ic("video", 30)}<b></b><span></span></div>`);
       e.querySelector("b").textContent = t("media_empty");
       e.querySelector("span").textContent = t("media_empty_d");
       list.append(e);
     }
-    (d.items || []).forEach((m) => {
+    items.forEach((m) => {
       const it = el(`<div class="item"><div class="fic">${ic(m.kind === "audio" ? "music" : "video", 18)}</div><div class="tx"><div class="nm"></div><div class="meta"></div></div><div class="acts"></div></div>`);
       it.querySelector(".nm").textContent = mediaName(m);
       it.querySelector(".nm").title = m.url;
       const meta = it.querySelector(".meta");
       const badge = (txt, cls) => { const b = document.createElement("span"); b.className = "badge " + (cls || ""); b.textContent = txt; meta.append(b); };
-      if (m.kind === "hls") badge("HLS", "accent");
+      if (m.kind === "page") badge((m.mime || "VIDEO").toUpperCase(), "accent");
+      else if (m.kind === "hls") badge("HLS", "accent");
       else if (m.kind === "dash") badge("DASH");
       else badge((m.mime.split("/")[1] || m.kind).split(";")[0].toUpperCase().slice(0, 6));
       const bits = [];
@@ -479,7 +483,22 @@
       if (drm) badge(t("media_drm"));
       const acts = it.querySelector(".acts");
       let sel = null;
-      if (m.master && m.variants.length > 1) {
+      if (m.kind === "page") {
+        sel = document.createElement("select");
+        [
+          ["", t("media_q_best")],
+          ["1080", "1080p"],
+          ["720", "720p"],
+          ["480", "480p"],
+          ["audio", d.ffmpeg ? t("media_q_mp3") : t("media_q_audio")],
+        ].forEach(([val, lbl]) => {
+          const o = document.createElement("option");
+          o.value = val;
+          o.textContent = lbl;
+          sel.append(o);
+        });
+        acts.append(sel);
+      } else if (m.master && m.variants.length > 1) {
         sel = document.createElement("select");
         m.variants.forEach((v) => {
           const o = document.createElement("option");
@@ -491,21 +510,22 @@
       }
       const btn = el(`<button class="btn sm primary">${ic("download", 14)}<span></span></button>`);
       btn.querySelector("span").textContent = t("media_dl");
-      btn.disabled = drm || (m.kind === "dash" && !d.ytdlp);
+      btn.disabled = drm;
       btn.onclick = () => BRRR.send("media_download", { tab: d.tab, id: m.id, variant: sel ? sel.value : "" });
       acts.append(btn);
       list.append(it);
     });
     root.append(list);
     const foot = el('<div class="foot"></div>');
-    if (d.web && d.ytdlp) {
+    if (d.web && !hasPageVideo) {
       const b = el(`<button class="btn sm">${ic("sparkle", 14)}<span></span></button>`);
       b.querySelector("span").textContent = t("media_ytdlp");
       b.onclick = () => BRRR.send("media_ytdlp", { tab: d.tab });
       foot.append(b);
-    } else if (d.web) {
+    }
+    if (d.web && !d.ytdlp) {
       const n = el('<div class="note"></div>');
-      n.textContent = t("media_ytdlp_hint");
+      n.textContent = t("media_ytdlp_auto");
       foot.append(n);
     }
     const n2 = el('<div class="note"></div>');

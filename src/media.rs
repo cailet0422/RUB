@@ -48,8 +48,194 @@ pub fn visible_count(items: &[MediaItem]) -> usize {
     items.iter().filter(|m| !m.hidden).count()
 }
 
+pub fn tab_media_count(items: &[MediaItem], url: &str, title: &str) -> usize {
+    visible_count(items) + usize::from(page_video_item(url, title).is_some())
+}
+
 fn path_lower(uri: &str) -> String {
     uri.split(['?', '#']).next().unwrap_or(uri).to_ascii_lowercase()
+}
+
+fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+fn is_ui_sound_asset(uri: &str) -> bool {
+    let host = util::host_of(uri);
+    if [
+        "youtube.com",
+        "youtu.be",
+        "ytimg.com",
+        "gstatic.com",
+        "googleapis.com",
+        "google.com",
+    ]
+    .iter()
+    .any(|d| host_matches(&host, d))
+    {
+        return true;
+    }
+    let p = path_lower(uri);
+    const SFX_DIRS: [&str; 12] = [
+        "/s/search/audio/",
+        "/sfx/",
+        "/sounds/",
+        "/sound/",
+        "/sound_effects/",
+        "/soundeffects/",
+        "/ui/audio/",
+        "/ui/sound/",
+        "/notifications/",
+        "/assets/audio/",
+        "/assets/sounds/",
+        "/static/audio/",
+    ];
+    if SFX_DIRS.iter().any(|d| p.contains(d)) {
+        return true;
+    }
+    let fname = p.rsplit('/').next().unwrap_or("");
+    let stem = fname.split('.').next().unwrap_or("");
+    matches!(
+        stem,
+        "failure"
+            | "success"
+            | "no_input"
+            | "no-input"
+            | "open"
+            | "close"
+            | "click"
+            | "tap"
+            | "tick"
+            | "beep"
+            | "ding"
+            | "ping"
+            | "pop"
+            | "chime"
+            | "bell"
+            | "alert"
+            | "notify"
+            | "notification"
+            | "error"
+            | "warning"
+            | "hover"
+            | "swoosh"
+            | "whoosh"
+            | "mute"
+            | "unmute"
+            | "ring"
+            | "tone"
+            | "shutter"
+            | "send"
+            | "receive"
+            | "typing"
+            | "keypress"
+            | "button"
+    )
+}
+
+pub fn streaming_site(url: &str) -> Option<&'static str> {
+    let u = url::Url::parse(url).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = u.host_str()?.to_ascii_lowercase();
+    let segs: Vec<&str> = u.path_segments().map(|s| s.filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    if host == "youtu.be" && !segs.is_empty() {
+        return Some("YouTube");
+    }
+    if host_matches(&host, "youtube.com") {
+        let first = segs.first().copied().unwrap_or("");
+        if first == "watch" && u.query_pairs().any(|(k, v)| k == "v" && !v.trim().is_empty()) {
+            return Some(if host == "music.youtube.com" { "YouTube Music" } else { "YouTube" });
+        }
+        if first == "shorts" && segs.len() >= 2 {
+            return Some("YouTube Shorts");
+        }
+        if first == "live" && segs.len() >= 2 {
+            return Some("YouTube Live");
+        }
+        if first == "embed" && segs.len() >= 2 {
+            return Some("YouTube");
+        }
+        return None;
+    }
+    if host == "clips.twitch.tv" && !segs.is_empty() {
+        return Some("Twitch");
+    }
+    if host_matches(&host, "twitch.tv")
+        && (segs.first().copied() == Some("videos") && segs.len() >= 2 || segs.get(1).copied() == Some("clip") && segs.len() >= 3)
+    {
+        return Some("Twitch");
+    }
+    if host_matches(&host, "tiktok.com") && segs.iter().any(|s| *s == "video") {
+        return Some("TikTok");
+    }
+    if host_matches(&host, "vimeo.com") && segs.first().is_some_and(|s| s.len() >= 4 && s.chars().all(|c| c.is_ascii_digit())) {
+        return Some("Vimeo");
+    }
+    if host_matches(&host, "bilibili.com") && segs.first().copied() == Some("video") && segs.len() >= 2 {
+        return Some("Bilibili");
+    }
+    if host == "tv.naver.com" && segs.first().copied() == Some("v") && segs.len() >= 2 {
+        return Some("NAVER TV");
+    }
+    if host == "chzzk.naver.com" && matches!(segs.first().copied(), Some("video" | "clips")) && segs.len() >= 2 {
+        return Some("CHZZK");
+    }
+    if host_matches(&host, "dailymotion.com") && segs.first().copied() == Some("video") && segs.len() >= 2 {
+        return Some("Dailymotion");
+    }
+    if (host == "soundcloud.com" || host == "m.soundcloud.com") && segs.len() == 2 {
+        let reserved = ["discover", "stream", "search", "you", "charts", "upload", "settings", "people", "pages", "terms-of-use"];
+        if !reserved.contains(&segs[0]) {
+            return Some("SoundCloud");
+        }
+    }
+    None
+}
+
+fn clean_page_title(title: &str, site: &str) -> String {
+    let mut s = title.trim();
+    // Strip leading unread count like "(3) Video Title - YouTube"
+    if let Some(rest) = s.strip_prefix('(') {
+        if let Some((num, after)) = rest.split_once(')') {
+            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit() || c == '+') {
+                s = after.trim_start();
+            }
+        }
+    }
+    for suf in [
+        " - YouTube Music",
+        " - YouTube",
+        " - Twitch",
+        " | TikTok",
+        " on Vimeo",
+        " - NAVER TV",
+        " - CHZZK",
+        "_哔哩哔哩_bilibili",
+        " - Dailymotion",
+    ] {
+        if let Some(stripped) = s.strip_suffix(suf) {
+            s = stripped.trim_end();
+            break;
+        }
+    }
+    if s.is_empty() { site.to_string() } else { s.to_string() }
+}
+
+pub fn page_video_item(url: &str, title: &str) -> Option<MediaItem> {
+    let site = streaming_site(url)?;
+    Some(MediaItem {
+        id: 0,
+        url: url.to_string(),
+        key: canonical(url),
+        kind: "page".into(),
+        mime: site.to_string(),
+        size: -1,
+        title: clean_page_title(title, site),
+        page: url.to_string(),
+        ..Default::default()
+    })
 }
 
 const VIDEO_EXT: [&str; 8] = [".mp4", ".webm", ".mov", ".m4v", ".mkv", ".flv", ".ogv", ".avi"];
@@ -85,11 +271,17 @@ pub fn classify(uri: &str, ctype: &str, total: i64) -> Option<&'static str> {
     if ct.contains("mp2t") || [".ts", ".m4s", ".m4f", ".cmfv", ".cmfa", ".aac"].iter().any(|e| p.ends_with(e)) && !ct.starts_with("audio/mpeg") {
         return None;
     }
+    if is_ui_sound_asset(uri) {
+        return None;
+    }
     let small = total >= 0 && total < 400 * 1024;
     if ct.starts_with("video/") || VIDEO_EXT.iter().any(|e| p.ends_with(e)) {
         return (!small).then_some("video");
     }
     if ct.starts_with("audio/") || AUDIO_EXT.iter().any(|e| p.ends_with(e)) {
+        if total < 0 && p.ends_with(".wav") {
+            return None;
+        }
         return (!small).then_some("audio");
     }
     None
@@ -468,7 +660,6 @@ fn run_hls(url: &str, variant: Option<&str>, base: &Path, req: &Req, ffmpeg: Opt
     let agent = util::agent();
     let text = get_text(&agent, url, req)?;
     let mut pl = parse_m3u8(&text, url);
-    let mut media_url = url.to_string();
     let mut audio_url: Option<String> = None;
     if pl.master {
         let v = variant
@@ -479,7 +670,7 @@ fn run_hls(url: &str, variant: Option<&str>, base: &Path, req: &Req, ffmpeg: Opt
         if !v.audio.is_empty() {
             audio_url = pl.audio_groups.get(&v.audio).cloned();
         }
-        media_url = v.url.clone();
+        let media_url = v.url.clone();
         let t = get_text(&agent, &media_url, req)?;
         pl = parse_m3u8(&t, &media_url);
     }
@@ -563,21 +754,143 @@ fn run_direct(url: &str, out: &Path, req: &Req, progress: ProgressFn) -> Result<
     Ok(out.to_path_buf())
 }
 
-fn run_ytdlp(exe: &Path, page: &str, dir: &Path, ffmpeg: Option<&Path>, req: &Req, progress: ProgressFn) -> Result<PathBuf, String> {
+static YTDLP_INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
+fn ytdlp_download_url() -> (&'static str, &'static str) {
+    #[cfg(windows)]
+    {
+        ("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", "yt-dlp.exe")
+    }
+    #[cfg(all(not(windows), target_arch = "aarch64"))]
+    {
+        ("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64", "yt-dlp")
+    }
+    #[cfg(all(not(windows), not(target_arch = "aarch64")))]
+    {
+        ("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux", "yt-dlp")
+    }
+}
+
+fn ensure_ytdlp(existing: Option<PathBuf>, req: &Req, progress: ProgressFn) -> Result<(PathBuf, bool), String> {
+    if let Some(p) = existing.filter(|p| p.is_file()) {
+        return Ok((p, false));
+    }
+    let _guard = YTDLP_INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = util::which("yt-dlp") {
+        return Ok((p, false));
+    }
+    let (dl_url, fname) = ytdlp_download_url();
+    let tools_dir = util::data_dir().join("tools");
+    std::fs::create_dir_all(&tools_dir).map_err(|e| format!("tools 폴더 생성 실패: {e}"))?;
+    let dest = tools_dir.join(fname);
+    if dest.is_file() {
+        return Ok((dest, false));
+    }
+    let tmp = tools_dir.join(format!("{fname}.tmp~"));
+    let agent = util::agent();
+    let resp = agent.get(dl_url).call().map_err(|e| format!("yt-dlp 자동 다운로드 실패: {e}"))?;
+    let total = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(-1);
+    let mut reader = resp.into_body().into_reader();
+    let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 128 * 1024];
+    let mut got = 0i64;
+    let mut last = Instant::now();
+    loop {
+        if req.cancel.load(Ordering::Relaxed) {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp);
+            return Err("canceled".into());
+        }
+        let n = reader.read(&mut buf).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("yt-dlp 자동 다운로드 실패: {e}")
+        })?;
+        if n == 0 {
+            break;
+        }
+        f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        got += n as i64;
+        if last.elapsed().as_millis() > 250 {
+            last = Instant::now();
+            let pct = if total > 0 { (got * 150 / total).min(150) } else { 50 };
+            progress(Progress::Bytes(pct, 1000));
+        }
+    }
+    drop(f);
+    if got < 1_000_000 {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("yt-dlp 다운로드 파일이 올바르지 않습니다.".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
+    std::fs::rename(&tmp, &dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("yt-dlp 설치 실패: {e}")
+    })?;
+    progress(Progress::Bytes(150, 1000));
+    Ok((dest, true))
+}
+
+fn read_lossy_lines<R: Read>(r: R, mut on_line: impl FnMut(&str) -> bool) {
+    let mut br = BufReader::new(r);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match br.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let s = String::from_utf8_lossy(&buf);
+                if !on_line(s.trim()) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn run_ytdlp(exe: &Path, page: &str, dir: &Path, ffmpeg: Option<&Path>, quality: Option<&str>, req: &Req, progress: ProgressFn) -> Result<PathBuf, String> {
     let mut c = std::process::Command::new(exe);
+    c.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     c.arg("--newline").arg("--no-playlist").arg("--no-mtime").arg("--no-colors");
     c.arg("-P").arg(dir);
     c.arg("-o").arg("%(title).120B [%(id)s].%(ext)s");
     c.arg("--print").arg("after_move:filepath");
     c.arg("--progress");
-    match ffmpeg {
-        Some(ff) => {
-            c.arg("--ffmpeg-location").arg(ff);
-            c.arg("-f").arg("bv*+ba/b");
-            c.arg("--merge-output-format").arg("mp4");
+    if let Some(ff) = ffmpeg {
+        c.arg("--ffmpeg-location").arg(ff);
+    }
+    match quality.unwrap_or("") {
+        "audio" => {
+            if ffmpeg.is_some() {
+                c.arg("-f").arg("ba/b").arg("-x").arg("--audio-format").arg("mp3").arg("--audio-quality").arg("0");
+            } else {
+                c.arg("-f").arg("ba[ext=m4a]/ba/b");
+            }
         }
-        None => {
-            c.arg("-f").arg("b");
+        q @ ("1080" | "720" | "480") => {
+            if ffmpeg.is_some() {
+                c.arg("-f")
+                    .arg(format!("bv*[height<={q}]+ba/b[height<={q}]/bv*+ba/b"))
+                    .arg("--merge-output-format")
+                    .arg("mp4");
+            } else {
+                c.arg("-f").arg(format!("b[height<={q}]/b"));
+            }
+        }
+        _ => {
+            if ffmpeg.is_some() {
+                c.arg("-f").arg("bv*+ba/b").arg("--merge-output-format").arg("mp4");
+            } else {
+                c.arg("-f").arg("b");
+            }
         }
     }
     c.arg(page);
@@ -589,28 +902,36 @@ fn run_ytdlp(exe: &Path, page: &str, dir: &Path, ffmpeg: Option<&Path>, req: &Re
     let err_buf = Arc::new(Mutex::new(String::new()));
     let eb = err_buf.clone();
     let eh = std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        read_lossy_lines(stderr, |line| {
             let mut e = eb.lock().unwrap();
             if e.len() < 4000 {
-                e.push_str(&line);
+                e.push_str(line);
                 e.push('\n');
             }
-        }
+            true
+        });
     });
     let mut final_path = None;
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    let mut canceled = false;
+    read_lossy_lines(stdout, |l| {
         if req.cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
-            return Err("canceled".into());
+            canceled = true;
+            return false;
         }
-        let l = line.trim();
         if l.starts_with("[download]") {
             if let Some(pct) = l.split_whitespace().find(|w| w.ends_with('%')).and_then(|w| w.trim_end_matches('%').parse::<f64>().ok()) {
                 progress(Progress::Bytes((pct * 10.0) as i64, 1000));
             }
-        } else if !l.starts_with('[') && Path::new(l).is_file() {
+        } else if !l.is_empty() && !l.starts_with('[') && Path::new(l).is_file() {
             final_path = Some(PathBuf::from(l));
         }
+        true
+    });
+    if canceled {
+        let _ = child.wait();
+        let _ = eh.join();
+        return Err("canceled".into());
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     let _ = eh.join();
@@ -705,8 +1026,15 @@ impl App {
 
     pub fn media_popup_data(&self) -> Value {
         let t = self.tab(self.active());
-        let items: Vec<&MediaItem> = t.map(|t| t.media.iter().filter(|m| !m.hidden).collect()).unwrap_or_default();
         let page = t.map(|t| t.url.clone()).unwrap_or_default();
+        let title = t.map(|t| t.title.clone()).unwrap_or_default();
+        let mut items: Vec<MediaItem> = Vec::new();
+        if let Some(pv) = page_video_item(&page, &title) {
+            items.push(pv);
+        }
+        if let Some(t) = t {
+            items.extend(t.media.iter().filter(|m| !m.hidden).cloned());
+        }
         json!({
             "tab": self.active(),
             "items": items,
@@ -715,6 +1043,11 @@ impl App {
             "ytdlp": self.tools.ytdlp.is_some(),
             "ffmpeg": self.tools.ffmpeg.is_some(),
         })
+    }
+
+    pub fn on_ytdlp_installed(&mut self, path: PathBuf) {
+        self.tools.ytdlp = Some(path);
+        self.refresh_media_popup();
     }
 
     pub fn refresh_media_popup(&mut self) {
@@ -734,12 +1067,16 @@ impl App {
 
     /// Start a media download job from the media popup.
     pub fn media_download(&mut self, tab: u64, id: u64, variant: Option<String>) {
+        if id == 0 {
+            self.ytdlp_download(tab, variant);
+            return;
+        }
         let Some(t) = self.tab(tab) else { return };
         let Some(item) = t.media.iter().find(|m| m.id == id).cloned() else { return };
         let title = if t.title.trim().is_empty() { util::file_name_of(&item.url) } else { t.title.clone() };
         let page = t.url.clone();
         if item.kind == "dash" {
-            self.ytdlp_download(tab);
+            self.ytdlp_download(tab, variant);
             return;
         }
         let cookie = self.cookie_header(tab, &item.url);
@@ -802,18 +1139,16 @@ impl App {
         });
     }
 
-    pub fn ytdlp_download(&mut self, tab: u64) {
-        let Some(exe) = self.tools.ytdlp.clone() else {
-            self.toast("info", json!({ "text": "ytdlp_missing" }));
-            return;
-        };
+    pub fn ytdlp_download(&mut self, tab: u64, quality: Option<String>) {
         let Some(t) = self.tab(tab) else { return };
         let page = t.url.clone();
-        let title = t.title.clone();
+        let raw_title = t.title.clone();
+        let title = page_video_item(&page, &raw_title).map(|m| m.title).unwrap_or(raw_title);
+        let is_audio = quality.as_deref() == Some("audio");
         let lang = self.store.settings.language.clone();
         let mut dir = self.store.settings.download_dir();
         if self.store.settings.auto_sort_downloads {
-            dir = dir.join(util::category_folder("video", &lang));
+            dir = dir.join(util::category_folder(if is_audio { "audio" } else { "video" }, &lang));
         }
         let _ = std::fs::create_dir_all(&dir);
         let req = Req { headers: vec![], cancel: Arc::new(AtomicBool::new(false)) };
@@ -823,20 +1158,42 @@ impl App {
             filename: if title.is_empty() { page.clone() } else { title.clone() },
             total: 1000,
             state: "progress".into(),
-            category: "video".into(),
+            category: if is_audio { "audio".into() } else { "video".into() },
             source: "ytdlp".into(),
             page: page.clone(),
             ..Default::default()
         });
         self.dl_cancel.insert(dl_id, req.cancel.clone());
         self.hide_popup();
-        self.toast("dl_start", json!({ "name": title }));
+        let existing = self.tools.ytdlp.clone();
+        if existing.is_none() {
+            self.toast("info", json!({ "text": "ytdlp_installing" }));
+        } else {
+            self.toast("dl_start", json!({ "name": title }));
+        }
         self.push_downloads(true);
         let proxy = self.proxy.clone();
         let ffmpeg = self.tools.ffmpeg.clone();
         std::thread::spawn(move || {
             let prog = make_progress(&proxy, dl_id);
-            let res = run_ytdlp(&exe, &page, &dir, ffmpeg.as_deref(), &req, &prog);
+            let res = match ensure_ytdlp(existing, &req, &prog) {
+                Ok((exe, installed)) => {
+                    if installed {
+                        let p2 = exe.clone();
+                        run(&proxy, move |app| app.on_ytdlp_installed(p2));
+                    }
+                    let scaled = |p: Progress| {
+                        let Progress::Bytes(a, b) = p;
+                        if installed {
+                            prog(Progress::Bytes(150 + a * 850 / b.max(1), 1000));
+                        } else {
+                            prog(Progress::Bytes(a, b));
+                        }
+                    };
+                    run_ytdlp(&exe, &page, &dir, ffmpeg.as_deref(), quality.as_deref(), &req, &scaled)
+                }
+                Err(e) => Err(e),
+            };
             run(&proxy, move |app| app.on_job_done(dl_id, res));
         });
     }
@@ -915,5 +1272,40 @@ fn make_progress(proxy: &Proxy, id: u64) -> impl Fn(Progress) + Sync {
         if let Ok(p) = p.lock() {
             run(&p, move |app| app.on_job_progress(id, a, b));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify, page_video_item};
+
+    #[test]
+    fn filters_youtube_and_ui_sound_effects() {
+        for name in ["failure.mp3", "no_input.mp3", "open.mp3", "success.mp3"] {
+            let url = format!("https://www.youtube.com/s/search/audio/{name}");
+            assert_eq!(classify(&url, "audio/mpeg", -1), None);
+            assert_eq!(classify(&url, "audio/mpeg", 12_000), None);
+        }
+        assert_eq!(classify("https://example.com/static/audio/click.mp3", "audio/mpeg", -1), None);
+        assert_eq!(classify("https://example.com/sfx/notify.ogg", "audio/ogg", -1), None);
+        assert_eq!(classify("https://example.com/beep.wav", "audio/wav", -1), None);
+        assert_eq!(classify("https://cdn.example.com/movies/episode1.mp4", "video/mp4", 20_000_000), Some("video"));
+        assert_eq!(classify("https://cdn.example.com/music/track01.mp3", "audio/mpeg", 5_000_000), Some("audio"));
+        assert_eq!(classify("https://cdn.example.com/stream/master.m3u8", "application/vnd.apple.mpegurl", -1), Some("hls"));
+    }
+
+    #[test]
+    fn detects_streaming_video_pages_and_cleans_title() {
+        let yt = page_video_item("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "(2) Test Video - YouTube").unwrap();
+        assert_eq!(yt.kind, "page");
+        assert_eq!(yt.mime, "YouTube");
+        assert_eq!(yt.title, "Test Video");
+
+        let shorts = page_video_item("https://www.youtube.com/shorts/abc123", "Cool Short - YouTube").unwrap();
+        assert_eq!(shorts.mime, "YouTube Shorts");
+        assert_eq!(shorts.title, "Cool Short");
+
+        assert!(page_video_item("https://www.youtube.com/", "YouTube").is_none());
+        assert!(page_video_item("https://www.youtube.com/results?search_query=rust", "rust - YouTube").is_none());
     }
 }

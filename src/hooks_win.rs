@@ -486,6 +486,10 @@ fn attach_tab_hooks(wv: &WebView, id: u64, proxy: &Proxy) {
                         return Ok(());
                     }
                     let Ok(resp) = args.Response() else { return Ok(()) };
+                    let mut status = 0i32;
+                    if resp.StatusCode(&mut status).is_ok() && !(200..300).contains(&status) {
+                        return Ok(());
+                    }
                     let Ok(h) = resp.Headers() else { return Ok(()) };
                     let header = |name: &str| pwstr_get(|x| h.GetHeader(&HSTRING::from(name), x));
                     let ctype = header("Content-Type");

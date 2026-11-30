@@ -40,7 +40,8 @@ button.mi { width: 100%; background: transparent; border: 0; font: inherit; text
 .k-clear_data { width: 344px; }
 .k-find { width: 368px; }
 .k-capture { width: 284px; }
-.k-media { width: 400px; }
+.k-media { width: 420px; }
+.k-media .item .acts { gap: 6px; }
 .k-downloads { width: 400px; }
 .k-extensions { width: 330px; }
 .k-star { width: 330px; }

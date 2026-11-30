@@ -414,6 +414,10 @@ fn attach_tab_hooks(wk: &webkit2gtk::WebView, id: u64, proxy: &Proxy) {
         let p = p.clone();
         res.connect_response_notify(move |r| {
             let Some(resp) = r.response() else { return };
+            let status = resp.status_code();
+            if status != 0 && !(200..300).contains(&status) {
+                return;
+            }
             let uri = resp.uri().map(|u| u.to_string()).unwrap_or_default();
             if !uri.starts_with("http") {
                 return;
