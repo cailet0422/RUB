@@ -100,10 +100,11 @@
   function mi(icon, label, opts = {}) {
     const d = document.createElement(opts.click ? "button" : "div");
     if (opts.click) d.type = "button";
+    if (opts.disabled) d.disabled = true;
     d.className = "mi" + (opts.cls ? " " + opts.cls : "");
     d.innerHTML = `${ic(icon, 16)}<span class="lbl"></span>${opts.sc ? `<span class="sc">${esc(opts.sc)}</span>` : ""}`;
     d.querySelector(".lbl").textContent = label;
-    if (opts.click) d.addEventListener("click", opts.click);
+    if (opts.click && !opts.disabled) d.addEventListener("click", opts.click);
     return d;
   }
   function sep() { const d = document.createElement("div"); d.className = "sep"; return d; }
@@ -309,6 +310,21 @@
   };
 
   // ------------------------------------------------------------ tab bar & bookmark bar context menus
+  R.addr_menu = (d) => {
+    const aa = (action) => () => BRRR.send("addr_action", { action, sel: d.sel || "", value: d.value || "" });
+    const box = el('<div class="pad"></div>');
+    box.append(
+      mi("crop", t("ctx_cut"), { sc: "Ctrl+X", disabled: !d.hasSel, click: aa("cut") }),
+      mi("copy", t("ctx_copy"), { sc: "Ctrl+C", disabled: !d.hasSel && !d.hasValue, click: aa("copy") }),
+      mi("file", t("ctx_paste"), { sc: "Ctrl+V", disabled: !d.hasClip, click: aa("paste") }),
+      mi(d.clipIsUrl ? "external" : "search", t(d.clipIsUrl ? "ctx_paste_go" : "ctx_paste_search"), { disabled: !d.hasClip, click: aa("paste_go") }),
+      mi("trash", t("ctx_delete"), { disabled: !d.hasSel, click: aa("delete") }),
+      sep(),
+      mi("check", t("ctx_select_all"), { sc: "Ctrl+A", disabled: !d.hasValue, click: aa("select_all") })
+    );
+    root.append(box);
+  };
+
   R.tabbar_menu = (d) => {
     const box = el('<div class="pad"></div>');
     box.append(mi("plus", t("m_new_tab"), { sc: "Ctrl+T", click: () => act("new_tab") }));

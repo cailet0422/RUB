@@ -257,6 +257,7 @@ window.I18N = {
     s_adblock_allow: "광고 차단 예외 사이트", s_adblock_allow_d: "광고 차단을 일시 중지한 사이트 목록이에요. 주소창 왼쪽 아이콘에서도 바꿀 수 있어요.", s_adblock_allow_none: "예외 사이트가 없어요",
     s_adblock_custom: "직접 차단한 광고 규칙", s_adblock_custom_d: "주소창 왼쪽 사이트 정보 › 광고 직접 차단으로 추가한 요소 목록이에요.", s_adblock_custom_none: "직접 차단한 항목이 없어요",
     yes: "예", no: "아니요", ok: "확인", search: "검색", open: "열기", edit: "편집", copy: "복사", copied: "복사했어요", loading: "불러오는 중…",
+    ctx_cut: "잘라내기", ctx_copy: "복사", ctx_paste: "붙여넣기", ctx_paste_go: "붙여넣고 이동", ctx_paste_search: "붙여넣고 검색", ctx_delete: "삭제", ctx_select_all: "모두 선택",
   },
   en: {
     app: "RUB", new_tab: "New tab", close: "Close", back: "Back", forward: "Forward", reload: "Reload", stop: "Stop", home: "Home",
@@ -500,6 +501,7 @@ window.I18N = {
     s_adblock_allow: "Ad-blocking allowlist", s_adblock_allow_d: "Sites where ad blocking is paused. You can also toggle this from the address bar icon.", s_adblock_allow_none: "No allowlisted sites",
     s_adblock_custom: "Custom blocked elements", s_adblock_custom_d: "Elements you blocked manually from Site information › Block an element.", s_adblock_custom_none: "No custom blocked elements",
     yes: "Yes", no: "No", ok: "OK", search: "Search", open: "Open", edit: "Edit", copy: "Copy", copied: "Copied", loading: "Loading…",
+    ctx_cut: "Cut", ctx_copy: "Copy", ctx_paste: "Paste", ctx_paste_go: "Paste and go", ctx_paste_search: "Paste and search", ctx_delete: "Delete", ctx_select_all: "Select all",
   },
   ja: {
     app: "RUB", new_tab: "新しいタブ", close: "閉じる", back: "戻る", forward: "進む", reload: "再読み込み", stop: "停止", home: "ホーム",
@@ -743,5 +745,6 @@ window.I18N = {
     s_adblock_allow: "広告ブロックの例外サイト", s_adblock_allow_d: "広告ブロックを一時停止しているサイトです。アドレスバーのアイコンからも切り替えられます。", s_adblock_allow_none: "例外サイトはありません",
     s_adblock_custom: "手動ブロックルール", s_adblock_custom_d: "サイト情報 › 広告を手動でブロック で追加した要素の一覧です。", s_adblock_custom_none: "手動でブロックした要素はありません",
     yes: "はい", no: "いいえ", ok: "OK", search: "検索", open: "開く", edit: "編集", copy: "コピー", copied: "コピーしました", loading: "読み込み中…",
+    ctx_cut: "切り取り", ctx_copy: "コピー", ctx_paste: "貼り付け", ctx_paste_go: "貼り付けて移動", ctx_paste_search: "貼り付けて検索", ctx_delete: "削除", ctx_select_all: "すべて選択",
   },
 };

@@ -372,7 +372,7 @@ impl App {
                 let work_top = my + 6.0;
                 let space_below = (work_bottom - y_below).max(0.0);
                 let space_above = (ip.y + a[1] - gap - work_top).max(0.0);
-                let is_ctx = matches!(self.popup.kind.as_str(), "tab_menu" | "bm_menu" | "tabbar_menu");
+                let is_ctx = matches!(self.popup.kind.as_str(), "tab_menu" | "bm_menu" | "tabbar_menu" | "addr_menu");
                 if is_ctx {
                     if h <= space_below {
                         y = y_below.max(work_top);
@@ -509,6 +509,9 @@ impl App {
         }
         if was_kind == "find" {
             self.stop_find_highlight();
+        }
+        if was_kind == "addr_menu" {
+            self.ui_send("addr_edit", json!({ "action": "cancel" }));
         }
         // Return keyboard focus to the page when the popup itself was active.
         #[cfg(not(windows))]

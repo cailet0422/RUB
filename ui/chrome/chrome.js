@@ -424,6 +424,7 @@
     }
   });
   addr.addEventListener("blur", () => {
+    if (S.addrMenuOpen) return;
     omni.classList.remove("focus");
     addrJustFocused = false;
     S.editing = false;
@@ -431,6 +432,21 @@
     const tab = activeTab();
     if (tab) addr.value = tab.url || "";
     setTimeout(() => BRRR.send("omni_close"), 160);
+  });
+  addr.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (document.activeElement !== addr) {
+      addr.focus();
+      addr.select();
+    }
+    const value = addr.value || "";
+    const start = addr.selectionStart != null ? addr.selectionStart : 0;
+    const end = addr.selectionEnd != null ? addr.selectionEnd : value.length;
+    const sel = value.slice(start, end);
+    S.addrCtx = { value, start, end };
+    S.addrMenuOpen = true;
+    BRRR.send("addr_menu", { x: e.clientX, y: e.clientY, value, sel });
   });
   addr.addEventListener("input", () => {
     S.editing = true;
@@ -679,7 +695,51 @@
     if (typeof d === "string") { addr.value = d; S.omniTabId = 0; }
     else { addr.value = d.value || ""; S.omniTabId = d.tabId || 0; }
   });
-  BRRR.on("omni_done", () => { S.editing = false; S.omniTabId = 0; });
+  BRRR.on("omni_done", () => { S.editing = false; S.omniTabId = 0; S.addrMenuOpen = false; });
+  BRRR.on("addr_edit", (d) => {
+    if (!d) return;
+    S.addrMenuOpen = false;
+    if (d.action === "cancel") {
+      setTimeout(() => {
+        if (!S.addrMenuOpen && document.activeElement !== addr && !S.editing) {
+          omni.classList.remove("focus");
+          const tab = activeTab();
+          if (tab) addr.value = tab.url || "";
+        }
+      }, 30);
+      return;
+    }
+    const ctx = S.addrCtx || { value: addr.value || "", start: addr.selectionStart || 0, end: addr.selectionEnd || 0 };
+    if (d.action === "focus") {
+      addr.focus();
+      addr.setSelectionRange(ctx.start, ctx.end);
+      return;
+    }
+    if (d.action === "select_all") {
+      addr.focus();
+      addr.select();
+      return;
+    }
+    if (d.action === "paste") {
+      const txt = d.text || "";
+      const next = ctx.value.slice(0, ctx.start) + txt + ctx.value.slice(ctx.end);
+      addr.focus();
+      addr.value = next;
+      const pos = ctx.start + txt.length;
+      addr.setSelectionRange(pos, pos);
+      S.editing = true;
+      S.omniTabId = 0;
+      BRRR.send("omni_input", { text: next, rect: rectOf(omni) });
+    } else if (d.action === "cut" || d.action === "delete") {
+      const next = ctx.value.slice(0, ctx.start) + ctx.value.slice(ctx.end);
+      addr.focus();
+      addr.value = next;
+      addr.setSelectionRange(ctx.start, ctx.start);
+      S.editing = true;
+      S.omniTabId = 0;
+      BRRR.send("omni_input", { text: next, rect: rectOf(omni) });
+    }
+  });
 
   BRRR.applyI18n();
   BRRR.uiOpts = { chrome: true, kind: KIND };

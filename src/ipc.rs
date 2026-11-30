@@ -273,6 +273,86 @@ impl App {
                 self.open_popup("tabbar_menu", json!({ "closed": closed }), [x, y, x, y], "left", false);
                 ok
             }
+            "addr_menu" => {
+                let (x, y) = (f(m, "x"), f(m, "y"));
+                let value = s(m, "value");
+                let sel = s(m, "sel");
+                let clip_raw = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+                let clip_trim = clip_raw.replace(['\r', '\n'], " ").trim().to_string();
+                let has_clip = !clip_trim.is_empty();
+                let clip_is_url = has_clip && self.resolve_input(&clip_trim) != self.store.settings.search_url(&clip_trim);
+                self.open_popup(
+                    "addr_menu",
+                    json!({
+                        "value": value,
+                        "sel": sel,
+                        "hasSel": !sel.is_empty(),
+                        "hasValue": !value.is_empty(),
+                        "hasClip": has_clip,
+                        "clipIsUrl": clip_is_url,
+                    }),
+                    [x, y, x, y],
+                    "left",
+                    false,
+                );
+                ok
+            }
+            "addr_action" => {
+                let action = s(m, "action");
+                let sel = s(m, "sel");
+                let value = s(m, "value");
+                self.hide_popup();
+                match action.as_str() {
+                    "cut" => {
+                        if !sel.is_empty() {
+                            if let Ok(mut c) = arboard::Clipboard::new() {
+                                let _ = c.set_text(sel);
+                            }
+                            let _ = self.cw().ui.focus();
+                            self.ui_send("addr_edit", json!({ "action": "cut" }));
+                        }
+                    }
+                    "copy" => {
+                        let txt = if !sel.is_empty() { sel } else { value };
+                        if !txt.is_empty() {
+                            if let Ok(mut c) = arboard::Clipboard::new() {
+                                let _ = c.set_text(txt);
+                            }
+                        }
+                        let _ = self.cw().ui.focus();
+                        self.ui_send("addr_edit", json!({ "action": "focus" }));
+                    }
+                    "paste" => {
+                        let clip = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+                        let txt = clip.replace(['\r', '\n'], "");
+                        let _ = self.cw().ui.focus();
+                        self.ui_send("addr_edit", json!({ "action": "paste", "text": txt }));
+                    }
+                    "paste_go" => {
+                        let clip = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+                        let txt = clip.replace(['\r', '\n'], " ").trim().to_string();
+                        if !txt.is_empty() {
+                            let a = self.active();
+                            let r = self.resolve_input(&txt);
+                            self.navigate(a, &r);
+                            self.ui_send("omni_done", json!({}));
+                            if let Some(wv) = self.active_wv() {
+                                let _ = wv.focus();
+                            }
+                        }
+                    }
+                    "delete" => {
+                        let _ = self.cw().ui.focus();
+                        self.ui_send("addr_edit", json!({ "action": "delete" }));
+                    }
+                    "select_all" => {
+                        let _ = self.cw().ui.focus();
+                        self.ui_send("addr_edit", json!({ "action": "select_all" }));
+                    }
+                    _ => {}
+                }
+                ok
+            }
             "tab_action" => {
                 let id = u(m, "id");
                 self.hide_popup();

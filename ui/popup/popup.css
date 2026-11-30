@@ -12,6 +12,7 @@ body { font-size: 13px; }
 
 .mi { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 7px; cursor: default; color: var(--text); white-space: nowrap; }
 button.mi { width: 100%; background: transparent; border: 0; font: inherit; text-align: left; cursor: pointer; }
+button.mi:disabled { opacity: .4; cursor: default; pointer-events: none; }
 .mi:hover, .mi.sel { background: var(--hover); }
 .mi .ic { color: var(--text-2); }
 .mi .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -34,6 +35,7 @@ button.mi { width: 100%; background: transparent; border: 0; font: inherit; text
 .k-menu .sep { margin: 4px 6px; }
 .k-tab_menu { width: 260px; }
 .k-tabbar_menu { width: 256px; }
+.k-addr_menu { width: 244px; }
 .k-bm_menu { width: 248px; }
 .k-site_info { width: 330px; }
 .k-nav_history { width: 320px; }
