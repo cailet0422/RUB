@@ -1,14 +1,24 @@
 (() => {
-  if (window.__rubGesturesInstalled || window.top !== window) return;
+  if (window.__rubGesturesInstalled) return;
   window.__rubGesturesInstalled = true;
+  const isTop = window.top === window;
+  const sendInput = (action) => {
+    if (typeof __rubSend === "function") __rubSend(action);
+    else if (typeof __rubInput === "function") __rubInput(action);
+  };
+  const hasSender = () => typeof __rubSend === "function" || typeof __rubInput === "function";
+  const isEnabled = () => (typeof __rubGestEnabled === "boolean" ? __rubGestEnabled : !!window.__rubGesturesEnabled);
+  const getLang = () => (typeof __rubGestLang === "string" ? __rubGestLang : (window.__rubGestureLanguage || "en"));
+  const isPickerActive = () => !!window.__rubPickerActive || !!document.querySelector("[data-rub-picker]");
+
   window.addEventListener("pointerdown", (e) => {
-    if (e.isTrusted && typeof __rubInput === "function") __rubInput("popup_owner_click");
+    if (e.isTrusted && hasSender()) sendInput("popup_owner_click");
   }, true);
   // Attach non-passive wheel listener only while Ctrl is held so normal scrolling stays on the GPU compositor thread.
   const onCtrlWheel = (e) => {
-    if (!e.isTrusted || !e.ctrlKey || !e.deltaY || !e.cancelable || typeof __rubInput !== "function") return;
+    if (!e.isTrusted || !e.ctrlKey || !e.deltaY || !e.cancelable || !hasSender()) return;
     e.preventDefault();
-    __rubInput(e.deltaY < 0 ? "zoom_in" : "zoom_out");
+    sendInput(e.deltaY < 0 ? "zoom_in" : "zoom_out");
   };
   let wheelArmed = false;
   const setWheelArmed = (on) => {
@@ -22,11 +32,11 @@
   window.addEventListener("blur", () => setWheelArmed(false));
   // Notify host when middle-clicking or Ctrl-clicking a link so it opens in a background tab.
   const markBgLink = (e) => {
-    if (!e.isTrusted || typeof __rubInput !== "function") return;
+    if (!e.isTrusted || !hasSender()) return;
     const link = e.target && e.target.closest && e.target.closest("a[href], area[href]");
     if (!link) return;
     if (e.button === 1 || (e.button === 0 && e.ctrlKey && !e.shiftKey && !e.altKey)) {
-      __rubInput("link_bg");
+      sendInput("link_bg");
     }
   };
   window.addEventListener("mousedown", markBgLink, true);
@@ -72,15 +82,16 @@
     box.style.opacity = "1";
   }
   window.addEventListener("mouseover", (e) => {
+    if (!isTop) return;
     const a = e.target && e.target.closest && e.target.closest("a[href], area[href]");
     updateStatus(a ? a.href : "", e.clientX, e.clientY);
   }, true);
   window.addEventListener("mouseout", (e) => {
-    if (!statusUrl) return;
+    if (!isTop || !statusUrl) return;
     const rel = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest("a[href], area[href]");
     if (!rel) updateStatus("", 0, 0);
   }, true);
-  window.addEventListener("scroll", () => { if (statusUrl) updateStatus("", 0, 0); }, true);
+  window.addEventListener("scroll", () => { if (isTop && statusUrl) updateStatus("", 0, 0); }, true);
 
   const actions = {
     L: "back", R: "forward", U: "top", D: "bottom",
@@ -153,58 +164,63 @@
     }
     drag.prevX = e.clientX;
     drag.prevY = e.clientY;
-    const text = labels[window.__rubGestureLanguage] || labels.en;
+    const text = labels[getLang()] || labels.en;
     const arrows = [...path].map((direction) => pictures[direction]).join(" ");
     label.textContent = arrows ? arrows + "   " + (text[actions[path]] || text.unknown) : "";
     label.hidden = !arrows;
   }
 
-  function record(e) {
+  function record(e, isFinal) {
     const x = e.clientX - drag.x;
     const y = e.clientY - drag.y;
     const horizontal = Math.abs(x);
     const vertical = Math.abs(y);
-    if (Math.max(horizontal, vertical) < 30 || Math.min(horizontal, vertical) * 1.35 > Math.max(horizontal, vertical)) return;
-    const dir = horizontal > vertical ? (x < 0 ? "L" : "R") : (y < 0 ? "U" : "D");
+    const dist = Math.max(horizontal, vertical);
+    if (isFinal && !drag.path) {
+      if (dist < 20) return;
+    } else if (dist < 24 || Math.min(horizontal, vertical) * 1.15 > dist) {
+      return;
+    }
+    const dir = horizontal >= vertical ? (x < 0 ? "L" : "R") : (y < 0 ? "U" : "D");
     if (drag.path.at(-1) !== dir && drag.path.length < 3) drag.path += dir;
     drag.x = e.clientX;
     drag.y = e.clientY;
   }
 
   window.addEventListener("mousedown", (e) => {
-    if (window.__rubPickerActive || !e.isTrusted || e.button !== 2) return;
+    if (isPickerActive() || !e.isTrusted || e.button !== 2) return;
     menuUntil = 0;
     stop();
-    if (window.__rubGesturesEnabled && e.buttons === 2) {
+    if (isEnabled() && (e.buttons & 2)) {
       drag = { x: e.clientX, y: e.clientY, prevX: e.clientX, prevY: e.clientY, path: "" };
     }
   }, true);
   window.addEventListener("mousemove", (e) => {
     if (!e.isTrusted || !drag) return;
-    if (e.buttons !== 2 || !window.__rubGesturesEnabled) stop();
+    if (!(e.buttons & 2) || !isEnabled()) stop();
     else {
-      record(e);
+      record(e, false);
       paint(e);
     }
   }, true);
   window.addEventListener("mouseup", (e) => {
     if (!e.isTrusted || e.button !== 2 || !drag) return;
-    record(e);
+    record(e, true);
     const drew = !!drag.overlay;
     const action = actions[drag.path];
     stop();
     if (drew) menuUntil = performance.now() + 500;
-    if (!window.__rubGesturesEnabled || !action || typeof __rubInput !== "function") return;
+    if (!isEnabled() || !action || !hasSender()) return;
     menuUntil = performance.now() + 500;
     if (action === "top" || action === "bottom") {
       const scroller = document.scrollingElement || document.documentElement || document.body;
       window.scrollTo({ top: action === "top" ? 0 : (scroller ? scroller.scrollHeight : 0) });
     } else {
-      __rubInput(action);
+      sendInput(action);
     }
   }, true);
   window.addEventListener("contextmenu", (e) => {
-    if (e.isTrusted && e.button === 2 && performance.now() < menuUntil) {
+    if (e.isTrusted && performance.now() < menuUntil) {
       e.preventDefault();
       e.stopImmediatePropagation();
       menuUntil = 0;

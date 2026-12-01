@@ -368,25 +368,22 @@ thread_local! {
 
 #[cfg(windows)]
 /// (Re)register the isolated-world script. Chromium drops it when a tab moves to
-/// another renderer process (cross-site navigation), so this runs on every navigation.
+/// another renderer process (cross-site navigation / redirect / target=_blank).
+/// Registers the new script BEFORE removing the old one to avoid any commit race.
 pub fn inject(core: &ICoreWebView2, tab: u64) {
-    if let Some(old) = SCRIPT_IDS.with(|m| m.borrow_mut().remove(&tab)) {
-        cdp_fire(core, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": old }));
-    }
+    let old_id = SCRIPT_IDS.with(|m| m.borrow().get(&tab).cloned());
     cdp_fire(core, "Runtime.addBinding", &json!({ "name": "__brrrPw", "executionContextName": "brrr" }));
     cdp_fire(core, "Runtime.addBinding", &json!({ "name": "__rubInput", "executionContextName": "brrr" }));
-    let context = crate::hooks::ctx();
-    let enabled = context.as_ref().is_some_and(|c| c.mouse_gestures.get());
-    let language = context.and_then(|c| c.proto.lang.lock().ok().map(|lang| lang.clone()));
-    let language = serde_json::to_string(&language.as_deref().unwrap_or("en")).unwrap();
-    let gestures = include_str!("../ui/shared/mouse-gestures.js");
-    let source = format!("window.__rubGesturesEnabled = {enabled}; window.__rubGestureLanguage = {language};\n{gestures}\n{PW_JS};");
-    let params = json!({ "source": source, "worldName": "brrr", "runImmediately": true });
+    let params = json!({ "source": PW_JS, "worldName": "brrr", "runImmediately": true });
+    let core_after = core.clone();
     unsafe {
         let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json| {
             if hr.is_ok() {
                 if let Some(id) = serde_json::from_str::<Value>(&json).ok().and_then(|v| v.get("identifier").and_then(Value::as_str).map(String::from)) {
                     SCRIPT_IDS.with(|m| m.borrow_mut().insert(tab, id));
+                    if let Some(old) = old_id.as_ref() {
+                        cdp_fire(&core_after, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": old }));
+                    }
                 }
             }
             Ok(())
@@ -468,18 +465,7 @@ fn hello_verify(_hwnd: isize, _message: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Re-arm the form watcher unconditionally (e.g. when settings/language change).
-pub fn inject_tab(wv: &WebView, tab: u64) {
-    #[cfg(windows)]
-    {
-        LAST_ORIGINS.with(|m| m.borrow_mut().remove(&tab));
-        inject(&wv.webview(), tab);
-    }
-    #[cfg(not(windows))]
-    let _ = (wv, tab);
-}
-
-/// Re-arm the form watcher only when navigating to a different origin (renderer process swap).
+/// Re-arm early on cross-origin navigation so password autofill works before load finishes.
 pub fn inject_tab_for(wv: &WebView, tab: u64, url: &str) {
     #[cfg(windows)]
     {
@@ -489,6 +475,25 @@ pub fn inject_tab_for(wv: &WebView, tab: u64, url: &str) {
             if same {
                 return;
             }
+            LAST_ORIGINS.with(|m| {
+                m.borrow_mut().insert(tab, origin);
+            });
+        }
+        inject(&wv.webview(), tab);
+    }
+    #[cfg(not(windows))]
+    let _ = (wv, tab, url);
+}
+
+/// Ensure isolated-world gestures & bindings are active in the final committed renderer process
+/// (handles redirects, cross-site process swaps, target=_blank adoption, and BFCache restores).
+pub fn ensure_tab_committed(wv: &WebView, tab: u64, url: &str) {
+    #[cfg(windows)]
+    {
+        if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:")) {
+            return;
+        }
+        if let Some(origin) = origin_of(url) {
             LAST_ORIGINS.with(|m| {
                 m.borrow_mut().insert(tab, origin);
             });

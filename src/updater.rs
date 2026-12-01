@@ -77,31 +77,101 @@ fn can_write_next_to_exe() -> bool {
     ok
 }
 
-pub fn check() -> Result<Option<Release>, String> {
-    let agent = util::agent();
+fn parse_sha256sums(body: &str, asset: &str) -> Option<String> {
+    for line in body.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else { continue };
+        let Some(name) = parts.next() else { continue };
+        let clean = name.trim_start_matches('*');
+        if clean.eq_ignore_ascii_case(asset) && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn check_via_web_fallback(agent: &ureq::Agent) -> Result<Option<Release>, String> {
     let mut r = agent
-        .get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))
-        .header("Accept", "application/vnd.github+json")
+        .get(&format!("https://github.com/{REPO}/releases/latest"))
+        .header("Accept", "application/json")
         .header("User-Agent", "RUB-updater")
         .call()
         .map_err(|e| e.to_string())?;
-    let v: Value = serde_json::from_slice(&r.body_mut().with_config().limit(4 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let tag = v.get("tag_name").and_then(Value::as_str).unwrap_or("").to_string();
+    let v: Value = serde_json::from_slice(
+        &r.body_mut()
+            .with_config()
+            .limit(512 * 1024)
+            .read_to_vec()
+            .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let tag = v.get("tag_name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if tag.is_empty() {
+        return Err("최신 릴리즈 태그를 확인할 수 없습니다".into());
+    }
     if !newer(&tag, &current()) {
         return Ok(None);
     }
-    let asset = v
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|a| a.iter().find(|x| x.get("name").and_then(Value::as_str).map(|n| n.eq_ignore_ascii_case(ASSET)).unwrap_or(false)))
-        .ok_or_else(|| format!("릴리즈에 {ASSET}가 없습니다"))?;
+    let sum_files: &[&str] = if cfg!(windows) {
+        &["SHA256SUMS-windows.txt", "SHA256SUMS.txt"]
+    } else {
+        &["SHA256SUMS.txt", "SHA256SUMS-linux.txt"]
+    };
+    let mut digest = String::new();
+    for file in sum_files {
+        let sum_url = format!("https://github.com/{REPO}/releases/download/{tag}/{file}");
+        if let Ok(mut sr) = agent.get(&sum_url).header("User-Agent", "RUB-updater").call() {
+            if let Ok(bytes) = sr.body_mut().with_config().limit(256 * 1024).read_to_vec() {
+                if let Some(h) = parse_sha256sums(&String::from_utf8_lossy(&bytes), ASSET) {
+                    digest = h;
+                    break;
+                }
+            }
+        }
+    }
+    if digest.len() != 64 {
+        return Err(format!("릴리즈에 {ASSET}의 SHA-256 정보가 없습니다"));
+    }
     Ok(Some(Release {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
-        url: asset.get("browser_download_url").and_then(Value::as_str).unwrap_or("").to_string(),
-        digest: asset.get("digest").and_then(Value::as_str).unwrap_or("").trim_start_matches("sha256:").to_ascii_lowercase(),
-        page: v.get("html_url").and_then(Value::as_str).unwrap_or("").to_string(),
-        notes: v.get("body").and_then(Value::as_str).unwrap_or("").chars().take(4000).collect(),
+        url: format!("https://github.com/{REPO}/releases/download/{tag}/{ASSET}"),
+        digest,
+        page: format!("https://github.com/{REPO}/releases/tag/{tag}"),
+        notes: String::new(),
     }))
+}
+
+pub fn check() -> Result<Option<Release>, String> {
+    let agent = util::agent();
+    let api_res = (|| -> Result<Option<Release>, String> {
+        let mut r = agent
+            .get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "RUB-updater")
+            .call()
+            .map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_slice(&r.body_mut().with_config().limit(4 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let tag = v.get("tag_name").and_then(Value::as_str).unwrap_or("").to_string();
+        if !newer(&tag, &current()) {
+            return Ok(None);
+        }
+        let asset = v
+            .get("assets")
+            .and_then(Value::as_array)
+            .and_then(|a| a.iter().find(|x| x.get("name").and_then(Value::as_str).map(|n| n.eq_ignore_ascii_case(ASSET)).unwrap_or(false)))
+            .ok_or_else(|| format!("릴리즈에 {ASSET}가 없습니다"))?;
+        Ok(Some(Release {
+            version: tag.trim_start_matches(['v', 'V']).to_string(),
+            url: asset.get("browser_download_url").and_then(Value::as_str).unwrap_or("").to_string(),
+            digest: asset.get("digest").and_then(Value::as_str).unwrap_or("").trim_start_matches("sha256:").to_ascii_lowercase(),
+            page: v.get("html_url").and_then(Value::as_str).unwrap_or("").to_string(),
+            notes: v.get("body").and_then(Value::as_str).unwrap_or("").chars().take(4000).collect(),
+        }))
+    })();
+    match api_res {
+        Ok(rel) => Ok(rel),
+        Err(api_err) => check_via_web_fallback(&agent).map_err(|_| api_err),
+    }
 }
 
 /// Download and verify into `rub.exe.new`.
@@ -342,6 +412,24 @@ impl App {
         if due && self.update.state != "ready" {
             self.update_check(false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_sha256sums;
+
+    #[test]
+    fn parses_sha256sums_lines_for_asset() {
+        let body = "\
+b2cfa19184f90168c8eb82fbfb26e6a1baf9dccb0246a1b4a308f136d4cc806f  RUB-Setup-v0.3.9-windows-x64.exe
+56ede882417ad5d54c4615e3cbf3ec37677cb58eb3860e8c4133c6fe04ad40c0  *rub.exe
+";
+        assert_eq!(
+            parse_sha256sums(body, "rub.exe").as_deref(),
+            Some("56ede882417ad5d54c4615e3cbf3ec37677cb58eb3860e8c4133c6fe04ad40c0")
+        );
+        assert_eq!(parse_sha256sums(body, "missing.exe"), None);
     }
 }
 

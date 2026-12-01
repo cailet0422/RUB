@@ -45,6 +45,13 @@ impl App {
     }
 
     pub fn on_ipc(&mut self, src: Src, url: &str, body: &str) {
+        #[cfg(windows)]
+        if let Src::Tab(tab_id) = src {
+            if let Some(action) = crate::hooks::take_gesture_ipc(tab_id, body) {
+                crate::hooks::content_input(self, tab_id, &action);
+                return;
+            }
+        }
         if !protocol::is_internal(url) {
             if let Src::Tab(tab_id) = src {
                 if let Ok(m) = serde_json::from_str::<Value>(body) {

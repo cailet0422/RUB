@@ -40,6 +40,10 @@ thread_local! {
     static FIND_HOOKED: std::cell::RefCell<HashSet<u64>> = std::cell::RefCell::new(HashSet::new());
     /// Active WebResourceResponseReceived event tokens per tab (detached on YouTube for zero IPC).
     static RESP_HOOKS: std::cell::RefCell<HashMap<u64, i64>> = std::cell::RefCell::new(HashMap::new());
+    /// Per-tab secret tokens for native WebView2 mouse-gesture / content-input IPC.
+    static GESTURE_TOKENS: std::cell::RefCell<HashMap<u64, String>> = std::cell::RefCell::new(HashMap::new());
+    /// Active AddScriptToExecuteOnDocumentCreated IDs for mouse-gestures.js per tab.
+    static GESTURE_SCRIPTS: std::cell::RefCell<HashMap<u64, String>> = std::cell::RefCell::new(HashMap::new());
 }
 
 /// Raw HWND wrapper so webviews can be built from callbacks without a tao `Window`.
@@ -132,7 +136,84 @@ pub fn forget_tab(id: u64) {
     TAB_PARENTS.with(|parents| parents.borrow_mut().remove(&id));
     FIND_HOOKED.with(|hooked| hooked.borrow_mut().remove(&id));
     RESP_HOOKS.with(|hooks| hooks.borrow_mut().remove(&id));
+    GESTURE_TOKENS.with(|tokens| tokens.borrow_mut().remove(&id));
+    GESTURE_SCRIPTS.with(|scripts| scripts.borrow_mut().remove(&id));
     crate::adblock_win::forget(id);
+}
+
+fn gesture_token(tab: u64) -> String {
+    GESTURE_TOKENS.with(|m| {
+        if let Some(t) = m.borrow().get(&tab) {
+            return t.clone();
+        }
+        use std::hash::{BuildHasher, Hasher};
+        let mut h1 = std::collections::hash_map::RandomState::new().build_hasher();
+        h1.write_u64(tab);
+        let mut h2 = std::collections::hash_map::RandomState::new().build_hasher();
+        h2.write_u64(util::now_ms());
+        let tok = format!("{:016x}{:016x}", h1.finish(), h2.finish());
+        m.borrow_mut().insert(tab, tok.clone());
+        tok
+    })
+}
+
+pub fn take_gesture_ipc(tab: u64, body: &str) -> Option<String> {
+    if !body.contains("\"__rub_g\"") {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let got = v.get("__rub_g")?.as_str()?;
+    let ok = GESTURE_TOKENS.with(|m| m.borrow().get(&tab).is_some_and(|exp| exp == got));
+    if !ok {
+        return None;
+    }
+    v.get("action")?.as_str().map(String::from)
+}
+
+fn install_gestures_script(core: &ICoreWebView2, tab: u64, enabled: bool, lang: &str) {
+    let tok = gesture_token(tab);
+    let old_id = GESTURE_SCRIPTS.with(|m| m.borrow().get(&tab).cloned());
+    let tok_js = serde_json::to_string(&tok).unwrap_or_else(|_| "\"\"".into());
+    let lang_js = serde_json::to_string(lang).unwrap_or_else(|_| "\"en\"".into());
+    const GESTURES_JS: &str = include_str!("../ui/shared/mouse-gestures.js");
+    // Runs natively via WebView2 AddScriptToExecuteOnDocumentCreated at document_start so
+    // gestures NEVER drop across renderer process swaps (e.g. DCInside BFCache swaps) or while loading.
+    let script = format!(
+        "(function(){{\n\
+        const __rubTok = {tok_js};\n\
+        let __rubGestEnabled = {enabled};\n\
+        let __rubGestLang = {lang_js};\n\
+        const __rubWv = (window.chrome && window.chrome.webview) || (function(){{ try {{ return window.top && window.top.chrome && window.top.chrome.webview; }} catch {{ return null; }} }})();\n\
+        const __rubPost = __rubWv && typeof __rubWv.postMessage === 'function' ? __rubWv.postMessage.bind(__rubWv) : null;\n\
+        const __rubSend = __rubPost ? (action) => {{ try {{ __rubPost(JSON.stringify({{ __rub_g: __rubTok, action }})); }} catch {{}} }} : null;\n\
+        try {{ Object.defineProperty(window, '__rubSyncGestures', {{ configurable: true, value(t, en, lg) {{ if (t === __rubTok) {{ __rubGestEnabled = !!en; __rubGestLang = lg || 'en'; }} }} }}); }} catch {{}}\n\
+        {GESTURES_JS}\n\
+        }})();"
+    );
+    let core_after = core.clone();
+    unsafe {
+        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |hr, id| {
+            if hr.is_ok() && !id.is_empty() {
+                GESTURE_SCRIPTS.with(|m| m.borrow_mut().insert(tab, id));
+                if let Some(old) = old_id.as_ref() {
+                    let _ = core_after.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old));
+                }
+            }
+            Ok(())
+        }));
+        let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler);
+    }
+}
+
+pub fn update_gestures(wv: &WebView, tab: u64, enabled: bool, lang: &str) {
+    let core = wv.webview();
+    install_gestures_script(&core, tab, enabled, lang);
+    let tok = gesture_token(tab);
+    let tok_js = serde_json::to_string(&tok).unwrap_or_else(|_| "\"\"".into());
+    let lang_js = serde_json::to_string(lang).unwrap_or_else(|_| "\"en\"".into());
+    let _ = wv.evaluate_script(&format!(
+        "if(typeof window.__rubSyncGestures==='function')window.__rubSyncGestures({tok_js},{enabled},{lang_js});"
+    ));
 }
 
 pub fn root_at(point: tao::dpi::PhysicalPosition<i32>) -> isize {
@@ -547,6 +628,10 @@ fn set_media_sniffing_core(core: &ICoreWebView2, id: u64, proxy: &Proxy, enable:
 
 fn attach_tab_hooks(wv: &WebView, id: u64, initial_url: Option<&str>, proxy: &Proxy) {
     let core = wv.webview();
+    if let Some(c) = ctx() {
+        let lang = c.proto.lang.lock().ok().map(|l| l.clone()).unwrap_or_else(|| "en".into());
+        install_gestures_script(&core, id, c.mouse_gestures.get(), &lang);
+    }
     let mut token = 0i64;
     unsafe {
         let _ = core.AddScriptToExecuteOnDocumentCreated(

@@ -2029,6 +2029,7 @@ impl App {
                 let allow = ctx().map(|c| c.adblock_allowlist.borrow().clone()).unwrap_or_default();
                 let custom = ctx().map(|c| c.adblock_custom_rules.borrow().clone()).unwrap_or_default();
                 if let Some(wv) = self.tab(id).and_then(|t| t.wv.as_ref()) {
+                    passwords::ensure_tab_committed(wv, id, &url);
                     crate::adblock_win::apply_cosmetic_css(wv, &url, ad_on, &allow);
                     crate::adblock_win::apply_custom_css(wv, &url, ad_on, &allow, &custom);
                 }
@@ -2733,7 +2734,7 @@ impl App {
             if c.mouse_gestures.replace(s.mouse_gestures) != s.mouse_gestures || s.language != old.language {
                 for tab in self.wins.iter().flat_map(|w| &w.tabs) {
                     if let Some(wv) = &tab.wv {
-                        passwords::inject_tab(wv, tab.id);
+                        hooks::update_gestures(wv, tab.id, s.mouse_gestures, &s.language);
                     }
                 }
             }
