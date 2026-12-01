@@ -106,6 +106,8 @@ pub struct Win {
     pub active: u64,
     pub fs_mode: Option<FsMode>,
     pub maximized: bool,
+    #[cfg(windows)]
+    pub web_app: Option<crate::webapp::WebApp>,
 }
 
 impl Win {
@@ -140,6 +142,8 @@ pub struct PendingWin {
     pub session: Option<SessionWin>,
     pub adopt_tab: Option<u64>,
     pub position: Option<PhysicalPosition<i32>>,
+    #[cfg(windows)]
+    pub web_app: Option<crate::webapp::WebApp>,
 }
 
 struct TabDrag {
@@ -220,6 +224,8 @@ pub struct Launch {
     pub kind: Option<WinKind>,
     pub targets: Vec<String>,
     pub restore: bool,
+    #[cfg(windows)]
+    pub web_app: Option<crate::webapp::WebApp>,
 }
 
 pub fn parse_launch(args: &[String]) -> Launch {
@@ -231,6 +237,15 @@ pub fn parse_launch(args: &[String]) -> Launch {
             "--incognito" => l.kind = Some(WinKind::Incognito),
             "--mobile" => l.kind = Some(WinKind::Mobile),
             "--restore" => l.restore = true,
+            #[cfg(windows)]
+            s if s.starts_with("--web-app=") => {
+                if let Some(app) = crate::webapp::launch(&s["--web-app=".len()..]) {
+                    l.kind = Some(WinKind::WebApp);
+                    l.targets = vec![app.start.clone()];
+                    l.web_app = Some(app);
+                    break;
+                }
+            }
             "--after-update" => {
                 it.next();
             }
@@ -259,6 +274,8 @@ struct WinParams<'a> {
     tcode: u8,
     top: f64,
     bg: (u8, u8, u8, u8),
+    #[cfg(windows)]
+    web_app: Option<&'a crate::webapp::WebApp>,
 }
 
 /// Create the native window and its tab-strip/toolbar webview.
@@ -281,8 +298,14 @@ fn build_win(
         WinKind::Incognito => "RUB (시크릿)",
         WinKind::Mobile => "RUB (모바일)",
         WinKind::Normal => "RUB",
+        WinKind::WebApp => "RUB 웹 앱",
     };
     let icon = crate::icon::window_icon_for(p.kind);
+    #[cfg(windows)]
+    let (title, icon) = match p.web_app {
+        Some(app) => (app.name.as_str(), app.window_icon().unwrap_or(icon)),
+        None => (title, icon),
+    };
     let wb = WindowBuilder::new()
         .with_title(title)
         // Windows: RUB draws its own title bar. Linux: the desktop's title bar
@@ -330,6 +353,10 @@ fn build_win(
     }
     let wid = p.id;
     let hwnd = hooks::native_handle(&window, wid);
+    #[cfg(windows)]
+    if let Some(app) = p.web_app {
+        app.apply_window_identity(hwnd);
+    }
     let scale = window.scale_factor();
     let size = window.inner_size().to_logical::<f64>(scale);
     let ui = hooks::build_ui(
@@ -358,8 +385,12 @@ fn build_win(
         active: 0,
         fs_mode: None,
         maximized: p.session.map(|s| s.maximized).unwrap_or(false),
+        #[cfg(windows)]
+        web_app: p.web_app.cloned(),
     }
 }
+
+const WEB_APP_BAR: f64 = 38.0;
 
 impl App {
     pub fn new(event_loop: &EventLoop<UserEvent>, launch: Launch) -> App {
@@ -402,9 +433,9 @@ impl App {
             c
         };
         let (th, tt, tb) = store.settings.heights();
-        let top = th + tt + if store.settings.show_bookmark_bar { tb } else { 0.0 };
-        let bg = Self::ui_bg(&store, tmp_theme, WinKind::Normal);
         let first_kind = launch.kind.unwrap_or(WinKind::Normal);
+        let top = if first_kind == WinKind::WebApp { WEB_APP_BAR } else { th + tt + if store.settings.show_bookmark_bar { tb } else { 0.0 } };
+        let bg = Self::ui_bg(&store, tmp_theme, WinKind::Normal);
         let first_session = if first_kind == WinKind::Normal { session_wins.first().cloned() } else { None };
         #[cfg(windows)]
         let first = Some((&mut web_context, args));
@@ -415,7 +446,10 @@ impl App {
         };
         let win = build_win(
             event_loop,
-            WinParams { id: 1, kind: first_kind, session: first_session.as_ref(), near: None, proxy: &proxy, proto: &proto, tcode: tmp_theme, top, bg },
+            WinParams { id: 1, kind: first_kind, session: first_session.as_ref(), near: None, proxy: &proxy, proto: &proto, tcode: tmp_theme, top, bg,
+                #[cfg(windows)]
+                web_app: launch.web_app.as_ref(),
+            },
             first,
             None,
             store.settings.hw_accel,
@@ -513,7 +547,10 @@ impl App {
         // Extra restored windows.
         if first_kind == WinKind::Normal && restore {
             for sw in session_wins.iter().skip(1) {
-                app.pending_wins.push(PendingWin { kind: WinKind::Normal, urls: vec![], session: Some(sw.clone()), adopt_tab: None, position: None });
+                app.pending_wins.push(PendingWin { kind: WinKind::Normal, urls: vec![], session: Some(sw.clone()), adopt_tab: None, position: None,
+                    #[cfg(windows)]
+                    web_app: None,
+                });
             }
         }
         crate::popup::install_foreground_hook(&proxy);
@@ -591,7 +628,10 @@ impl App {
 
     /// Queue a new browser window (created on the next event-loop turn).
     pub fn request_window(&mut self, kind: WinKind, urls: Vec<String>) {
-        self.pending_wins.push(PendingWin { kind, urls, session: None, adopt_tab: None, position: None });
+        self.pending_wins.push(PendingWin { kind, urls, session: None, adopt_tab: None, position: None,
+            #[cfg(windows)]
+            web_app: None,
+        });
     }
 
     pub fn begin_tab_drag(&mut self, source: u64, tab: u64, sequence: u64, x: f64, y: f64) {
@@ -785,7 +825,29 @@ impl App {
         let position = point.and_then(|pt| self.detach_position_for(win_id, pt));
         self.pending_wins.push(PendingWin {
             kind, urls: vec![], session: None, adopt_tab: Some(tab), position,
+            #[cfg(windows)]
+            web_app: None,
         });
+    }
+
+    #[cfg(windows)]
+    pub fn request_web_app(&mut self, app: crate::webapp::WebApp) {
+        let app = crate::webapp::ensure_shell_shortcuts(&self.store.dir, app);
+        self.pending_wins.push(PendingWin { kind: WinKind::WebApp, urls: vec![app.start.clone()],
+            session: None, adopt_tab: None, position: None, web_app: Some(app) });
+    }
+
+    pub fn open_in_browser(&mut self, url: Option<String>) {
+        let normal = self.wins.iter().find(|window| window.kind == WinKind::Normal).map(|window| window.id);
+        if let Some(win) = normal {
+            self.new_tab_in(win, url.as_deref(), true, None);
+            if let Some(window) = self.win(win) {
+                if window.window.is_minimized() { window.window.set_minimized(false); }
+                window.window.set_focus();
+            }
+        } else {
+            self.request_window(WinKind::Normal, url.into_iter().collect());
+        }
     }
 
     fn create_pending(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
@@ -795,7 +857,7 @@ impl App {
             self.next_win += 1;
             let tcode = ctx().map(|c| c.dark.get()).unwrap_or(1);
             let (th, tt, tb) = self.store.settings.heights();
-            let top = th + tt + if self.store.settings.show_bookmark_bar { tb } else { 0.0 };
+            let top = if req.kind == WinKind::WebApp { WEB_APP_BAR } else { th + tt + if self.store.settings.show_bookmark_bar { tb } else { 0.0 } };
             let near = self.win(self.cur).filter(|w| !w.window.is_maximized()).and_then(|w| {
                 let s = w.window.scale_factor();
                 w.window.outer_position().ok().map(|p| {
@@ -806,7 +868,10 @@ impl App {
             let bg = Self::ui_bg(&self.store, tcode, req.kind);
             let win = build_win(
                 target,
-                WinParams { id, kind: req.kind, session: req.session.as_ref(), near: if req.session.is_some() { None } else { near }, proxy: &self.proxy, proto: &self.proto, tcode, top, bg },
+                WinParams { id, kind: req.kind, session: req.session.as_ref(), near: if req.session.is_some() { None } else { near }, proxy: &self.proxy, proto: &self.proto, tcode, top, bg,
+                    #[cfg(windows)]
+                    web_app: req.web_app.as_ref(),
+                },
                 None,
                 Some(&self.env),
                 self.store.settings.hw_accel,
@@ -1061,6 +1126,9 @@ impl App {
         if self.win(win).map(|w| w.fs_mode.is_some()).unwrap_or(false) {
             return 0.0;
         }
+        if self.win(win).is_some_and(|w| w.kind == WinKind::WebApp) {
+            return WEB_APP_BAR;
+        }
         let (a, b, c) = self.heights();
         a + b + if self.store.settings.show_bookmark_bar { c } else { 0.0 }
     }
@@ -1162,9 +1230,19 @@ impl App {
     pub fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
         self.wins.iter().flat_map(|w| w.tabs.iter())
     }
+    fn web_app_scope(&self, win: u64) -> Option<String> {
+        #[cfg(windows)]
+        { self.win(win).and_then(|window| window.web_app.as_ref()).map(|app| app.scope().to_owned()) }
+        #[cfg(not(windows))]
+        { let _ = win; None }
+    }
 
     pub fn tab_json(&self, t: &Tab) -> Value {
         let internal = protocol::is_internal(&t.url);
+        #[cfg(windows)]
+        let adblock_site = adblock_site(&t.url);
+        #[cfg(not(windows))]
+        let adblock_site: Option<String> = None;
         let newtab = t.url.starts_with(NEWTAB) || t.url == format!("{ORIGIN}/");
         let title = if !t.title.is_empty() {
             t.title.clone()
@@ -1195,6 +1273,7 @@ impl App {
             "zoom": t.zoom,
             "bookmarked": self.store.bookmarks.find_url(&t.url).is_some(),
             "secure": t.url.starts_with("https://"),
+            "adblockSite": adblock_site,
             "store": extensions::store_kind(&t.url),
             "pw": t.pw.as_ref().map(|p| p.2).unwrap_or(0),
             "pwPending": self.pw.pending.as_ref().map(|p| p.tab == t.id).unwrap_or(false),
@@ -1225,14 +1304,20 @@ impl App {
     pub fn ui_state(&self, win: u64) -> Value {
         let s = &self.store.settings;
         let w = self.win(win);
+        #[cfg(windows)]
+        let web_app = w.and_then(|window| window.web_app.as_ref()).map(|app| json!({"name": app.name, "icon": app.title_icon()}));
+        #[cfg(not(windows))]
+        let web_app: Option<Value> = None;
         json!({
             "lang": s.language,
             "theme": s.theme,
             "ui": s.ui,
-            "showBookmarkBar": s.show_bookmark_bar,
+            "showBookmarkBar": s.show_bookmark_bar && w.is_some_and(|w| w.kind != WinKind::WebApp),
             "searchEngine": s.search_engine,
+            "adblockEnabled": s.ad_blocking,
             "maximized": w.map(|w| w.window.is_maximized()).unwrap_or(false),
             "kind": w.map(|w| w.kind.as_str()).unwrap_or("normal"),
+            "webApp": web_app,
             "winCount": self.wins.len(),
             "bar": self.store.bookmarks.bar.children,
             "pinnedExt": self.pinned_ext_json(),
@@ -1325,6 +1410,10 @@ impl App {
     }
 
     pub fn new_tab_in(&mut self, win: u64, url: Option<&str>, activate: bool, opener: Option<u64>) -> u64 {
+        if self.win(win).is_some_and(|w| w.kind == WinKind::WebApp && !w.tabs.is_empty()) {
+            self.open_in_browser(url.map(str::to_owned));
+            return 0;
+        }
         let focus_address = url.is_none() && activate;
         let id = next_tab_id();
         let url = url.map(|u| self.resolve_input(u)).unwrap_or_else(|| NEWTAB.to_string());
@@ -1344,7 +1433,7 @@ impl App {
     fn insert_tab(&mut self, win: u64, id: u64, url: String, activate: bool, opener: Option<u64>) -> u64 {
         let r = self.content_rect_of(win);
         let Some((hwnd, kind)) = self.win(win).map(|w| (w.hwnd, w.kind)) else { return 0 };
-        let wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, false, hwnd, kind).ok());
+        let wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, false, hwnd, kind, self.web_app_scope(win)).ok());
         let mut t = Tab::new(id, url, String::new(), wv);
         if !activate {
             t.hidden_since = Some(Instant::now());
@@ -1408,11 +1497,15 @@ impl App {
     pub fn activate(&mut self, id: u64) {
         let Some(win) = self.win_of_tab(id) else { return };
         let prev_active = self.win(win).map(|w| w.active).unwrap_or(0);
+        if prev_active != id && self.popup_win == win {
+            self.hide_ext_popup();
+        }
         if prev_active != id && self.popup.visible && self.popup.kind == "find" {
             self.hide_popup();
         }
         let r = self.content_rect_of(win);
         let Some((hwnd, kind)) = self.win(win).map(|w| (w.hwnd, w.kind)) else { return };
+        let scope = self.web_app_scope(win);
         let w = self.win_mut(win).unwrap();
         let prev = w.active;
         if prev != id {
@@ -1428,7 +1521,7 @@ impl App {
         let needs_build = w.tabs.iter().find(|t| t.id == id).map(|t| t.wv.is_none()).unwrap_or(false);
         if needs_build {
             let url = w.tabs.iter().find(|t| t.id == id).map(|t| t.url.clone()).unwrap_or_default();
-            let wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, true, hwnd, kind).ok());
+            let wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, true, hwnd, kind, scope).ok());
             if let Some(t) = self.tab_mut(id) {
                 t.wv = wv;
                 t.loading = true;
@@ -1466,7 +1559,7 @@ impl App {
             w.active = 0;
         }
         let meaningful = !t.url.starts_with(NEWTAB) && !t.url.is_empty();
-        if kind != WinKind::Incognito && meaningful {
+        if matches!(kind, WinKind::Normal | WinKind::Mobile) && meaningful {
             if remaining == 0 && only_window {
                 if let Some(window) = last_tab_snapshot.filter(|s| !s.tabs.is_empty()) {
                     self.remember_closed(ClosedItem::Window { window, kind, last: true });
@@ -1502,7 +1595,7 @@ impl App {
         let Some(w) = self.win(win) else { return };
         let last = self.wins.len() == 1;
         let kind = w.kind;
-        if kind != WinKind::Incognito && !w.tabs.is_empty() {
+        if matches!(kind, WinKind::Normal | WinKind::Mobile) && !w.tabs.is_empty() {
             let window = w.session_snapshot();
             let only_blank_newtab = window.tabs.len() == 1 && window.tabs[0].url.starts_with(NEWTAB);
             if !window.tabs.is_empty() && !only_blank_newtab {
@@ -1598,6 +1691,12 @@ impl App {
             url.to_string()
         };
         let Some(win) = self.win_of_tab(id) else { return };
+        let scope = self.web_app_scope(win);
+        #[cfg(windows)]
+        if scope.as_ref().is_some_and(|scope| !crate::webapp::in_scope(scope, &url)) {
+            self.open_in_browser(Some(url));
+            return;
+        }
         let r = self.content_rect_of(win);
         let (hwnd, kind, active) = self.win(win).map(|w| (w.hwnd, w.kind, w.active == id)).unwrap();
         let Some(t) = self.tab_mut(id) else { return };
@@ -1608,7 +1707,7 @@ impl App {
                 let _ = wv.load_url(&url);
             }
             None => {
-                t.wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, active, hwnd, kind).ok());
+                t.wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, active, hwnd, kind, scope).ok());
             }
         }
         if active {
@@ -1685,6 +1784,11 @@ impl App {
     /// Arguments forwarded from a second RUB process (taskbar, jump list, shell).
     pub fn on_remote_launch(&mut self, args: Vec<String>) {
         let l = parse_launch(&args);
+        #[cfg(windows)]
+        if let Some(app) = l.web_app {
+            self.request_web_app(app);
+            return;
+        }
         match l.kind {
             Some(kind) => self.request_window(kind, l.targets),
             None if l.targets.is_empty() => self.request_window(WinKind::Normal, vec![]),
@@ -1757,6 +1861,8 @@ impl App {
             ClosedItem::Window { window, kind, .. } => {
                 self.pending_wins.push(PendingWin {
                     kind, urls: vec![], session: Some(window), adopt_tab: None, position: None,
+                    #[cfg(windows)]
+                    web_app: None,
                 });
             }
             ClosedItem::Tab { tab, kind, index } => {
@@ -2072,45 +2178,24 @@ impl App {
 
     pub fn is_site_adblock_allowed(&self, url: &str) -> bool {
         let Some(host) = zoom_site(url) else { return false };
-        #[cfg(windows)]
-        {
-            let set: std::collections::HashSet<String> = self
-                .store
-                .settings
-                .adblock_allowlist
-                .iter()
-                .map(|h| crate::adblock_win::normalize_host(h))
-                .collect();
-            crate::adblock_win::is_allowlisted(&set, &host)
-        }
-        #[cfg(not(windows))]
-        {
-            let h = host.to_ascii_lowercase();
-            self.store.settings.adblock_allowlist.iter().any(|e| {
-                let e = e.to_ascii_lowercase();
-                h == e || h.ends_with(&format!(".{e}"))
-            })
-        }
+        self.store.settings.adblock_allowlist.iter().any(|entry| adblock_exception_matches(&host, entry))
     }
 
     pub fn toggle_site_adblock(&mut self, host: &str) {
-        let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
-        if h.is_empty() {
-            return;
+        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() { return }
+        let mut exceptions = self.store.settings.adblock_allowlist.clone();
+        let former_count = exceptions.len();
+        exceptions.retain(|entry| !adblock_exception_matches(&host, entry));
+        if exceptions.len() == former_count {
+            #[cfg(windows)]
+            let host = psl::domain_str(&host).unwrap_or(&host).to_owned();
+            exceptions.retain(|entry| !adblock_exception_matches(entry, &host));
+            exceptions.push(host);
+            exceptions.sort();
         }
-        let mut list = self.store.settings.adblock_allowlist.clone();
-        let before = list.len();
-        list.retain(|e| {
-            let el = e.trim().trim_end_matches('.').to_ascii_lowercase();
-            el != h && !h.ends_with(&format!(".{el}"))
-        });
-        if list.len() == before {
-            list.push(h);
-        }
-        self.apply_settings(json!({ "adblock_allowlist": list }));
-        if let Some(wv) = self.active_wv() {
-            let _ = wv.reload();
-        }
+        self.apply_settings(json!({ "adblock_allowlist": exceptions }));
+        if let Some(wv) = self.active_wv() { let _ = wv.reload(); }
     }
 
     pub fn custom_adblock_rule_count(&self, url: &str) -> usize {
@@ -2376,7 +2461,14 @@ impl App {
                     }
                 }
             }
-            "focus_address" => self.focus_address(self.cur_id()),
+            "focus_address" => {
+                if self.cw().kind == WinKind::WebApp {
+                    self.open_in_browser(self.tab(a).map(|tab| tab.url.clone()));
+                } else {
+                    self.focus_address(self.cur_id());
+                }
+            }
+            "web_app_open_in_browser" => self.open_in_browser(self.tab(a).map(|tab| tab.url.clone())),
             "open_menu" => self.ui_send("open_menu", json!({})),
             "translate" => self.ui_send("open_translate", json!({})),
             "bookmark_page" => self.ui_send("open_star", json!({})),
@@ -2384,6 +2476,7 @@ impl App {
             "find" => self.open_find(),
             "find_next" => self.find_step(true),
             "find_prev" => self.find_step(false),
+            "translate_page" => self.start_tab_translate(a, None, None),
             "view_source" => {
                 if let Some(url) = self.tab(a).map(|t| t.url.clone()) {
                     if !url.is_empty() && !url.starts_with("view-source:") {
@@ -2406,6 +2499,18 @@ impl App {
             "extensions" => self.open_page("extensions"),
             "passwords" => self.open_page("passwords"),
             "settings" => self.open_page("settings"),
+            #[cfg(windows)]
+            "install_web_app" => self.install_active_web_app(),
+            #[cfg(windows)]
+            "open_web_app" => self.existing_web_app_action(false),
+            #[cfg(windows)]
+            "remove_web_app" => self.existing_web_app_action(true),
+            #[cfg(windows)]
+            "toggle_site_adblock" => {
+                if let Some(host) = self.tab(a).and_then(|tab| zoom_site(&tab.url)) {
+                    self.toggle_site_adblock(&host);
+                }
+            }
             "themes" => {
                 let url = format!("{ORIGIN}/settings");
                 let existing = self.cw().tabs.iter().find(|t| t.url.starts_with(&url)).map(|t| t.id);
@@ -2694,6 +2799,17 @@ pub(crate) fn zoom_site(url: &str) -> Option<String> {
         return None;
     }
     url::Url::parse(url).ok()?.host_str().map(|host| host.trim_end_matches('.').to_string())
+}
+
+#[cfg(windows)]
+pub(crate) fn adblock_site(url: &str) -> Option<String> {
+    let host = zoom_site(url)?;
+    Some(psl::domain_str(&host).unwrap_or(&host).to_owned())
+}
+
+fn adblock_exception_matches(host: &str, entry: &str) -> bool {
+    let entry = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+    !entry.is_empty() && (host == entry || host.strip_suffix(&entry).is_some_and(|prefix| prefix.ends_with('.')))
 }
 
 fn strip_hash(u: &str) -> &str {

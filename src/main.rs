@@ -43,6 +43,8 @@ mod taskman;
 mod translate;
 mod updater;
 mod util;
+#[cfg(windows)]
+mod webapp;
 mod xml;
 
 use tao::event_loop::EventLoopBuilder;

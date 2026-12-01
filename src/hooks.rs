@@ -53,6 +53,7 @@ pub enum WinKind {
     Normal,
     Incognito,
     Mobile,
+    WebApp,
 }
 
 impl WinKind {
@@ -61,6 +62,7 @@ impl WinKind {
             WinKind::Normal => "normal",
             WinKind::Incognito => "incognito",
             WinKind::Mobile => "mobile",
+            WinKind::WebApp => "webapp",
         }
     }
 }

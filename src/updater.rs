@@ -58,7 +58,8 @@ pub fn newer(remote: &str, local: &str) -> bool {
 
 /// Whether this copy may replace itself (not a dev build or test profile).
 pub fn enabled() -> bool {
-    std::env::var_os("RUB_UPDATE_TEST").is_some() || (!cfg!(debug_assertions) && std::env::var_os("RUB_DATA_DIR").is_none())
+    std::env::var_os("RUB_UPDATE_TEST").is_some() || (option_env!("RUB_LOCAL_ADBLOCK_BUILD").is_none()
+        && !cfg!(debug_assertions) && std::env::var_os("RUB_DATA_DIR").is_none())
 }
 
 fn paths() -> Option<(PathBuf, PathBuf, PathBuf)> {
@@ -286,6 +287,9 @@ impl App {
     }
 
     pub fn update_download(&mut self) {
+        if !enabled() {
+            return;
+        }
         let Some(rel) = self.update.release.clone() else { return };
         self.update.state = "downloading".into();
         self.update.progress = 0.0;
@@ -320,7 +324,7 @@ impl App {
 
     /// Restart into the downloaded version.
     pub fn update_restart(&mut self) {
-        if staged() {
+        if enabled() && staged() {
             self.update.restart = true;
             self.exiting = true;
         }

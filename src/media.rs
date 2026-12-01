@@ -1244,9 +1244,7 @@ impl App {
                 }
             }
         }
-        self.store.save_downloads();
-        self.push_downloads(true);
-        self.pages_send("downloads_changed", json!({}));
+        self.publish_download_state(id);
         if let Some((k, d)) = toast {
             self.toast(k, d);
         }

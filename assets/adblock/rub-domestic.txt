@@ -1,0 +1,8 @@
+! RUB rules for ad slots observed in DCInside and native equivalents of Korean cosmetic rules.
+gall.dcinside.com##.ad_bottom_list
+gall.dcinside.com###ad_bottom_list
+gall.dcinside.com##iframe[id$="_tgtLREC"]
+gall.dcinside.com##div[id^="rightbanner"]:has(iframe[id$="_tgtLREC"])
+gall.dcinside.com###user_data_lyr .bg_grey:has(a[href*="//addc.dcinside.com/"])
+gall.dcinside.com##.gall_list .ub-content:not(.us-post):has(a[href*="//addc.dcinside.com/"])
+app.dcinside.com,m.dcinside.com##.detail-top-lst li:has(a[href*="//addc.dcinside.com/"])

@@ -11,6 +11,10 @@
     const b = $("wbadge");
     if (KIND === "incognito") b.innerHTML = `${ic("incognito", 15)}<span>${esc(t("win_incognito"))}</span>`;
     else if (KIND === "mobile") b.innerHTML = `${ic("phone", 14)}<span>${esc(t("win_mobile"))}</span>`;
+    else if (KIND === "webapp") {
+      const app = S.state.webApp;
+      b.innerHTML = `<img src="${esc(app?.icon || "/shared/rub16.png")}" alt=""><span>${esc(app?.name || t("web_app_badge"))}</span>`;
+    }
   }
 
   // static icons
@@ -22,6 +26,7 @@
   $("media").insertAdjacentHTML("afterbegin", ic("video", 18));
   $("capture").innerHTML = ic("camera", 18);
   $("menu").innerHTML = ic("more", 18);
+  $("appmenu").innerHTML = ic("more", 18);
   $("dl").innerHTML = `<svg class="ring hidden" viewBox="0 0 26 26"><circle class="bg" cx="13" cy="13" r="11"/><circle class="fg" cx="13" cy="13" r="11" stroke-dasharray="69.1" stroke-dashoffset="69.1"/></svg>${ic("download", 17)}`;
   document.querySelector('[data-win="min"]').innerHTML = ic("winMin", 16);
   document.querySelector('[data-win="close"]').innerHTML = ic("winClose", 16);
@@ -212,8 +217,28 @@
   // ------------------------------------------------------------ toolbar state
   function activeTab() { return S.tabs.find((x) => x.id === S.active); }
 
+  function renderAdblock(tab) {
+    const button = $("adblock");
+    const site = tab?.adblockSite;
+    button.classList.toggle("hidden", !site);
+    if (!site) return;
+    const enabled = S.state.adblockEnabled;
+    const on = enabled && !tab.adblockAllowed;
+    button.innerHTML = ic(on ? "shield" : "shieldOff", 17);
+    const tooltip = enabled ? (on ? "adblock_toolbar_on" : "adblock_toolbar_off") : "adblock_toolbar_global_off";
+    button.title = t(tooltip).replace("{site}", site);
+    if (enabled) {
+      button.setAttribute("aria-pressed", String(on));
+      button.setAttribute("aria-label", `${t("m_adblock_site")} (${site})`);
+    } else {
+      button.removeAttribute("aria-pressed");
+      button.setAttribute("aria-label", button.title);
+    }
+  }
+
   function renderNav() {
     const tab = activeTab();
+    renderAdblock(tab);
     if (!tab) return;
     $("back").disabled = !tab.back;
     $("fwd").disabled = !tab.fwd;
@@ -247,14 +272,7 @@
     const z = $("zoomchip");
     z.classList.toggle("hidden", Math.abs((tab.zoom || 1) - 1) < 0.01);
     z.textContent = Math.round((tab.zoom || 1) * 100) + "%";
-    const ac = $("adchip");
-    const showAd = OS === "windows" && !tab.internal && !tab.newtab && tab.raw && /^https?:/.test(tab.raw) && (tab.adsBlocked > 0 || tab.adblockAllowed);
-    ac.classList.toggle("hidden", !showAd);
-    ac.classList.toggle("paused", !!tab.adblockAllowed);
-    if (showAd) {
-      ac.innerHTML = `${ic("shield", 12)}<span>${tab.adblockAllowed ? "OFF" : tab.adsBlocked}</span>`;
-      ac.title = tab.adblockAllowed ? t("site_adblock_paused") : t("site_ads_blocked", { n: tab.adsBlocked });
-    }
+
     const mb = $("mediabadge");
     mb.classList.toggle("hidden", !tab.media);
     mb.textContent = tab.media > 9 ? "9+" : tab.media || "";
@@ -493,7 +511,7 @@
 
   // ------------------------------------------------------------ buttons
   window.addEventListener("pointerdown", (e) => {
-    if (e.isTrusted) BRRR.send("popup_owner_click");
+    if (e.isTrusted && !e.target.closest?.("#pinned > button")) BRRR.send("popup_owner_click");
   }, true);
   window.addEventListener("mouseup", (e) => {
     if (e.button === 3) { e.preventDefault(); BRRR.send("back"); }
@@ -537,7 +555,10 @@
       e.dataTransfer.setData("text/uri-list", tab.url || sel);
     }
   });
-  $("adchip").onclick = () => popup("site_info", $("siteicon"), "left");
+  $("adblock").onclick = () => {
+    if (S.state.adblockEnabled) BRRR.send("action", { name: "toggle_site_adblock" });
+    else BRRR.send("open_page", { name: "settings#privacy" });
+  };
   $("star").onclick = () => popup("star", $("star"), "right");
   $("star").addEventListener("dragover", (e) => {
     if (!BRRR.hasDropUrl(e.dataTransfer)) return;
@@ -561,6 +582,7 @@
   $("capture").onclick = () => popup("capture", $("capture"), "right");
   $("dl").onclick = () => popup("downloads", $("dl"), "right");
   $("menu").onclick = () => popup("menu", $("menu"), "right");
+  $("appmenu").onclick = () => popup("menu", $("appmenu"), "right");
   $("storebtn").onclick = () => BRRR.send("ext_install_current");
   $("zoomchip").onclick = () => BRRR.send("action", { name: "zoom_reset" });
   const bmbar = $("bmbar");
@@ -625,7 +647,8 @@
   const tabbar = $("tabbar");
   tabbar.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
-    if (e.target !== tabbar && !e.target.classList.contains("drag-fill") && e.target !== tabsEl) return;
+    if (e.target !== tabbar && !e.target.classList.contains("drag-fill") && e.target !== tabsEl &&
+        !(KIND === "webapp" && e.target.closest("#wbadge"))) return;
     if (e.detail === 2) BRRR.send("win", { action: "max" });
     else BRRR.send("win", { action: "drag" });
   });
@@ -696,7 +719,7 @@
   BRRR.on("pinned_ext", (p) => { S.state.pinnedExt = p; renderPinned(); });
   BRRR.on("win", (w) => setMax(w.maximized));
   BRRR.on("focus_address", () => { addr.focus(); addr.select(); });
-  BRRR.on("open_menu", () => popup("menu", $("menu"), "right"));
+  BRRR.on("open_menu", () => popup("menu", $(S.state.webApp ? "appmenu" : "menu"), "right"));
   BRRR.on("open_translate", () => { const b = $("trbtn"); if (!b.classList.contains("hidden")) popup("translate", b, "right"); });
   BRRR.on("open_star", (d) => popup("star", $("star"), "right", d && d.id ? { id: d.id } : {}));
   BRRR.on("pw_prompt", () => setTimeout(() => { const k = $("keybtn"); if (!k.classList.contains("hidden")) popup("pw_save", k, "right"); }, 60));

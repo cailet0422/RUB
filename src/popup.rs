@@ -309,6 +309,9 @@ impl App {
         if self.cw().window.is_minimized() {
             return;
         }
+        if !noactivate {
+            self.hide_ext_popup();
+        }
         if self.popup_win != self.cur_id() {
             if self.popup.visible {
                 self.hide_popup();
@@ -543,10 +546,10 @@ impl App {
     }
 
     pub fn hide_ext_popup(&mut self) {
-        if self.ext_popup.visible {
+        if self.ext_popup.wv.is_some() {
             self.ext_popup.hide();
-            // Free the extension page; it is recreated on next open.
             self.ext_popup.wv = None;
+            self.ext_popup.seq += 1;
         }
     }
 
@@ -560,8 +563,13 @@ impl App {
         if self.popup.visible && !self.popup.noactivate && h != self.popup.hwnd && h != owner {
             self.hide_popup();
         }
-        if self.ext_popup.visible && h != self.ext_popup.hwnd {
-            self.hide_ext_popup();
+        #[cfg(windows)]
+        if self.ext_popup.visible {
+            if h == self.ext_popup.hwnd {
+                self.ext_popup.focused_seq = Some(self.ext_popup.seq);
+            } else if h != owner && self.ext_popup.focused_seq == Some(self.ext_popup.seq) {
+                self.hide_ext_popup();
+            }
         }
         if let Some(w) = self.wins.iter().find(|w| w.hwnd == h) {
             self.cur = w.id;
@@ -572,6 +580,9 @@ impl App {
     }
 
     pub fn popup_owner_click(&mut self, win: u64) {
+        if self.popup_win == win {
+            self.hide_ext_popup();
+        }
         if self.popup_win == win && (self.popup.visible || !self.popup.kind.is_empty()) && !self.popup.noactivate && self.popup.kind != "find" {
             self.hide_popup();
         }
@@ -607,11 +618,13 @@ impl App {
     /// Open an extension's action popup (chrome-extension://id/popup.html).
     #[cfg(windows)]
     pub fn open_ext_popup(&mut self, ext_id: &str, anchor: [f64; 4]) {
-        if let Some((k, t)) = &self.ext_popup.closed {
-            if k == ext_id && t.elapsed().as_millis() < 350 {
-                self.ext_popup.closed = None;
-                return;
-            }
+        use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+        use webview2_com::{NavigationCompletedEventHandler, WindowCloseRequestedEventHandler};
+
+        let same_popup = self.ext_popup.wv.is_some() && self.ext_popup.kind == ext_id && self.popup_win == self.cur_id();
+        self.hide_ext_popup();
+        if same_popup || self.cw().window.is_minimized() {
+            return;
         }
         self.hide_popup();
         if self.popup_win != self.cur_id() {
@@ -621,6 +634,9 @@ impl App {
             self.ext_popup.set_owner(owner);
         }
         let Some(info) = self.store.exts.items.iter().find(|e| e.id == ext_id).cloned() else { return };
+        if !self.ext_cache.iter().find(|ext| ext.id == ext_id).map_or(info.enabled, |ext| ext.enabled) {
+            return;
+        }
         if info.popup.is_empty() {
             if !info.options.is_empty() {
                 let u = format!("chrome-extension://{}/{}", info.id, info.options.trim_start_matches('/'));
@@ -632,46 +648,100 @@ impl App {
             return;
         }
         let url = format!("chrome-extension://{}/{}", info.id, info.popup.trim_start_matches('/'));
-        self.ext_popup.wv = None;
+        self.ext_popup.seq += 1;
+        let seq = self.ext_popup.seq;
         self.ext_popup.kind = ext_id.to_string();
         self.ext_popup.anchor = anchor;
-        let p = self.proxy.clone();
-        let p2 = self.proxy.clone();
+        let size_proxy = self.proxy.clone();
+        let link_proxy = self.proxy.clone();
+        let extension = info.id.clone();
         let wv = WebViewBuilder::new()
             .with_environment(self.env.clone())
             .with_browser_extensions_enabled(true)
             .with_theme(hooks::theme_of(hooks::ctx().map(|c| c.dark.get()).unwrap_or(0)))
-            .with_url(&url)
-            .with_on_page_load_handler(move |ev, _| {
-                if matches!(ev, wry::PageLoadEvent::Finished) {
-                    run(&p, |app| app.measure_ext_popup());
+            .with_visible(false)
+            .with_bounds(crate::app::rect(0.0, 0.0, 360.0, 120.0))
+            .with_initialization_script(include_str!("extension_popup.js"))
+            .with_ipc_handler(move |req| {
+                if req.uri().scheme_str() != Some("chrome-extension") || req.uri().host() != Some(extension.as_str()) {
+                    return;
                 }
+                let Ok([w, h]) = serde_json::from_str::<[f64; 2]>(req.body()) else { return };
+                run(&size_proxy, move |app| {
+                    if app.ext_popup.seq == seq && app.ext_popup.wv.is_some() {
+                        app.place_ext_popup(w.clamp(40.0, 800.0), h.clamp(30.0, 600.0));
+                    }
+                });
             })
             .with_new_window_req_handler(move |u, _| {
-                run(&p2, move |app| {
+                run(&link_proxy, move |app| {
+                    if app.ext_popup.seq != seq { return }
                     app.hide_ext_popup();
                     app.new_tab(Some(&u), true, None);
                 });
                 wry::NewWindowResponse::Deny
             })
-            .build(&hooks::Parent(self.ext_popup.hwnd));
-        let Ok(wv) = wv else { return };
+            .build_as_child(&hooks::Parent(self.ext_popup.hwnd));
+        let wv = match wv {
+            Ok(wv) => wv,
+            Err(err) => {
+                crate::util::log(|| format!("extension popup WebView creation failed: {err}"));
+                self.ext_popup_failed(seq);
+                return;
+            }
+        };
         hooks::attach_accel(&wv, Src::ExtPopup, &self.proxy);
+        let core = wv.webview();
         unsafe {
-            use webview2_com::WindowCloseRequestedEventHandler;
             let p = self.proxy.clone();
-            let mut tok = 0i64;
-            let _ = wv.webview().add_WindowCloseRequested(
+            let _ = core.add_WindowCloseRequested(
                 &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
-                    run(&p, |app| app.hide_ext_popup());
+                    run(&p, move |app| {
+                        if app.ext_popup.seq == seq { app.hide_ext_popup(); }
+                    });
                     Ok(())
                 })),
-                &mut tok,
+                &mut 0,
+            );
+            let p = self.proxy.clone();
+            let _ = core.add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut ok = windows::core::BOOL::default();
+                    args.IsSuccess(&mut ok)?;
+                    if ok.as_bool() {
+                        run(&p, move |app| {
+                            if app.ext_popup.seq == seq && app.ext_popup.wv.is_some() && !app.ext_popup.visible {
+                                app.place_ext_popup(360.0, 120.0);
+                            }
+                        });
+                    } else {
+                        let mut status = Default::default();
+                        args.WebErrorStatus(&mut status)?;
+                        if status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+                            crate::util::log(|| format!("extension popup navigation failed: {:?}", status));
+                            run(&p, move |app| app.ext_popup_failed(seq));
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut 0,
             );
         }
+        let result = wv.load_url(&url);
         self.ext_popup.wv = Some(wv);
-        // Show a small placeholder size right away; it is resized after load.
-        self.place_ext_popup(360.0, 120.0);
+        if let Err(err) = result {
+            crate::util::log(|| format!("extension popup navigation could not start: {err}"));
+            self.ext_popup_failed(seq);
+        }
+    }
+
+    #[cfg(windows)]
+    fn ext_popup_failed(&mut self, seq: u64) {
+        if self.ext_popup.seq == seq {
+            self.hide_ext_popup();
+            self.toast("info", json!({ "text": "ext_popup_failed" }));
+        }
     }
 
     /// Extensions need WebView2 (Windows).
@@ -711,32 +781,10 @@ impl App {
             unsafe {
                 let _ = ShowWindow(HWND(self.ext_popup.hwnd as _), SW_SHOW);
             }
-            self.ext_popup.win.set_focus();
             self.ext_popup.visible = true;
-        }
-        if let Some(wv) = &self.ext_popup.wv {
-            let _ = wv.focus();
-        }
-    }
-
-    pub fn measure_ext_popup(&mut self) {
-        #[cfg(windows)]
-        {
-            let p = self.proxy.clone();
+            self.ext_popup.win.set_focus();
             if let Some(wv) = &self.ext_popup.wv {
-                let _ = wv.evaluate_script_with_callback(
-                    "(function(){var d=document.documentElement,b=document.body||d;return [Math.max(d.scrollWidth,b.scrollWidth),Math.max(d.scrollHeight,b.scrollHeight)]})()",
-                    move |res| {
-                        let v: Value = serde_json::from_str(&res).unwrap_or(Value::Null);
-                        let w = v.get(0).and_then(Value::as_f64).unwrap_or(360.0);
-                        let h = v.get(1).and_then(Value::as_f64).unwrap_or(400.0);
-                        run(&p, move |app| {
-                            if app.ext_popup.visible {
-                                app.place_ext_popup(w.clamp(40.0, 800.0), h.clamp(30.0, 600.0));
-                            }
-                        });
-                    },
-                );
+                let _ = wv.focus();
             }
         }
     }

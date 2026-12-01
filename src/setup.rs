@@ -13,7 +13,7 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile, STGM_READ};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -123,7 +123,16 @@ fn desktop_lnk() -> Option<PathBuf> {
     Some(dirs::desktop_dir()?.join("RUB.lnk"))
 }
 
-fn make_shortcut(lnk: &Path, target: &Path) -> windows::core::Result<()> {
+pub(crate) fn set_app_identity(store: &IPropertyStore, app_id: &str) -> windows::core::Result<()> {
+    unsafe {
+        let mut value = crate::jumplist::pv_str(app_id);
+        let result = store.SetValue(&PKEY_AppUserModel_ID, &value);
+        let _ = windows::Win32::System::Com::StructuredStorage::PropVariantClear(&mut value);
+        result
+    }
+}
+
+pub(crate) fn make_shortcut(lnk: &Path, target: &Path, arguments: &str, description: &str, icon: &Path, app_id: &str) -> windows::core::Result<()> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
@@ -131,11 +140,14 @@ fn make_shortcut(lnk: &Path, target: &Path) -> windows::core::Result<()> {
         if let Some(d) = target.parent() {
             l.SetWorkingDirectory(&HSTRING::from(d.as_os_str()))?;
         }
-        l.SetDescription(&HSTRING::from("RUB"))?;
-        l.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
-        // Same AppUserModelID as the running browser, so pinned shortcuts and windows group together.
+        l.SetDescription(&HSTRING::from(description))?;
+        if !arguments.is_empty() {
+            l.SetArguments(&HSTRING::from(arguments))?;
+        }
+        l.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0)?;
+        // A shortcut and its corresponding windows must use the same taskbar identity.
         let ps: IPropertyStore = l.cast()?;
-        ps.SetValue(&PKEY_AppUserModel_ID, &crate::jumplist::pv_str("RUB.Browser"))?;
+        set_app_identity(&ps, app_id)?;
         ps.Commit()?;
         if let Some(d) = lnk.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -144,6 +156,21 @@ fn make_shortcut(lnk: &Path, target: &Path) -> windows::core::Result<()> {
         pf.Save(&HSTRING::from(lnk.as_os_str()), true)?;
     }
     Ok(())
+}
+
+pub(crate) fn shortcut_has_arguments(lnk: &Path, arguments: &str) -> bool {
+    let read = || -> windows::core::Result<String> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let file: IPersistFile = link.cast()?;
+            file.Load(&HSTRING::from(lnk.as_os_str()), STGM_READ)?;
+            let mut value = [0u16; 512];
+            link.GetArguments(&mut value)?;
+            Ok(String::from_utf16_lossy(value.split(|&ch| ch == 0).next().unwrap_or(&value)))
+        }
+    };
+    read().is_ok_and(|value| value == arguments)
 }
 
 /// The profile the installed copy uses (`RUB_DATA_DIR` lets tests use a throwaway one).
@@ -207,11 +234,11 @@ fn install(dir: &Path, desktop: bool) -> Result<PathBuf, String> {
     reg::set_dword(UNINSTALL_KEY, "NoRepair", 1)?;
 
     if let Some(l) = start_menu_lnk() {
-        make_shortcut(&l, &target).map_err(|e| e.message().to_string())?;
+        make_shortcut(&l, &target, "", "RUB", &target, "RUB.Browser").map_err(|e| e.message().to_string())?;
     }
     if desktop {
         if let Some(l) = desktop_lnk() {
-            let _ = make_shortcut(&l, &target);
+            let _ = make_shortcut(&l, &target, "", "RUB", &target, "RUB.Browser");
         }
     }
     // An existing default-browser registration is re-pointed by the installed

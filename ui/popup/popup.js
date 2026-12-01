@@ -118,9 +118,37 @@
     return t("m_mem").replace("{v}", amount);
   }
 
+  function siteProtection(d) {
+    if (!d.adblock) return null;
+    const row = el(`<div class="mrow">${ic("shield", 16)}<span class="lbl"></span><label class="switch"><input type="checkbox"><span></span></label></div>`);
+    const label = t("m_adblock_site");
+    row.querySelector(".lbl").textContent = label;
+    row.title = d.adblock.site;
+    const input = row.querySelector("input");
+    input.checked = d.adblock.on;
+    input.setAttribute("aria-label", `${label} (${d.adblock.site})`);
+    input.onchange = () => act("toggle_site_adblock");
+    return row;
+  }
+
   // ------------------------------------------------------------ main menu
   R.menu = (d) => {
     const box = el('<div class="pad"></div>');
+    if (d.kind === "webapp") {
+      box.append(...[
+        mi("window", t("m_webapp_browser"), { click: () => act("web_app_open_in_browser") }),
+        d.back && mi("back", t("back"), { click: () => BRRR.send("back") }),
+        d.forward && mi("forward", t("forward"), { click: () => BRRR.send("forward") }),
+        mi("reload", t("reload"), { click: () => BRRR.send("reload") }),
+        d.translate && mi("translate", t("m_translate"), { click: () => act("translate_page") }),
+        siteProtection(d),
+        d.webApp?.installed && sep(),
+        d.webApp?.installed && mi("copy", t("m_webapp_shortcuts"), { click: () => act("install_web_app") }),
+        d.webApp?.installed && mi("trash", t("m_webapp_remove"), { click: () => act("remove_web_app") }),
+      ].filter(Boolean));
+      root.append(box);
+      return;
+    }
     if (d.update) {
       const up = mi("download", t("up_restart_menu").replace("{v}", d.update), { click: () => act("update_restart") });
       up.style.color = "var(--accent-2)";
@@ -141,6 +169,10 @@
       mi("history", t("m_history"), { sc: "Ctrl+H", click: () => act("history") }),
       mi("download", t("m_downloads"), { sc: "Ctrl+J", click: () => act("downloads") }),
       !LINUX && mi("puzzle", t("m_extensions"), { click: () => act("extensions") }),
+      d.webApp && !d.webApp.installed && mi("window", t("m_webapp_install"), { click: () => act("install_web_app") }),
+      d.webApp?.installed && mi("window", t("m_webapp_open"), { click: () => act("open_web_app") }),
+      d.webApp?.installed && mi("copy", t("m_webapp_shortcuts"), { click: () => act("install_web_app") }),
+      d.webApp?.installed && mi("trash", t("m_webapp_remove"), { click: () => act("remove_web_app") }),
       mi("doc", t("m_open_file"), { sc: "Ctrl+O", click: () => act("open_file") }),
       sep()
     ].filter(Boolean));
@@ -162,7 +194,7 @@
     bc.checked = !!d.bmBar;
     bc.onchange = () => act("toggle_bm_bar");
     const themeRow = mi("brush", t("m_theme"), { click: () => act("themes") });
-    box.append(...[dark, bar, themeRow, sep(),
+    box.append(...[dark, bar, siteProtection(d), themeRow, sep(),
       mi("search", t("m_find"), { sc: "Ctrl+F", click: () => act("find") }),
       mi("translate", t("m_translate"), { click: () => act("translate") }),
       mi("camera", t("m_capture"), { sc: "Ctrl+Shift+S", click: () => act("capture_region") }),

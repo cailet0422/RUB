@@ -6,7 +6,7 @@
   --btn-r: 8px;
   --omni-r: 17px;
   --fs: 12.5px;
-  --tab-max: 232px;
+  --tab-max: 248px;
   --frame-text: var(--text);
   --frame-text-2: var(--text-2);
   --frame-hover: var(--hover);
@@ -39,13 +39,20 @@ body.max .edge { display: none; }
   color: var(--frame-text);
 }
 .wbadge { height: 24px; align-self: center; margin: 0 4px 0 2px; padding: 0 10px 0 8px; border-radius: 12px; display: none; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; flex: none; }
-body.kind-incognito .wbadge, body.kind-mobile .wbadge { display: flex; }
+body.kind-incognito .wbadge, body.kind-mobile .wbadge, body.kind-webapp .wbadge { display: flex; }
 body.kind-incognito .wbadge { background: rgba(167, 139, 250, .2); color: #d8cbff; }
 body.kind-mobile .wbadge { background: rgba(255, 140, 66, .18); color: #ff8a3d; }
+#appmenu { display: none; }
+.kind-webapp .tabbar { height: 38px; align-items: center; }
+.kind-webapp .wbadge { gap: 8px; padding: 0 6px; margin: 0; max-width: min(45vw, 340px); }
+.kind-webapp .wbadge img { width: 20px; height: 20px; flex: none; object-fit: contain; }
+.kind-webapp .wbadge span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kind-webapp :is(.tabs, #newtab, .toolbar, .bmbar) { display: none; }
+.kind-webapp #appmenu { display: inline-flex; width: 31px; height: 29px; color: var(--frame-text); margin-right: 4px; }
 .tabs { display: flex; align-items: flex-end; min-width: 0; flex: 0 1 auto; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 4px; }
 .tabs::-webkit-scrollbar { display: none; }
 .tab {
-  position: relative; height: var(--tab-h); flex: 1 1 var(--tab-max); max-width: var(--tab-max); min-width: 38px; margin-right: 1px;
+  position: relative; height: calc(var(--tab-h) - 4px); flex: 0 1 auto; width: var(--tab-max); min-width: 38px; margin-right: 1px;
   display: flex; align-items: center; gap: 7px; padding: 0 6px 0 11px; border-radius: var(--tab-r) var(--tab-r) 0 0;
   color: var(--frame-text-2); cursor: default; transition: background .12s;
 }
@@ -72,12 +79,12 @@ body.kind-mobile .wbadge { background: rgba(255, 140, 66, .18); color: #ff8a3d; 
 /* tab shapes */
 body.tabs-pill .tabbar { align-items: center; }
 body.tabs-pill .tabs { align-items: center; }
-body.tabs-pill .tab { height: calc(var(--tab-h) - 12px); border-radius: 999px; margin-right: 4px; }
+body.tabs-pill .tab { height: calc(var(--tab-h) - 8px); border-radius: 999px; margin-right: 4px; }
 body.tabs-pill .tab.active { background: var(--chrome-tab); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
 body.tabs-pill .tab.active::before, body.tabs-pill .tab.active::after,
 body.tabs-square .tab.active::before, body.tabs-square .tab.active::after,
 body.tabs-underline .tab.active::before, body.tabs-underline .tab.active::after { display: none; }
-body.tabs-square .tab { border-radius: 0; height: var(--tab-h); }
+body.tabs-square .tab { border-radius: 0; }
 body.tabs-underline .tab { border-radius: 0; height: var(--tab-h); }
 body.tabs-underline .tab.active { background: transparent; color: var(--frame-text); }
 body.tabs-underline .tab.active::after { display: block; content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; width: auto; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
@@ -86,7 +93,7 @@ body.tabs-underline .tab:hover { background: var(--frame-hover); }
 .tab-icon { width: 16px; height: 16px; flex: none; display: flex; align-items: center; justify-content: center; color: inherit; opacity: .85; }
 .tab-icon img { width: 16px; height: 16px; border-radius: 3px; }
 .tab.sleeping .tab-icon { opacity: .45; filter: grayscale(.6); }
-.tab-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--fs); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.tab-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-size: calc(var(--fs) + .5px); text-overflow: ellipsis; }
 .tab-audio, .tab-close { width: 20px; height: 20px; border: 0; background: transparent; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: inherit; flex: none; padding: 0; opacity: .8; }
 .tab-audio:hover, .tab-close:hover { background: var(--chrome-active); opacity: 1; }
 .tab-audio.hidden { display: none; }
@@ -135,18 +142,14 @@ body.omni-outline .omnibox:hover { background: var(--chrome-hover); }
 .siteicon:hover { background: var(--chrome-hover); color: var(--chrome-text); opacity: 1; }
 #addr { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; height: 100%; font-size: calc(var(--fs) + 1px); color: var(--chrome-text); user-select: text; }
 #addr::placeholder { color: var(--chrome-text-2); opacity: .8; }
-.adchip {
-  display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px;
-  background: var(--chrome-hover); color: var(--accent-2); font-size: 11px; font-weight: 600; cursor: pointer; flex: none;
-}
-[data-theme="dark"] .adchip { color: var(--accent); }
-.adchip:hover { background: var(--chrome-active); }
-.adchip.paused { color: var(--chrome-text-2); opacity: .65; text-decoration: line-through; }
 .zoomchip { font-size: 11px; color: var(--chrome-text-2); background: var(--chrome-hover); border-radius: 6px; padding: 1px 6px; cursor: pointer; flex: none; }
 .star { width: 28px; height: 28px; border: 0; background: transparent; border-radius: 14px; color: var(--chrome-text-2); display: flex; align-items: center; justify-content: center; padding: 0; flex: none; }
 .star:hover { background: var(--chrome-hover); color: var(--chrome-text); }
 .star.on { color: #f5a524; }
 .star.drop-target { background: var(--accent-soft); color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.star.adblock[aria-pressed="true"] { color: var(--chrome-text); background: var(--accent-soft); }
+.star.adblock[aria-pressed="true"]:hover { background: var(--chrome-active); }
+.star.adblock:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .star.key.pending { color: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
 .star.tr.on { color: var(--accent); }
 .star.tr.busy { color: var(--accent); animation: pulse 1.2s ease-in-out infinite; }

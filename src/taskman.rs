@@ -289,13 +289,30 @@ impl App {
     /// Data for the main menu popup.
     pub fn menu_data(&self) -> Value {
         let z = self.tab(self.active()).map(|t| t.zoom).unwrap_or(1.0);
+        #[cfg(windows)]
+        let adblock = self.tab(self.active()).and_then(|tab| {
+            crate::app::adblock_site(&tab.url).map(|site| {
+                json!({ "site": site, "on": !self.is_site_adblock_allowed(&tab.url) })
+            })
+        }).filter(|_| self.store.settings.ad_blocking);
+        #[cfg(not(windows))]
+        let adblock: Option<Value> = None;
+        #[cfg(windows)]
+        let web_app = self.web_app_menu();
+        #[cfg(not(windows))]
+        let web_app = Value::Null;
         json!({
             "update": if self.update.state == "ready" { self.update.release.as_ref().map(|r| r.version.clone()) } else { None },
             "zoom": z,
             "theme": self.store.settings.theme,
             "dark": crate::app::theme_code(&self.store.settings.theme, &self.cw().window) == 2,
             "kind": self.cw().kind.as_str(),
-            "bmBar": self.store.settings.show_bookmark_bar,
+            "back": self.tab(self.active()).is_some_and(|tab| tab.can_back),
+            "forward": self.tab(self.active()).is_some_and(|tab| tab.can_fwd),
+            "bmBar": self.store.settings.show_bookmark_bar && self.cw().kind != WinKind::WebApp,
+            "translate": cfg!(windows) && self.tab(self.active()).is_some_and(|tab| crate::app::is_web(&tab.url)),
+            "adblock": adblock,
+            "webApp": web_app,
             "mem": self.task.last_total,
         })
     }

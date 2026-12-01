@@ -1,6 +1,6 @@
 [package]
 name = "rub"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2024"
 description = "RUB - a lightweight Rust web browser"
 
@@ -30,6 +30,7 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 adblock = "0.13.6"
+psl = "2"
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-future = "0.3"
