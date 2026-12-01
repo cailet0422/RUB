@@ -858,6 +858,29 @@ fn ensure_ytdlp(existing: Option<PathBuf>, req: &Req, progress: ProgressFn) -> R
     Ok((dest, true))
 }
 
+fn decode_console_bytes(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+        if !bytes.is_empty() {
+            unsafe {
+                let len = MultiByteToWideChar(CP_ACP, Default::default(), bytes, None);
+                if len > 0 {
+                    let mut wide = vec![0u16; len as usize];
+                    let written = MultiByteToWideChar(CP_ACP, Default::default(), bytes, Some(&mut wide));
+                    if written > 0 {
+                        return String::from_utf16_lossy(&wide[..written as usize]);
+                    }
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 fn read_lossy_lines<R: Read>(r: R, mut on_line: impl FnMut(&str) -> bool) {
     let mut br = BufReader::new(r);
     let mut buf = Vec::new();
@@ -866,7 +889,7 @@ fn read_lossy_lines<R: Read>(r: R, mut on_line: impl FnMut(&str) -> bool) {
         match br.read_until(b'\n', &mut buf) {
             Ok(0) | Err(_) => break,
             Ok(_) => {
-                let s = String::from_utf8_lossy(&buf);
+                let s = decode_console_bytes(&buf);
                 if !on_line(s.trim()) {
                     break;
                 }
@@ -875,14 +898,35 @@ fn read_lossy_lines<R: Read>(r: R, mut on_line: impl FnMut(&str) -> bool) {
     }
 }
 
+fn detect_js_runtime() -> Option<String> {
+    for name in ["deno", "node", "bun"] {
+        if let Some(path) = util::which(name) {
+            return Some(format!("{name}:{}", path.display()));
+        }
+    }
+    None
+}
+
 fn run_ytdlp(exe: &Path, page: &str, dir: &Path, ffmpeg: Option<&Path>, quality: Option<&str>, req: &Req, progress: ProgressFn) -> Result<PathBuf, String> {
+    static PRINT_SEQ: AtomicU64 = AtomicU64::new(1);
+    let print_file = std::env::temp_dir().join(format!(
+        "rub-ytdlp-out-{}-{}.txt",
+        std::process::id(),
+        PRINT_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_file(&print_file);
+
     let mut c = std::process::Command::new(exe);
     c.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     c.arg("--newline").arg("--no-playlist").arg("--no-mtime").arg("--no-colors");
+    if let Some(js_rt) = detect_js_runtime() {
+        c.arg("--js-runtimes").arg(js_rt);
+    }
     c.arg("-P").arg(dir);
     c.arg("-o").arg("%(title).120B [%(id)s].%(ext)s");
-    c.arg("--print").arg("after_move:filepath");
-    c.arg("--progress");
+    // `--print-to-file` always writes UTF-8 (avoids Windows CP949/ANSI stdout garbling for Korean/emoji titles).
+    c.arg("--print-to-file").arg("after_move:filepath").arg(&print_file);
+    c.arg("--no-simulate").arg("--progress");
     if let Some(ff) = ffmpeg {
         c.arg("--ffmpeg-location").arg(ff);
     }
@@ -950,15 +994,33 @@ fn run_ytdlp(exe: &Path, page: &str, dir: &Path, ffmpeg: Option<&Path>, quality:
     if canceled {
         let _ = child.wait();
         let _ = eh.join();
+        let _ = std::fs::remove_file(&print_file);
         return Err("canceled".into());
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     let _ = eh.join();
+    if let Ok(raw) = std::fs::read_to_string(&print_file) {
+        for line in raw.lines().rev() {
+            let trimmed = line.trim().trim_start_matches('\u{feff}');
+            if !trimmed.is_empty() && Path::new(trimmed).is_file() {
+                final_path = Some(PathBuf::from(trimmed));
+                break;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&print_file);
     match final_path {
         Some(p) if status.success() => Ok(p),
         _ => {
             let e = err_buf.lock().unwrap().clone();
-            let msg = e.lines().filter(|l| l.contains("ERROR")).last().unwrap_or("yt-dlp 오류").to_string();
+            let msg = e
+                .lines()
+                .filter(|l| l.contains("ERROR"))
+                .last()
+                .map(|l| l.trim().strip_prefix("ERROR:").unwrap_or(l).trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("yt-dlp 오류")
+                .to_string();
             Err(msg)
         }
     }
@@ -1328,5 +1390,6 @@ mod tests {
         assert!(super::skip_response_uri("https://www.youtube.com/youtubei/v1/reel/reel_item_watch"));
         assert!(super::skip_response_uri("https://yt3.ggpht.com/ytc/avatar=s88"));
         assert!(!super::skip_response_uri("https://cdn.example.com/movies/episode1.mp4"));
+        assert_eq!(super::decode_console_bytes("위대한 에너지.mp4".as_bytes()), "위대한 에너지.mp4");
     }
 }
