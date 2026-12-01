@@ -1315,7 +1315,7 @@ impl App {
                     toast = Some(("dl_done", json!({ "name": it.filename, "path": it.path, "id": id })));
                 }
                 Err(e) => {
-                    if e == "canceled" {
+                    if e == "canceled" || it.state == "canceled" {
                         it.state = "canceled".into();
                     } else {
                         it.state = "failed".into();

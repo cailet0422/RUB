@@ -136,12 +136,12 @@ impl App {
                 let Some(op) = self.dl_ops.get(&id).cloned() else { continue };
                 let (mut got, mut total) = (0i64, -1i64);
                 let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-                unsafe {
+                let state_known = unsafe {
                     let _ = op.BytesReceived(&mut got);
                     let _ = op.TotalBytesToReceive(&mut total);
-                    let _ = op.State(&mut state);
-                }
-                let mut is_progress = false;
+                    op.State(&mut state).is_ok()
+                };
+                let (mut is_progress, mut is_paused) = (false, false);
                 if let Some(it) = self.store.downloads.get_mut(id) {
                     if got >= 0 {
                         it.received = got;
@@ -150,12 +150,14 @@ impl App {
                         it.total = total;
                     }
                     is_progress = it.state == "progress";
+                    is_paused = it.state == "paused";
                 }
                 if is_progress {
                     self.record_dl_sample(id, got);
-                    if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED || state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
-                        state_changes.push(id);
-                    }
+                }
+                if state_known && (state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED ||
+                    (state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && !is_paused)) {
+                    state_changes.push(id);
                 }
             }
             for id in state_changes {
@@ -220,11 +222,10 @@ impl App {
     #[cfg(not(windows))]
     pub fn on_gtk_download_progress(&mut self, gid: u64, got: i64, total: i64) {
         let Some(id) = self.dl_id_of(gid) else { return };
-        if let Some(it) = self.store.downloads.get_mut(id) {
-            it.received = got;
-            if total > 0 {
-                it.total = total;
-            }
+        let Some(it) = self.store.downloads.get_mut(id).filter(|it| it.state != "canceled") else { return };
+        it.received = got;
+        if total > 0 {
+            it.total = total;
         }
         self.record_dl_sample(id, got);
         self.push_downloads(false);
@@ -245,7 +246,7 @@ impl App {
                     it.received = it.total;
                 }
                 toast = Some(("dl_done", json!({ "name": it.filename, "path": it.path, "id": id })));
-            } else if canceled {
+            } else if canceled || it.state == "canceled" {
                 it.state = "canceled".into();
             } else {
                 it.state = "failed".into();
@@ -253,9 +254,7 @@ impl App {
                 toast = Some(("dl_failed", json!({ "name": it.filename })));
             }
         }
-        self.store.save_downloads();
-        self.push_downloads(true);
-        self.pages_send("downloads_changed", json!({}));
+        self.publish_download_state(id);
         if let Some((k, d)) = toast {
             self.toast(k, d);
         }
@@ -388,18 +387,17 @@ impl App {
     #[cfg(windows)]
     pub fn on_dl_progress(&mut self, id: u64) {
         let Some(op) = self.dl_ops.get(&id) else { return };
+        let Some(it) = self.store.downloads.get_mut(id).filter(|it| it.state != "canceled") else { return };
         let (mut got, mut total) = (0i64, -1i64);
         unsafe {
             let _ = op.BytesReceived(&mut got);
             let _ = op.TotalBytesToReceive(&mut total);
         }
-        if let Some(it) = self.store.downloads.get_mut(id) {
-            if got >= 0 {
-                it.received = got;
-            }
-            if total > 0 || it.total <= 0 {
-                it.total = total;
-            }
+        if got >= 0 {
+            it.received = got;
+        }
+        if total > 0 || it.total <= 0 {
+            it.total = total;
         }
         self.record_dl_sample(id, got);
         self.push_downloads(false);
@@ -415,6 +413,10 @@ impl App {
                 return;
             }
             let _ = op.InterruptReason(&mut reason);
+        }
+        if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS
+            && self.store.downloads.get(id).is_some_and(|it| it.state == "canceled") {
+            return;
         }
         let path = pwstr_get(|p| unsafe { op.ResultFilePath(p) });
         let lang = self.store.settings.language.clone();
@@ -435,7 +437,7 @@ impl App {
             } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
                 if it.state == "paused" {
                     // keep paused
-                } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+                } else if it.state == "canceled" || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
                     it.state = "canceled".into();
                     it.finished = util::now_ms();
                 } else {
@@ -448,8 +450,10 @@ impl App {
                 it.state = "progress".into();
             }
         }
-        let st = self.store.downloads.get(id).map(|i| i.state.clone()).unwrap_or_default();
-        if st == "done" || st == "canceled" || st == "failed" {
+        let terminal = self.store.downloads.get(id).map_or(state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, |it| {
+            matches!(it.state.as_str(), "done" | "canceled" | "failed")
+        });
+        if terminal {
             self.dl_ops.remove(&id);
             self.dl_stats.remove(&id);
         }
@@ -462,7 +466,7 @@ impl App {
     pub fn publish_download_state(&mut self, id: u64) {
         self.store.save_downloads();
         self.push_downloads(true);
-        if let Some(item) = self.store.downloads.get(id) {
+        if let Some(item) = self.store.downloads.get(id).filter(|it| it.state != "canceled") {
             self.pages_send("dl_progress", json!([self.dl_item_json(item)]));
         }
         self.pages_send("downloads_changed", json!({}));
@@ -502,8 +506,9 @@ impl App {
                 total_speed += st.speed_bps;
             }
         }
-        let has_history = self.store.downloads.items.iter().any(|i| i.state != "progress" && i.state != "paused");
-        let recent: Vec<Value> = self.store.downloads.items.iter().rev().take(6).map(|i| self.dl_item_json(i)).collect();
+        let listed = self.store.downloads.items.iter().filter(|i| i.state != "canceled");
+        let has_history = listed.clone().any(|i| !matches!(i.state.as_str(), "progress" | "paused"));
+        let recent: Vec<Value> = listed.rev().take(6).map(|i| self.dl_item_json(i)).collect();
         json!({
             "active": active.len(),
             "progress": if tot > 0 { got as f64 / tot as f64 } else { -1.0 },
@@ -540,7 +545,7 @@ impl App {
     }
 
     pub fn downloads_json(&self) -> Value {
-        let items: Vec<Value> = self.store.downloads.items.iter().map(|i| self.dl_item_json(i)).collect();
+        let items: Vec<Value> = self.store.downloads.items.iter().filter(|i| i.state != "canceled").map(|i| self.dl_item_json(i)).collect();
         json!({ "items": items, "labels": self.store.downloads.labels })
     }
 
@@ -573,26 +578,25 @@ impl App {
                 }
             }
             "cancel" => {
-                let mut signaled = false;
+                if !matches!(it.state.as_str(), "progress" | "paused") {
+                    return json!({ "ok": false });
+                }
                 if let Some(op) = self.dl_ops.get(&id) {
-                    signaled = true;
                     #[cfg(windows)]
-                    unsafe {
-                        let _ = op.Cancel();
+                    if unsafe { op.Cancel() }.is_err() {
+                        self.on_dl_state(id);
+                        return json!({ "ok": false });
                     }
                     #[cfg(not(windows))]
                     crate::hooks::cancel_download(*op);
                 }
                 if let Some(c) = self.dl_cancel.get(&id) {
-                    signaled = true;
                     c.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                if !signaled {
-                    self.dl_stats.remove(&id);
-                    if let Some(i) = self.store.downloads.get_mut(id) {
-                        i.state = "canceled".into();
-                        i.finished = util::now_ms();
-                    }
+                self.dl_stats.remove(&id);
+                if let Some(i) = self.store.downloads.get_mut(id) {
+                    i.state = "canceled".into();
+                    i.finished = util::now_ms();
                 }
             }
             // WebKitGTK can't pause a download.
@@ -737,7 +741,7 @@ impl App {
 
     /// Clear completed/failed/canceled download history records without deleting files on disk.
     pub fn dl_clear_history(&mut self) -> Value {
-        let before = self.store.downloads.items.len();
+        let before = self.store.downloads.items.iter().filter(|i| i.state != "canceled").count();
         self.store.downloads.items.retain(|i| i.state == "progress" || i.state == "paused");
         let n = before - self.store.downloads.items.len();
         self.store.save_downloads();

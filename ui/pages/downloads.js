@@ -362,6 +362,12 @@
     const d = await BRRR.call("get_downloads");
     items = d.items || [];
     labels = d.labels || [];
+    if (sel.size) {
+      const visibleIds = new Set(items.map(i => i.id));
+      for (const id of sel) {
+        if (!visibleIds.has(id)) sel.delete(id);
+      }
+    }
     render();
   }
 
