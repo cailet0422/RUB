@@ -8,7 +8,8 @@ use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
+    ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
+    DownloadStartingEventHandler, FaviconChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler, GetFaviconCompletedHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler, SourceChangedEventHandler,
     TrySuspendCompletedHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
@@ -283,7 +284,7 @@ pub fn set_theme(wv: &WebView, theme: wry::Theme) {
 }
 
 /// Build a content (tab) webview.
-pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: bool, parent: isize, kind: WinKind) -> wry::Result<WebView> {
+pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: bool, parent: isize, kind: WinKind, scope: Option<String>) -> wry::Result<WebView> {
     let p1 = c.proxy.clone();
     let p2 = c.proxy.clone();
     let p3 = c.proxy.clone();
@@ -313,6 +314,15 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
             run(&p3, move |app| app.on_tab_load(id, fin, url))
         })
         .with_navigation_handler(move |url| {
+            if let Some(scope) = &scope {
+                if url == "about:blank" || crate::webapp::in_scope(scope, &url) {
+                    return true;
+                }
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    run(&p4, move |app| app.open_in_browser(Some(url)));
+                }
+                return false;
+            }
             if url.starts_with("file:") {
                 if let Some(path) = util::path_from_file_url(&url) {
                     let ext = util::ext_of(&path.to_string_lossy());
@@ -325,6 +335,12 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
             true
         })
         .with_new_window_req_handler(move |url, _features| {
+            if kind == WinKind::WebApp {
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    run(&p5, move |app| app.open_in_browser(Some(url)));
+                }
+                return NewWindowResponse::Deny;
+            }
             let recent_bg = LAST_BG_CLICK.with(|c| {
                 let hit = c.get().is_some_and(|t| t.elapsed() < Duration::from_millis(700));
                 if hit { c.set(None); }
@@ -334,7 +350,7 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
             let activate = !bg;
             let new_id = next_tab_id();
             let parent = TAB_PARENTS.with(|parents| parents.borrow().get(&id).copied()).unwrap_or(parent);
-            let built = ctx().and_then(|cc| build_tab(&cc, new_id, None, Rect::default(), false, parent, kind).ok());
+            let built = ctx().and_then(|cc| build_tab(&cc, new_id, None, Rect::default(), false, parent, kind, None).ok());
             match built {
                 Some(wv) => {
                     let core = wv.webview();
@@ -356,6 +372,7 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
     let wv = b.build_as_child(&Parent(parent))?;
     crate::adblock_win::attach(&wv, id, c.proxy.clone(), c.ad_blocking.clone(), c.adblock_allowlist.clone(), c.adblock_custom_rules.clone());
     attach_tab_hooks(&wv, id, &c.proxy);
+    attach_translation_menu(&wv, id, c);
     attach_accel(&wv, Src::Tab(id), &c.proxy);
     crate::passwords::attach(&wv, id, &c.proxy);
     if let Some(u) = url {
@@ -368,6 +385,85 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
 pub fn pwstr_get(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
     let mut p = PWSTR::null();
     if f(&mut p).is_ok() { take_pwstr(p) } else { String::new() }
+}
+
+fn selection_translation_url(language: &str, text: &str) -> Option<String> {
+    let selected = text.trim();
+    if selected.is_empty() || selected.chars().nth(5000).is_some() {
+        return None;
+    }
+    let mut target = url::Url::parse("https://translate.google.com/").ok()?;
+    target.query_pairs_mut().append_pair("sl", "auto").append_pair("tl", language);
+    target.query_pairs_mut().append_pair("text", selected).append_pair("op", "translate");
+    Some(target.into())
+}
+
+fn attach_translation_menu(webview: &WebView, tab: u64, context: &Ctx) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let Ok(core) = webview.webview().cast::<ICoreWebView2_11>() else { return };
+    let Ok(env) = context.env.cast::<ICoreWebView2Environment9>() else { return };
+    let proto = context.proto.clone();
+    let proxy = context.proxy.clone();
+    let selection_url = Rc::new(RefCell::new(None::<String>));
+    let mut commands = None::<(&str, [ICoreWebView2ContextMenuItem; 2])>;
+    unsafe {
+        let _ = core.add_ContextMenuRequested(&ContextMenuRequestedEventHandler::create(Box::new(move |sender, args| {
+            let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+            let address = pwstr_get(|out| sender.Source(out));
+            if !crate::app::is_web(&address) {
+                return Ok(());
+            }
+            let hit = args.ContextMenuTarget()?;
+            let mut editable = windows::core::BOOL::default();
+            hit.IsEditable(&mut editable)?;
+            let selection = if editable.as_bool() { String::new() } else { pwstr_get(|out| hit.SelectionText(out)) };
+            let language = proto.lang.lock().ok().map(|lang| lang.clone()).unwrap_or_default();
+            let (language, labels) = match language.as_str() {
+                "en" => ("en", ["Translate selected text (Google)", "Translate page"]),
+                "ja" => ("ja", ["選択したテキストを翻訳 (Google)", "ページを翻訳"]),
+                _ => ("ko", ["선택한 텍스트 번역 (Google)", "페이지 번역"]),
+            };
+            *selection_url.borrow_mut() = selection_translation_url(language, &selection);
+            if commands.as_ref().is_none_or(|(current, _)| *current != language) {
+                let create = |index: usize| -> windows::core::Result<ICoreWebView2ContextMenuItem> {
+                    let item = env.CreateContextMenuItem(&HSTRING::from(labels[index]), None::<&IStream>, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
+                    let target = selection_url.clone();
+                    let proxy = proxy.clone();
+                    item.add_CustomItemSelected(&CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                        if index == 1 {
+                            run(&proxy, move |app| app.start_tab_translate(tab, None, None));
+                        } else if let Some(url) = target.borrow().clone() {
+                            run(&proxy, move |app| {
+                                if let Some(win) = app.win_of_tab(tab) {
+                                    if app.kind_of_tab(tab) == WinKind::WebApp {
+                                        app.open_in_browser(Some(url));
+                                    } else {
+                                        app.new_tab_in(win, Some(&url), true, Some(tab));
+                                    }
+                                }
+                            });
+                        }
+                        Ok(())
+                    })), &mut 0)?;
+                    Ok(item)
+                };
+                commands = Some((language, [create(0)?, create(1)?]));
+            }
+            let Some((_, items)) = &commands else { return Ok(()) };
+            let menu = args.MenuItems()?;
+            let mut count = 0;
+            menu.Count(&mut count)?;
+            for (index, item) in items.iter().enumerate() {
+                if index == 1 || selection_url.borrow().is_some() {
+                    menu.InsertValueAtIndex(count, item)?;
+                    count += 1;
+                }
+            }
+            Ok(())
+        })), &mut 0);
+    }
 }
 
 pub fn read_stream(stream: &IStream) -> Vec<u8> {

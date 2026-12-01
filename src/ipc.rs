@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use wry::WebView;
 
 use crate::app::{App, NEWTAB, is_web};
-use crate::hooks::{Src, run};
+use crate::hooks::{Src, WinKind, run};
 use crate::{extensions, protocol, util};
 
 fn s(m: &Value, k: &str) -> String {
@@ -402,7 +402,7 @@ impl App {
                         }
                     }
                     "close" => self.close_tab(id),
-                    "move_new_window" => self.detach_tab(id, None),
+                    "move_new_window" if self.kind_of_tab(id) != WinKind::WebApp => self.detach_tab(id, None),
                     "move_to_window" => {
                         let target = u(m, "target");
                         if self.move_tab_to_window(id, target, usize::MAX) {
@@ -586,9 +586,8 @@ impl App {
                 ok
             }
             "site_adblock_toggle" => {
-                let host = s(m, "host");
                 self.hide_popup();
-                self.toggle_site_adblock(&host);
+                self.toggle_site_adblock(&s(m, "host"));
                 ok
             }
             "site_adblock_pick" => {
@@ -683,6 +682,7 @@ impl App {
                     "find" => "find",
                     "find_next" => "find_next",
                     "find_prev" => "find_prev",
+                    "translate_page" if matches!(src, Src::Ui(_) | Src::Popup) => "translate_page",
                     "view_source" => "view_source",
                     "save_page" => "save_page",
                     "open_clear_data" => "open_clear_data",
@@ -694,6 +694,15 @@ impl App {
                     "zoom_reset" => "zoom_reset",
                     "toggle_dark" => "toggle_dark",
                     "toggle_bm_bar" => "toggle_bm_bar",
+                    #[cfg(windows)]
+                    "toggle_site_adblock" => "toggle_site_adblock",
+                    #[cfg(windows)]
+                    "install_web_app" => "install_web_app",
+                    #[cfg(windows)]
+                    "open_web_app" => "open_web_app",
+                    "web_app_open_in_browser" => "web_app_open_in_browser",
+                    #[cfg(windows)]
+                    "remove_web_app" => "remove_web_app",
                     "clear_data" => "clear_data",
                     "quit" => "quit",
                     "focus_address" => "focus_address",

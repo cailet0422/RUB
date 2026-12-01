@@ -798,8 +798,8 @@
       s.innerHTML = `<h2>${ic(sec.icon, 16)}<span></span></h2><div class="set-card"></div>`;
       s.querySelector("h2 span").textContent = t(sec.title);
       const card = s.querySelector(".set-card");
+      sec.rows?.filter((r) => !r.when || r.when()).forEach((r) => card.append(row(r)));
       if (sec.custom) sec.custom(card);
-      else sec.rows.filter((r) => !r.when || r.when()).forEach((r) => card.append(row(r)));
       container.append(s);
     });
     content.scrollTop = scrollY;

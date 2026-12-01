@@ -2298,7 +2298,7 @@ dependencies = [
 
 [[package]]
 name = "rub"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "adblock",
  "aes",
@@ -2315,6 +2315,7 @@ dependencies = [
  "include_dir",
  "libc",
  "percent-encoding",
+ "psl",
  "quick-xml 0.42.0",
  "rfd",
  "serde",

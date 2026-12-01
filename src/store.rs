@@ -36,7 +36,9 @@ pub struct Settings {
     pub language: String,
     pub theme: String,
     pub force_dark_web: bool,
+    #[serde(alias = "adblock_enabled")]
     pub ad_blocking: bool,
+    #[serde(alias = "adblock_exceptions")]
     pub adblock_allowlist: Vec<String>,
     pub adblock_custom_rules: HashMap<String, Vec<String>>,
     pub translate_engine: String,
@@ -692,10 +694,28 @@ impl Store {
         let mut bookmarks: Bookmarks = load(&dir.join("bookmarks.json"));
         bookmarks.fix_ids();
         let mut downloads: Downloads = load(&dir.join("downloads.json"));
+        let mut downloads_dirty = false;
         for it in downloads.items.iter_mut() {
+            if (it.state == "progress" || (it.state == "failed" && it.error == "interrupted" && it.finished == 0)) &&
+                it.source == "web" && it.total > 0 && it.started > 0 && Path::new(&it.path).is_absolute() {
+                if let Ok(file) = std::fs::metadata(&it.path) {
+                    let modified = file.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+                    if let Some(modified) = modified.filter(|time| time.as_millis() >= u128::from(it.started)) {
+                        if file.is_file() && file.len() == it.total as u64 {
+                            it.state = "done".into();
+                            it.received = it.total;
+                            it.finished = modified.as_millis() as u64;
+                            it.error.clear();
+                            downloads_dirty = true;
+                            continue;
+                        }
+                    }
+                }
+            }
             if it.state == "progress" || it.state == "paused" {
                 it.state = "failed".into();
                 it.error = "interrupted".into();
+                downloads_dirty = true;
             }
         }
         Store {
@@ -708,7 +728,7 @@ impl Store {
             vault: load(&dir.join("passwords.json")),
             dir,
             history_dirty: false,
-            downloads_dirty: false,
+            downloads_dirty,
         }
     }
     pub fn save_settings(&self) {

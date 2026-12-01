@@ -15,7 +15,7 @@ const ICON_VERSION: &str = "ruby-1";
 
 fn master(kind: WinKind) -> image::RgbaImage {
     let bytes = match kind {
-        WinKind::Normal => RUBY,
+        WinKind::Normal | WinKind::WebApp => RUBY,
         WinKind::Incognito => INCOGNITO,
         WinKind::Mobile => MOBILE,
     };
@@ -82,6 +82,10 @@ pub fn window_icon_for(kind: WinKind) -> Icon {
 
 fn png_of(size: u32, kind: WinKind) -> Option<Vec<u8>> {
     let img = image::RgbaImage::from_raw(size, size, rgba_for(size, kind))?;
+    rgba_png(img)
+}
+
+fn rgba_png(img: image::RgbaImage) -> Option<Vec<u8>> {
     let mut png = std::io::Cursor::new(Vec::new());
     img.write_to(&mut png, image::ImageFormat::Png).ok()?;
     Some(png.into_inner())
@@ -89,8 +93,31 @@ fn png_of(size: u32, kind: WinKind) -> Option<Vec<u8>> {
 
 /// Multi-size .ico (PNG entries) for one window kind.
 pub fn ico_bytes(kind: WinKind) -> Vec<u8> {
+    encode_ico(|size| png_of(size, kind))
+}
+
+#[cfg(windows)]
+pub fn web_app_ico(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(24 * 1024 * 1024);
+    reader.limits(limits);
+    let original = reader.decode().ok()?;
+    Some(encode_ico(|size| {
+        let scaled = original.resize(size, size, image::imageops::FilterType::Lanczos3).into_rgba8();
+        let mut square = image::RgbaImage::new(size, size);
+        let x = i64::from((size - scaled.width()) / 2);
+        let y = i64::from((size - scaled.height()) / 2);
+        image::imageops::overlay(&mut square, &scaled, x, y);
+        rgba_png(square)
+    }))
+}
+
+fn encode_ico(png: impl Fn(u32) -> Option<Vec<u8>>) -> Vec<u8> {
     let sizes = [16u32, 24, 32, 48, 64, 256];
-    let pngs: Vec<(u32, Vec<u8>)> = sizes.iter().filter_map(|&s| png_of(s, kind).map(|p| (s, p))).collect();
+    let pngs: Vec<(u32, Vec<u8>)> = sizes.into_iter().filter_map(|size| png(size).map(|data| (size, data))).collect();
     let mut out = Vec::new();
     out.extend_from_slice(&[0, 0, 1, 0]);
     out.extend_from_slice(&(pngs.len() as u16).to_le_bytes());

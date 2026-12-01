@@ -189,7 +189,7 @@ window.ThemeEditor = (function () {
     wrap.append(row("th_radius", range("radius", 0, 18, 10, "px")));
     wrap.append(row("th_density", seg("density", [["compact", "th_compact"], ["normal", "th_normal"], ["comfortable", "th_comfortable"]], "normal")));
     wrap.append(row("th_omnibox", seg("omnibox", [["filled", "th_filled"], ["outline", "th_outline"], ["square", "th_square"]], "filled")));
-    wrap.append(row("th_tab_width", range("tabMax", 120, 320, 232, "px")));
+    wrap.append(row("th_tab_width", range("tabMax", 120, 320, 248, "px")));
     const home = document.createElement("label");
     home.className = "switch";
     home.innerHTML = '<input type="checkbox"><span></span>';

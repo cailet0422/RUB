@@ -411,7 +411,9 @@ impl App {
         let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
         let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
         unsafe {
-            let _ = op.State(&mut state);
+            if op.State(&mut state).is_err() {
+                return;
+            }
             let _ = op.InterruptReason(&mut reason);
         }
         let path = pwstr_get(|p| unsafe { op.ResultFilePath(p) });
@@ -451,12 +453,19 @@ impl App {
             self.dl_ops.remove(&id);
             self.dl_stats.remove(&id);
         }
-        self.store.save_downloads();
-        self.push_downloads(true);
-        self.pages_send("downloads_changed", json!({}));
+        self.publish_download_state(id);
         if let Some((k, d)) = toast {
             self.toast(k, d);
         }
+    }
+
+    pub fn publish_download_state(&mut self, id: u64) {
+        self.store.save_downloads();
+        self.push_downloads(true);
+        if let Some(item) = self.store.downloads.get(id) {
+            self.pages_send("dl_progress", json!([self.dl_item_json(item)]));
+        }
+        self.pages_send("downloads_changed", json!({}));
     }
 
     fn dl_item_json(&self, it: &DlItem) -> Value {

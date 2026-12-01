@@ -99,7 +99,8 @@ fn load_engine() -> Option<Engine> {
     let mut set = FilterSet::new(false);
     let opts = ParseOptions { rule_types: RuleTypes::All, ..ParseOptions::default() };
     set.add_filter_list(rules, opts.clone());
-    set.add_filter_list(EXTRA_AD_RULES.to_string(), opts);
+    set.add_filter_list(EXTRA_AD_RULES.to_string(), opts.clone());
+    set.add_filter_list(include_str!("../assets/adblock/rub-domestic.txt").to_string(), opts);
     Some(Engine::new_with_filter_set(set))
 }
 

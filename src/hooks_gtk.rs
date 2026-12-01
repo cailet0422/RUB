@@ -230,7 +230,7 @@ pub fn build_overlay(handle: isize, url: &str, bg: (u8, u8, u8, u8), theme: u8, 
 }
 
 /// Build a content (tab) webview.
-pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: bool, parent: isize, kind: WinKind) -> wry::Result<WebView> {
+pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: bool, parent: isize, kind: WinKind, _scope: Option<String>) -> wry::Result<WebView> {
     build_tab_inner(c, id, url, bounds, visible, parent, kind, None)
 }
 
