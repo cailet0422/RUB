@@ -370,11 +370,9 @@ pub fn forget(tab: u64) {
 }
 
 #[cfg(windows)]
-pub fn start_ad_picker(wv: &WebView, lang: &str) {
-    const PICKER_JS: &str = include_str!("../ui/shared/adblock-picker.js");
+pub fn eval_in_tab(wv: &WebView, expr: &str) {
     let core = wv.webview();
-    let lang_js = serde_json::to_string(lang).unwrap_or_else(|_| "\"ko\"".into());
-    let expr = format!("window.__rubPickerLang = {lang_js};\n{PICKER_JS}");
+    let expr = expr.to_string();
     cdp_fire(&core, "Runtime.addBinding", &json!({ "name": "__rubInput", "executionContextName": "brrr" }));
     let core2 = core.clone();
     unsafe {
@@ -406,6 +404,19 @@ pub fn start_ad_picker(wv: &WebView, lang: &str) {
         }));
         let _ = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.getFrameTree"), &HSTRING::from("{}"), &h);
     }
+}
+
+#[cfg(not(windows))]
+pub fn eval_in_tab(wv: &WebView, expr: &str) {
+    let _ = wv.evaluate_script(expr);
+}
+
+#[cfg(windows)]
+pub fn start_ad_picker(wv: &WebView, lang: &str) {
+    const PICKER_JS: &str = include_str!("../ui/shared/adblock-picker.js");
+    let lang_js = serde_json::to_string(lang).unwrap_or_else(|_| "\"ko\"".into());
+    let expr = format!("window.__rubPickerLang = {lang_js};\n{PICKER_JS}");
+    eval_in_tab(wv, &expr);
 }
 
 #[cfg(not(windows))]

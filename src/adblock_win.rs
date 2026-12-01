@@ -160,16 +160,63 @@ fn is_yt_empty_json_ad(url: &str) -> bool {
         && (lower.contains("/youtubei/v1/ad_break")
             || lower.contains("/get_midroll_info")
             || lower.contains("/api/stats/ads")
-            || lower.contains("/ptracking"))
+            || lower.contains("/ptracking")
+            || lower.contains("/pagead/")
+            || lower.contains("/pcs/activeview"))
 }
 
 fn is_ad_status_surrogate(url: &str) -> bool {
     url.to_ascii_lowercase().contains("static.doubleclick.net/instream/ad_status.js")
 }
 
+fn is_youtube_host(host: &str) -> bool {
+    host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
+}
+
+/// Skip the EasyList engine on high-volume known-safe YouTube CDN/API endpoints
+/// so Shorts comments/avatars and video playback start without UI-thread overhead.
+fn is_fast_allow_yt(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else { return false };
+    let Some(host) = parsed.host_str() else { return false };
+    let h = host.to_ascii_lowercase();
+    if h == "googlevideo.com" || h.ends_with(".googlevideo.com") {
+        // Non-ad googlevideo streams bypass EasyList completely.
+        return !parsed.query_pairs().any(|(k, _)| matches!(k.as_ref(), "oad" | "adformat"));
+    }
+    if h == "ytimg.com"
+        || h.ends_with(".ytimg.com")
+        || h == "yt3.ggpht.com"
+        || h == "yt3.googleusercontent.com"
+        || h == "fonts.gstatic.com"
+        || h == "fonts.googleapis.com"
+        || h == "jnn-pa.googleapis.com"
+    {
+        return true;
+    }
+    if is_youtube_host(&h) {
+        let p = parsed.path();
+        if p.starts_with("/youtubei/v1/") && !p.contains("ad_break") {
+            return true;
+        }
+        if p.starts_with("/s/player/") || p.starts_with("/s/desktop/") {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn cosmetic_selectors_for(url: &str) -> Vec<String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Vec::new();
+    }
+    // YouTube uses the lean, dedicated CSS in adblock-video.js; skip injecting 600 generic EasyList
+    // selectors into YouTube's massive Polymer DOM to avoid Shorts/comments style recalc lag.
+    if let Ok(parsed) = url::Url::parse(url) {
+        if let Some(h) = parsed.host_str() {
+            if is_youtube_host(&h.to_ascii_lowercase()) {
+                return Vec::new();
+            }
+        }
     }
     ENGINE.with(|engine| {
         let Some(e) = engine.as_ref() else { return Vec::new() };
@@ -259,6 +306,9 @@ pub fn apply_custom_css(
 }
 
 fn blocked(url: &str, source: &str, kind: &str, method: &str) -> bool {
+    if is_fast_allow_yt(url) {
+        return false;
+    }
     if is_googlevideo_ad_stream(url) {
         return true;
     }
@@ -346,7 +396,7 @@ pub fn attach(
                 }
                 let request = args.Request()?;
                 let uri = pwstr_get(|out| request.Uri(out));
-                if protocol::is_internal(&uri) || !(uri.starts_with("https://") || uri.starts_with("http://")) {
+                if protocol::is_internal(&uri) || !(uri.starts_with("https://") || uri.starts_with("http://")) || is_fast_allow_yt(&uri) {
                     return Ok(());
                 }
                 let headers = request.Headers()?;
@@ -438,6 +488,10 @@ mod tests {
         assert!(blocked("https://rr1---sn.googlevideo.com/videoplayback?expire=1&oad=1", yt, "media", "GET"));
         assert!(!blocked("https://rr1---sn.googlevideo.com/videoplayback?expire=1&itag=251", yt, "media", "GET"));
         assert!(!blocked("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", yt, "xmlhttprequest", "POST"));
+        assert!(!blocked("https://www.youtube.com/youtubei/v1/reel/reel_item_watch?prettyPrint=false", yt, "xmlhttprequest", "POST"));
+        assert!(!blocked("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", yt, "xmlhttprequest", "POST"));
+        assert!(!blocked("https://yt3.ggpht.com/ytc/avatar=s88", yt, "image", "GET"));
+        assert!(!blocked("https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/Create", yt, "xmlhttprequest", "POST"));
 
         let chzzk = "https://chzzk.naver.com/live/123";
         assert!(blocked("https://gfp.veta.naver.com/adcall?unit=test", chzzk, "xmlhttprequest", "GET"));
@@ -460,7 +514,7 @@ mod tests {
         let naver_sels = super::cosmetic_selectors_for("https://www.naver.com/");
         assert!(naver_sels.iter().any(|s| s.contains("veta_top")));
         let yt_sels = super::cosmetic_selectors_for("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-        assert!(!yt_sels.is_empty());
+        assert!(yt_sels.is_empty());
     }
 
     #[test]

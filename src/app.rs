@@ -42,6 +42,11 @@ pub struct Tab {
     pub opener: Option<u64>,
     pub pinned: bool,
     pub ads_blocked: u32,
+    pub tr_state: String,
+    pub tr_error: String,
+    pub tr_engine: String,
+    pub tr_target: String,
+    pub tr_token: String,
     /// Saved logins offered on this page: (isolated world context id, origin, count)
     pub pw: Option<(u64, String, usize)>,
 }
@@ -67,6 +72,11 @@ impl Tab {
             opener: None,
             pinned: false,
             ads_blocked: 0,
+            tr_state: String::new(),
+            tr_error: String::new(),
+            tr_engine: String::new(),
+            tr_target: String::new(),
+            tr_token: String::new(),
             pw: None,
         }
     }
@@ -1175,6 +1185,7 @@ impl App {
             "pinned": t.pinned,
             "adsBlocked": t.ads_blocked,
             "adblockAllowed": self.is_site_adblock_allowed(&t.url),
+            "translate": t.tr_state,
             "sleeping": t.suspended || t.wv.is_none(),
             "internal": internal,
             "newtab": newtab,
@@ -1915,6 +1926,9 @@ impl App {
                 self.sync_store_tab(id);
             }
         }
+        if finished && is_web(&url) && self.is_site_always_translate(&url) {
+            self.start_tab_translate(id, None, None);
+        }
         if finished && is_web(&url) && !incognito {
             self.store.history.visit(&url, &title);
             self.store.history_dirty = true;
@@ -2037,6 +2051,10 @@ impl App {
                 t.favicon.clear();
                 t.pw = None;
                 t.ads_blocked = 0;
+                t.tr_state.clear();
+                t.tr_error.clear();
+                t.tr_engine.clear();
+                t.tr_target.clear();
             }
             if !same_view_source(&t.url, &url) {
                 t.url = url;
@@ -2360,6 +2378,7 @@ impl App {
             }
             "focus_address" => self.focus_address(self.cur_id()),
             "open_menu" => self.ui_send("open_menu", json!({})),
+            "translate" => self.ui_send("open_translate", json!({})),
             "bookmark_page" => self.ui_send("open_star", json!({})),
             "bookmark_all_tabs" => self.bookmark_all_tabs(),
             "find" => self.open_find(),
@@ -2396,6 +2415,17 @@ impl App {
                         self.pages_send("goto_section", json!("theme"));
                     }
                     None => self.open_page("settings#theme"),
+                }
+            }
+            "translate_settings" => {
+                let url = format!("{ORIGIN}/settings");
+                let existing = self.cw().tabs.iter().find(|t| t.url.starts_with(&url)).map(|t| t.id);
+                match existing {
+                    Some(id) => {
+                        self.activate(id);
+                        self.pages_send("goto_section", json!("translate"));
+                    }
+                    None => self.open_page("settings#translate"),
                 }
             }
             "about" => self.open_page("about"),

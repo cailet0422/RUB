@@ -223,9 +223,30 @@ pub fn content_input(app: &mut App, tab: u64, action: &str) {
     }
     if action.starts_with('{') {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(action) {
-            if v.get("type").and_then(|t| t.as_str()) == Some("adblock_add_rule") {
-                let sel = v.get("selector").and_then(|s| s.as_str()).unwrap_or("");
-                app.add_custom_adblock_rule(tab, sel);
+            match v.get("type").and_then(|t| t.as_str()) {
+                Some("adblock_add_rule") => {
+                    let sel = v.get("selector").and_then(|s| s.as_str()).unwrap_or("");
+                    app.add_custom_adblock_rule(tab, sel);
+                }
+                Some("tr_req") => {
+                    let req_id = v.get("reqId").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let texts: Vec<String> = v
+                        .get("texts")
+                        .and_then(|x| x.as_array())
+                        .map(|a| a.iter().filter_map(|i| i.as_str().map(String::from)).collect())
+                        .unwrap_or_default();
+                    let engine = v.get("engine").and_then(|x| x.as_str()).map(String::from);
+                    let target = v.get("target").and_then(|x| x.as_str()).map(String::from);
+                    if req_id > 0 && !texts.is_empty() && texts.len() <= 50 {
+                        app.on_translate_request(tab, req_id, texts, engine, target);
+                    }
+                }
+                Some("tr_state") => {
+                    let st = v.get("state").and_then(|x| x.as_str()).unwrap_or("");
+                    let err = v.get("error").and_then(|x| x.as_str()).unwrap_or("");
+                    app.on_translate_state(tab, st, err);
+                }
+                _ => {}
             }
         }
         return;

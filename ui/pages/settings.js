@@ -33,6 +33,7 @@
       { type: "button", label: "s_newtab_open", desc: "s_newtab_d", btn: "s_newtab_open", kw: "newtab shortcut background ai 바로가기 배경 새 탭", fn: () => BRRR.send("navigate", { text: "rub://newtab#customize" }) },
     ] },
     { id: "bookmarks", icon: "bookmark", title: "s_bookmarks", kw: "bookmark bookmarks favorites 북마크 즐겨찾기", custom: bookmarks },
+    { id: "translate", icon: "translate", title: "s_translate", kw: "translate translation 번역기 번역 파파고 papago deepl 딥엘 구글 빙 bing", custom: translateSec },
     { id: "downloads", icon: "download", title: "s_downloads", kw: "download downloads 다운로드", rows: [
       { type: "path", key: "download_dir", label: "s_dl_dir", kw: "download path folder 저장 위치 폴더", def: () => ST.downloadDir },
       { type: "switch", key: "ask_download", label: "s_ask_dl", kw: "ask download location 저장 위치 묻기" },
@@ -240,6 +241,118 @@
         else if (!res || res.error !== "cancel") BRRR.flash(t("b_export_fail"));
       },
     }));
+  }
+
+  function secretRow(card, { key, label, desc, ph, kw }) {
+    const r = document.createElement("div");
+    r.className = "set-row";
+    if (kw) r.dataset.kw = kw;
+    r.innerHTML = `<div class="lbl"><b></b>${desc ? "<small></small>" : ""}</div><div class="ctl"><input class="input" type="password" style="width:260px" autocomplete="off"><button class="icon-btn" type="button"></button></div>`;
+    r.querySelector("b").textContent = t(label);
+    if (desc) r.querySelector("small").textContent = t(desc);
+    const inp = r.querySelector("input");
+    inp.value = S[key] || "";
+    if (ph) inp.placeholder = ph;
+    inp.onchange = () => set({ [key]: inp.value.trim() });
+    const eye = r.querySelector("button");
+    eye.innerHTML = ic("eye", 15);
+    eye.title = t("pw_show");
+    eye.onclick = () => {
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      eye.innerHTML = ic(show ? "eyeOff" : "eye", 15);
+      eye.title = t(show ? "pw_hide" : "pw_show");
+    };
+    card.append(r);
+  }
+
+  function translateSec(card) {
+    card.append(row({
+      type: "select",
+      key: "translate_engine",
+      label: "s_tr_engine",
+      desc: "s_tr_engine_d",
+      kw: "translate engine google bing edge deepl papago 번역 엔진 구글 빙 딥엘 파파고",
+      options: () => [
+        ["google", t("tr_eng_google")],
+        ["bing", t("tr_eng_bing")],
+        ["deepl", t("tr_eng_deepl")],
+        ["papago", t("tr_eng_papago")],
+      ],
+    }));
+    card.append(row({
+      type: "select",
+      key: "translate_target",
+      label: "s_tr_target",
+      desc: "s_tr_target_d",
+      kw: "translate target language 번역 언어 한국어 영어 일본어",
+      options: () => [
+        ["", t("s_tr_follow_ui")],
+        ["ko", "한국어"], ["en", "English"], ["ja", "日本語"],
+        ["zh-CN", "中文 (简体)"], ["zh-TW", "中文 (繁體)"],
+        ["es", "Español"], ["fr", "Français"], ["de", "Deutsch"],
+        ["ru", "Русский"], ["vi", "Tiếng Việt"], ["th", "ไทย"],
+        ["id", "Bahasa Indonesia"], ["pt", "Português"], ["it", "Italiano"],
+      ],
+    }));
+    secretRow(card, {
+      key: "deepl_api_key",
+      label: "s_tr_deepl_key",
+      desc: "s_tr_deepl_key_d",
+      ph: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx",
+      kw: "deepl 딥엘 api key 번역",
+    });
+    card.append(row({
+      type: "text",
+      key: "papago_client_id",
+      label: "s_tr_papago_id",
+      desc: "s_tr_papago_d",
+      kw: "papago 파파고 naver 네이버 client id api",
+    }));
+    secretRow(card, {
+      key: "papago_client_secret",
+      label: "s_tr_papago_secret",
+      ph: "Client Secret",
+      kw: "papago 파파고 naver 네이버 client secret api",
+    });
+
+    const alwaysRow = document.createElement("div");
+    alwaysRow.className = "set-row";
+    alwaysRow.dataset.kw = "translate always auto site 항상 자동 번역 사이트";
+    alwaysRow.style.flexWrap = "wrap";
+    alwaysRow.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl" style="flex-wrap:wrap;justify-content:flex-end;max-width:440px"></div>`;
+    alwaysRow.querySelector("b").textContent = t("s_tr_always");
+    alwaysRow.querySelector("small").textContent = t("s_tr_always_d");
+    const ctl = alwaysRow.querySelector(".ctl");
+    const list = S.translate_always || [];
+    if (!list.length) {
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.style.fontSize = "12px";
+      empty.textContent = t("s_tr_always_none");
+      ctl.append(empty);
+    } else {
+      list.forEach((host) => {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.style.gap = "6px";
+        const txt = document.createElement("span");
+        txt.textContent = host;
+        const x = document.createElement("button");
+        x.className = "icon-btn";
+        x.style.cssText = "width:18px;height:18px";
+        x.innerHTML = ic("x", 12);
+        x.title = t("remove");
+        x.onclick = () => {
+          const next = (S.translate_always || []).filter((h) => h !== host);
+          set({ translate_always: next });
+          build();
+        };
+        chip.append(txt, x);
+        ctl.append(chip);
+      });
+    }
+    card.append(alwaysRow);
   }
 
   function engines(card) {
@@ -750,7 +863,8 @@
     const rebuild = s.language !== S.language
       || s.show_bookmark_bar !== S.show_bookmark_bar
       || JSON.stringify(s.adblock_allowlist || []) !== JSON.stringify(S.adblock_allowlist || [])
-      || JSON.stringify(s.adblock_custom_rules || {}) !== JSON.stringify(S.adblock_custom_rules || {});
+      || JSON.stringify(s.adblock_custom_rules || {}) !== JSON.stringify(S.adblock_custom_rules || {})
+      || JSON.stringify(s.translate_always || []) !== JSON.stringify(S.translate_always || []);
     S = s;
     if (rebuild) build();
   });

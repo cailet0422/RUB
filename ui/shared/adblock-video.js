@@ -117,6 +117,26 @@
       return false;
     }
 
+    const YT_AD_MARKERS = [
+      '"adPlacements"',
+      '"playerAds"',
+      '"adSlots"',
+      '"enforcementMessageViewModel"',
+      '"adSlotRenderer"',
+      '"inFeedAdLayoutRenderer"',
+      '"engagement-panel-ads"',
+      '"adsEngagementPanelContentRenderer"',
+      '"promotedSparkles',
+      '"companionAdRenderer"',
+    ];
+    function hasAdMarker(text) {
+      if (typeof text !== "string" || text.length < 20) return false;
+      for (let i = 0; i < YT_AD_MARKERS.length; i++) {
+        if (text.includes(YT_AD_MARKERS[i])) return true;
+      }
+      return false;
+    }
+
     const YT_WALK_KEYS = [
       "playerResponse",
       "response",
@@ -145,23 +165,44 @@
       "watchNextFeed",
       "playerOverlays",
     ];
+    const YT_SKIP_KEYS = new Set([
+      "streamingData",
+      "videoDetails",
+      "microformat",
+      "captions",
+      "storyboards",
+      "playbackTracking",
+      "frameworkUpdates",
+      "responseContext",
+      "commentThreadRenderer",
+      "commentViewModel",
+      "commentEntityPayload",
+      "reelPlayerOverlayRenderer",
+      "commentsEntryPointHeaderRenderer",
+    ]);
 
     function pruneYt(obj, depth) {
-      if (!obj || typeof obj !== "object" || depth > 14) return obj;
+      if (!obj || typeof obj !== "object" || depth > 10) return obj;
       if (Array.isArray(obj)) {
         for (let i = obj.length - 1; i >= 0; i--) {
-          if (hasAdRenderer(obj[i])) obj.splice(i, 1);
-          else pruneYt(obj[i], depth + 1);
+          const it = obj[i];
+          if (!it || typeof it !== "object") continue;
+          if ("commentThreadRenderer" in it || "commentViewModel" in it) continue;
+          if (hasAdRenderer(it)) obj.splice(i, 1);
+          else pruneYt(it, depth + 1);
         }
         return obj;
       }
-      for (const key of YT_AD_KEYS) {
+      for (let i = 0; i < YT_AD_KEYS.length; i++) {
+        const key = YT_AD_KEYS[i];
         if (key in obj) delete obj[key];
       }
       if (obj.auxiliaryUi && obj.auxiliaryUi.messageRenderers && obj.auxiliaryUi.messageRenderers.enforcementMessageViewModel) {
         delete obj.auxiliaryUi.messageRenderers.enforcementMessageViewModel;
       }
-      for (const k of YT_WALK_KEYS) {
+      for (let i = 0; i < YT_WALK_KEYS.length; i++) {
+        const k = YT_WALK_KEYS[i];
+        if (YT_SKIP_KEYS.has(k)) continue;
         const v = obj[k];
         if (v && typeof v === "object") pruneYt(v, depth + 1);
       }
@@ -186,33 +227,29 @@
     trapGlobal("ytInitialPlayerResponse");
     trapGlobal("ytInitialData");
 
-    // 2. Prune ad keys in JSON.parse fast-path.
+    // 2. Prune ad keys in JSON.parse fast-path (only when an ad marker substring is present).
     const origParse = JSON.parse;
     JSON.parse = function (text, reviver) {
       const res = origParse.call(this, text, reviver);
-      if (typeof text === "string" && (
-        text.includes('"adPlacements"')
-        || text.includes('"playerAds"')
-        || text.includes('"adSlots"')
-        || text.includes('"enforcementMessageViewModel"')
-        || text.includes('"adSlotRenderer"')
-        || text.includes('"inFeedAdLayoutRenderer"')
-        || text.includes('"engagement-panel-ads"')
-        || text.includes('"adsEngagementPanelContentRenderer"')
-        || text.includes('"promotedSparkles')
-        || text.includes('"companionAdRenderer"')
-      )) {
+      if (hasAdMarker(text)) {
         try { pruneYt(res, 0); } catch {}
       }
       return res;
     };
 
-    // 3. Intercept fetch() for YouTube player/next/browse/ad_break calls.
+    // 3. Zero-copy fetch() wrapper: avoids resp.clone() and JSON.stringify() roundtrips
+    //    so Shorts overlays (/reel_item_watch), comments (/next), and video startup (/player) don't stall.
     const origFetch = window.fetch;
     if (typeof origFetch === "function") {
-      window.fetch = function (input, init) {
+      window.fetch = function (input) {
         const url = typeof input === "string" ? input : (input && input.url) || "";
-        if (url.includes("/youtubei/v1/ad_break") || url.includes("/api/stats/ads") || url.includes("/get_midroll_info")) {
+        if (
+          url.includes("/youtubei/v1/ad_break")
+          || url.includes("/api/stats/ads")
+          || url.includes("/get_midroll_info")
+          || url.includes("/ptracking")
+          || url.includes("/pcs/activeview")
+        ) {
           return Promise.resolve(new Response("{}", {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -224,28 +261,23 @@
           || url.includes("/youtubei/v1/search")
           || url.includes("/youtubei/v1/reel/reel_item_watch");
         if (!shouldPrune) return origFetch.apply(this, arguments);
-        return origFetch.apply(this, arguments).then(async (resp) => {
+        return origFetch.apply(this, arguments).then((resp) => {
           try {
+            if (!resp || !resp.ok) return resp;
             const ct = resp.headers.get("content-type") || "";
-            if (!resp.ok || !ct.includes("json")) return resp;
-            const data = await resp.clone().json();
-            pruneYt(data, 0);
-            const headers = new Headers(resp.headers);
-            headers.delete("content-length");
-            headers.delete("content-encoding");
-            return new Response(JSON.stringify(data), {
-              status: resp.status,
-              statusText: resp.statusText,
-              headers,
+            if (!ct.includes("json")) return resp;
+            const origJson = resp.json.bind(resp);
+            resp.json = () => origJson().then((data) => {
+              try { pruneYt(data, 0); } catch {}
+              return data;
             });
-          } catch {
-            return resp;
-          }
+          } catch {}
+          return resp;
         });
       };
     }
 
-    // 4. Intercept XHR for player/next/browse/midroll/ad_break endpoints.
+    // 4. Intercept XHR for player/next/browse/midroll endpoints (with per-XHR cache & fast marker check).
     const isYtJsonUrl = (u) => u.includes("/youtubei/v1/player")
       || u.includes("/youtubei/v1/next")
       || u.includes("/youtubei/v1/browse")
@@ -254,6 +286,8 @@
     const origOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) {
       this.__rubUrl = typeof url === "string" ? url : String(url || "");
+      this.__rubPrunedRaw = null;
+      this.__rubPrunedStr = null;
       return origOpen.apply(this, arguments);
     };
     const origRespText = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, "responseText");
@@ -263,11 +297,15 @@
         get() {
           const raw = origRespText.get.call(this);
           const u = this.__rubUrl || "";
-          if (raw && isYtJsonUrl(u)) {
+          if (raw && isYtJsonUrl(u) && hasAdMarker(raw)) {
+            if (this.__rubPrunedRaw === raw) return this.__rubPrunedStr;
             try {
               const data = origParse(raw);
               pruneYt(data, 0);
-              return JSON.stringify(data);
+              const out = JSON.stringify(data);
+              this.__rubPrunedRaw = raw;
+              this.__rubPrunedStr = out;
+              return out;
             } catch {}
           }
           return raw;
@@ -283,14 +321,20 @@
           const u = this.__rubUrl || "";
           if (raw && isYtJsonUrl(u)) {
             if (typeof raw === "object") {
-              try { pruneYt(raw, 0); } catch {}
+              if (!raw.__rubPruned) {
+                try { pruneYt(raw, 0); raw.__rubPruned = true; } catch {}
+              }
               return raw;
             }
-            if (typeof raw === "string") {
+            if (typeof raw === "string" && hasAdMarker(raw)) {
+              if (this.__rubPrunedRaw === raw) return this.__rubPrunedStr;
               try {
                 const data = origParse(raw);
                 pruneYt(data, 0);
-                return JSON.stringify(data);
+                const out = JSON.stringify(data);
+                this.__rubPrunedRaw = raw;
+                this.__rubPrunedStr = out;
+                return out;
               } catch {}
             }
           }
@@ -320,14 +364,9 @@
       ytd-brand-video-shelf-renderer,
       ytd-brand-video-singleton-renderer,
       ytd-merch-shelf-renderer,
-      ytd-rich-item-renderer:has(ytd-ad-slot-renderer),
-      ytd-rich-item-renderer:has(ytd-in-feed-ad-layout-renderer),
-      ytd-rich-item-renderer:has(ad-badge-view-model),
-      ytd-rich-item-renderer:has(.yt-badge-shape--ad),
-      yt-lockup-view-model:has(ad-badge-view-model),
-      yt-lockup-view-model:has(.yt-badge-shape--ad),
-      ytd-rich-section-renderer:has(ytd-statement-banner-renderer),
-      ytd-rich-section-renderer:has(ytd-ad-slot-renderer),
+      ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer),
+      ytd-rich-item-renderer:has(> #content > ytd-in-feed-ad-layout-renderer),
+      ytd-rich-section-renderer:has(> #content > ytd-statement-banner-renderer),
       ytd-enforcement-message-view-model,
       tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
       #player-ads,
@@ -344,13 +383,28 @@
       }
     `);
 
-    // 6. Fallback active ad skipper (handles server-stitched / SSAI ads if any slip through).
+    // 6. Lightweight active ad skipper: observes ONLY the video player element's class attribute
+    //    (never documentElement subtree) so Shorts scrolling and comment drawers stay 60fps.
     let savedMute = null;
     let savedRate = null;
-    function sweepYtAds() {
-      const player = document.querySelector(".html5-video-player");
-      const video = player && player.querySelector("video.html5-main-video");
-      const adShowing = !!(player && (player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting")));
+    let watchedPlayer = null;
+    let playerObs = null;
+
+    function sweepPlayerAd() {
+      const player = (watchedPlayer && watchedPlayer.isConnected)
+        ? watchedPlayer
+        : document.querySelector(".html5-video-player");
+      if (!player) return;
+      if (player !== watchedPlayer) {
+        watchedPlayer = player;
+        if (playerObs) playerObs.disconnect();
+        try {
+          playerObs = new MutationObserver(sweepPlayerAd);
+          playerObs.observe(player, { attributes: true, attributeFilter: ["class"] });
+        } catch {}
+      }
+      const adShowing = player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");
+      const video = player.querySelector("video.html5-main-video");
       if (adShowing && video) {
         if (savedMute === null) savedMute = video.muted;
         if (savedRate === null) savedRate = video.playbackRate || 1;
@@ -360,52 +414,43 @@
         } else {
           try { video.playbackRate = 16; } catch {}
         }
-        const skipBtns = document.querySelectorAll(
+        player.querySelectorAll(
           ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-overlay-close-button"
-        );
-        skipBtns.forEach((b) => { try { b.click(); } catch {} });
+        ).forEach((b) => { try { b.click(); } catch {} });
       } else if (!adShowing && video && (savedMute !== null || savedRate !== null)) {
         if (savedMute !== null) video.muted = savedMute;
         if (savedRate !== null) video.playbackRate = savedRate;
         savedMute = null;
         savedRate = null;
       }
-      // Hide YouTube engagement-panel ads and sponsored sidebar/feed cards if rendered dynamically.
-      document.querySelectorAll('ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]').forEach((p) => {
-        if (p.getAttribute("visibility") !== "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN") {
-          p.setAttribute("visibility", "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN");
-        }
-        p.style.display = "none";
-      });
-      document.querySelectorAll("ad-badge-view-model, .yt-badge-shape--ad").forEach((badge) => {
-        const card = badge.closest("ytd-ad-slot-renderer, ytd-rich-item-renderer, yt-lockup-view-model, ytd-compact-video-renderer");
-        if (card && card.style.display !== "none") card.style.display = "none";
-      });
-      // Dismiss anti-adblock backdrop if YouTube injected one.
+    }
+
+    function sweepDialogs() {
       const enforcement = document.querySelector("ytd-enforcement-message-view-model");
       if (enforcement) {
         const dlg = enforcement.closest("tp-yt-paper-dialog");
         if (dlg) dlg.remove();
         document.querySelectorAll("tp-yt-iron-overlay-backdrop").forEach((b) => b.remove());
+        const video = document.querySelector("video.html5-main-video");
         if (video && video.paused) {
           try { video.play(); } catch {}
         }
       }
     }
-    const startObserver = () => {
-      sweepYtAds();
-      try {
-        new MutationObserver(sweepYtAds).observe(document.documentElement, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ["class"],
-        });
-      } catch {}
-      setInterval(sweepYtAds, 250);
+
+    const startWatcher = () => {
+      sweepPlayerAd();
+      window.addEventListener("yt-navigate-finish", () => {
+        watchedPlayer = null;
+        sweepPlayerAd();
+      });
+      setInterval(() => {
+        sweepPlayerAd();
+        sweepDialogs();
+      }, 900);
     };
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startObserver, { once: true });
-    else startObserver();
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startWatcher, { once: true });
+    else startWatcher();
   }
 
   // ------------------------------------------------------------------ Naver / Chzzk

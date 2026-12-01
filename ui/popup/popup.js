@@ -164,6 +164,7 @@
     const themeRow = mi("brush", t("m_theme"), { click: () => act("themes") });
     box.append(...[dark, bar, themeRow, sep(),
       mi("search", t("m_find"), { sc: "Ctrl+F", click: () => act("find") }),
+      mi("translate", t("m_translate"), { click: () => act("translate") }),
       mi("camera", t("m_capture"), { sc: "Ctrl+Shift+S", click: () => act("capture_region") }),
       mi("printer", t("m_print"), { sc: "Ctrl+P", click: () => act("print") }),
       mi("download", t("m_save_page"), { sc: "Ctrl+S", click: () => act("save_page") }),
@@ -262,6 +263,116 @@
     }
     box.append(mi("trashSweep", t("m_clear_data"), { click: () => act("open_clear_data") }));
     root.append(box);
+  };
+
+  // ------------------------------------------------------------ translate
+  const TR_LANGS = [
+    ["ko", "한국어"], ["en", "English"], ["ja", "日本語"],
+    ["zh-CN", "中文 (简体)"], ["zh-TW", "中文 (繁體)"],
+    ["es", "Español"], ["fr", "Français"], ["de", "Deutsch"],
+    ["ru", "Русский"], ["vi", "Tiếng Việt"], ["th", "ไทย"],
+    ["id", "Bahasa Indonesia"], ["pt", "Português"], ["it", "Italiano"],
+  ];
+  const TR_ENGINES = [
+    ["google", "tr_eng_google"],
+    ["bing", "tr_eng_bing"],
+    ["deepl", "tr_eng_deepl"],
+    ["papago", "tr_eng_papago"],
+  ];
+
+  R.translate = (d) => {
+    const head = el(`<div class="head">${ic("translate", 16)}<span></span><span class="spacer"></span></div>`);
+    head.children[1].textContent = t("tr_title");
+    if (d.state === "done") {
+      const b = el('<span class="badge accent"></span>');
+      b.textContent = t("tr_done");
+      head.append(b);
+    } else if (d.state === "translating") {
+      const b = el('<span class="badge"></span>');
+      b.textContent = t("tr_busy");
+      head.append(b);
+    }
+    root.append(head);
+
+    const grid = el('<div class="tr-grid"></div>');
+    const rLang = el('<div class="tr-row"><label></label><select class="input"></select></div>');
+    rLang.querySelector("label").textContent = t("tr_target");
+    const selLang = rLang.querySelector("select");
+    TR_LANGS.forEach(([code, name]) => {
+      const o = document.createElement("option");
+      o.value = code;
+      o.textContent = name;
+      if (code === (d.target || "ko")) o.selected = true;
+      selLang.append(o);
+    });
+    const rEng = el('<div class="tr-row"><label></label><select class="input"></select></div>');
+    rEng.querySelector("label").textContent = t("tr_engine");
+    const selEng = rEng.querySelector("select");
+    TR_ENGINES.forEach(([code, lbl]) => {
+      const o = document.createElement("option");
+      o.value = code;
+      o.textContent = t(lbl);
+      if (code === (d.engine || "google")) o.selected = true;
+      selEng.append(o);
+    });
+    grid.append(rLang, rEng);
+    root.append(grid);
+
+    const msgBox = el('<div class="tr-msg hidden"><span></span><button type="button" class="btn sm"></button></div>');
+    const msgSpan = msgBox.querySelector("span");
+    const msgBtn = msgBox.querySelector("button");
+    msgBtn.textContent = t("tr_open_settings");
+    msgBtn.onclick = () => act("translate_settings");
+    root.append(msgBox);
+
+    const btns = el('<div class="btns" style="padding-bottom:6px"></div>');
+    const btnRestore = el('<button type="button" class="btn"></button>');
+    btnRestore.textContent = t("tr_original");
+    btnRestore.onclick = () => BRRR.send("translate_restore", { tab: d.tab });
+    const btnGo = el('<button type="button" class="btn primary"></button>');
+    btnGo.onclick = () => BRRR.send("translate_run", { tab: d.tab, engine: selEng.value, target: selLang.value });
+    if (d.state === "done" || d.state === "translating") btns.append(btnRestore);
+    btns.append(btnGo);
+    root.append(btns);
+
+    function syncMsg() {
+      const eng = selEng.value;
+      const missingKey = (eng === "deepl" && !d.hasDeepl) || (eng === "papago" && !d.hasPapago);
+      btnGo.textContent = d.state === "translating" ? t("tr_busy") : d.state === "done" ? t("tr_again") : t("tr_go");
+      btnGo.disabled = d.state === "translating" || missingKey;
+      if (missingKey) {
+        msgBox.className = "tr-msg";
+        msgSpan.textContent = t(eng === "deepl" ? "tr_need_deepl" : "tr_need_papago");
+        msgBtn.classList.remove("hidden");
+      } else if (d.state === "error" && d.error) {
+        msgBox.className = "tr-msg err";
+        msgSpan.textContent = d.error;
+        msgBtn.classList.toggle("hidden", eng !== "deepl" && eng !== "papago");
+      } else {
+        msgBox.className = "tr-msg hidden";
+      }
+      resize();
+    }
+    selEng.onchange = syncMsg;
+    selLang.onchange = syncMsg;
+
+    if (d.host) {
+      const chk = el('<div class="chk-list" style="padding-top:0;padding-bottom:2px"><label class="chk-row"><input type="checkbox"><span></span></label></div>');
+      const cb = chk.querySelector("input");
+      cb.checked = !!d.always;
+      cb.onchange = () => BRRR.send("translate_always_toggle", { host: d.host });
+      chk.querySelector("span").textContent = t("tr_always", { host: d.host });
+      root.append(chk);
+    }
+
+    const foot = el('<div class="tr-foot"><span class="spacer"></span><button type="button" class="btn sm ghost"></button></div>');
+    const setBtn = foot.querySelector("button");
+    setBtn.innerHTML = `${ic("settings", 13)}<span></span>`;
+    setBtn.querySelector("span").textContent = t("tr_settings");
+    setBtn.onclick = () => act("translate_settings");
+    root.append(foot);
+
+    syncMsg();
   };
 
   // ------------------------------------------------------------ nav history

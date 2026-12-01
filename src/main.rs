@@ -40,6 +40,7 @@ mod reg;
 mod setup;
 mod store;
 mod taskman;
+mod translate;
 mod updater;
 mod util;
 mod xml;

@@ -148,6 +148,9 @@ body.omni-outline .omnibox:hover { background: var(--chrome-hover); }
 .star.on { color: #f5a524; }
 .star.drop-target { background: var(--accent-soft); color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .star.key.pending { color: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+.star.tr.on { color: var(--accent); }
+.star.tr.busy { color: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.star.tr.err { color: var(--danger); }
 @keyframes pulse { 50% { transform: scale(1.15); } }
 .store-btn { height: 30px; padding: 0 12px; border-radius: 15px; border: 0; background: var(--accent); color: var(--accent-text); font-weight: 600; display: flex; align-items: center; gap: 6px; margin-right: 4px; flex: none; animation: pop .2s; }
 .store-btn:hover { filter: brightness(1.07); }

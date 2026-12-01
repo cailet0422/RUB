@@ -47,14 +47,37 @@ impl App {
     pub fn on_ipc(&mut self, src: Src, url: &str, body: &str) {
         if !protocol::is_internal(url) {
             if let Src::Tab(tab_id) = src {
-                let kind = extensions::store_kind(url);
-                if !kind.is_empty() {
-                    if let Ok(m) = serde_json::from_str::<Value>(body) {
-                        if s(&m, "cmd") == "store_install" {
-                            let tab_url = self.tab(tab_id).map(|t| t.url.clone()).unwrap_or_default();
-                            if extensions::store_kind(&tab_url) == kind {
-                                self.ext_install(kind, &tab_url, None);
+                if let Ok(m) = serde_json::from_str::<Value>(body) {
+                    let kind = extensions::store_kind(url);
+                    if !kind.is_empty() && s(&m, "cmd") == "store_install" {
+                        let tab_url = self.tab(tab_id).map(|t| t.url.clone()).unwrap_or_default();
+                        if extensions::store_kind(&tab_url) == kind {
+                            self.ext_install(kind, &tab_url, None);
+                        }
+                        return;
+                    }
+                    // Linux fallback channel for page translation (token-verified).
+                    let tok = s(&m, "token");
+                    let expected = self.tab(tab_id).map(|t| t.tr_token.clone()).unwrap_or_default();
+                    if !tok.is_empty() && tok == expected {
+                        match s(&m, "type").as_str() {
+                            "tr_req" => {
+                                let req_id = u(&m, "reqId");
+                                let texts: Vec<String> = m
+                                    .get("texts")
+                                    .and_then(Value::as_array)
+                                    .map(|a| a.iter().filter_map(|i| i.as_str().map(String::from)).collect())
+                                    .unwrap_or_default();
+                                let eng = m.get("engine").and_then(Value::as_str).map(String::from);
+                                let tgt = m.get("target").and_then(Value::as_str).map(String::from);
+                                if req_id > 0 && !texts.is_empty() && texts.len() <= 50 {
+                                    self.on_translate_request(tab_id, req_id, texts, eng, tgt);
+                                }
                             }
+                            "tr_state" => {
+                                self.on_translate_state(tab_id, &s(&m, "state"), &s(&m, "error"));
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -579,6 +602,33 @@ impl App {
                 self.clear_site_adblock_rules(&host);
                 ok
             }
+            "translate_run" => {
+                let tab = {
+                    let t = u(m, "tab");
+                    if t == 0 { self.active() } else { t }
+                };
+                let eng = s(m, "engine");
+                let tgt = s(m, "target");
+                self.start_tab_translate(
+                    tab,
+                    if eng.is_empty() { None } else { Some(eng) },
+                    if tgt.is_empty() { None } else { Some(tgt) },
+                );
+                ok
+            }
+            "translate_restore" => {
+                let tab = {
+                    let t = u(m, "tab");
+                    if t == 0 { self.active() } else { t }
+                };
+                self.restore_tab_translate(tab);
+                ok
+            }
+            "translate_always_toggle" => {
+                let host = s(m, "host");
+                self.toggle_site_always_translate(&host);
+                ok
+            }
             "clear_browsing_data" => {
                 self.hide_popup();
                 if b(m, "history") {
@@ -728,6 +778,7 @@ impl App {
                         self.menu_data()
                     }
                     "site_info" => self.site_info_data(),
+                    "translate" => self.translate_popup_data(),
                     "media" => self.media_popup_data(),
                     "downloads" => self.dl_summary(),
                     "extensions" => self.ext_popup_data(),

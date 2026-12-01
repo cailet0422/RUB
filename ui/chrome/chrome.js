@@ -228,6 +228,14 @@
     si.draggable = canDragUrl;
     si.title = t(canDragUrl ? "site_info_drag" : "site_info");
     si.innerHTML = tab.internal ? '<div class="logo-mini"><img src="/shared/rub16.png" draggable="false" alt=""></div>' : tab.raw && tab.raw.startsWith("file:") ? ic("file", 15) : ic(tab.secure ? "lock" : tab.newtab ? "search" : "globe", 15);
+    const tr = $("trbtn");
+    const showTr = !tab.internal && !tab.newtab && !!(tab.raw && /^https?:/.test(tab.raw));
+    tr.classList.toggle("hidden", !showTr);
+    tr.classList.toggle("on", tab.translate === "done");
+    tr.classList.toggle("busy", tab.translate === "translating");
+    tr.classList.toggle("err", tab.translate === "error");
+    tr.innerHTML = ic("translate", 16);
+    tr.title = t(tab.translate === "done" ? "tr_done" : tab.translate === "translating" ? "tr_busy" : "m_translate");
     const key = $("keybtn");
     key.classList.toggle("hidden", !(tab.pw > 0 || tab.pwPending));
     key.classList.toggle("pending", !!tab.pwPending);
@@ -546,6 +554,7 @@
     const bm = BRRR.extractDropBookmark(e.dataTransfer, activeTab());
     if (bm) BRRR.send("bm_add", { kind: "url", parent: 1, title: bm.title, url: bm.url });
   });
+  $("trbtn").onclick = () => popup("translate", $("trbtn"), "right");
   $("keybtn").onclick = () => { const tab = activeTab(); popup(tab && tab.pwPending ? "pw_save" : "pw_site", $("keybtn"), "right"); };
   $("ext").onclick = () => popup("extensions", $("ext"), "right");
   $("media").onclick = () => popup("media", $("media"), "right");
@@ -688,6 +697,7 @@
   BRRR.on("win", (w) => setMax(w.maximized));
   BRRR.on("focus_address", () => { addr.focus(); addr.select(); });
   BRRR.on("open_menu", () => popup("menu", $("menu"), "right"));
+  BRRR.on("open_translate", () => { const b = $("trbtn"); if (!b.classList.contains("hidden")) popup("translate", b, "right"); });
   BRRR.on("open_star", (d) => popup("star", $("star"), "right", d && d.id ? { id: d.id } : {}));
   BRRR.on("pw_prompt", () => setTimeout(() => { const k = $("keybtn"); if (!k.classList.contains("hidden")) popup("pw_save", k, "right"); }, 60));
   BRRR.on("settings", () => {});

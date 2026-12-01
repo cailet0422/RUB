@@ -38,6 +38,15 @@ button.mi:disabled { opacity: .4; cursor: default; pointer-events: none; }
 .k-addr_menu { width: 244px; }
 .k-bm_menu { width: 248px; }
 .k-site_info { width: 330px; }
+.k-translate { width: 320px; }
+.tr-grid { padding: 4px 14px 8px; display: flex; flex-direction: column; gap: 9px; }
+.tr-row { display: flex; align-items: center; gap: 10px; }
+.tr-row label { width: 68px; flex: none; font-size: 12px; color: var(--text-2); font-weight: 600; }
+.tr-row select { flex: 1; min-width: 0; height: 32px; }
+.tr-msg { margin: 0 14px 6px; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.4; background: var(--surface-2); color: var(--text-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tr-msg.err { background: var(--danger-soft); color: var(--danger); }
+.tr-foot { padding: 6px 14px 12px; display: flex; align-items: center; gap: 8px; }
+.tr-foot .spacer { flex: 1; }
 .k-nav_history { width: 320px; }
 .k-clear_data { width: 344px; }
 .k-find { width: 368px; }
