@@ -104,9 +104,40 @@ fn load_engine() -> Option<Engine> {
     Some(Engine::new_with_filter_set(set))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FilterMode {
+    Off,
+    All,
+    YouTube,
+}
+
+const YT_AD_FILTERS: &[&str] = &[
+    "*://*.doubleclick.net/*",
+    "*://*.googlesyndication.com/*",
+    "*://*.googleadservices.com/*",
+    "*://*.google.com/pagead/*",
+    "*://*.google.co.kr/pagead/*",
+    "*://adservice.google.*/*",
+    "*://imasdk.googleapis.com/*",
+    "*://ads.youtube.com/*",
+    "*://*.youtube.com/api/stats/ads*",
+    "*://youtube.com/api/stats/ads*",
+    "*://*.youtube.com/pagead/*",
+    "*://youtube.com/pagead/*",
+    "*://*.youtube.com/ptracking*",
+    "*://*.youtube.com/get_midroll_info*",
+    "*://*.youtube.com/youtubei/v1/ad_break*",
+    "*://youtube.com/youtubei/v1/ad_break*",
+    "*://*.youtube.com/pcs/activeview*",
+    "*://*.googlevideo.com/videoplayback*oad=*",
+    "*://*.googlevideo.com/videoplayback*adformat=*",
+    "*://*.google-analytics.com/*",
+];
+
 thread_local! {
     static ENGINE: LazyCell<Option<Engine>> = LazyCell::new(load_engine);
     static VIDEO_SCRIPTS: RefCell<HashMap<u64, String>> = RefCell::new(HashMap::new());
+    static FILTER_MODES: RefCell<HashMap<u64, FilterMode>> = RefCell::new(HashMap::new());
 }
 
 pub fn normalize_host(host: &str) -> String {
@@ -155,6 +186,17 @@ fn is_vast_ad_request(url: &str, kind: &str) -> bool {
         || lower.contains("vast.xml")
 }
 
+fn is_yt_pagead_id(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("doubleclick.net/pagead/id")
+        || lower.contains("doubleclick.net/measurement/follow_on")
+}
+
+fn is_google_pagead_pixel(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("google.com/pagead/") || lower.contains("google.co.kr/pagead/")
+}
+
 fn is_yt_empty_json_ad(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     (lower.contains("youtube.com/") || lower.contains("m.youtube.com/"))
@@ -174,15 +216,23 @@ fn is_youtube_host(host: &str) -> bool {
     host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
 }
 
+pub fn is_youtube_url(url: &str) -> bool {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or("");
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+    is_youtube_host(&host)
+}
+
 /// Skip the EasyList engine on high-volume known-safe YouTube CDN/API endpoints
 /// so Shorts comments/avatars and video playback start without UI-thread overhead.
 fn is_fast_allow_yt(url: &str) -> bool {
-    let Ok(parsed) = url::Url::parse(url) else { return false };
-    let Some(host) = parsed.host_str() else { return false };
-    let h = host.to_ascii_lowercase();
+    // Cheap substring pre-check before URL parsing.
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or("");
+    let (authority, path_q) = rest.split_once('/').unwrap_or((rest, ""));
+    let h = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
     if h == "googlevideo.com" || h.ends_with(".googlevideo.com") {
         // Non-ad googlevideo streams bypass EasyList completely.
-        return !parsed.query_pairs().any(|(k, _)| matches!(k.as_ref(), "oad" | "adformat"));
+        return !path_q.contains("oad=") && !path_q.contains("adformat=");
     }
     if h == "ytimg.com"
         || h.ends_with(".ytimg.com")
@@ -191,15 +241,16 @@ fn is_fast_allow_yt(url: &str) -> bool {
         || h == "fonts.gstatic.com"
         || h == "fonts.googleapis.com"
         || h == "jnn-pa.googleapis.com"
+        || h == "www.gstatic.com"
     {
         return true;
     }
     if is_youtube_host(&h) {
-        let p = parsed.path();
-        if p.starts_with("/youtubei/v1/") && !p.contains("ad_break") {
+        let p = path_q.split(['?', '#']).next().unwrap_or("");
+        if p.starts_with("youtubei/v1/") && !p.contains("ad_break") {
             return true;
         }
-        if p.starts_with("/s/player/") || p.starts_with("/s/desktop/") {
+        if p.starts_with("s/player/") || p.starts_with("s/desktop/") || p.starts_with("s/_/") || p.starts_with("api/timedtext") || p.starts_with("api/jnn/") || p.starts_with("generate_204") {
             return true;
         }
     }
@@ -353,13 +404,116 @@ pub fn update_tab_script(
     install_video_script(&wv.webview(), tab, enabled, allowlist, custom_rules);
 }
 
+fn desired_filter_mode(url: &str, enabled: bool, allowlist: &HashSet<String>) -> FilterMode {
+    if !enabled {
+        return FilterMode::Off;
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return FilterMode::All;
+    }
+    if !allowlist.is_empty() {
+        let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or("");
+        let authority = rest.split('/').next().unwrap_or("");
+        let host = authority.split(':').next().unwrap_or("");
+        if is_allowlisted(allowlist, host) {
+            return FilterMode::Off;
+        }
+    }
+    if is_youtube_url(url) {
+        FilterMode::YouTube
+    } else {
+        FilterMode::All
+    }
+}
+
+unsafe fn add_filter(core: &ICoreWebView2, pattern: &str) {
+    let h = HSTRING::from(pattern);
+    let context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+    unsafe {
+        if let Ok(core22) = core.cast::<ICoreWebView2_22>() {
+            let _ = core22.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                &h,
+                context,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
+            );
+        } else {
+            let _ = core.AddWebResourceRequestedFilter(&h, context);
+        }
+    }
+}
+
+unsafe fn remove_filter(core: &ICoreWebView2, pattern: &str) {
+    let h = HSTRING::from(pattern);
+    let context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+    unsafe {
+        if let Ok(core22) = core.cast::<ICoreWebView2_22>() {
+            let _ = core22.RemoveWebResourceRequestedFilterWithRequestSourceKinds(
+                &h,
+                context,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
+            );
+        } else {
+            let _ = core.RemoveWebResourceRequestedFilter(&h, context);
+        }
+    }
+}
+
+pub fn sync_core_filter(
+    core: &ICoreWebView2,
+    tab: u64,
+    url: &str,
+    enabled: bool,
+    allowlist: &HashSet<String>,
+) {
+    let next = desired_filter_mode(url, enabled, allowlist);
+    let prev = FILTER_MODES.with(|m| m.borrow().get(&tab).copied().unwrap_or(FilterMode::Off));
+    if prev == next {
+        return;
+    }
+    unsafe {
+        match prev {
+            FilterMode::Off => {}
+            FilterMode::All => remove_filter(core, "http*://*"),
+            FilterMode::YouTube => {
+                for pat in YT_AD_FILTERS {
+                    remove_filter(core, pat);
+                }
+            }
+        }
+        match next {
+            FilterMode::Off => {}
+            FilterMode::All => add_filter(core, "http*://*"),
+            FilterMode::YouTube => {
+                for pat in YT_AD_FILTERS {
+                    add_filter(core, pat);
+                }
+            }
+        }
+    }
+    FILTER_MODES.with(|m| {
+        m.borrow_mut().insert(tab, next);
+    });
+}
+
+pub fn sync_tab_filter(
+    wv: &WebView,
+    tab: u64,
+    url: &str,
+    enabled: bool,
+    allowlist: &HashSet<String>,
+) {
+    sync_core_filter(&wv.webview(), tab, url, enabled, allowlist);
+}
+
 pub fn forget(tab: u64) {
     VIDEO_SCRIPTS.with(|m| m.borrow_mut().remove(&tab));
+    FILTER_MODES.with(|m| m.borrow_mut().remove(&tab));
 }
 
 pub fn attach(
     wv: &WebView,
     tab: u64,
+    initial_url: Option<&str>,
     proxy: Proxy,
     enabled: Rc<Cell<bool>>,
     allowlist: Rc<RefCell<HashSet<String>>>,
@@ -368,37 +522,29 @@ pub fn attach(
     let core = wv.webview();
     let environment = wv.environment();
     install_video_script(&core, tab, enabled.get(), &allowlist.borrow(), &custom_rules.borrow());
+    sync_core_filter(&core, tab, initial_url.unwrap_or(""), enabled.get(), &allowlist.borrow());
     unsafe {
-        let filter = w!("http*://*");
-        let context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
-        let result = if let Ok(core22) = core.cast::<ICoreWebView2_22>() {
-            core22.AddWebResourceRequestedFilterWithRequestSourceKinds(
-                filter, context, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-            )
-        } else {
-            core.AddWebResourceRequestedFilter(filter, context)
-        };
-        if result.is_err() {
-            return;
-        }
         let _ = core.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
                 if !enabled.get() {
                     return Ok(());
                 }
                 let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
-                let page_url = pwstr_get(|out| sender.Source(out));
-                if let Ok(parsed) = url::Url::parse(&page_url) {
-                    if let Some(host) = parsed.host_str() {
-                        if is_allowlisted(&allowlist.borrow(), host) {
-                            return Ok(());
-                        }
-                    }
-                }
                 let request = args.Request()?;
                 let uri = pwstr_get(|out| request.Uri(out));
                 if protocol::is_internal(&uri) || !(uri.starts_with("https://") || uri.starts_with("http://")) || is_fast_allow_yt(&uri) {
                     return Ok(());
+                }
+                let mut page_url = String::new();
+                if !allowlist.borrow().is_empty() {
+                    page_url = pwstr_get(|out| sender.Source(out));
+                    if let Ok(parsed) = url::Url::parse(&page_url) {
+                        if let Some(host) = parsed.host_str() {
+                            if is_allowlisted(&allowlist.borrow(), host) {
+                                return Ok(());
+                            }
+                        }
+                    }
                 }
                 let headers = request.Headers()?;
                 let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
@@ -423,9 +569,21 @@ pub fn attach(
                     _ => "other",
                 };
                 let referer = pwstr_get(|out| headers.GetHeader(w!("Referer"), out));
-                let source = if referer.is_empty() { page_url } else { referer };
+                let source = if !referer.is_empty() {
+                    referer
+                } else if !page_url.is_empty() {
+                    page_url
+                } else {
+                    pwstr_get(|out| sender.Source(out))
+                };
                 let method = pwstr_get(|out| request.Method(out));
                 if blocked(&uri, &source, kind, &method) {
+                    let origin_hdr = pwstr_get(|out| headers.GetHeader(w!("Origin"), out));
+                    let cors_origin = if origin_hdr.starts_with("http://") || origin_hdr.starts_with("https://") {
+                        origin_hdr
+                    } else {
+                        "https://www.youtube.com".to_string()
+                    };
                     let response = if is_ad_status_surrogate(&uri) {
                         let stream = SHCreateMemStream(Some(b"window.google_ad_status = 1;"));
                         environment.CreateWebResourceResponse(
@@ -434,14 +592,26 @@ pub fn attach(
                             w!("OK"),
                             w!("Content-Type: application/javascript\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store"),
                         )?
+                    } else if is_yt_pagead_id(&uri) {
+                        // Return clean CORS-valid JSON so YouTube doesn't retry 3x or trigger anti-adblock delay.
+                        let stream = SHCreateMemStream(Some(b")]}'\n{\"id\":\"\"}"));
+                        let hdrs = HSTRING::from(format!(
+                            "Content-Type: application/json\r\nAccess-Control-Allow-Origin: {cors_origin}\r\nAccess-Control-Allow-Credentials: true\r\nCache-Control: no-store"
+                        ));
+                        environment.CreateWebResourceResponse(stream.as_ref(), 200, w!("OK"), &hdrs)?
+                    } else if is_google_pagead_pixel(&uri) {
+                        const GIF_1X1: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+                        let stream = SHCreateMemStream(Some(GIF_1X1));
+                        let hdrs = HSTRING::from(format!(
+                            "Content-Type: image/gif\r\nAccess-Control-Allow-Origin: {cors_origin}\r\nAccess-Control-Allow-Credentials: true\r\nCache-Control: no-store"
+                        ));
+                        environment.CreateWebResourceResponse(stream.as_ref(), 200, w!("OK"), &hdrs)?
                     } else if is_yt_empty_json_ad(&uri) {
                         let stream = SHCreateMemStream(Some(b"{}"));
-                        environment.CreateWebResourceResponse(
-                            stream.as_ref(),
-                            200,
-                            w!("OK"),
-                            w!("Content-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store"),
-                        )?
+                        let hdrs = HSTRING::from(format!(
+                            "Content-Type: application/json\r\nAccess-Control-Allow-Origin: {cors_origin}\r\nAccess-Control-Allow-Credentials: true\r\nCache-Control: no-store"
+                        ));
+                        environment.CreateWebResourceResponse(stream.as_ref(), 200, w!("OK"), &hdrs)?
                     } else if is_vast_ad_request(&uri, kind) {
                         let stream = SHCreateMemStream(Some(b"<VAST version=\"3.0\"/>"));
                         environment.CreateWebResourceResponse(
@@ -493,6 +663,10 @@ mod tests {
         assert!(!blocked("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", yt, "xmlhttprequest", "POST"));
         assert!(!blocked("https://yt3.ggpht.com/ytc/avatar=s88", yt, "image", "GET"));
         assert!(!blocked("https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/Create", yt, "xmlhttprequest", "POST"));
+        assert!(super::is_yt_pagead_id("https://googleads.g.doubleclick.net/pagead/id"));
+        assert!(super::is_yt_pagead_id("https://googleads.g.doubleclick.net/measurement/follow_on/123"));
+        assert!(super::is_google_pagead_pixel("https://www.google.com/pagead/lvz?evtid=1"));
+        assert!(super::is_google_pagead_pixel("https://www.google.co.kr/pagead/1p-user-list/123/"));
 
         let chzzk = "https://chzzk.naver.com/live/123";
         assert!(blocked("https://gfp.veta.naver.com/adcall?unit=test", chzzk, "xmlhttprequest", "GET"));
@@ -526,5 +700,16 @@ mod tests {
         let got = super::custom_selectors_for("https://gall.dcinside.com/board/lists/?id=test", &rules);
         assert_eq!(got, vec![".ad_box", "#side_ad", ".global_ad"]);
         assert!(super::custom_selectors_for("https://example.com/", &rules).is_empty());
+    }
+
+    #[test]
+    fn filter_mode_switches_to_narrow_youtube_and_off() {
+        let empty = HashSet::new();
+        assert!(super::desired_filter_mode("https://www.youtube.com/shorts/abc", true, &empty) == super::FilterMode::YouTube);
+        assert!(super::desired_filter_mode("https://youtu.be/dQw4w9WgXcQ", true, &empty) == super::FilterMode::YouTube);
+        assert!(super::desired_filter_mode("https://www.naver.com/", true, &empty) == super::FilterMode::All);
+        assert!(super::desired_filter_mode("https://www.youtube.com/", false, &empty) == super::FilterMode::Off);
+        let allow: HashSet<String> = ["youtube.com".into()].into_iter().collect();
+        assert!(super::desired_filter_mode("https://www.youtube.com/watch?v=1", true, &allow) == super::FilterMode::Off);
     }
 }

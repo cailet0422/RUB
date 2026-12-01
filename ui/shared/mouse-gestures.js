@@ -4,11 +4,22 @@
   window.addEventListener("pointerdown", (e) => {
     if (e.isTrusted && typeof __rubInput === "function") __rubInput("popup_owner_click");
   }, true);
-  window.addEventListener("wheel", (e) => {
+  // Attach non-passive wheel listener only while Ctrl is held so normal scrolling stays on the GPU compositor thread.
+  const onCtrlWheel = (e) => {
     if (!e.isTrusted || !e.ctrlKey || !e.deltaY || !e.cancelable || typeof __rubInput !== "function") return;
     e.preventDefault();
     __rubInput(e.deltaY < 0 ? "zoom_in" : "zoom_out");
-  }, { capture: true, passive: false });
+  };
+  let wheelArmed = false;
+  const setWheelArmed = (on) => {
+    if (on === wheelArmed) return;
+    wheelArmed = on;
+    if (on) window.addEventListener("wheel", onCtrlWheel, { capture: true, passive: false });
+    else window.removeEventListener("wheel", onCtrlWheel, true);
+  };
+  window.addEventListener("keydown", (e) => { if (e.key === "Control") setWheelArmed(true); }, true);
+  window.addEventListener("keyup", (e) => { if (e.key === "Control") setWheelArmed(false); }, true);
+  window.addEventListener("blur", () => setWheelArmed(false));
   // Notify host when middle-clicking or Ctrl-clicking a link so it opens in a background tab.
   const markBgLink = (e) => {
     if (!e.isTrusted || typeof __rubInput !== "function") return;

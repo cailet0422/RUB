@@ -241,6 +241,25 @@ pub fn page_video_item(url: &str, title: &str) -> Option<MediaItem> {
 const VIDEO_EXT: [&str; 8] = [".mp4", ".webm", ".mov", ".m4v", ".mkv", ".flv", ".ogv", ".avi"];
 const AUDIO_EXT: [&str; 8] = [".mp3", ".m4a", ".ogg", ".oga", ".wav", ".flac", ".opus", ".aac"];
 
+/// Fast pre-filter evaluated before querying HTTP response headers over COM.
+pub fn skip_response_uri(uri: &str) -> bool {
+    let rest = uri.strip_prefix("https://").or_else(|| uri.strip_prefix("http://")).unwrap_or("");
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+    host == "googlevideo.com"
+        || host.ends_with(".googlevideo.com")
+        || host == "ytimg.com"
+        || host.ends_with(".ytimg.com")
+        || host == "yt3.ggpht.com"
+        || host == "yt3.googleusercontent.com"
+        || host == "gstatic.com"
+        || host.ends_with(".gstatic.com")
+        || host == "googleapis.com"
+        || host.ends_with(".googleapis.com")
+        || host == "youtube.com"
+        || host.ends_with(".youtube.com")
+}
+
 /// Cheap pre-filter evaluated for every network response.
 pub fn might_be_media(uri: &str, ctype: &str) -> bool {
     let c = ctype.as_bytes();
@@ -1305,5 +1324,9 @@ mod tests {
 
         assert!(page_video_item("https://www.youtube.com/", "YouTube").is_none());
         assert!(page_video_item("https://www.youtube.com/results?search_query=rust", "rust - YouTube").is_none());
+        assert!(super::skip_response_uri("https://rr1---sn.googlevideo.com/videoplayback?itag=251"));
+        assert!(super::skip_response_uri("https://www.youtube.com/youtubei/v1/reel/reel_item_watch"));
+        assert!(super::skip_response_uri("https://yt3.ggpht.com/ytc/avatar=s88"));
+        assert!(!super::skip_response_uri("https://cdn.example.com/movies/episode1.mp4"));
     }
 }

@@ -38,6 +38,8 @@ thread_local! {
     static LAST_BG_CLICK: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
     /// Tabs that already have WebView2 Find event handlers registered.
     static FIND_HOOKED: std::cell::RefCell<HashSet<u64>> = std::cell::RefCell::new(HashSet::new());
+    /// Active WebResourceResponseReceived event tokens per tab (detached on YouTube for zero IPC).
+    static RESP_HOOKS: std::cell::RefCell<HashMap<u64, i64>> = std::cell::RefCell::new(HashMap::new());
 }
 
 /// Raw HWND wrapper so webviews can be built from callbacks without a tao `Window`.
@@ -129,6 +131,7 @@ pub fn unregister_window(_id: u64) {}
 pub fn forget_tab(id: u64) {
     TAB_PARENTS.with(|parents| parents.borrow_mut().remove(&id));
     FIND_HOOKED.with(|hooked| hooked.borrow_mut().remove(&id));
+    RESP_HOOKS.with(|hooks| hooks.borrow_mut().remove(&id));
     crate::adblock_win::forget(id);
 }
 
@@ -370,8 +373,8 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
         b = b.with_user_agent(MOBILE_UA);
     }
     let wv = b.build_as_child(&Parent(parent))?;
-    crate::adblock_win::attach(&wv, id, c.proxy.clone(), c.ad_blocking.clone(), c.adblock_allowlist.clone(), c.adblock_custom_rules.clone());
-    attach_tab_hooks(&wv, id, &c.proxy);
+    crate::adblock_win::attach(&wv, id, url, c.proxy.clone(), c.ad_blocking.clone(), c.adblock_allowlist.clone(), c.adblock_custom_rules.clone());
+    attach_tab_hooks(&wv, id, url, &c.proxy);
     attach_translation_menu(&wv, id, c);
     attach_accel(&wv, Src::Tab(id), &c.proxy);
     crate::passwords::attach(&wv, id, &c.proxy);
@@ -483,7 +486,66 @@ pub fn read_stream(stream: &IStream) -> Vec<u8> {
     out
 }
 
-fn attach_tab_hooks(wv: &WebView, id: u64, proxy: &Proxy) {
+fn set_media_sniffing_core(core: &ICoreWebView2, id: u64, proxy: &Proxy, enable: bool) {
+    let Ok(c2) = core.cast::<ICoreWebView2_2>() else { return };
+    let existing = RESP_HOOKS.with(|m| m.borrow().get(&id).copied());
+    if !enable {
+        if let Some(tok) = existing {
+            unsafe {
+                let _ = c2.remove_WebResourceResponseReceived(tok);
+            }
+            RESP_HOOKS.with(|m| m.borrow_mut().remove(&id));
+        }
+        return;
+    }
+    if existing.is_some() {
+        return;
+    }
+    let p = proxy.clone();
+    let mut tok = 0i64;
+    unsafe {
+        if c2
+            .add_WebResourceResponseReceived(
+                &WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let Ok(req) = args.Request() else { return Ok(()) };
+                    let uri = pwstr_get(|x| req.Uri(x));
+                    if !uri.starts_with("http") || media::skip_response_uri(&uri) {
+                        return Ok(());
+                    }
+                    let Ok(resp) = args.Response() else { return Ok(()) };
+                    let mut status = 0i32;
+                    if resp.StatusCode(&mut status).is_ok() && !(200..300).contains(&status) {
+                        return Ok(());
+                    }
+                    let Ok(h) = resp.Headers() else { return Ok(()) };
+                    let header = |name: &str| pwstr_get(|x| h.GetHeader(&HSTRING::from(name), x));
+                    let ctype = header("Content-Type");
+                    if !media::might_be_media(&uri, &ctype) {
+                        return Ok(());
+                    }
+                    let len = header("Content-Length").trim().parse::<i64>().unwrap_or(-1);
+                    let range = header("Content-Range");
+                    let total = range
+                        .rsplit('/')
+                        .next()
+                        .and_then(|t| t.trim().parse::<i64>().ok())
+                        .unwrap_or(len);
+                    if let Some(kind) = media::classify(&uri, &ctype, total) {
+                        run(&p, move |app| app.on_media_found(id, uri, kind, ctype, total));
+                    }
+                    Ok(())
+                })),
+                &mut tok,
+            )
+            .is_ok()
+        {
+            RESP_HOOKS.with(|m| m.borrow_mut().insert(id, tok));
+        }
+    }
+}
+
+fn attach_tab_hooks(wv: &WebView, id: u64, initial_url: Option<&str>, proxy: &Proxy) {
     let core = wv.webview();
     let mut token = 0i64;
     unsafe {
@@ -521,9 +583,22 @@ fn attach_tab_hooks(wv: &WebView, id: u64, proxy: &Proxy) {
         );
         let p = proxy.clone();
         let _ = core.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
                 if let Some(args) = args {
                     let url = pwstr_get(|p| args.Uri(p));
+                    if let Some(core) = sender {
+                        let is_yt = crate::adblock_win::is_youtube_url(&url);
+                        set_media_sniffing_core(&core, id, &p, !is_yt);
+                        if let Some(c) = ctx() {
+                            crate::adblock_win::sync_core_filter(
+                                &core,
+                                id,
+                                &url,
+                                c.ad_blocking.get(),
+                                &c.adblock_allowlist.borrow(),
+                            );
+                        }
+                    }
                     run(&p, move |app| app.on_tab_nav_start(id, url));
                 }
                 Ok(())
@@ -601,42 +676,8 @@ fn attach_tab_hooks(wv: &WebView, id: u64, proxy: &Proxy) {
                 &mut token,
             );
         }
-        if let Ok(c2) = core.cast::<ICoreWebView2_2>() {
-            let p = proxy.clone();
-            let _ = c2.add_WebResourceResponseReceived(
-                &WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
-                    let Some(args) = args else { return Ok(()) };
-                    let Ok(req) = args.Request() else { return Ok(()) };
-                    let uri = pwstr_get(|x| req.Uri(x));
-                    if !uri.starts_with("http") {
-                        return Ok(());
-                    }
-                    let Ok(resp) = args.Response() else { return Ok(()) };
-                    let mut status = 0i32;
-                    if resp.StatusCode(&mut status).is_ok() && !(200..300).contains(&status) {
-                        return Ok(());
-                    }
-                    let Ok(h) = resp.Headers() else { return Ok(()) };
-                    let header = |name: &str| pwstr_get(|x| h.GetHeader(&HSTRING::from(name), x));
-                    let ctype = header("Content-Type");
-                    if !media::might_be_media(&uri, &ctype) {
-                        return Ok(());
-                    }
-                    let len = header("Content-Length").trim().parse::<i64>().unwrap_or(-1);
-                    let range = header("Content-Range");
-                    let total = range
-                        .rsplit('/')
-                        .next()
-                        .and_then(|t| t.trim().parse::<i64>().ok())
-                        .unwrap_or(len);
-                    if let Some(kind) = media::classify(&uri, &ctype, total) {
-                        run(&p, move |app| app.on_media_found(id, uri, kind, ctype, total));
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            );
-        }
+        let init_is_yt = initial_url.is_some_and(crate::adblock_win::is_youtube_url);
+        set_media_sniffing_core(&core, id, proxy, !init_is_yt);
         if let Ok(c4) = core.cast::<ICoreWebView2_4>() {
             let p = proxy.clone();
             let _ = c4.add_DownloadStarting(

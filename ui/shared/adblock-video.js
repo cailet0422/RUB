@@ -117,24 +117,11 @@
       return false;
     }
 
-    const YT_AD_MARKERS = [
-      '"adPlacements"',
-      '"playerAds"',
-      '"adSlots"',
-      '"enforcementMessageViewModel"',
-      '"adSlotRenderer"',
-      '"inFeedAdLayoutRenderer"',
-      '"engagement-panel-ads"',
-      '"adsEngagementPanelContentRenderer"',
-      '"promotedSparkles',
-      '"companionAdRenderer"',
-    ];
+    const YT_AD_RE = /"adPlacements"|"playerAds"|"adSlots"|"enforcementMessageViewModel"|"adSlotRenderer"|"inFeedAdLayoutRenderer"|"engagement-panel-ads"|"adsEngagementPanelContentRenderer"|"promotedSparkles|"companionAdRenderer"/;
+    const YT_SHORTS_AD_RE = /"adPlacements"|"playerAds"|"adSlots"|"enforcementMessageViewModel"/;
     function hasAdMarker(text) {
-      if (typeof text !== "string" || text.length < 20) return false;
-      for (let i = 0; i < YT_AD_MARKERS.length; i++) {
-        if (text.includes(YT_AD_MARKERS[i])) return true;
-      }
-      return false;
+      if (typeof text !== "string" || text.length < 256) return false;
+      return (location.pathname.startsWith("/shorts/") ? YT_SHORTS_AD_RE : YT_AD_RE).test(text);
     }
 
     const YT_WALK_KEYS = [
@@ -209,6 +196,245 @@
       return obj;
     }
 
+    const origParse = JSON.parse;
+    const origFetch = window.fetch;
+
+    // 1b. Speculative Shorts prefetch engine: preloads upcoming Shorts overlays
+    //     (/reel_item_watch), comments (/browse), and channel avatars before the user scrolls.
+    const pf = {
+      ctx: null,
+      hdrs: null,
+      seq: [],
+      riw: new Map(),
+      browse: new Map(),
+      imgs: new Set(),
+      pendingCommentTokens: [],
+    };
+    const PF_TTL = 90000;
+    const PF_MAX = 8;
+
+    function pfPruneMap(map) {
+      const now = Date.now();
+      for (const [k, v] of map) {
+        if (now - v.ts > PF_TTL) map.delete(k);
+      }
+      while (map.size > PF_MAX) {
+        const first = map.keys().next().value;
+        map.delete(first);
+      }
+    }
+
+    function pfPreloadAvatars(text, limit) {
+      if (typeof text !== "string" || !text.includes("yt3.ggpht.com/")) return;
+      const re = /https:\/\/yt3\.ggpht\.com\/[^"\\]+/g;
+      let m;
+      let count = 0;
+      while (count < limit && (m = re.exec(text)) !== null) {
+        const u = m[0];
+        if (!pf.imgs.has(u)) {
+          pf.imgs.add(u);
+          if (pf.imgs.size > 64) {
+            pf.imgs.delete(pf.imgs.values().next().value);
+          }
+          try { const img = new Image(); img.decoding = "async"; img.src = u; } catch {}
+          count++;
+        }
+      }
+    }
+
+    function pfExtractCommentToken(obj) {
+      const panels = obj && obj.engagementPanels;
+      if (!Array.isArray(panels)) return "";
+      for (let i = 0; i < panels.length; i++) {
+        const ep = panels[i] && panels[i].engagementPanelSectionListRenderer;
+        if (!ep) continue;
+        const tid = ep.targetId || ep.panelIdentifier || "";
+        if (!tid.includes("comment")) continue;
+        const sections = ep.content && ep.content.sectionListRenderer && ep.content.sectionListRenderer.contents;
+        if (Array.isArray(sections)) {
+          for (let j = 0; j < sections.length; j++) {
+            const items = sections[j] && sections[j].itemSectionRenderer && sections[j].itemSectionRenderer.contents;
+            if (!Array.isArray(items)) continue;
+            for (let k = 0; k < items.length; k++) {
+              const tok = items[k] && items[k].continuationItemRenderer
+                && items[k].continuationItemRenderer.continuationEndpoint
+                && items[k].continuationItemRenderer.continuationEndpoint.continuationCommand
+                && items[k].continuationItemRenderer.continuationEndpoint.continuationCommand.token;
+              if (typeof tok === "string" && tok.length > 20) return tok;
+            }
+          }
+        }
+        const sub = ep.header && ep.header.engagementPanelTitleHeaderRenderer
+          && ep.header.engagementPanelTitleHeaderRenderer.menu
+          && ep.header.engagementPanelTitleHeaderRenderer.menu.sortFilterSubMenuRenderer
+          && ep.header.engagementPanelTitleHeaderRenderer.menu.sortFilterSubMenuRenderer.subMenuItems;
+        if (Array.isArray(sub) && sub[0]) {
+          const tok = sub[0].serviceEndpoint && sub[0].serviceEndpoint.continuationCommand
+            && sub[0].serviceEndpoint.continuationCommand.token;
+          if (typeof tok === "string" && tok.length > 20) return tok;
+        }
+      }
+      return "";
+    }
+
+    function pfExtractCommentTokenFromText(text) {
+      if (typeof text !== "string" || !text.includes("shorts-engagement-panel-comments")) return "";
+      try {
+        return pfExtractCommentToken(origParse(text));
+      } catch {
+        return "";
+      }
+    }
+
+    async function pfDecodeReq(input, init) {
+      try {
+        const hdrs = {};
+        let buf = null;
+        if (input instanceof Request) {
+          input.headers.forEach((v, k) => { hdrs[k.toLowerCase()] = v; });
+          buf = await input.clone().arrayBuffer();
+        } else {
+          if (init && init.headers) {
+            new Headers(init.headers).forEach((v, k) => { hdrs[k.toLowerCase()] = v; });
+          }
+          const b = init && init.body;
+          if (typeof b === "string") {
+            return { json: origParse(b), hdrs };
+          }
+          if (b instanceof Uint8Array) buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+          else if (b instanceof ArrayBuffer) buf = b;
+          else if (b instanceof Blob) buf = await b.arrayBuffer();
+        }
+        if (!buf || buf.byteLength < 2) return null;
+        const u8 = new Uint8Array(buf);
+        let txt;
+        if (u8[0] === 0x1f && u8[1] === 0x8b && typeof DecompressionStream === "function") {
+          txt = await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+        } else {
+          txt = new TextDecoder().decode(u8);
+        }
+        return { json: origParse(txt), hdrs };
+      } catch {
+        return null;
+      }
+    }
+
+    function pfCaptureAuth(decoded) {
+      if (!decoded || !decoded.json || !decoded.json.context) return;
+      pf.ctx = decoded.json.context;
+      const keep = [
+        "authorization",
+        "x-goog-visitor-id",
+        "x-goog-authuser",
+        "x-goog-pageid",
+        "x-youtube-client-name",
+        "x-youtube-client-version",
+        "x-youtube-bootstrap-logged-in",
+        "x-origin",
+      ];
+      const out = { "content-type": "application/json" };
+      for (const k of keep) {
+        if (decoded.hdrs && decoded.hdrs[k]) out[k] = decoded.hdrs[k];
+      }
+      pf.hdrs = out;
+      if (pf.pendingCommentTokens.length) {
+        const toks = pf.pendingCommentTokens.splice(0, 2);
+        for (const t of toks) pfPrefetchBrowse(t);
+      }
+    }
+
+    function pfPrefetchBrowse(token) {
+      if (!token || typeof origFetch !== "function") return;
+      if (!pf.ctx || !pf.hdrs) {
+        if (!pf.pendingCommentTokens.includes(token)) pf.pendingCommentTokens.push(token);
+        return;
+      }
+      const existing = pf.browse.get(token);
+      if (existing && Date.now() - existing.ts < PF_TTL) return;
+      pfPruneMap(pf.browse);
+      const promise = origFetch("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", {
+        method: "POST",
+        credentials: "include",
+        headers: pf.hdrs,
+        body: JSON.stringify({ context: pf.ctx, continuation: token }),
+      }).then(async (resp) => {
+        if (!resp || !resp.ok) {
+          pf.browse.delete(token);
+          return null;
+        }
+        const text = await resp.text();
+        pfPreloadAvatars(text, 6);
+        return { status: resp.status, text };
+      }).catch(() => {
+        pf.browse.delete(token);
+        return null;
+      });
+      pf.browse.set(token, { ts: Date.now(), promise });
+    }
+
+    function pfPrefetchRiw(entry) {
+      if (!entry || !entry.videoId || !pf.ctx || !pf.hdrs || typeof origFetch !== "function") return;
+      const vid = entry.videoId;
+      const existing = pf.riw.get(vid);
+      if (existing && Date.now() - existing.ts < PF_TTL) return;
+      pfPruneMap(pf.riw);
+      const reqBody = {
+        context: pf.ctx,
+        playerRequest: { videoId: vid },
+        disablePlayerResponse: true,
+      };
+      if (entry.playerParams) reqBody.playerRequest.params = entry.playerParams;
+      if (entry.params) reqBody.params = entry.params;
+      const promise = origFetch("https://www.youtube.com/youtubei/v1/reel/reel_item_watch?prettyPrint=false", {
+        method: "POST",
+        credentials: "include",
+        headers: pf.hdrs,
+        body: JSON.stringify(reqBody),
+      }).then(async (resp) => {
+        if (!resp || !resp.ok) {
+          pf.riw.delete(vid);
+          return null;
+        }
+        const text = await resp.text();
+        pfPreloadAvatars(text, 2);
+        const tok = pfExtractCommentTokenFromText(text);
+        if (tok) pfPrefetchBrowse(tok);
+        return { status: resp.status, text };
+      }).catch(() => {
+        pf.riw.delete(vid);
+        return null;
+      });
+      pf.riw.set(vid, { ts: Date.now(), promise });
+    }
+
+    function pfPrefetchAhead(currentVid) {
+      if (!pf.ctx || !pf.hdrs || !pf.seq.length) return;
+      const cur = currentVid || (location.pathname.match(/^\/shorts\/([^/?#]+)/) || [])[1] || "";
+      let idx = cur ? pf.seq.findIndex((e) => e.videoId === cur) : -1;
+      const start = idx >= 0 ? idx + 1 : 0;
+      for (let i = start; i < Math.min(start + 3, pf.seq.length); i++) {
+        pfPrefetchRiw(pf.seq[i]);
+      }
+    }
+
+    function pfIngestSeq(data) {
+      const entries = data && data.entries;
+      if (!Array.isArray(entries)) return;
+      for (let i = 0; i < entries.length; i++) {
+        const ep = entries[i] && entries[i].command && entries[i].command.reelWatchEndpoint;
+        if (!ep || !ep.videoId) continue;
+        if (!pf.seq.some((x) => x.videoId === ep.videoId)) {
+          pf.seq.push({
+            videoId: ep.videoId,
+            playerParams: ep.playerParams || "",
+            params: ep.params || "",
+          });
+        }
+      }
+      if (pf.seq.length > 40) pf.seq.splice(0, pf.seq.length - 40);
+      pfPrefetchAhead();
+    }
+
     // 1. Intercept window.ytInitialPlayerResponse / window.ytInitialData before YouTube reads them.
     function trapGlobal(name) {
       let current = window[name];
@@ -220,6 +446,10 @@
           get() { return current; },
           set(val) {
             current = (val && typeof val === "object") ? pruneYt(val, 0) : val;
+            if (name === "ytInitialData" && current && location.pathname.startsWith("/shorts/")) {
+              const tok = pfExtractCommentToken(current);
+              if (tok) pfPrefetchBrowse(tok);
+            }
           },
         });
       } catch {}
@@ -228,7 +458,6 @@
     trapGlobal("ytInitialData");
 
     // 2. Prune ad keys in JSON.parse fast-path (only when an ad marker substring is present).
-    const origParse = JSON.parse;
     JSON.parse = function (text, reviver) {
       const res = origParse.call(this, text, reviver);
       if (hasAdMarker(text)) {
@@ -239,10 +468,15 @@
 
     // 3. Zero-copy fetch() wrapper: avoids resp.clone() and JSON.stringify() roundtrips
     //    so Shorts overlays (/reel_item_watch), comments (/next), and video startup (/player) don't stall.
-    const origFetch = window.fetch;
     if (typeof origFetch === "function") {
       window.fetch = function (input) {
         const url = typeof input === "string" ? input : (input && input.url) || "";
+        if (url.includes("doubleclick.net/pagead/id") || url.includes("doubleclick.net/measurement/follow_on")) {
+          return Promise.resolve(new Response(')]}\'\n{"id":""}', {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }));
+        }
         if (
           url.includes("/youtubei/v1/ad_break")
           || url.includes("/api/stats/ads")
@@ -255,11 +489,99 @@
             headers: { "Content-Type": "application/json" },
           }));
         }
+        const onShorts = location.pathname.startsWith("/shorts/");
+        if (onShorts && url.includes("/youtubei/v1/reel/reel_watch_sequence")) {
+          const reqArgs = arguments;
+          pfDecodeReq(input, reqArgs[1]).then((dec) => {
+            if (dec) { pfCaptureAuth(dec); pfPrefetchAhead(); }
+          });
+          return origFetch.apply(this, reqArgs).then((resp) => {
+            try {
+              if (resp && resp.ok) resp.clone().json().then(pfIngestSeq).catch(() => {});
+            } catch {}
+            return resp;
+          });
+        }
+        if (onShorts && url.includes("/youtubei/v1/reel/reel_item_watch")) {
+          const reqArgs = arguments;
+          if (pf.riw.size > 0) {
+            return (async () => {
+              const dec = await pfDecodeReq(input, reqArgs[1]);
+              if (dec) pfCaptureAuth(dec);
+              const vid = dec && dec.json && dec.json.playerRequest && dec.json.playerRequest.videoId;
+              if (vid) {
+                pfPrefetchAhead(vid);
+                const hit = pf.riw.get(vid);
+                if (hit && Date.now() - hit.ts < PF_TTL) {
+                  const res = await hit.promise;
+                  if (res && res.text) {
+                    return new Response(res.text, {
+                      status: res.status,
+                      headers: { "Content-Type": "application/json; charset=UTF-8" },
+                    });
+                  }
+                }
+              }
+              const resp = await origFetch.apply(this, reqArgs);
+              try {
+                if (resp && resp.ok) {
+                  resp.clone().text().then((txt) => {
+                    pfPreloadAvatars(txt, 2);
+                    const tok = pfExtractCommentTokenFromText(txt);
+                    if (tok) pfPrefetchBrowse(tok);
+                  }).catch(() => {});
+                }
+              } catch {}
+              return resp;
+            })();
+          }
+          pfDecodeReq(input, reqArgs[1]).then((dec) => {
+            if (dec) {
+              pfCaptureAuth(dec);
+              const vid = dec.json && dec.json.playerRequest && dec.json.playerRequest.videoId;
+              pfPrefetchAhead(vid);
+            }
+          });
+          return origFetch.apply(this, reqArgs).then((resp) => {
+            try {
+              if (resp && resp.ok) {
+                resp.clone().text().then((txt) => {
+                  pfPreloadAvatars(txt, 2);
+                  const tok = pfExtractCommentTokenFromText(txt);
+                  if (tok) pfPrefetchBrowse(tok);
+                }).catch(() => {});
+              }
+            } catch {}
+            return resp;
+          });
+        }
+        if (onShorts && url.includes("/youtubei/v1/browse") && pf.browse.size > 0) {
+          const reqArgs = arguments;
+          return (async () => {
+            const dec = await pfDecodeReq(input, reqArgs[1]);
+            if (dec) pfCaptureAuth(dec);
+            const tok = dec && dec.json && dec.json.continuation;
+            if (tok) {
+              const hit = pf.browse.get(tok);
+              if (hit && Date.now() - hit.ts < PF_TTL) {
+                const res = await hit.promise;
+                if (res && res.text) {
+                  return new Response(res.text, {
+                    status: res.status,
+                    headers: { "Content-Type": "application/json; charset=UTF-8" },
+                  });
+                }
+              }
+            }
+            return origFetch.apply(this, reqArgs);
+          })();
+        }
         const shouldPrune = url.includes("/youtubei/v1/player")
-          || url.includes("/youtubei/v1/next")
-          || url.includes("/youtubei/v1/browse")
-          || url.includes("/youtubei/v1/search")
-          || url.includes("/youtubei/v1/reel/reel_item_watch");
+          || (!onShorts && (
+            url.includes("/youtubei/v1/next")
+            || url.includes("/youtubei/v1/browse")
+            || url.includes("/youtubei/v1/search")
+          ));
         if (!shouldPrune) return origFetch.apply(this, arguments);
         return origFetch.apply(this, arguments).then((resp) => {
           try {
@@ -278,11 +600,13 @@
     }
 
     // 4. Intercept XHR for player/next/browse/midroll endpoints (with per-XHR cache & fast marker check).
-    const isYtJsonUrl = (u) => u.includes("/youtubei/v1/player")
-      || u.includes("/youtubei/v1/next")
-      || u.includes("/youtubei/v1/browse")
-      || u.includes("/youtubei/v1/search")
-      || u.includes("/get_midroll_info");
+    const isYtJsonUrl = (u) => {
+      if (u.includes("/youtubei/v1/player") || u.includes("/get_midroll_info")) return true;
+      if (location.pathname.startsWith("/shorts/")) return false;
+      return u.includes("/youtubei/v1/next")
+        || u.includes("/youtubei/v1/browse")
+        || u.includes("/youtubei/v1/search");
+    };
     const origOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) {
       this.__rubUrl = typeof url === "string" ? url : String(url || "");
@@ -368,7 +692,6 @@
       ytd-rich-item-renderer:has(> #content > ytd-in-feed-ad-layout-renderer),
       ytd-rich-section-renderer:has(> #content > ytd-statement-banner-renderer),
       ytd-enforcement-message-view-model,
-      tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
       #player-ads,
       #masthead-ad,
       #offer-module,

@@ -424,6 +424,9 @@ impl App {
         if let Ok(port) = std::env::var("RUB_DEBUG_PORT") {
             args.push_str(&format!(" --remote-debugging-port={port}"));
         }
+        if std::env::var_os("RUB_MUTE_AUDIO").is_some() {
+            args.push_str(" --mute-audio");
+        }
 
         // A throwaway window is not needed: the first browser window creates the environment.
         let tmp_theme = {
@@ -2119,6 +2122,7 @@ impl App {
 
     pub fn on_tab_history(&mut self, id: u64) {
         let mut page_changed = false;
+        let mut changed = false;
         let Some(t) = self.tab_mut(id) else { return };
         if let Some(wv) = &t.wv {
             let src = hooks::source_of(wv);
@@ -2128,12 +2132,18 @@ impl App {
                     page_changed = true;
                 }
                 t.url = src;
+                changed = true;
             }
             let (b, f) = hooks::can_nav(wv);
-            t.can_back = b;
-            t.can_fwd = f;
+            if t.can_back != b || t.can_fwd != f {
+                t.can_back = b;
+                t.can_fwd = f;
+                changed = true;
+            }
         }
-        self.push_tab(id);
+        if changed {
+            self.push_tab(id);
+        }
         if page_changed && self.active() == id {
             self.refresh_media_popup();
         }
@@ -2142,7 +2152,7 @@ impl App {
     pub fn on_tab_nav_start(&mut self, id: u64, url: String) {
         if url.starts_with("http") || url.starts_with("file:") {
             if let Some(wv) = self.tab(id).and_then(|t| t.wv.as_ref()) {
-                passwords::inject_tab(wv, id);
+                passwords::inject_tab_for(wv, id, &url);
             }
         }
         if self.find_tab == Some(id) && self.popup.visible && self.popup.kind == "find" {
@@ -2173,7 +2183,9 @@ impl App {
         if let Some(t) = self.tab_mut(id) {
             t.ads_blocked = t.ads_blocked.saturating_add(1);
         }
-        self.push_tab(id);
+        if self.active() == id {
+            self.push_tab(id);
+        }
     }
 
     pub fn is_site_adblock_allowed(&self, url: &str) -> bool {
@@ -2711,6 +2723,7 @@ impl App {
                 let custom_snapshot = c.adblock_custom_rules.borrow().clone();
                 for tab in self.wins.iter().flat_map(|w| &w.tabs) {
                     if let Some(wv) = &tab.wv {
+                        crate::adblock_win::sync_tab_filter(wv, tab.id, &tab.url, s.ad_blocking, &allow_snapshot);
                         crate::adblock_win::update_tab_script(wv, tab.id, s.ad_blocking, &allow_snapshot, &custom_snapshot);
                         crate::adblock_win::apply_cosmetic_css(wv, &tab.url, s.ad_blocking, &allow_snapshot);
                         crate::adblock_win::apply_custom_css(wv, &tab.url, s.ad_blocking, &allow_snapshot, &custom_snapshot);

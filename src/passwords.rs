@@ -231,15 +231,25 @@ const PW_JS: &str = r#"(() => {
     lastUser = v;
     post({ t: 'user', origin: location.origin, user: v });
   };
-  const onSubmitLike = () => { capture(); rememberUser(); };
+  let hasLoginCandidate = false;
+  const quickHasLogin = () => !!document.querySelector('input[type=password],input[autocomplete*=username],input[type=email]');
+  const onSubmitLike = () => { if (!hasLoginCandidate && !quickHasLogin()) return; capture(); rememberUser(); };
   document.addEventListener('submit', onSubmitLike, true);
   // Read the fields right away (this capture-phase listener runs before the page's own
   // handler, which may swap the form out) and once more after it (values it set).
   document.addEventListener('click', (e) => {
+    if (!hasLoginCandidate && !document.querySelector('input[type=password],input[autocomplete*=username]')) return;
     const b = e.target && e.target.closest && e.target.closest('button,input[type=submit],input[type=button],input[type=image],[role=button],a');
     if (!b) return;
     if (pwFields().some((p) => p.value)) { capture(); setTimeout(capture, 0); }
     else if (userStep(false)) { rememberUser(); setTimeout(rememberUser, 0); }
+  }, true);
+  document.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (t && t.tagName === 'INPUT' && (typeOf(t) === 'password' || looksUser(t))) {
+      hasLoginCandidate = true;
+      if (queries < 4) schedule();
+    }
   }, true);
   document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') { onSubmitLike(); setTimeout(onSubmitLike, 0); } }, true);
   window.addEventListener('pagehide', onSubmitLike, true);
@@ -266,11 +276,32 @@ const PW_JS: &str = r#"(() => {
     pw.blur();
     return true;
   };
-  let queries = 0, timer = null;
-  const query = () => { if (queries >= 4 || (!pwFields().length && !userStep(true))) return; queries++; post({ t: 'query', origin: location.origin }); };
+  let queries = 0, timer = null, mutTimer = null;
+  const query = () => {
+    if (queries >= 4) return;
+    if (!quickHasLogin()) return;
+    hasLoginCandidate = true;
+    if (!pwFields().length && !userStep(true)) return;
+    queries++;
+    post({ t: 'query', origin: location.origin });
+  };
   const schedule = () => { clearTimeout(timer); timer = setTimeout(query, 350); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule); else schedule();
-  try { new MutationObserver(() => { if (queries < 4 && document.querySelector('input[type=password],input[autocomplete*=username]')) schedule(); }).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
+  // Debounced observer so massive SPAs (e.g. YouTube Shorts/comments) never run full-DOM queries per mutation.
+  try {
+    const mo = new MutationObserver(() => {
+      if (queries >= 4) { mo.disconnect(); return; }
+      if (mutTimer) return;
+      mutTimer = setTimeout(() => {
+        mutTimer = null;
+        if (queries < 4 && document.querySelector('input[type=password],input[autocomplete*=username]')) {
+          hasLoginCandidate = true;
+          schedule();
+        }
+      }, 900);
+    });
+    mo.observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
 })();"#;
 
 #[cfg(windows)]
@@ -332,6 +363,7 @@ pub fn attach(wv: &WebView, tab: u64, proxy: &Proxy) {
 thread_local! {
     static RECEIVERS: std::cell::RefCell<std::collections::HashMap<u64, webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DevToolsProtocolEventReceiver>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static SCRIPT_IDS: std::cell::RefCell<std::collections::HashMap<u64, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static LAST_ORIGINS: std::cell::RefCell<std::collections::HashMap<u64, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 #[cfg(windows)]
@@ -367,6 +399,7 @@ pub fn inject(core: &ICoreWebView2, tab: u64) {
 pub fn forget(tab: u64) {
     SCRIPT_IDS.with(|m| m.borrow_mut().remove(&tab));
     RECEIVERS.with(|m| m.borrow_mut().remove(&tab));
+    LAST_ORIGINS.with(|m| m.borrow_mut().remove(&tab));
 }
 
 #[cfg(windows)]
@@ -435,12 +468,35 @@ fn hello_verify(_hwnd: isize, _message: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Re-arm the form watcher when a tab navigates.
+/// Re-arm the form watcher unconditionally (e.g. when settings/language change).
 pub fn inject_tab(wv: &WebView, tab: u64) {
     #[cfg(windows)]
-    inject(&wv.webview(), tab);
+    {
+        LAST_ORIGINS.with(|m| m.borrow_mut().remove(&tab));
+        inject(&wv.webview(), tab);
+    }
     #[cfg(not(windows))]
     let _ = (wv, tab);
+}
+
+/// Re-arm the form watcher only when navigating to a different origin (renderer process swap).
+pub fn inject_tab_for(wv: &WebView, tab: u64, url: &str) {
+    #[cfg(windows)]
+    {
+        let origin = origin_of(url).unwrap_or_default();
+        if !origin.is_empty() {
+            let same = LAST_ORIGINS.with(|m| m.borrow().get(&tab).is_some_and(|prev| prev == &origin));
+            if same {
+                return;
+            }
+            LAST_ORIGINS.with(|m| {
+                m.borrow_mut().insert(tab, origin);
+            });
+        }
+        inject(&wv.webview(), tab);
+    }
+    #[cfg(not(windows))]
+    let _ = (wv, tab, url);
 }
 
 #[cfg(windows)]

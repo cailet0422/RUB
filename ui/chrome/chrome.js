@@ -555,10 +555,7 @@
       e.dataTransfer.setData("text/uri-list", tab.url || sel);
     }
   });
-  $("adblock").onclick = () => {
-    if (S.state.adblockEnabled) BRRR.send("action", { name: "toggle_site_adblock" });
-    else BRRR.send("open_page", { name: "settings#privacy" });
-  };
+  $("adblock").onclick = () => popup("site_info", $("adblock"), "right");
   $("star").onclick = () => popup("star", $("star"), "right");
   $("star").addEventListener("dragover", (e) => {
     if (!BRRR.hasDropUrl(e.dataTransfer)) return;

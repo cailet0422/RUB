@@ -271,7 +271,9 @@
       sw.disabled = !d.adBlocking;
       sw.onchange = () => BRRR.send("site_adblock_toggle", { host: d.host });
       box.append(ad);
-      if (d.adBlocking && !d.siteAllowed) {
+      if (!d.adBlocking) {
+        box.append(mi("settings", t("m_settings"), { click: () => { BRRR.send("open_page", { name: "settings#privacy" }); close(); } }));
+      } else if (!d.siteAllowed) {
         box.append(mi("crop", t("site_adblock_pick"), { click: () => BRRR.send("site_adblock_pick") }));
       }
       if (d.customRules > 0) {
