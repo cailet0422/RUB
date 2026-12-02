@@ -1,5 +1,8 @@
 # Bundled ad-filter data
 
-`easylist.txt.gz` is an unmodified, gzip-compressed copy of [EasyList](https://easylist.to/easylist/easylist.txt), version 202611290844, from [EasyList contributors](https://github.com/easylist/easylist/tree/74e2f319f63df81b86b66567d5768d50c18d457d). It is distributed under [CC BY-SA 3.0](LICENSE-CC-BY-SA-3.0.txt), one of its [available licenses](https://easylist.to/pages/licence.html).
+RUB bundles unmodified, gzip-compressed lists from the EasyList authors under [CC BY-SA 3.0](LICENSE-CC-BY-SA-3.0.txt). [Upstream licensing](https://easylist.to/pages/licence.html).
 
-RUB uses the network rules through [adblock-rust 0.13.6](https://github.com/brave/adblock-rust/tree/v0.13.6), distributed under [MPL 2.0](LICENSE-MPL-2.0.txt).
+- [EasyList](https://easylist.to/easylist/easylist.txt), version 202612020714 at [9e73b1a](https://github.com/easylist/easylist/tree/9e73b1a372253039cc0f36ea8d5b58cb3f7d3881).
+- [EasyPrivacy](https://easylist.to/easylist/easyprivacy.txt), version 202612020720 at [bf9967b](https://github.com/easylist/easylist/tree/bf9967ba2871f6fb1cee41279868fda2b0b866f2).
+
+On Windows, [adblock-rust 0.13.6](https://github.com/brave/adblock-rust/tree/v0.13.6) matches network requests and cosmetic selectors, including class and ID rules for dynamically inserted elements. The engine is distributed under [MPL 2.0](LICENSE-MPL-2.0.txt).

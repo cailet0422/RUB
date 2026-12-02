@@ -30,6 +30,7 @@ const EXTRA_AD_RULES: &str = r#"
 ||m.youtube.com/get_midroll_info
 ||m.youtube.com/youtubei/v1/ad_break
 ||ads.youtube.com^
+||youtube-nocookie.com/youtubei/v1/ad_break
 ||googleads.g.doubleclick.net^
 ||pubads.g.doubleclick.net^
 ||securepubads.g.doubleclick.net^
@@ -93,12 +94,16 @@ dcinside.com##.right_banner
 const VIDEO_ADBLOCK_JS: &str = include_str!("../ui/shared/adblock-video.js");
 
 fn load_engine() -> Option<Engine> {
-    let compressed = include_bytes!("../assets/adblock/easylist.txt.gz");
-    let mut rules = String::new();
-    flate2::read::GzDecoder::new(&compressed[..]).read_to_string(&mut rules).ok()?;
     let mut set = FilterSet::new(false);
     let opts = ParseOptions { rule_types: RuleTypes::All, ..ParseOptions::default() };
-    set.add_filter_list(rules, opts.clone());
+    for data in [
+        include_bytes!("../assets/adblock/easylist.txt.gz").as_slice(),
+        include_bytes!("../assets/adblock/easyprivacy.txt.gz").as_slice(),
+    ] {
+        let mut rules = String::new();
+        flate2::read::GzDecoder::new(data).read_to_string(&mut rules).ok()?;
+        set.add_filter_list(rules, opts.clone());
+    }
     set.add_filter_list(EXTRA_AD_RULES.to_string(), opts.clone());
     set.add_filter_list(include_str!("../assets/adblock/rub-domestic.txt").to_string(), opts);
     Some(Engine::new_with_filter_set(set))
@@ -131,6 +136,8 @@ const YT_AD_FILTERS: &[&str] = &[
     "*://*.youtube.com/pcs/activeview*",
     "*://*.googlevideo.com/videoplayback*oad=*",
     "*://*.googlevideo.com/videoplayback*adformat=*",
+    "*://*.youtube-nocookie.com/youtubei/v1/ad_break*",
+    "*://youtube-nocookie.com/youtubei/v1/ad_break*",
     "*://*.google-analytics.com/*",
 ];
 
@@ -199,7 +206,7 @@ fn is_google_pagead_pixel(url: &str) -> bool {
 
 fn is_yt_empty_json_ad(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
-    (lower.contains("youtube.com/") || lower.contains("m.youtube.com/"))
+    is_youtube_url(url)
         && (lower.contains("/youtubei/v1/ad_break")
             || lower.contains("/get_midroll_info")
             || lower.contains("/api/stats/ads")
@@ -214,6 +221,7 @@ fn is_ad_status_surrogate(url: &str) -> bool {
 
 fn is_youtube_host(host: &str) -> bool {
     host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
+        || host == "youtube-nocookie.com" || host.ends_with(".youtube-nocookie.com")
 }
 
 pub fn is_youtube_url(url: &str) -> bool {
@@ -257,50 +265,93 @@ fn is_fast_allow_yt(url: &str) -> bool {
     false
 }
 
-pub fn cosmetic_selectors_for(url: &str) -> Vec<String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Vec::new();
-    }
-    // YouTube uses the lean, dedicated CSS in adblock-video.js; skip injecting 600 generic EasyList
-    // selectors into YouTube's massive Polymer DOM to avoid Shorts/comments style recalc lag.
-    if let Ok(parsed) = url::Url::parse(url) {
-        if let Some(h) = parsed.host_str() {
-            if is_youtube_host(&h.to_ascii_lowercase()) {
-                return Vec::new();
-            }
-        }
-    }
+fn cosmetic_host(address: &str) -> Option<String> {
+    if protocol::is_internal(address) { return None; }
+    let url = url::Url::parse(address).ok()?;
+    let host = url.host_str()?;
+    (matches!(url.scheme(), "http" | "https") && !is_youtube_host(host)).then(|| host.to_owned())
+}
+
+const COSMETIC_SCRIPT: &str = include_str!("../ui/shared/adblock-cosmetic.js");
+
+fn cosmetic_rules(address: &str) -> (Vec<String>, bool) {
     ENGINE.with(|engine| {
-        let Some(e) = engine.as_ref() else { return Vec::new() };
-        let res = e.url_cosmetic_resources(url);
-        let mut sels: Vec<String> = res.hide_selectors.into_iter().filter(|s| !s.is_empty() && s.len() <= 240).collect();
-        sels.sort();
-        sels.truncate(600);
-        sels
+        let Some(engine) = engine.as_ref() else { return (Vec::new(), false) };
+        let resources = engine.url_cosmetic_resources(address);
+        (resources.hide_selectors.into_iter().collect(), !resources.generichide)
     })
 }
 
+#[cfg(test)]
+fn cosmetic_selectors_for(address: &str) -> Vec<String> {
+    cosmetic_host(address).map(|_| cosmetic_rules(address).0).unwrap_or_default()
+}
+
+fn configure_cosmetics(core: &ICoreWebView2, address: &str, enabled: bool, allowlist: &HashSet<String>) {
+    let Some(host) = cosmetic_host(address) else { return };
+    let address_json = serde_json::json!(address);
+    let script = if enabled && !is_allowlisted(allowlist, &host) {
+        let (rules, generic) = cosmetic_rules(address);
+        format!("{COSMETIC_SCRIPT}({address_json}, {}, {generic});", serde_json::json!(rules))
+    } else {
+        format!("if (location.href === {address_json}) window.__rubCosmetics?.stop();")
+    };
+    unsafe {
+        let _ = core.ExecuteScript(&HSTRING::from(script), None::<&ICoreWebView2ExecuteScriptCompletedHandler>);
+    }
+}
+
 pub fn apply_cosmetic_css(wv: &WebView, url: &str, enabled: bool, allowlist: &HashSet<String>) {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return;
+    configure_cosmetics(&wv.webview(), url, enabled, allowlist);
+}
+
+fn attach_cosmetic_handler(wv: &WebView, enabled: Rc<Cell<bool>>, allowlist: Rc<RefCell<HashSet<String>>>) {
+    use webview2_com::{DOMContentLoadedEventHandler, WebMessageReceivedEventHandler};
+    let core = wv.webview();
+    unsafe {
+        if let Ok(events) = core.cast::<ICoreWebView2_2>() {
+            let enabled = enabled.clone();
+            let allowlist = allowlist.clone();
+            let _ = events.add_DOMContentLoaded(&DOMContentLoadedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(sender) = sender {
+                    let address = pwstr_get(|p| sender.Source(p));
+                    configure_cosmetics(&sender, &address, enabled.get(), &allowlist.borrow());
+                }
+                Ok(())
+            })), &mut 0);
+        }
+        let mut cached = None::<(String, bool, HashSet<String>)>;
+        let _ = core.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+            let (Some(core), Some(args)) = (sender, args) else { return Ok(()) };
+            if !enabled.get() { return Ok(()) }
+            let message = pwstr_get(|p| args.TryGetWebMessageAsString(p));
+            let Some(payload) = message.strip_prefix("rub-cosmetic:") else { return Ok(()) };
+            if payload.len() > 144 * 1024 { return Ok(()) }
+            let address = pwstr_get(|p| args.Source(p));
+            let Some(host) = cosmetic_host(&address) else { return Ok(()) };
+            if is_allowlisted(&allowlist.borrow(), &host) || address != pwstr_get(|p| core.Source(p)) { return Ok(()) }
+            let Ok((classes, ids)) = serde_json::from_str::<(Vec<String>, Vec<String>)>(payload) else { return Ok(()) };
+            if classes.len() > 128 || ids.len() > 128 || classes.iter().chain(&ids).any(|s| s.len() > 512) {
+                return Ok(());
+            }
+            let selectors = ENGINE.with(|engine| {
+                let engine = engine.as_ref()?;
+                if !cached.as_ref().is_some_and(|(url, _, _)| url == &address) {
+                    let resources = engine.url_cosmetic_resources(&address);
+                    cached = Some((address.clone(), resources.generichide, resources.exceptions));
+                }
+                let (_, generichide, exceptions) = cached.as_ref()?;
+                if *generichide { return None }
+                Some(engine.hidden_class_id_selectors(classes, ids, exceptions))
+            });
+            if let Some(selectors) = selectors.filter(|s| !s.is_empty()) {
+                let script = format!("if (location.href === {}) window.__rubCosmetics?.add({});",
+                    serde_json::json!(address), serde_json::json!(selectors));
+                let _ = core.ExecuteScript(&HSTRING::from(script), None::<&ICoreWebView2ExecuteScriptCompletedHandler>);
+            }
+            Ok(())
+        })), &mut 0);
     }
-    let allowed = url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| is_allowlisted(allowlist, h)))
-        .unwrap_or(false);
-    if !enabled || allowed {
-        let _ = wv.evaluate_script("(()=>{const s=document.getElementById('rub-easylist-cosmetic');if(s)s.remove();})()");
-        return;
-    }
-    let sels = cosmetic_selectors_for(url);
-    if sels.is_empty() {
-        return;
-    }
-    let arr = serde_json::json!(sels);
-    let js = format!(
-        "(()=>{{const sels={arr};const valid=sels.filter(s=>{{try{{return CSS.supports('selector('+s+')');}}catch{{return false;}}}});let st=document.getElementById('rub-easylist-cosmetic');if(!valid.length){{if(st)st.remove();return;}}if(!st){{st=document.createElement('style');st.id='rub-easylist-cosmetic';(document.head||document.documentElement).appendChild(st);}}st.textContent=valid.join(',\\n')+' {{ display: none !important; }}';}})()"
-    );
-    let _ = wv.evaluate_script(&js);
 }
 
 pub fn custom_selectors_for(url: &str, custom_rules: &HashMap<String, Vec<String>>) -> Vec<String> {
@@ -374,24 +425,25 @@ fn install_video_script(
     enabled: bool,
     allowlist: &HashSet<String>,
     custom_rules: &HashMap<String, Vec<String>>,
-) {
-    if let Some(old_id) = VIDEO_SCRIPTS.with(|m| m.borrow_mut().remove(&tab)) {
-        unsafe {
-            let _ = core.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old_id));
-        }
-    }
-    let list: Vec<&String> = allowlist.iter().collect();
-    let cfg = serde_json::json!({ "enabled": enabled, "allowlist": list, "customRules": custom_rules });
-    let script = format!("window.__rubAdblockCfg = {cfg};\n{VIDEO_ADBLOCK_JS}");
-    unsafe {
-        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |hr, id| {
-            if hr.is_ok() && !id.is_empty() {
-                VIDEO_SCRIPTS.with(|m| m.borrow_mut().insert(tab, id));
+) -> webview2_com::Result<()> {
+    let cfg = serde_json::json!({ "enabled": enabled, "allowlist": allowlist, "customRules": custom_rules });
+    let script = format!("{VIDEO_ADBLOCK_JS}({cfg});");
+    let core = core.clone();
+    let remove_from = core.clone();
+    // Navigation (including a site-switch reload) must start after WebView2 acknowledges
+    // registration. Keep the previous policy until its replacement is available.
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| unsafe {
+            core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler).map_err(Into::into)
+        }),
+        Box::new(move |status, id| {
+            status?;
+            if let Some(old) = VIDEO_SCRIPTS.with(|ids| ids.borrow_mut().insert(tab, id)) {
+                unsafe { remove_from.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old))?; }
             }
             Ok(())
-        }));
-        let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler);
-    }
+        }),
+    )
 }
 
 pub fn update_tab_script(
@@ -401,7 +453,9 @@ pub fn update_tab_script(
     allowlist: &HashSet<String>,
     custom_rules: &HashMap<String, Vec<String>>,
 ) {
-    install_video_script(&wv.webview(), tab, enabled, allowlist, custom_rules);
+    if let Err(err) = install_video_script(&wv.webview(), tab, enabled, allowlist, custom_rules) {
+        eprintln!("Could not update ad blocking for tab {tab}: {err}");
+    }
 }
 
 fn desired_filter_mode(url: &str, enabled: bool, allowlist: &HashSet<String>) -> FilterMode {
@@ -518,10 +572,13 @@ pub fn attach(
     enabled: Rc<Cell<bool>>,
     allowlist: Rc<RefCell<HashSet<String>>>,
     custom_rules: Rc<RefCell<HashMap<String, Vec<String>>>>,
-) {
+) -> wry::Result<()> {
     let core = wv.webview();
     let environment = wv.environment();
-    install_video_script(&core, tab, enabled.get(), &allowlist.borrow(), &custom_rules.borrow());
+    let exceptions = allowlist.borrow().clone();
+    let custom = custom_rules.borrow().clone();
+    install_video_script(&core, tab, enabled.get(), &exceptions, &custom)?;
+    attach_cosmetic_handler(wv, enabled.clone(), allowlist.clone());
     sync_core_filter(&core, tab, initial_url.unwrap_or(""), enabled.get(), &allowlist.borrow());
     unsafe {
         let _ = core.add_WebResourceRequested(
@@ -636,6 +693,7 @@ pub fn attach(
             &mut 0,
         );
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -688,6 +746,10 @@ mod tests {
         assert!(blocked("https://t1.daumcdn.net/kas/static/ba.min.js", "https://www.daum.net/", "script", "GET"));
         let naver_sels = super::cosmetic_selectors_for("https://www.naver.com/");
         assert!(naver_sels.iter().any(|s| s.contains("veta_top")));
+        let gallery = "https://gall.dcinside.com/board/lists/?id=dcbest";
+        assert!(super::cosmetic_selectors_for(gallery).iter().any(|s| s == "#hdline_ban"));
+        assert!(blocked("https://cdn.jsdelivr.net/npm/@adrop/ads-web-sdk@1.4.0/dist/adrop-ads.min.js", gallery, "script", "GET"));
+        assert!(!blocked("https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js", gallery, "script", "GET"));
         let yt_sels = super::cosmetic_selectors_for("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
         assert!(yt_sels.is_empty());
     }

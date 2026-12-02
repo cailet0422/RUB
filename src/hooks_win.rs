@@ -454,7 +454,7 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
         b = b.with_user_agent(MOBILE_UA);
     }
     let wv = b.build_as_child(&Parent(parent))?;
-    crate::adblock_win::attach(&wv, id, url, c.proxy.clone(), c.ad_blocking.clone(), c.adblock_allowlist.clone(), c.adblock_custom_rules.clone());
+    crate::adblock_win::attach(&wv, id, url, c.proxy.clone(), c.ad_blocking.clone(), c.adblock_allowlist.clone(), c.adblock_custom_rules.clone())?;
     attach_tab_hooks(&wv, id, url, &c.proxy);
     attach_translation_menu(&wv, id, c);
     attach_accel(&wv, Src::Tab(id), &c.proxy);

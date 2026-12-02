@@ -1,4 +1,8 @@
 ! RUB rules for ad slots observed in DCInside and native equivalents of Korean cosmetic rules.
+! The rotating headline ad sits beside the gallery header and can be rendered without its network script.
+||addc.dcinside.com/NetInsight/$domain=dcinside.com
+||cdn.jsdelivr.net/npm/@adrop/ads-web-sdk@$script,domain=dcinside.com
+gall.dcinside.com###hdline_ban
 gall.dcinside.com##.ad_bottom_list
 gall.dcinside.com###ad_bottom_list
 gall.dcinside.com##iframe[id$="_tgtLREC"]

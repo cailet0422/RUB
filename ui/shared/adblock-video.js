@@ -1,15 +1,16 @@
-(function () {
+(function (cfg) {
   if (window.__rubVideoAdblockLoaded) return;
   window.__rubVideoAdblockLoaded = true;
-  const cfg = window.__rubAdblockCfg || { enabled: false, allowlist: [] };
   if (!cfg.enabled) return;
   const proto = location.protocol;
   if (proto !== "http:" && proto !== "https:") return;
   const host = (location.hostname || "").toLowerCase().replace(/\.+$/, "");
   if (!host) return;
-  const allowed = (cfg.allowlist || []).some((entry) => {
+  const ancestors = location.ancestorOrigins;
+  const topHost = ancestors?.length ? URL.parse(ancestors[ancestors.length - 1])?.hostname : host;
+  const allowed = cfg.allowlist.some((entry) => {
     const e = String(entry || "").toLowerCase().replace(/\.+$/, "");
-    return e && (host === e || host.endsWith("." + e));
+    return e && [host, topHost].some(h => h && (h === e || h.endsWith("." + e)));
   });
   if (allowed) return;
 
@@ -46,7 +47,8 @@
     else document.addEventListener("DOMContentLoaded", addCustom, { once: true });
   }
 
-  const isYouTube = host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be";
+  const isYouTube = host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be"
+    || host === "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com");
   const isNaver = host === "chzzk.naver.com" || host === "tv.naver.com" || host.endsWith(".naver.com");
   const isSoop = host === "sooplive.co.kr" || host.endsWith(".sooplive.co.kr")
     || host === "sooplive.com" || host.endsWith(".sooplive.com")
@@ -117,14 +119,16 @@
       return false;
     }
 
-    const YT_AD_RE = /"adPlacements"|"playerAds"|"adSlots"|"enforcementMessageViewModel"|"adSlotRenderer"|"inFeedAdLayoutRenderer"|"engagement-panel-ads"|"adsEngagementPanelContentRenderer"|"promotedSparkles|"companionAdRenderer"/;
-    const YT_SHORTS_AD_RE = /"adPlacements"|"playerAds"|"adSlots"|"enforcementMessageViewModel"/;
+    const YT_AD_RE = /\b(?:adPlacements|playerAds|adSlots)\b|"enforcementMessageViewModel"|"adSlotRenderer"|"inFeedAdLayoutRenderer"|"engagement-panel-ads"|"adsEngagementPanelContentRenderer"|"promotedSparkles|"companionAdRenderer"/;
+    const YT_SHORTS_AD_RE = /\b(?:adPlacements|playerAds|adSlots)\b|"enforcementMessageViewModel"/;
     function hasAdMarker(text) {
-      if (typeof text !== "string" || text.length < 256) return false;
+      if (typeof text !== "string") return false;
       return (location.pathname.startsWith("/shorts/") ? YT_SHORTS_AD_RE : YT_AD_RE).test(text);
     }
 
+    const encodedPlayerKeys = new Set(["playerResponse", "player_response", "raw_player_response"]);
     const YT_WALK_KEYS = [
+      "data", "endpoint", "watchEndpoint", "unserializedPrefetchData", "player_response", "raw_player_response",
       "playerResponse",
       "response",
       "entries",
@@ -152,48 +156,46 @@
       "watchNextFeed",
       "playerOverlays",
     ];
-    const YT_SKIP_KEYS = new Set([
-      "streamingData",
-      "videoDetails",
-      "microformat",
-      "captions",
-      "storyboards",
-      "playbackTracking",
-      "frameworkUpdates",
-      "responseContext",
-      "commentThreadRenderer",
-      "commentViewModel",
-      "commentEntityPayload",
-      "reelPlayerOverlayRenderer",
-      "commentsEntryPointHeaderRenderer",
-    ]);
+    function filterPlayerText(text, depth = 0) {
+      if (depth > 10 || !hasAdMarker(text)) return text;
+      const prefix = text.startsWith(")]}'\n") ? ")]}'\n" : "";
+      try {
+        const data = origParse(text.slice(prefix.length));
+        return pruneYt(data, depth) ? prefix + JSON.stringify(data) : text;
+      } catch {
+        return text;
+      }
+    }
 
     function pruneYt(obj, depth) {
-      if (!obj || typeof obj !== "object" || depth > 10) return obj;
+      if (!obj || typeof obj !== "object" || depth > 10) return false;
+      let changed = false;
       if (Array.isArray(obj)) {
         for (let i = obj.length - 1; i >= 0; i--) {
-          const it = obj[i];
-          if (!it || typeof it !== "object") continue;
-          if ("commentThreadRenderer" in it || "commentViewModel" in it) continue;
-          if (hasAdRenderer(it)) obj.splice(i, 1);
-          else pruneYt(it, depth + 1);
+          const item = obj[i];
+          if (!item || typeof item !== "object" || "commentThreadRenderer" in item || "commentViewModel" in item) continue;
+          if (hasAdRenderer(item)) {
+            obj.splice(i, 1);
+            changed = true;
+          } else if (pruneYt(item, depth + 1)) changed = true;
         }
-        return obj;
+        return changed;
       }
-      for (let i = 0; i < YT_AD_KEYS.length; i++) {
-        const key = YT_AD_KEYS[i];
-        if (key in obj) delete obj[key];
+      for (const key of YT_AD_KEYS) {
+        if (Object.hasOwn(obj, key) && Reflect.deleteProperty(obj, key)) changed = true;
       }
-      if (obj.auxiliaryUi && obj.auxiliaryUi.messageRenderers && obj.auxiliaryUi.messageRenderers.enforcementMessageViewModel) {
-        delete obj.auxiliaryUi.messageRenderers.enforcementMessageViewModel;
+      const messages = obj.auxiliaryUi?.messageRenderers;
+      if (messages?.enforcementMessageViewModel && Reflect.deleteProperty(messages, "enforcementMessageViewModel")) changed = true;
+      for (const key of YT_WALK_KEYS) {
+        const entry = obj[key];
+        if (entry && typeof entry === "object") {
+          if (pruneYt(entry, depth + 1)) changed = true;
+        } else if (typeof entry === "string" && encodedPlayerKeys.has(key)) {
+          const filtered = filterPlayerText(entry, depth + 1);
+          if (filtered !== entry && Reflect.set(obj, key, filtered)) changed = true;
+        }
       }
-      for (let i = 0; i < YT_WALK_KEYS.length; i++) {
-        const k = YT_WALK_KEYS[i];
-        if (YT_SKIP_KEYS.has(k)) continue;
-        const v = obj[k];
-        if (v && typeof v === "object") pruneYt(v, depth + 1);
-      }
-      return obj;
+      return changed;
     }
 
     const origParse = JSON.parse;
@@ -437,15 +439,19 @@
 
     // 1. Intercept window.ytInitialPlayerResponse / window.ytInitialData before YouTube reads them.
     function trapGlobal(name) {
-      let current = window[name];
-      if (current && typeof current === "object") pruneYt(current, 0);
+      const filterValue = value => {
+        if (typeof value === "string") return filterPlayerText(value);
+        pruneYt(value, 0);
+        return value;
+      };
+      let current = filterValue(window[name]);
       try {
         Object.defineProperty(window, name, {
           configurable: true,
           enumerable: true,
           get() { return current; },
           set(val) {
-            current = (val && typeof val === "object") ? pruneYt(val, 0) : val;
+            current = filterValue(val);
             if (name === "ytInitialData" && current && location.pathname.startsWith("/shorts/")) {
               const tok = pfExtractCommentToken(current);
               if (tok) pfPrefetchBrowse(tok);
@@ -455,19 +461,47 @@
       } catch {}
     }
     trapGlobal("ytInitialPlayerResponse");
+    trapGlobal("playerResponse");
     trapGlobal("ytInitialData");
 
-    // 2. Prune ad keys in JSON.parse fast-path (only when an ad marker substring is present).
-    JSON.parse = function (text, reviver) {
-      const res = origParse.call(this, text, reviver);
-      if (hasAdMarker(text)) {
-        try { pruneYt(res, 0); } catch {}
+    // Keep response metadata and clones intact. Only read/transform a body once the
+    // caller consumes it, and only for same-origin player or feed responses.
+    function isPlayerResponse(address) {
+      if (!address) return false;
+      try {
+        const url = new URL(address, location.href);
+        if (url.origin !== location.origin) return false;
+        if (url.pathname === "/watch") return url.searchParams.has("v");
+        if (url.pathname === "/playlist") return url.searchParams.has("list");
+        if (/^\/youtubei\/v1\/(?:player|get_watch|playlist|resolve_url)\/?$/.test(url.pathname)) return true;
+        return !location.pathname.startsWith("/shorts/") && /^\/youtubei\/v1\/(?:next|browse|search)\/?$/.test(url.pathname);
+      } catch {
+        return false;
       }
-      return res;
+    }
+
+    const readJson = Response.prototype.json;
+    Response.prototype.json = function () {
+      const result = readJson.call(this);
+      if (!isPlayerResponse(this.url)) return result;
+      return result.then(value => { pruneYt(value, 0); return value; });
+    };
+    const readText = Response.prototype.text;
+    Response.prototype.text = function () {
+      const result = readText.call(this);
+      return isPlayerResponse(this.url) ? result.then(text => filterPlayerText(text)) : result;
+    };
+    const readBuffer = Response.prototype.arrayBuffer;
+    Response.prototype.arrayBuffer = function () {
+      const result = readBuffer.call(this);
+      if (!isPlayerResponse(this.url)) return result;
+      return result.then(buffer => {
+        const text = new TextDecoder().decode(buffer);
+        const filtered = filterPlayerText(text);
+        return text === filtered ? buffer : new TextEncoder().encode(filtered).buffer;
+      });
     };
 
-    // 3. Zero-copy fetch() wrapper: avoids resp.clone() and JSON.stringify() roundtrips
-    //    so Shorts overlays (/reel_item_watch), comments (/next), and video startup (/player) don't stall.
     if (typeof origFetch === "function") {
       window.fetch = function (input) {
         const url = typeof input === "string" ? input : (input && input.url) || "";
@@ -576,95 +610,26 @@
             return origFetch.apply(this, reqArgs);
           })();
         }
-        const shouldPrune = url.includes("/youtubei/v1/player")
-          || (!onShorts && (
-            url.includes("/youtubei/v1/next")
-            || url.includes("/youtubei/v1/browse")
-            || url.includes("/youtubei/v1/search")
-          ));
-        if (!shouldPrune) return origFetch.apply(this, arguments);
-        return origFetch.apply(this, arguments).then((resp) => {
-          try {
-            if (!resp || !resp.ok) return resp;
-            const ct = resp.headers.get("content-type") || "";
-            if (!ct.includes("json")) return resp;
-            const origJson = resp.json.bind(resp);
-            resp.json = () => origJson().then((data) => {
-              try { pruneYt(data, 0); } catch {}
-              return data;
-            });
-          } catch {}
-          return resp;
-        });
+        return origFetch.apply(this, arguments);
       };
     }
 
-    // 4. Intercept XHR for player/next/browse/midroll endpoints (with per-XHR cache & fast marker check).
-    const isYtJsonUrl = (u) => {
-      if (u.includes("/youtubei/v1/player") || u.includes("/get_midroll_info")) return true;
-      if (location.pathname.startsWith("/shorts/")) return false;
-      return u.includes("/youtubei/v1/next")
-        || u.includes("/youtubei/v1/browse")
-        || u.includes("/youtubei/v1/search");
-    };
-    const origOpen = XMLHttpRequest.prototype.open;
-    XMLHttpRequest.prototype.open = function (method, url) {
-      this.__rubUrl = typeof url === "string" ? url : String(url || "");
-      this.__rubPrunedRaw = null;
-      this.__rubPrunedStr = null;
-      return origOpen.apply(this, arguments);
-    };
-    const origRespText = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, "responseText");
-    if (origRespText && origRespText.get) {
-      Object.defineProperty(XMLHttpRequest.prototype, "responseText", {
-        configurable: true,
-        get() {
-          const raw = origRespText.get.call(this);
-          const u = this.__rubUrl || "";
-          if (raw && isYtJsonUrl(u) && hasAdMarker(raw)) {
-            if (this.__rubPrunedRaw === raw) return this.__rubPrunedStr;
-            try {
-              const data = origParse(raw);
-              pruneYt(data, 0);
-              const out = JSON.stringify(data);
-              this.__rubPrunedRaw = raw;
-              this.__rubPrunedStr = out;
-              return out;
-            } catch {}
-          }
-          return raw;
-        },
-      });
-    }
-    const origResp = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, "response");
-    if (origResp && origResp.get) {
-      Object.defineProperty(XMLHttpRequest.prototype, "response", {
-        configurable: true,
-        get() {
-          const raw = origResp.get.call(this);
-          const u = this.__rubUrl || "";
-          if (raw && isYtJsonUrl(u)) {
-            if (typeof raw === "object") {
-              if (!raw.__rubPruned) {
-                try { pruneYt(raw, 0); raw.__rubPruned = true; } catch {}
-              }
-              return raw;
-            }
-            if (typeof raw === "string" && hasAdMarker(raw)) {
-              if (this.__rubPrunedRaw === raw) return this.__rubPrunedStr;
-              try {
-                const data = origParse(raw);
-                pruneYt(data, 0);
-                const out = JSON.stringify(data);
-                this.__rubPrunedRaw = raw;
-                this.__rubPrunedStr = out;
-                return out;
-              } catch {}
-            }
-          }
-          return raw;
-        },
-      });
+    for (const key of ["response", "responseText"]) {
+      const prototype = XMLHttpRequest.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, key);
+      if (!descriptor?.configurable || !descriptor.get) continue;
+      const cache = new WeakMap();
+      Object.defineProperty(prototype, key, { ...descriptor, get() {
+        const original = descriptor.get.call(this);
+        if (this.readyState !== 4 || !isPlayerResponse(this.responseURL)) return original;
+        const cached = cache.get(this);
+        if (cached && cached.original === original) return cached.result;
+        let result = original;
+        if (typeof original === "string") result = filterPlayerText(original);
+        else if (this.responseType === "json") pruneYt(original, 0);
+        cache.set(this, { original, result });
+        return result;
+      } });
     }
 
     // 5. Cosmetic hiding of YouTube display ads & anti-adblock dialogs.
@@ -706,47 +671,227 @@
       }
     `);
 
-    // 6. Lightweight active ad skipper: observes ONLY the video player element's class attribute
-    //    (never documentElement subtree) so Shorts scrolling and comment drawers stay 60fps.
-    let savedMute = null;
-    let savedRate = null;
-    let watchedPlayer = null;
-    let playerObs = null;
+    function visible(element) {
+      return element?.getClientRects().length && getComputedStyle(element).visibility === "visible";
+    }
 
-    function sweepPlayerAd() {
-      const player = (watchedPlayer && watchedPlayer.isConnected)
-        ? watchedPlayer
-        : document.querySelector(".html5-video-player");
-      if (!player) return;
-      if (player !== watchedPlayer) {
-        watchedPlayer = player;
-        if (playerObs) playerObs.disconnect();
-        try {
-          playerObs = new MutationObserver(sweepPlayerAd);
-          playerObs.observe(player, { attributes: true, attributeFilter: ["class"] });
-        } catch {}
-      }
-      const adShowing = player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");
-      const video = player.querySelector("video.html5-main-video");
-      if (adShowing && video) {
-        if (savedMute === null) savedMute = video.muted;
-        if (savedRate === null) savedRate = video.playbackRate || 1;
-        video.muted = true;
-        if (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.1) {
-          try { video.currentTime = video.duration; } catch {}
-        } else {
-          try { video.playbackRate = 16; } catch {}
-        }
-        player.querySelectorAll(
-          ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-overlay-close-button"
-        ).forEach((b) => { try { b.click(); } catch {} });
-      } else if (!adShowing && video && (savedMute !== null || savedRate !== null)) {
-        if (savedMute !== null) video.muted = savedMute;
-        if (savedRate !== null) video.playbackRate = savedRate;
-        savedMute = null;
-        savedRate = null;
+    function hasTimeToSkip(current, duration) {
+      return Number.isFinite(current) && Number.isFinite(duration) && duration > 0 && duration <= 300 && current < duration - 0.25;
+    }
+
+    function skipInStreamAd(player) {
+      try {
+        // The player exposes a separate progress timeline when its server stream is an ad.
+        const info = player.getStatsForNerds?.()?.debug_info;
+        if (typeof info !== "string" || !/^SSAP,\s*AD(?:,|\s|$)/.test(info)) return false;
+        const progress = player.getProgressState?.();
+        if (!progress || !hasTimeToSkip(progress.current, progress.duration) || typeof player.seekTo !== "function") return false;
+        player.seekTo(progress.duration);
+        return true;
+      } catch {
+        return false;
       }
     }
+
+    function presentingPlayerType(player) {
+      try {
+        return player?.getPresentingPlayerType?.();
+      } catch {
+        return undefined;
+      }
+    }
+
+    function observePlayerAds() {
+      let player;
+      let coveredAd;
+      let pending = false;
+      let nextCheck = 0;
+      let retryUntil = 0;
+      let retryTimer = 0;
+      let watchId;
+      let contentStarted = false;
+      let handoff;
+      let playingAd;
+      const adClass = ".ad-showing, .ad-interrupting";
+      const findPlayer = () => document.querySelector("ytd-watch-flexy:not([hidden]) #movie_player") ||
+        document.querySelector("ytd-reel-video-renderer[is-active] #movie_player") || document.getElementById("movie_player");
+
+      const revealVideo = () => {
+        if (!coveredAd) return;
+        const { video, visibility, priority, mutedByRub } = coveredAd;
+        coveredAd = undefined;
+        if (mutedByRub && video.muted) video.muted = false;
+        if (video.style.getPropertyValue("visibility") === "hidden" && video.style.getPropertyPriority("visibility") === "important") {
+          video.style.setProperty("visibility", visibility, priority);
+        }
+      };
+      const coverAd = video => {
+        if (coveredAd?.video === video) return;
+        revealVideo();
+        coveredAd = { video, mutedByRub: !video.muted, visibility: video.style.getPropertyValue("visibility"),
+          priority: video.style.getPropertyPriority("visibility") };
+        if (coveredAd.mutedByRub) video.muted = true;
+        video.style.setProperty("visibility", "hidden", "important");
+      };
+
+      const clearHandoff = () => {
+        clearTimeout(handoff?.timer);
+        handoff = undefined;
+      };
+      const currentWatchId = () => {
+        if (location.pathname !== "/watch") return null;
+        const id = new URLSearchParams(location.search).get("v");
+        return /^[A-Za-z0-9_-]{11}$/.test(id ?? "") ? id : null;
+      };
+      const watchHandoff = video => {
+        if (!watchId || contentStarted) return;
+        const { currentSrc, duration } = video;
+        if (handoff?.video === video && handoff.duration === duration && handoff.currentSrc === currentSrc) return;
+        clearHandoff();
+        const activePlayer = player;
+        const activeWatch = watchId;
+        handoff = { video, currentSrc, duration, timer: setTimeout(() => {
+          handoff = undefined;
+          if (contentStarted || currentWatchId() !== activeWatch || document.visibilityState !== "visible" ||
+              findPlayer() !== activePlayer || !activePlayer.matches(adClass) || presentingPlayerType(activePlayer) !== 2 ||
+              !video.isConnected || video.currentSrc !== currentSrc || video.duration !== duration ||
+              !(video.ended || (video.paused && !video.seeking && video.currentTime >= duration - 0.25))) return;
+
+          // Reload once if the ad has ended but YouTube never hands playback back.
+          // A reload keeps the current watch URL, including playlist and timestamp.
+          const key = "rub-preroll-recovery";
+          try {
+            const now = Date.now();
+            const previous = JSON.parse(sessionStorage.getItem(key) ?? "null");
+            if (previous?.id === activeWatch && now - previous.at < 120000) return;
+            sessionStorage.setItem(key, JSON.stringify({ id: activeWatch, at: now }));
+          } catch {
+            return;
+          }
+          location.reload();
+        }, 3500) };
+      };
+
+      const trySkip = () => {
+        pending = false;
+        const selected = currentWatchId();
+        if (selected !== watchId) {
+          clearHandoff();
+          playingAd = undefined;
+          watchId = selected;
+          contentStarted = false;
+        }
+        const adShowing = player?.matches(adClass);
+        const video = player?.querySelector("video.html5-main-video") || player?.querySelector("video");
+        const type = presentingPlayerType(player);
+        const clientAd = adShowing && type === 2;
+        if (watchId && !contentStarted && !adShowing && type === 1 && video && !video.paused && video.currentTime > 0 &&
+            player.getVideoData?.()?.video_id === watchId) {
+          contentStarted = true;
+          clearHandoff();
+        }
+        // Cover only the separately presenting ad clip and reveal the video at handoff.
+        if (clientAd && video?.duration <= 300) {
+          coverAd(video);
+          if (!video.paused) playingAd = { video, src: video.currentSrc, duration: video.duration };
+          if (playingAd?.video === video && playingAd.src === video.currentSrc && playingAd.duration === video.duration &&
+              (video.ended || (video.paused && video.currentTime >= video.duration - 0.25 && video.currentTime > 0))) {
+            watchHandoff(video);
+          }
+        } else {
+          revealVideo();
+          if (!clientAd) {
+            playingAd = undefined;
+            clearHandoff();
+          }
+        }
+        if (!player || performance.now() < nextCheck) return;
+        const buttons = adShowing ? player.querySelectorAll(".ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button") : [];
+        const button = [...buttons].find(node => visible(node) && !node.disabled && node.getAttribute("aria-disabled") !== "true");
+        if (button) {
+          button.click();
+          nextCheck = performance.now() + 350;
+          return;
+        }
+        if (skipInStreamAd(player)) {
+          nextCheck = performance.now() + 350;
+          return;
+        }
+        if (!adShowing) return;
+        // Some client ads start before the ad label is visible. The presenting player
+        // identifies the ad clip. A leftover CSS class alone cannot skip the main video.
+        if (!clientAd) {
+          if (type === 1) return;
+          const badges = player.querySelectorAll(".ytp-ad-simple-ad-badge, .ytp-ad-preview-text, .ytp-ad-duration-remaining");
+          if (![...badges].some(visible)) return;
+        }
+        if (!video || video.seeking || !hasTimeToSkip(video.currentTime, video.duration)) return;
+        const ranges = video.seekable;
+        if (ranges.length && ranges.end(ranges.length - 1) >= video.duration - 0.25) {
+          // Let the actively playing clip reach its natural end after the seek.
+          const tail = clientAd && !video.paused ? 0.15 : 0;
+          video.currentTime = video.duration - tail;
+          nextCheck = performance.now() + 350;
+        }
+      };
+      const schedule = () => {
+        if (pending) return;
+        pending = true;
+        queueMicrotask(trySkip);
+      };
+      const observer = new MutationObserver(() => {
+        if (coveredAd || player?.matches(adClass)) schedule();
+      });
+      const connect = () => {
+        const current = findPlayer();
+        if (current === player) {
+          schedule();
+          return;
+        }
+        observer.disconnect();
+        revealVideo();
+        clearHandoff();
+        playingAd = undefined;
+        player = current;
+        nextCheck = 0;
+        if (player) {
+          observer.observe(player, { subtree: true, childList: true, attributeFilter: ["class", "disabled", "hidden", "aria-disabled"] });
+          playerDiscovery.disconnect();
+          schedule();
+        } else {
+          playerDiscovery.observe(document, { subtree: true, childList: true });
+        }
+      };
+      const playerDiscovery = new MutationObserver(connect);
+      const retry = () => {
+        retryTimer = 0;
+        connect();
+        if (performance.now() < retryUntil) retryTimer = setTimeout(retry, 120);
+      };
+      const watchStartup = () => {
+        retryUntil = performance.now() + 10000;
+        if (!retryTimer) retry();
+      };
+      // SPA navigation can report completion while the home preview player is still mounted.
+      for (const name of ["yt-navigate-start", "yt-navigate-finish"]) {
+        window.addEventListener(name, watchStartup);
+      }
+      for (const name of ["loadedmetadata", "durationchange", "progress", "canplay", "play", "playing", "timeupdate", "seeked", "ended"]) {
+        document.addEventListener(name, event => {
+          if (event.target.localName !== "video") return;
+          const owner = event.target.closest("#movie_player");
+          if (!owner) return;
+          if (owner !== player || !player?.isConnected) connect();
+          else schedule();
+        }, true);
+      }
+      document.addEventListener("visibilitychange", schedule);
+      document.addEventListener("DOMContentLoaded", connect, { once: true });
+      if (/^\/(?:watch|embed|shorts)(?:\/|$)/.test(location.pathname)) watchStartup();
+      else connect();
+    }
+
+    observePlayerAds();
 
     function sweepDialogs() {
       const enforcement = document.querySelector("ytd-enforcement-message-view-model");
@@ -761,19 +906,7 @@
       }
     }
 
-    const startWatcher = () => {
-      sweepPlayerAd();
-      window.addEventListener("yt-navigate-finish", () => {
-        watchedPlayer = null;
-        sweepPlayerAd();
-      });
-      setInterval(() => {
-        sweepPlayerAd();
-        sweepDialogs();
-      }, 900);
-    };
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startWatcher, { once: true });
-    else startWatcher();
+    setInterval(sweepDialogs, 900);
   }
 
   // ------------------------------------------------------------------ Naver / Chzzk
@@ -858,4 +991,4 @@
       });
     }, 300);
   }
-})();
+})
