@@ -63,6 +63,28 @@ test("site exception leaves first and subsequent reads intact", async () => {
   assert.deepEqual(await response.json(), { adSlots: [1] });
 });
 
+test("a prefetched player response is filtered before a stream reader or cache sees it", async () => {
+  const address = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+  const body = JSON.stringify({ adSlots: [{ id: 1 }], videoDetails: { videoId: "7W0NxSfy_wc" } });
+  class NetworkResponse extends Response {}
+  const fetch = async () => {
+    const response = new NetworkResponse(body, { headers: { "Content-Type": "application/json", "x-sample": "keep" } });
+    Object.defineProperty(response, "url", { value: address });
+    return response;
+  };
+  const page = browser([], "https://www.youtube.com/results?search_query=test", [], { Response: NetworkResponse, fetch, Headers, Request });
+  const response = await page.fetch(new URL(address));
+  const copy = response.clone();
+  for (const r of [response, copy]) {
+    assert.equal(r.url, address);
+    assert.equal(r.headers.get("x-sample"), "keep");
+    assert.equal(r.bodyUsed, false);
+    const content = JSON.parse(await new Response(r.body).text());
+    assert.deepEqual(content, { videoDetails: { videoId: "7W0NxSfy_wc" } });
+    assert.equal(r.bodyUsed, true);
+  }
+});
+
 test("privacy-enhanced embeds inherit the top site's shield exception", () => {
   const url = "https://www.youtube-nocookie.com/embed/uknQ6njKGxI";
   for (const enabled of [true, false]) {

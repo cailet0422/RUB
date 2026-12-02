@@ -502,9 +502,36 @@
       });
     };
 
+    // The watch page can consume a prefetched body as a stream, bypassing all
+    // three Response readers above. Filter player JSON before handing it back.
+    const cloneResponse = Response.prototype.clone;
+    function keepResponseInfo(copy, original) {
+      Object.defineProperties(copy, {
+        url: { configurable: true, value: original.url },
+        type: { configurable: true, value: original.type },
+        redirected: { configurable: true, value: original.redirected },
+        clone: { configurable: true, value() { return keepResponseInfo(cloneResponse.call(this), original); } },
+      });
+      return copy;
+    }
+    async function filterPlayerBody(response) {
+      if (!response.ok || !response.headers.get("content-type")?.includes("json") ||
+          Number(response.headers.get("content-length")) > 8 * 1024 * 1024) return response;
+      try {
+        const text = await readText.call(cloneResponse.call(response));
+        const filtered = filterPlayerText(text);
+        if (text === filtered) return response;
+        const headers = new Headers(response.headers);
+        for (const key of ["content-length", "content-encoding", "etag"]) headers.delete(key);
+        const {url, type, redirected, status, statusText} = response;
+        return keepResponseInfo(new Response(filtered, {status, statusText, headers}), {url, type, redirected});
+      } catch {
+        return response;
+      }
+    }
     if (typeof origFetch === "function") {
       window.fetch = function (input) {
-        const url = typeof input === "string" ? input : (input && input.url) || "";
+        const url = typeof input === "string" ? input : input?.url || input?.href || "";
         if (url.includes("doubleclick.net/pagead/id") || url.includes("doubleclick.net/measurement/follow_on")) {
           return Promise.resolve(new Response(')]}\'\n{"id":""}', {
             status: 200,
@@ -610,7 +637,12 @@
             return origFetch.apply(this, reqArgs);
           })();
         }
-        return origFetch.apply(this, arguments);
+        const response = origFetch.apply(this, arguments);
+        if (!onShorts && isPlayerResponse(url) &&
+            /\/(?:player|get_watch|next|resolve_url|watch|playlist)(?:[/?#]|$)/.test(url)) {
+          return response.then(filterPlayerBody);
+        }
+        return response;
       };
     }
 
