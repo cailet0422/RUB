@@ -55,6 +55,7 @@
       { type: "switch", key: "pw_autofill", label: "pw_autofill", kw: "autofill login 자동 입력" },
       { type: "button", label: "s_pw_open", desc: "pw_hello_off", btn: "open", kw: "password manager windows hello 비밀번호 관리자", fn: () => BRRR.send("open_page", { name: "passwords" }) },
     ] },
+    { id: "network", icon: "globe", title: "s_network", kw: "network proxy socks5 socks4 http https pac vpn 프록시 네트워크 서버", custom: network, when: () => ST.os === "windows" },
     { id: "privacy", icon: "lock", title: "s_privacy", kw: "privacy 프라이버시 개인정보", custom: privacy },
     { id: "system", icon: "download", title: "s_system", kw: "system 시스템", custom: system },
     { id: "about", icon: "info", title: "s_about", kw: "about 정보", custom: about },
@@ -422,6 +423,209 @@
       setTimeout(refreshTools, 200);
     };
     card.append(r);
+  }
+
+  let proxyDirty = false;
+  let proxyTestState = null;
+  let netCard = null;
+  function network(card) {
+    netCard = card;
+    card.innerHTML = "";
+    const mode = S.proxy_mode || "system";
+    const markProxy = (patch, rerender) => {
+      proxyDirty = true;
+      proxyTestState = null;
+      set(patch);
+      if (rerender) {
+        network(card);
+        applySearch(false);
+      } else {
+        const rb = card.querySelector(".proxy-restart");
+        if (rb) rb.classList.remove("hidden");
+      }
+    };
+
+    // 1. Proxy mode selector
+    const rMode = document.createElement("div");
+    rMode.className = "set-row";
+    rMode.dataset.kw = "proxy mode system direct manual pac socks5 http https 프록시 모드";
+    rMode.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
+    rMode.querySelector("b").textContent = t("s_proxy_mode");
+    rMode.querySelector("small").textContent = t("s_proxy_mode_d");
+    const sel = document.createElement("select");
+    sel.className = "input";
+    [
+      ["system", t("s_proxy_system")],
+      ["direct", t("s_proxy_direct")],
+      ["manual", t("s_proxy_manual")],
+      ["pac", t("s_proxy_pac")],
+    ].forEach(([val, lbl]) => {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = lbl;
+      if (val === mode) o.selected = true;
+      sel.append(o);
+    });
+    sel.onchange = () => markProxy({ proxy_mode: sel.value }, true);
+    rMode.querySelector(".ctl").append(sel);
+    card.append(rMode);
+
+    if (mode === "system") {
+      const rSys = document.createElement("div");
+      rSys.className = "set-row";
+      rSys.dataset.kw = "windows system proxy 시스템 프록시 설정";
+      rSys.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
+      rSys.querySelector("b").textContent = t("s_proxy_sys_open");
+      rSys.querySelector("small").textContent = t("s_proxy_sys_open_d");
+      const b = document.createElement("button");
+      b.className = "btn sm";
+      b.textContent = t("open");
+      b.onclick = () => BRRR.send("open_system_proxy");
+      rSys.querySelector(".ctl").append(b);
+      card.append(rSys);
+    } else if (mode === "manual") {
+      const rProto = document.createElement("div");
+      rProto.className = "set-row";
+      rProto.dataset.kw = "proxy protocol http https socks5 socks4 프로토콜";
+      rProto.innerHTML = `<div class="lbl"><b></b></div><div class="ctl"></div>`;
+      rProto.querySelector("b").textContent = t("s_proxy_scheme");
+      const psel = document.createElement("select");
+      psel.className = "input";
+      [["http", "HTTP"], ["https", "HTTPS"], ["socks5", "SOCKS5"], ["socks4", "SOCKS4"]].forEach(([val, lbl]) => {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = lbl;
+        if (val === (S.proxy_scheme || "http")) o.selected = true;
+        psel.append(o);
+      });
+      psel.onchange = () => markProxy({ proxy_scheme: psel.value }, false);
+      rProto.querySelector(".ctl").append(psel);
+      card.append(rProto);
+
+      const rSrv = document.createElement("div");
+      rSrv.className = "set-row";
+      rSrv.dataset.kw = "proxy host port server address 서버 주소 포트";
+      rSrv.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl" style="gap:6px"></div>`;
+      rSrv.querySelector("b").textContent = t("s_proxy_server");
+      rSrv.querySelector("small").textContent = t("s_proxy_server_d");
+      const hostInp = document.createElement("input");
+      hostInp.className = "input";
+      hostInp.style.width = "190px";
+      hostInp.placeholder = t("s_proxy_host_ph");
+      hostInp.value = S.proxy_host || "";
+      hostInp.onchange = () => markProxy({ proxy_host: hostInp.value.trim() }, false);
+      const colon = document.createElement("span");
+      colon.className = "muted";
+      colon.textContent = ":";
+      const portInp = document.createElement("input");
+      portInp.className = "input";
+      portInp.type = "number";
+      portInp.min = "1";
+      portInp.max = "65535";
+      portInp.style.width = "88px";
+      portInp.placeholder = t("s_proxy_port_ph");
+      portInp.value = S.proxy_port || "";
+      portInp.onchange = () => markProxy({ proxy_port: portInp.value.trim() }, false);
+      rSrv.querySelector(".ctl").append(hostInp, colon, portInp);
+      card.append(rSrv);
+    } else if (mode === "pac") {
+      const rPac = document.createElement("div");
+      rPac.className = "set-row";
+      rPac.dataset.kw = "proxy pac script url 자동 구성";
+      rPac.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
+      rPac.querySelector("b").textContent = t("s_proxy_pac_url");
+      rPac.querySelector("small").textContent = t("s_proxy_pac_url_d");
+      const pacInp = document.createElement("input");
+      pacInp.className = "input";
+      pacInp.style.width = "280px";
+      pacInp.placeholder = "http://127.0.0.1:8080/proxy.pac";
+      pacInp.value = S.proxy_pac_url || "";
+      pacInp.onchange = () => markProxy({ proxy_pac_url: pacInp.value.trim() }, false);
+      rPac.querySelector(".ctl").append(pacInp);
+      card.append(rPac);
+    }
+
+    if (mode === "manual" || mode === "pac") {
+      const rByp = document.createElement("div");
+      rByp.className = "set-row";
+      rByp.dataset.kw = "proxy bypass local exception 예외 주소";
+      rByp.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
+      rByp.querySelector("b").textContent = t("s_proxy_bypass");
+      rByp.querySelector("small").textContent = t("s_proxy_bypass_d");
+      const bypInp = document.createElement("input");
+      bypInp.className = "input";
+      bypInp.style.width = "280px";
+      bypInp.placeholder = "localhost;127.0.0.1;<local>";
+      bypInp.value = S.proxy_bypass ?? "localhost;127.0.0.1;<local>";
+      bypInp.onchange = () => markProxy({ proxy_bypass: bypInp.value.trim() }, false);
+      rByp.querySelector(".ctl").append(bypInp);
+      card.append(rByp);
+    }
+
+    if (mode === "manual" || mode === "pac" || proxyDirty) {
+      const rAct = document.createElement("div");
+      rAct.className = "set-row";
+      rAct.dataset.kw = "proxy test restart apply 연결 확인 재시작";
+      rAct.innerHTML = `<div class="lbl"><small class="proxy-status"></small></div><div class="ctl" style="gap:8px"></div>`;
+      const stEl = rAct.querySelector(".proxy-status");
+      const renderStatus = () => {
+        if (!proxyTestState) {
+          stEl.style.color = "";
+          stEl.textContent = t("s_proxy_apply_hint");
+        } else if (proxyTestState.busy) {
+          stEl.style.color = "";
+          stEl.textContent = t("s_proxy_testing");
+        } else if (proxyTestState.ok) {
+          stEl.style.color = "var(--ok, #16a34a)";
+          stEl.textContent = `${t("s_proxy_ok")} · ${proxyTestState.detail} (${proxyTestState.ms}ms)`;
+        } else {
+          stEl.style.color = "var(--danger, #dc2626)";
+          stEl.textContent = `${t("s_proxy_fail")}: ${proxyTestState.error || ""}`;
+        }
+      };
+      renderStatus();
+      const ctl = rAct.querySelector(".ctl");
+      if (mode === "manual" || mode === "pac") {
+        const testBtn = document.createElement("button");
+        testBtn.className = "btn sm";
+        testBtn.textContent = t("s_proxy_test");
+        testBtn.onclick = async () => {
+          // Read current input values even if user hasn't blurred yet.
+          const inputs = card.querySelectorAll("input");
+          if (mode === "manual" && inputs.length >= 2) {
+            const h = inputs[0].value.trim(), pt = inputs[1].value.trim();
+            if (h !== (S.proxy_host || "") || pt !== (S.proxy_port || "")) {
+              markProxy({ proxy_host: h, proxy_port: pt }, false);
+            }
+          } else if (mode === "pac" && inputs.length >= 1) {
+            const u = inputs[0].value.trim();
+            if (u !== (S.proxy_pac_url || "")) markProxy({ proxy_pac_url: u }, false);
+          }
+          proxyTestState = { busy: true };
+          renderStatus();
+          testBtn.disabled = true;
+          try {
+            proxyTestState = await BRRR.call("proxy_test", {
+              mode,
+              host: S.proxy_host || "",
+              port: S.proxy_port || "",
+              pac: S.proxy_pac_url || "",
+            });
+          } catch (e) {
+            proxyTestState = { ok: false, error: String(e) };
+          }
+          testBtn.disabled = false;
+          renderStatus();
+        };
+        ctl.append(testBtn);
+      }
+      const restartBtn = document.createElement("button");
+      restartBtn.className = "btn sm primary proxy-restart" + (proxyDirty ? "" : " hidden");
+      restartBtn.textContent = t("s_restart_now");
+      restartBtn.onclick = () => BRRR.send("action", { name: "restart_browser" });
+      ctl.append(restartBtn);
+      card.append(rAct);
+    }
   }
 
   function privacy(card) {

@@ -1219,6 +1219,63 @@ impl App {
                 util::show_in_folder(Path::new(&s(m, "path")));
                 ok
             }
+            "open_system_proxy" => {
+                #[cfg(windows)]
+                util::open_path(Path::new("ms-settings:network-proxy"));
+                ok
+            }
+            "proxy_test" => {
+                let mode = s(m, "mode");
+                let host = s(m, "host");
+                let port = s(m, "port");
+                let pac = s(m, "pac");
+                let p = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let started = std::time::Instant::now();
+                    let res = if mode == "pac" {
+                        let u = pac.trim();
+                        if !(u.starts_with("http://") || u.starts_with("https://")) {
+                            Err("PAC URL은 http:// 또는 https://로 시작해야 합니다".to_string())
+                        } else {
+                            let agent = ureq::Agent::new_with_config(
+                                ureq::config::Config::builder()
+                                    .timeout_global(Some(std::time::Duration::from_secs(4)))
+                                    .build(),
+                            );
+                            match agent.get(u).call() {
+                                Ok(r) => Ok(format!("HTTP {}", r.status().as_u16())),
+                                Err(e) => Err(e.to_string()),
+                            }
+                        }
+                    } else {
+                        let h = host.trim();
+                        let port_num: Result<u16, _> = port.trim().parse();
+                        match (h.is_empty(), port_num) {
+                            (true, _) => Err("서버 주소를 입력하세요".to_string()),
+                            (_, Ok(0)) | (_, Err(_)) => Err("유효한 포트(1~65535)를 입력하세요".to_string()),
+                            (false, Ok(pn)) => {
+                                use std::net::{TcpStream, ToSocketAddrs};
+                                match (h, pn).to_socket_addrs().and_then(|mut it| {
+                                    let addr = it.next().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "주소를 해석할 수 없습니다"))?;
+                                    TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(3))
+                                }) {
+                                    Ok(_) => Ok(format!("{h}:{pn}")),
+                                    Err(e) => Err(e.to_string()),
+                                }
+                            }
+                        }
+                    };
+                    let ms = started.elapsed().as_millis() as u64;
+                    let payload = match res {
+                        Ok(detail) => json!({ "ok": true, "ms": ms, "detail": detail }),
+                        Err(error) => json!({ "ok": false, "ms": ms, "error": error }),
+                    };
+                    if let Some((rsrc, rid)) = reply {
+                        run(&p, move |app| app.respond(rsrc, rid, payload));
+                    }
+                });
+                None
+            }
             "detect_tools" => {
                 // `auto`: ignore the saved paths and search the usual places.
                 let auto = m.get("auto").and_then(Value::as_bool).unwrap_or(false);

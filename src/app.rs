@@ -421,6 +421,10 @@ impl App {
         if store.settings.force_dark_web {
             args.push_str(" --enable-features=WebContentsForceDark");
         }
+        for flag in store.settings.proxy_browser_args() {
+            args.push(' ');
+            args.push_str(&flag);
+        }
         if let Ok(port) = std::env::var("RUB_DEBUG_PORT") {
             args.push_str(&format!(" --remote-debugging-port={port}"));
         }

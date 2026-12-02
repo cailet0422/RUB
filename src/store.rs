@@ -66,6 +66,14 @@ pub struct Settings {
     pub ffmpeg_path: String,
     /// GPU rendering (needs a restart to change).
     pub hw_accel: bool,
+    /// Network proxy mode: system | direct | manual | pac (needs a restart to change).
+    pub proxy_mode: String,
+    /// Manual proxy protocol: http | https | socks5 | socks4.
+    pub proxy_scheme: String,
+    pub proxy_host: String,
+    pub proxy_port: String,
+    pub proxy_pac_url: String,
+    pub proxy_bypass: String,
     pub pinned_extensions: Vec<String>,
     pub newtab: Value,
     pub pw_offer_save: bool,
@@ -109,6 +117,12 @@ impl Default for Settings {
             ytdlp_path: String::new(),
             ffmpeg_path: String::new(),
             hw_accel: true,
+            proxy_mode: "system".into(),
+            proxy_scheme: "http".into(),
+            proxy_host: String::new(),
+            proxy_port: String::new(),
+            proxy_pac_url: String::new(),
+            proxy_bypass: "localhost;127.0.0.1;<local>".into(),
             pinned_extensions: vec![],
             newtab: Value::Null,
             pw_offer_save: true,
@@ -121,6 +135,77 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Sanitized Chromium/WebView2 command-line arguments for the configured proxy mode.
+    pub fn proxy_browser_args(&self) -> Vec<String> {
+        let clean = |s: &str| -> String {
+            s.trim()
+                .chars()
+                .filter(|c| !c.is_control() && !c.is_whitespace() && !matches!(c, '"' | '\'' | '\\'))
+                .collect()
+        };
+        let build_bypass = |raw: &str| -> String {
+            let mut items: Vec<String> = vec![
+                "rub.app".into(),
+                "localhost".into(),
+                "127.0.0.1".into(),
+                "<local>".into(),
+            ];
+            for part in raw.split([';', ',', '\n']) {
+                let p = clean(part);
+                if !p.is_empty() && !items.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
+                    items.push(p);
+                }
+            }
+            items.join(";")
+        };
+        match self.proxy_mode.trim().to_ascii_lowercase().as_str() {
+            "direct" => vec!["--no-proxy-server".into()],
+            "manual" => {
+                let scheme = match self.proxy_scheme.trim().to_ascii_lowercase().as_str() {
+                    "https" => "https",
+                    "socks5" => "socks5",
+                    "socks4" => "socks4",
+                    _ => "http",
+                };
+                let raw_host = clean(&self.proxy_host);
+                let host = raw_host
+                    .strip_prefix("http://")
+                    .or_else(|| raw_host.strip_prefix("https://"))
+                    .or_else(|| raw_host.strip_prefix("socks5://"))
+                    .or_else(|| raw_host.strip_prefix("socks4://"))
+                    .unwrap_or(&raw_host)
+                    .trim_end_matches('/');
+                let port: u16 = match self.proxy_port.trim().parse::<u16>() {
+                    Ok(p) if p > 0 => p,
+                    _ => return vec![],
+                };
+                if host.is_empty() || host.contains('/') || host.contains(';') {
+                    return vec![];
+                }
+                let formatted_host = if host.contains(':') && !host.starts_with('[') {
+                    format!("[{host}]")
+                } else {
+                    host.to_string()
+                };
+                vec![
+                    format!("--proxy-server={scheme}://{formatted_host}:{port}"),
+                    format!("--proxy-bypass-list={}", build_bypass(&self.proxy_bypass)),
+                ]
+            }
+            "pac" => {
+                let pac = clean(&self.proxy_pac_url);
+                if !(pac.starts_with("http://") || pac.starts_with("https://")) {
+                    return vec![];
+                }
+                vec![
+                    format!("--proxy-pac-url={pac}"),
+                    format!("--proxy-bypass-list={}", build_bypass(&self.proxy_bypass)),
+                ]
+            }
+            _ => vec![],
+        }
+    }
+
     /// (tab strip, toolbar, bookmark bar) heights for the chosen density.
     pub fn heights(&self) -> (f64, f64, f64) {
         match self.ui.get("density").and_then(Value::as_str) {
@@ -806,5 +891,38 @@ mod bookmark_import_tests {
         bm.apply_import(incoming, true);
         assert_eq!(bm.bar.children.len(), 1);
         assert_eq!(bm.bar.children[0].title, "Imported");
+    }
+
+    #[test]
+    fn proxy_browser_args_validates_and_protects_internal_origin() {
+        let mut s = super::Settings::default();
+        assert!(s.proxy_browser_args().is_empty());
+
+        s.proxy_mode = "direct".into();
+        assert_eq!(s.proxy_browser_args(), vec!["--no-proxy-server"]);
+
+        s.proxy_mode = "manual".into();
+        s.proxy_scheme = "socks5".into();
+        s.proxy_host = "127.0.0.1".into();
+        s.proxy_port = "1080".into();
+        s.proxy_bypass = "example.local, *.corp".into();
+        let args = s.proxy_browser_args();
+        assert_eq!(args[0], "--proxy-server=socks5://127.0.0.1:1080");
+        assert!(args[1].contains("rub.app"));
+        assert!(args[1].contains("example.local"));
+        assert!(args[1].contains("*.corp"));
+
+        // Invalid port or empty host produces no unsafe flags.
+        s.proxy_port = "99999".into();
+        assert!(s.proxy_browser_args().is_empty());
+
+        s.proxy_mode = "pac".into();
+        s.proxy_pac_url = "https://proxy.example.com/auto.pac".into();
+        let pac_args = s.proxy_browser_args();
+        assert_eq!(pac_args[0], "--proxy-pac-url=https://proxy.example.com/auto.pac");
+        assert!(pac_args[1].contains("rub.app"));
+
+        s.proxy_pac_url = "file:///etc/passwd".into();
+        assert!(s.proxy_browser_args().is_empty());
     }
 }
