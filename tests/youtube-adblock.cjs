@@ -120,3 +120,28 @@ test("mute the confirmed ad clip and restore only the element RUB muted", () => 
     }
   }
 });
+
+test("anti-adblock honeypot #player-ads and in-player enforcement are not hidden, and onAbnormalityDetected is neutralized", async () => {
+  const styles = [];
+  const head = { appendChild(el) { styles.push(el.textContent); } };
+  const document = {
+    readyState: "complete",
+    head,
+    addEventListener() {},
+    createElement: () => ({ id: "", textContent: "" }),
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const page = browser([], undefined, [], { document });
+  assert.equal(styles.length, 1);
+  assert.equal(styles[0].includes("#player-ads"), false);
+  assert.equal(/\n\s*ytd-enforcement-message-view-model,/.test(styles[0]), false);
+  assert.equal(styles[0].includes("tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)"), true);
+  const fired = await vm.runInContext(`(async () => {
+    let hit = false;
+    await Promise.resolve().then(function check() { const onAbnormalityDetected = 1; hit = true; });
+    return hit;
+  })()`, page);
+  assert.equal(fired, false);
+});

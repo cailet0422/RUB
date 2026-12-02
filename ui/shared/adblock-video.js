@@ -72,9 +72,7 @@
       "adPlacements",
       "playerAds",
       "adSlots",
-      "adBreakParams",
-      "adBreakHeartbeatParams",
-      "adSafetyReason",
+      "legacyImportant",
     ];
     const YT_AD_RENDERERS = new Set([
       "adSlotRenderer",
@@ -106,6 +104,8 @@
 
     function hasAdRenderer(item) {
       if (!item || typeof item !== "object") return false;
+      const rwe = item.command && item.command.reelWatchEndpoint;
+      if (rwe && rwe.adClientParams && rwe.adClientParams.isAd) return true;
       const ep = item.engagementPanelSectionListRenderer;
       if (ep && (ep.targetId === "engagement-panel-ads" || ep.panelIdentifier === "engagement-panel-ads")) return true;
       if (ep && ep.content && hasAdRenderer(ep.content)) return true;
@@ -664,7 +664,126 @@
       } });
     }
 
-    // 5. Cosmetic hiding of YouTube display ads & anti-adblock dialogs.
+    // 4b. Neutralize YouTube's client-side anti-adblock abnormality callback before player boot,
+    //     and provide Watch playback auto-recovery (channel/oaeb/eafg reload) on anti-adblock blocks.
+    const origStringify = JSON.stringify;
+    let fbVid = "";
+    let fbQueue = [];
+    let fbMode = "";
+    let fbStalled = false;
+    let fbStallSince = 0;
+    let fbLastAttempt = 0;
+
+    function isWatchOrEmbed() {
+      const p = location.pathname;
+      return p === "/watch" || p.startsWith("/embed/");
+    }
+
+    function isPremiumUser() {
+      try {
+        if (window.ytInitialData?.topbar?.desktopTopbarRenderer?.logo?.topbarLogoRenderer?.iconImage?.iconType === "YOUTUBE_PREMIUM_LOGO") {
+          return true;
+        }
+        const mh = document.getElementById?.("masthead");
+        if (mh && mh.getAttribute?.("logo-type") === "YOUTUBE_PREMIUM_LOGO") return true;
+      } catch {}
+      return false;
+    }
+
+    try {
+      const origThen = Promise.prototype.then;
+      Promise.prototype.then = new Proxy(origThen, {
+        apply(target, thisArg, args) {
+          const fn = args && args[0];
+          if (typeof fn === "function") {
+            try {
+              if (Function.prototype.toString.call(fn).includes("onAbnormalityDetected")) {
+                args[0] = function () {};
+              }
+            } catch {}
+          }
+          return Reflect.apply(target, thisArg, args);
+        },
+      });
+    } catch {}
+
+    function markStallSignal() {
+      if (fbStalled || !isWatchOrEmbed() || !fbQueue.length) return;
+      const p = document.getElementById?.("movie_player");
+      if (!p) return;
+      try {
+        const st = p.getStatsForNerds?.();
+        const buf = p.getPlayerStateObject?.();
+        if (buf?.isBuffering && st?.buffer_health_seconds === "0.00 s" && st?.resolution === "0x0") {
+          fbStalled = true;
+        }
+      } catch {}
+    }
+
+    try {
+      Map.prototype.has = new Proxy(Map.prototype.has, {
+        apply(target, thisArg, args) {
+          if (args && args[0] === "onSnackbarMessage") markStallSignal();
+          return Reflect.apply(target, thisArg, args);
+        },
+      });
+      Array.prototype.push = new Proxy(Array.prototype.push, {
+        apply(target, thisArg, args) {
+          const item = args && args[0];
+          if (item && typeof item === "object" && item.constructor?.name === "Uint8Array"
+            && item.buffer?.byteLength === item.length
+            && (item.length === 104 || item.length === 105)) {
+            markStallSignal();
+          }
+          return Reflect.apply(target, thisArg, args);
+        },
+      });
+    } catch {}
+
+    JSON.stringify = function (val, replacer, space) {
+      if (fbMode && val && typeof val === "object" && !Array.isArray(val) && val.videoId && val.videoId === fbVid) {
+        const isPlayerReq = !!(val.attestationRequest || val.playbackContext || val.serializedThirdPartyEmbedConfig);
+        if (isPlayerReq) {
+          const client = val.context?.client;
+          const cpc = val.playbackContext?.contentPlaybackContext;
+          const hadScreen = client ? Object.hasOwn(client, "clientScreen") : false;
+          const prevScreen = client?.clientScreen;
+          const hadParams = Object.hasOwn(val, "params");
+          const prevParams = val.params;
+          const hadRef = cpc ? Object.hasOwn(cpc, "referer") : false;
+          const prevRef = cpc?.referer;
+          try {
+            if (fbMode === "channel" && client && (client.clientName === "WEB" || client.clientName === "WEB_EMBEDDED_PLAYER")) {
+              client.clientScreen = "CHANNEL";
+            } else if (fbMode === "oaeb") {
+              val.params = "oAEBogYBLg";
+            } else if (fbMode === "eafg") {
+              val.params = "eAFgAQ";
+            }
+            if (cpc && typeof cpc.referer === "string" && !cpc.referer.endsWith("#reloadxhr")) {
+              cpc.referer += "#reloadxhr";
+            }
+            return origStringify.call(this, val, replacer, space);
+          } finally {
+            if (client) {
+              if (hadScreen) client.clientScreen = prevScreen;
+              else delete client.clientScreen;
+            }
+            if (hadParams) val.params = prevParams;
+            else delete val.params;
+            if (cpc) {
+              if (hadRef) cpc.referer = prevRef;
+              else delete cpc.referer;
+            }
+          }
+        }
+      }
+      return origStringify.call(this, val, replacer, space);
+    };
+
+    // 5. Cosmetic hiding of YouTube display ads & modal anti-adblock dialogs.
+    //    NOTE: Never hide #player-ads (anti-adblock honeypot) or in-player #error-screen
+    //    ytd-enforcement-message-view-model (which would leave a pitch-black box with no controls).
     injectStyle(`
       ytd-ad-slot-renderer,
       ytd-in-feed-ad-layout-renderer,
@@ -688,8 +807,7 @@
       ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer),
       ytd-rich-item-renderer:has(> #content > ytd-in-feed-ad-layout-renderer),
       ytd-rich-section-renderer:has(> #content > ytd-statement-banner-renderer),
-      ytd-enforcement-message-view-model,
-      #player-ads,
+      tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
       #masthead-ad,
       #offer-module,
       .ytp-ad-module,
@@ -925,20 +1043,106 @@
 
     observePlayerAds();
 
-    function sweepDialogs() {
-      const enforcement = document.querySelector("ytd-enforcement-message-view-model");
-      if (enforcement) {
-        const dlg = enforcement.closest("tp-yt-paper-dialog");
-        if (dlg) dlg.remove();
-        document.querySelectorAll("tp-yt-iron-overlay-backdrop").forEach((b) => b.remove());
-        const video = document.querySelector("video.html5-main-video");
-        if (video && video.paused) {
-          try { video.play(); } catch {}
+    function checkWatchRecovery() {
+      if (!isWatchOrEmbed() || isPremiumUser()) {
+        fbMode = "";
+        return;
+      }
+      const player = document.getElementById?.("movie_player")
+        || document.querySelector?.("ytd-player")?.getPlayer?.();
+      if (!player) return;
+      let resp = null, stats = null, prog = null, isBuf = false;
+      try { resp = player.getPlayerResponse?.(); } catch {}
+      try { stats = player.getStatsForNerds?.(); } catch {}
+      try { prog = player.getProgressState?.(); } catch {}
+      try { isBuf = !!player.getPlayerStateObject?.()?.isBuffering; } catch {}
+
+      const qs = new URLSearchParams(location.search);
+      const vid = qs.get("v")
+        || (location.pathname.startsWith("/embed/") ? location.pathname.split("/")[2] : "")
+        || resp?.videoDetails?.videoId
+        || "";
+      if (!vid) return;
+      if (vid !== fbVid) {
+        fbVid = vid;
+        fbQueue = location.pathname.startsWith("/embed/") ? ["channel", "eafg"] : ["channel", "oaeb", "eafg"];
+        fbMode = "";
+        fbStalled = false;
+        fbStallSince = 0;
+        fbLastAttempt = 0;
+      }
+
+      const ps = resp?.playabilityStatus || window.ytInitialPlayerResponse?.playabilityStatus;
+      const video = player.querySelector?.("video.html5-main-video");
+      if (ps?.status === "OK" && prog?.current > 0.2 && (!video || video.videoWidth > 0)) {
+        fbMode = "";
+        fbStalled = false;
+        fbStallSince = 0;
+        document.querySelector?.("ytd-watch-flexy[player-unavailable]")?.removeAttribute?.("player-unavailable");
+        return;
+      }
+
+      const startSec = resp?.playerConfig?.playbackStartConfig?.startSeconds
+        || parseInt(qs.get("t") || "0", 10)
+        || 0;
+      const triggerReload = () => {
+        if (!fbQueue.length || Date.now() - fbLastAttempt < 2500) return;
+        fbMode = fbQueue.shift();
+        fbLastAttempt = Date.now();
+        fbStalled = false;
+        fbStallSince = 0;
+        document.querySelector?.("ytd-watch-flexy[player-unavailable]")?.removeAttribute?.("player-unavailable");
+        try { player.loadVideoById?.(vid, startSec); } catch {}
+      };
+
+      const errScreen = ps?.errorScreen;
+      const isCaptcha = !!errScreen?.playerErrorMessageRenderer?.playerCaptchaViewModel;
+      if (!isCaptcha) {
+        let errJson = "";
+        try { errJson = errScreen ? origStringify(errScreen) : ""; } catch {}
+        const is3037019 = ps?.status === "UNPLAYABLE" && errJson.includes("https://support.google.com/youtube/answer/3037019");
+        const isEnfBlock = errJson.includes("enforcementMessageViewModel")
+          || !!document.querySelector?.("#error-screen ytd-enforcement-message-view-model");
+        if (is3037019 || isEnfBlock) {
+          triggerReload();
+          return;
         }
+      }
+
+      const zeroBuf = isBuf && stats?.buffer_health_seconds === "0.00 s" && stats?.resolution === "0x0";
+      if (zeroBuf) {
+        if (!fbStallSince) fbStallSince = Date.now();
+        if (fbStalled || Date.now() - fbStallSince > 4500) {
+          triggerReload();
+        }
+      } else {
+        fbStallSince = 0;
       }
     }
 
-    setInterval(sweepDialogs, 900);
+    function sweepDialogs() {
+      const nodes = document.querySelectorAll?.("tp-yt-paper-dialog ytd-enforcement-message-view-model");
+      if (!nodes?.length) return;
+      nodes.forEach((enforcement) => {
+        enforcement.closest("tp-yt-paper-dialog")?.remove();
+        document.querySelectorAll?.("tp-yt-iron-overlay-backdrop").forEach((b) => b.remove());
+        const video = document.querySelector?.("video.html5-main-video");
+        if (video && video.paused) {
+          try { video.play(); } catch {}
+        }
+      });
+    }
+
+    window.addEventListener("yt-navigate-finish", () => {
+      fbMode = "";
+      fbStalled = false;
+      fbStallSince = 0;
+      checkWatchRecovery();
+    });
+    setInterval(() => {
+      checkWatchRecovery();
+      sweepDialogs();
+    }, 900);
   }
 
   // ------------------------------------------------------------------ Naver / Chzzk
