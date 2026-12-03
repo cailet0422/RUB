@@ -790,6 +790,25 @@ mod tests {
     }
 
     #[test]
+    fn dcinside_gallery_promotions_are_scoped_to_each_layout() {
+        let desktop = super::cosmetic_selectors_for("https://gall.dcinside.com/mgallery/board/lists/?id=aoegame");
+        let mobile = super::cosmetic_selectors_for("https://m.dcinside.com/board/dcbest");
+        let other = super::cosmetic_selectors_for("https://example.org/");
+        for (rules, elsewhere, selector) in [
+            (&desktop, &mobile, ".gall_list tr.ub-content:has(> .gall_tit > a > .icon_n_survey)"),
+            (&desktop, &mobile, ".gall_list tr.ub-content:has(> .gall_tit > a > .icon_ad)"),
+            (&desktop, &mobile, ".gall_list tr.dcads_list_boost"),
+            (&mobile, &desktop, ".detail-top-lst > li.survey"),
+            (&mobile, &desktop, ".detail-top-lst li:has(.detail-top-lnk > a > .ntc-line-ad)"),
+            (&mobile, &desktop, ".gall-detail-lst > li.dcads_list_boost"),
+            (&mobile, &desktop, ".gall-detail-lst > li.adv-inner:has(.adv-group.pwlink)"),
+        ] {
+            assert!(rules.iter().any(|s| s == selector), "missing {selector}");
+            assert!(!elsewhere.iter().chain(other.iter()).any(|s| s == selector), "misplaced {selector}");
+        }
+    }
+
+    #[test]
     fn custom_rules_match_exact_and_parent_domains() {
         let mut rules = std::collections::HashMap::new();
         rules.insert("gall.dcinside.com".into(), vec![".ad_box".into(), "#side_ad".into()]);

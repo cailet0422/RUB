@@ -9,4 +9,12 @@ gall.dcinside.com##iframe[id$="_tgtLREC"]
 gall.dcinside.com##div[id^="rightbanner"]:has(iframe[id$="_tgtLREC"])
 gall.dcinside.com###user_data_lyr .bg_grey:has(a[href*="//addc.dcinside.com/"])
 gall.dcinside.com##.gall_list .ub-content:not(.us-post):has(a[href*="//addc.dcinside.com/"])
+! Gallery lists mark editorial surveys and paid listings with icons in the title cell.
+gall.dcinside.com##.gall_list tr.ub-content:has(> .gall_tit > a > .icon_n_survey)
+gall.dcinside.com##.gall_list tr.ub-content:has(> .gall_tit > a > .icon_ad)
+gall.dcinside.com##.gall_list tr.dcads_list_boost
 app.dcinside.com,m.dcinside.com##.detail-top-lst li:has(a[href*="//addc.dcinside.com/"])
+app.dcinside.com,m.dcinside.com##.detail-top-lst > li.survey
+app.dcinside.com,m.dcinside.com##.detail-top-lst li:has(.detail-top-lnk > a > .ntc-line-ad)
+app.dcinside.com,m.dcinside.com##.gall-detail-lst > li.dcads_list_boost
+app.dcinside.com,m.dcinside.com##.gall-detail-lst > li.adv-inner:has(.adv-group.pwlink)
