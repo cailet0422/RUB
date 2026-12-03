@@ -1,6 +1,6 @@
 [package]
 name = "rub"
-version = "0.4.3"
+version = "0.4.4"
 edition = "2024"
 description = "RUB - a lightweight Rust web browser"
 
