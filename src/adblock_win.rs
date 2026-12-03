@@ -809,6 +809,22 @@ mod tests {
     }
 
     #[test]
+    fn dcinside_comment_cards_use_the_rules_for_their_layout() {
+        let pc = ".comment_wrap li.ub-content.dory";
+        let mobile = r#"li.comment:has(> .dori-box[id^="reple_dori_txt_"])"#;
+        for (host, has_pc, has_mobile) in [
+            ("gall.dcinside.com", true, false),
+            ("m.dcinside.com", false, true),
+            ("app.dcinside.com", false, true),
+            ("example.org", false, false),
+        ] {
+            let selectors = super::cosmetic_selectors_for(&format!("https://{host}/"));
+            assert_eq!(selectors.iter().any(|s| s == pc), has_pc, "{host}");
+            assert_eq!(selectors.iter().any(|s| s == mobile), has_mobile, "{host}");
+        }
+    }
+
+    #[test]
     fn custom_rules_match_exact_and_parent_domains() {
         let mut rules = std::collections::HashMap::new();
         rules.insert("gall.dcinside.com".into(), vec![".ad_box".into(), "#side_ad".into()]);

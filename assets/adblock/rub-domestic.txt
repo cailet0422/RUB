@@ -18,3 +18,6 @@ app.dcinside.com,m.dcinside.com##.detail-top-lst > li.survey
 app.dcinside.com,m.dcinside.com##.detail-top-lst li:has(.detail-top-lnk > a > .ntc-line-ad)
 app.dcinside.com,m.dcinside.com##.gall-detail-lst > li.dcads_list_boost
 app.dcinside.com,m.dcinside.com##.gall-detail-lst > li.adv-inner:has(.adv-group.pwlink)
+! DCInside's automated comment cards, including those inserted on comment refresh.
+gall.dcinside.com##.comment_wrap li.ub-content.dory
+app.dcinside.com,m.dcinside.com##li.comment:has(> .dori-box[id^="reple_dori_txt_"])
