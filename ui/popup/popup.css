@@ -77,6 +77,12 @@ button.mi:disabled { opacity: .4; cursor: default; pointer-events: none; }
 .site-head .stx { flex: 1; min-width: 0; }
 .site-head .shost { font-weight: 700; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .site-head .sstat { font-size: 11.5px; color: var(--text-3); }
+.filter-lists { padding: 5px 10px; }
+.filter-lists [role=status] { margin: 3px 0 7px; font-size: 11.5px; line-height: 1.45; color: var(--text-2); }
+.filter-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-actions button { font: inherit; font-size: 12px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface-2); cursor: pointer; }
+.filter-actions button:enabled:hover { background: var(--hover); }
+.filter-actions button:disabled { opacity: .45; cursor: default; }
 
 .chk-list { padding: 4px 12px 8px; display: flex; flex-direction: column; gap: 6px; }
 .chk-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }

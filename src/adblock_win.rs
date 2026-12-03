@@ -1,4 +1,4 @@
-use std::cell::{Cell, LazyCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::rc::Rc;
@@ -93,20 +93,54 @@ dcinside.com##.right_banner
 
 const VIDEO_ADBLOCK_JS: &str = include_str!("../ui/shared/adblock-video.js");
 
-fn load_engine() -> Option<Engine> {
+pub(crate) fn compile_filter_lists(lists: [String; 2]) -> Engine {
     let mut set = FilterSet::new(false);
     let opts = ParseOptions { rule_types: RuleTypes::All, ..ParseOptions::default() };
-    for data in [
-        include_bytes!("../assets/adblock/easylist.txt.gz").as_slice(),
-        include_bytes!("../assets/adblock/easyprivacy.txt.gz").as_slice(),
-    ] {
-        let mut rules = String::new();
-        flate2::read::GzDecoder::new(data).read_to_string(&mut rules).ok()?;
+    for rules in lists {
         set.add_filter_list(rules, opts.clone());
     }
     set.add_filter_list(EXTRA_AD_RULES.to_string(), opts.clone());
     set.add_filter_list(include_str!("../assets/adblock/rub-domestic.txt").to_string(), opts);
-    Some(Engine::new_with_filter_set(set))
+    Engine::new_with_filter_set(set)
+}
+
+pub(crate) fn bundled_lists() -> [String; 2] {
+    [
+        include_bytes!("../assets/adblock/easylist.txt.gz").as_slice(),
+        include_bytes!("../assets/adblock/easyprivacy.txt.gz").as_slice(),
+    ].map(|data| {
+        let mut list = String::new();
+        flate2::read::GzDecoder::new(data).read_to_string(&mut list).expect("valid bundled filters");
+        list
+    })
+}
+
+pub(crate) fn prime_filters(lists: [String; 2]) {
+    INITIAL_LISTS.with(|slot| slot.replace(Some(lists)));
+}
+
+pub(crate) fn use_compiled_filters(bytes: &[u8]) -> Result<(), String> {
+    let mut next = Engine::default();
+    next.deserialize(bytes).map_err(|e| format!("Filter engine: {e:?}"))?;
+    ENGINE.with(|slot| *slot.borrow_mut() = Some(next));
+    drop(INITIAL_LISTS.with(RefCell::take));
+    GENERATION.with(|n| n.set(n.get().wrapping_add(1)));
+    Ok(())
+}
+
+pub fn generation() -> u64 {
+    GENERATION.with(Cell::get)
+}
+
+fn with_engine<T>(f: impl FnOnce(&Engine) -> T) -> T {
+    ENGINE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let engine = slot.get_or_insert_with(|| {
+            let lists = INITIAL_LISTS.with(RefCell::take).unwrap_or_else(bundled_lists);
+            compile_filter_lists(lists)
+        });
+        f(engine)
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -142,7 +176,9 @@ const YT_AD_FILTERS: &[&str] = &[
 ];
 
 thread_local! {
-    static ENGINE: LazyCell<Option<Engine>> = LazyCell::new(load_engine);
+    static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+    static INITIAL_LISTS: RefCell<Option<[String; 2]>> = const { RefCell::new(None) };
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
     static VIDEO_SCRIPTS: RefCell<HashMap<u64, String>> = RefCell::new(HashMap::new());
     static FILTER_MODES: RefCell<HashMap<u64, FilterMode>> = RefCell::new(HashMap::new());
 }
@@ -275,8 +311,7 @@ fn cosmetic_host(address: &str) -> Option<String> {
 const COSMETIC_SCRIPT: &str = include_str!("../ui/shared/adblock-cosmetic.js");
 
 fn cosmetic_rules(address: &str) -> (Vec<String>, bool) {
-    ENGINE.with(|engine| {
-        let Some(engine) = engine.as_ref() else { return (Vec::new(), false) };
+    with_engine(|engine| {
         let resources = engine.url_cosmetic_resources(address);
         (resources.hide_selectors.into_iter().collect(), !resources.generichide)
     })
@@ -292,7 +327,7 @@ fn configure_cosmetics(core: &ICoreWebView2, address: &str, enabled: bool, allow
     let address_json = serde_json::json!(address);
     let script = if enabled && !is_allowlisted(allowlist, &host) {
         let (rules, generic) = cosmetic_rules(address);
-        format!("{COSMETIC_SCRIPT}({address_json}, {}, {generic});", serde_json::json!(rules))
+        format!("{COSMETIC_SCRIPT}({address_json}, {}, {generic}, {});", serde_json::json!(rules), generation())
     } else {
         format!("if (location.href === {address_json}) window.__rubCosmetics?.stop();")
     };
@@ -320,7 +355,7 @@ fn attach_cosmetic_handler(wv: &WebView, enabled: Rc<Cell<bool>>, allowlist: Rc<
                 Ok(())
             })), &mut 0);
         }
-        let mut cached = None::<(String, bool, HashSet<String>)>;
+        let mut cached = None::<(u64, String, bool, HashSet<String>)>;
         let _ = core.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
             let (Some(core), Some(args)) = (sender, args) else { return Ok(()) };
             if !enabled.get() { return Ok(()) }
@@ -334,19 +369,19 @@ fn attach_cosmetic_handler(wv: &WebView, enabled: Rc<Cell<bool>>, allowlist: Rc<
             if classes.len() > 128 || ids.len() > 128 || classes.iter().chain(&ids).any(|s| s.len() > 512) {
                 return Ok(());
             }
-            let selectors = ENGINE.with(|engine| {
-                let engine = engine.as_ref()?;
-                if !cached.as_ref().is_some_and(|(url, _, _)| url == &address) {
+            let selectors = with_engine(|engine| {
+                let revision = generation();
+                if !cached.as_ref().is_some_and(|(v, url, _, _)| *v == revision && url == &address) {
                     let resources = engine.url_cosmetic_resources(&address);
-                    cached = Some((address.clone(), resources.generichide, resources.exceptions));
+                    cached = Some((revision, address.clone(), resources.generichide, resources.exceptions));
                 }
-                let (_, generichide, exceptions) = cached.as_ref()?;
+                let (_, _, generichide, exceptions) = cached.as_ref()?;
                 if *generichide { return None }
                 Some(engine.hidden_class_id_selectors(classes, ids, exceptions))
             });
             if let Some(selectors) = selectors.filter(|s| !s.is_empty()) {
-                let script = format!("if (location.href === {}) window.__rubCosmetics?.add({});",
-                    serde_json::json!(address), serde_json::json!(selectors));
+                let script = format!("if (location.href === {} && window.__rubCosmetics?.generation === {}) window.__rubCosmetics.add({});",
+                    serde_json::json!(address), generation(), serde_json::json!(selectors));
                 let _ = core.ExecuteScript(&HSTRING::from(script), None::<&ICoreWebView2ExecuteScriptCompletedHandler>);
             }
             Ok(())
@@ -416,7 +451,7 @@ fn blocked(url: &str, source: &str, kind: &str, method: &str) -> bool {
         return true;
     }
     let Ok(request) = Request::new(url, source, kind, method) else { return false };
-    ENGINE.with(|engine| engine.as_ref().is_some_and(|e| e.check_network_request(&request).should_block()))
+    with_engine(|engine| engine.check_network_request(&request).should_block())
 }
 
 fn install_video_script(

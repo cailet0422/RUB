@@ -12,7 +12,7 @@ use webview2_com::{
     DownloadStartingEventHandler, FaviconChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler, GetFaviconCompletedHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler, SourceChangedEventHandler,
-    TrySuspendCompletedHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
+    WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
     take_pwstr,
 };
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
@@ -377,6 +377,7 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
     let proto = c.proto.clone();
     let mut b = WebViewBuilder::new()
         .with_environment(c.env.clone())
+        .with_initialization_script_for_main_only(include_str!("tab_media_visibility.js"), false)
         .with_browser_extensions_enabled(true)
         .with_theme(theme_of(c.dark.get()))
         .with_bounds(bounds)
@@ -847,14 +848,6 @@ pub fn set_muted(wv: &WebView, muted: bool) {
     unsafe {
         if let Ok(c8) = wv.webview().cast::<ICoreWebView2_8>() {
             let _ = c8.SetIsMuted(muted);
-        }
-    }
-}
-
-pub fn try_suspend(wv: &WebView) {
-    unsafe {
-        if let Ok(c3) = wv.webview().cast::<ICoreWebView2_3>() {
-            let _ = c3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
         }
     }
 }

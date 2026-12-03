@@ -15,6 +15,8 @@ mod defaultbrowser;
 mod docview;
 mod downloads;
 mod extensions;
+#[cfg(windows)]
+mod filter_updates;
 mod hooks;
 mod icon;
 #[cfg(windows)]
@@ -40,6 +42,8 @@ mod reg;
 mod setup;
 mod store;
 mod taskman;
+#[cfg(windows)]
+mod tab_sleep;
 mod translate;
 mod updater;
 mod util;
@@ -68,10 +72,24 @@ fn main() {
     if after_update {
         // Started by the updater: let the old version exit first.
         updater::after_update(&args);
-    } else if instance::forward(&args) {
+    }
+    #[cfg(windows)]
+    let listener = match instance::listen_or_forward(&args) {
+        Ok(Some(listener)) => listener,
+        Ok(None) => return,
+        Err(error) => {
+            util::log(|| format!("Could not deliver launch to RUB: {error}"));
+            return;
+        }
+    };
+    #[cfg(not(windows))]
+    if !after_update && instance::forward(&args) {
         return;
     }
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    #[cfg(windows)]
+    instance::serve(listener, event_loop.create_proxy());
+    #[cfg(not(windows))]
     instance::serve(event_loop.create_proxy());
     let launch = app::parse_launch(&args);
     let mut app = app::App::new(&event_loop, launch);

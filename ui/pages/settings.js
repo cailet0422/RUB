@@ -47,6 +47,8 @@
     { id: "performance", icon: "activity", title: "s_performance", kw: "performance 성능", rows: [
       { type: "switch", key: "hw_accel", label: "s_hw_accel", desc: "s_hw_accel_d", kw: "gpu hardware acceleration 하드웨어 가속 그래픽", restart: true },
       { type: "select", key: "tab_sleep_minutes", num: true, label: "s_sleep", desc: "s_sleep_d", kw: "sleep tab cpu memory 절전", options: () => mins([0, 5, 10, 30, 60]) },
+      { type: "switch", key: "tab_sleep_on_pressure", label: "s_pressure", desc: "s_pressure_d", kw: "memory pressure ram 메모리 부족 절전", when: () => ST.os === "windows" },
+      { type: "hosts", key: "tab_keep_awake_sites", label: "s_keep_awake", desc: "s_keep_awake_d", kw: "keep awake site exception 절전 예외 사이트", when: () => ST.os === "windows" },
       { type: "select", key: "tab_discard_minutes", num: true, label: "s_discard", desc: "s_discard_d", kw: "discard unload memory 메모리 해제", options: () => mins([0, 30, 60, 120, 240]) },
       { type: "button", label: "s_task", desc: "s_task_d", btn: "open", kw: "task manager memory 작업 관리자", fn: () => BRRR.send("action", { name: "task_manager" }) },
     ] },
@@ -108,6 +110,32 @@
         seg.append(b);
       });
       ctl.append(seg);
+    } else if (r.type === "hosts") {
+      const input = document.createElement("textarea");
+      input.className = "input";
+      input.rows = 2;
+      input.placeholder = "example.org";
+      input.setAttribute("aria-label", t(r.label));
+      input.value = (v || []).join("\n");
+      input.oninput = () => input.setCustomValidity("");
+      input.onchange = () => {
+        try {
+          const hosts = input.value.split(/[\s,]+/).filter(Boolean).map(entry => {
+            const url = new URL(entry.includes("://") ? entry : "https://" + entry);
+            const host = url.hostname.replace(/\.+$/, "");
+            if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
+                !host || host.includes("*") || host.split(".").some(part => !part)) throw new Error();
+            return host;
+          });
+          const list = [...new Set(hosts)].sort();
+          input.value = list.join("\n");
+          set({ [r.key]: list });
+        } catch {
+          input.setCustomValidity(t("s_keep_awake_invalid"));
+          input.reportValidity();
+        }
+      };
+      ctl.append(input);
     } else if (r.type === "text") {
       const i = document.createElement("input");
       i.className = "input";
@@ -1067,6 +1095,8 @@
     const rebuild = s.language !== S.language
       || s.show_bookmark_bar !== S.show_bookmark_bar
       || JSON.stringify(s.adblock_allowlist || []) !== JSON.stringify(S.adblock_allowlist || [])
+      || s.tab_sleep_on_pressure !== S.tab_sleep_on_pressure
+      || JSON.stringify(s.tab_keep_awake_sites || []) !== JSON.stringify(S.tab_keep_awake_sites || [])
       || JSON.stringify(s.adblock_custom_rules || {}) !== JSON.stringify(S.adblock_custom_rules || {})
       || JSON.stringify(s.translate_always || []) !== JSON.stringify(S.translate_always || []);
     S = s;

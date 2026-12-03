@@ -1,7 +1,7 @@
-(function applyCosmetics(address, selectors, watchGeneric) {
+(function applyCosmetics(address, selectors, watchGeneric, generation) {
   if (location.href !== address) return;
   const previous = window.__rubCosmetics;
-  if (previous?.address === address) return;
+  if (previous?.address === address && previous.generation === generation) return;
   previous?.stop();
 
   // Constructed sheets also work on pages with an inline-style CSP.
@@ -23,7 +23,7 @@
   const classes = new Set(), ids = new Set();
   let walker = null, timer = 0, observer;
   window.__rubCosmetics = {
-    address, add,
+    address, generation, add,
     stop() {
       observer?.disconnect();
       clearTimeout(timer);

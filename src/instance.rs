@@ -1,15 +1,17 @@
 //! Single instance: a second `rub.exe` hands its arguments to the running one
 //! (so every window shares one process and one taskbar button).
 
-use std::io::Write;
+use std::io::{self, Write};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, GetLastError};
-use windows::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError, HANDLE};
+use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND, ReadFile};
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows::core::HSTRING;
 
 use crate::hooks::{Proxy, run};
@@ -43,26 +45,42 @@ pub fn is_running_for(dir: &Path) -> bool {
     }
 }
 
-/// Returns true when another RUB took over these arguments.
-pub fn forward(args: &[String]) -> bool {
+/// Atomically become this profile's listener, or deliver this launch to its owner.
+pub fn listen_or_forward(args: &[String]) -> io::Result<Option<OwnedHandle>> {
     let name = pipe_name();
+    let wide_name = HSTRING::from(name.as_str());
     let cwd = std::env::current_dir().unwrap_or_default();
-    for _ in 0..20 {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let server = unsafe { CreateNamedPipeW(&wide_name, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 0, 64 * 1024, 0, None) };
+        if !server.is_invalid() {
+            return Ok(Some(unsafe { OwnedHandle::from_raw_handle(server.0) }));
+        }
+        let error = io::Error::last_os_error();
+        if !matches!(error.raw_os_error(), Some(n) if n == ERROR_ACCESS_DENIED.0 as i32 || n == ERROR_PIPE_BUSY.0 as i32) {
+            return Err(error);
+        }
         match std::fs::OpenOptions::new().write(true).open(&name) {
             Ok(mut f) => {
+                let mut pid = 0;
                 unsafe {
-                    let _ = AllowSetForegroundWindow(ASFW_ANY);
+                    if GetNamedPipeServerProcessId(HANDLE(f.as_raw_handle()), &mut pid).is_ok() {
+                        let _ = AllowSetForegroundWindow(pid);
+                    }
                 }
                 let payload = serde_json::json!({ "args": args, "cwd": cwd.to_string_lossy() });
-                let _ = f.write_all(payload.to_string().as_bytes());
-                return true;
+                f.write_all(payload.to_string().as_bytes())?;
+                f.sync_all()?;
+                return Ok(None);
             }
-            // ERROR_PIPE_BUSY: the server is between connections.
-            Err(e) if e.raw_os_error() == Some(231) => std::thread::sleep(std::time::Duration::from_millis(50)),
-            Err(_) => return false,
+            // The listener may be serving another client or shutting down. Retry the election.
+            Err(e) if Instant::now() < deadline && (e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32)) => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => return Err(e),
         }
     }
-    false
 }
 
 fn absolutize(args: Vec<String>, cwd: &str) -> Vec<String> {
@@ -84,16 +102,9 @@ fn absolutize(args: Vec<String>, cwd: &str) -> Vec<String> {
 }
 
 /// Listen for arguments from later launches.
-pub fn serve(proxy: Proxy) {
-    let name = HSTRING::from(pipe_name());
+pub fn serve(server: OwnedHandle, proxy: Proxy) {
     std::thread::spawn(move || loop {
-        let h = unsafe {
-            CreateNamedPipeW(&name, PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES, 0, 64 * 1024, 0, None)
-        };
-        if h.is_invalid() {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            continue;
-        }
+        let h = HANDLE(server.as_raw_handle());
         let ok = unsafe { ConnectNamedPipe(h, None).is_ok() || GetLastError() == ERROR_PIPE_CONNECTED };
         let mut data = Vec::new();
         if ok {
@@ -112,7 +123,6 @@ pub fn serve(proxy: Proxy) {
         }
         unsafe {
             let _ = DisconnectNamedPipe(h);
-            let _ = CloseHandle(h);
         }
         if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) {
             let args: Vec<String> = v

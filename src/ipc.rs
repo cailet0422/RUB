@@ -592,6 +592,16 @@ impl App {
                 self.hide_popup();
                 ok
             }
+            #[cfg(windows)]
+            "adblock_lists_update" | "adblock_lists_rollback" if matches!(src, Src::Popup) && self.popup.kind == "site_info" => {
+                if cmd == "adblock_lists_update" {
+                    self.filter_updates.update();
+                } else {
+                    self.filter_updates.rollback();
+                }
+                self.push_filter_status();
+                ok
+            }
             "site_adblock_toggle" => {
                 self.hide_popup();
                 self.toggle_site_adblock(&s(m, "host"));
@@ -1292,6 +1302,10 @@ impl App {
     }
 
     fn site_info_data(&self) -> Value {
+        #[cfg(windows)]
+        let lists = self.filter_updates.status();
+        #[cfg(not(windows))]
+        let lists = Value::Null;
         let Some(t) = self.tab(self.active()) else { return json!({}) };
         let web = is_web(&t.url);
         let host = crate::app::zoom_site(&t.url).unwrap_or_default();
@@ -1309,6 +1323,7 @@ impl App {
             "adBlocking": self.store.settings.ad_blocking,
             "siteAllowed": self.is_site_adblock_allowed(&t.url),
             "adsBlocked": t.ads_blocked,
+            "filterLists": lists,
             "customRules": self.custom_adblock_rule_count(&t.url),
             "os": std::env::consts::OS,
         })

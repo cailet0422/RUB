@@ -35,6 +35,8 @@ pub struct Tab {
     pub audio: bool,
     pub muted: bool,
     pub hidden_since: Option<Instant>,
+    #[cfg(windows)]
+    pub last_sleep_check: Option<Instant>,
     pub suspended: bool,
     pub media: Vec<media::MediaItem>,
     pub zoom: f64,
@@ -65,6 +67,8 @@ impl Tab {
             audio: false,
             muted: false,
             hidden_since: None,
+            #[cfg(windows)]
+            last_sleep_check: None,
             suspended: false,
             media: vec![],
             zoom: 1.0,
@@ -189,6 +193,8 @@ pub struct App {
     pub relaunch: bool,
     shut_down: bool,
     pub pw: passwords::PwState,
+    #[cfg(windows)]
+    pub filter_updates: crate::filter_updates::FilterUpdates,
     pub update: updater::UpdateState,
     pub task: crate::taskman::TaskState,
 }
@@ -501,6 +507,8 @@ impl App {
         };
 
         let mut app = App {
+            #[cfg(windows)]
+            filter_updates: crate::filter_updates::FilterUpdates::new(&store.dir),
             wins: vec![win],
             cur: 1,
             next_win: 2,
@@ -839,6 +847,16 @@ impl App {
 
     #[cfg(windows)]
     pub fn request_web_app(&mut self, app: crate::webapp::WebApp) {
+        if let Some(open) = self.wins.iter().find(|w| w.web_app.as_ref().is_some_and(|a| a.id == app.id)) {
+            if open.window.is_minimized() {
+                open.window.set_minimized(false);
+            }
+            open.window.set_focus();
+            return;
+        }
+        if self.pending_wins.iter().any(|w| w.web_app.as_ref().is_some_and(|a| a.id == app.id)) {
+            return;
+        }
         let app = crate::webapp::ensure_shell_shortcuts(&self.store.dir, app);
         self.pending_wins.push(PendingWin { kind: WinKind::WebApp, urls: vec![app.start.clone()],
             session: None, adopt_tab: None, position: None, web_app: Some(app) });
@@ -1041,9 +1059,38 @@ impl App {
             crate::jumplist::update(self);
         }
         self.pw.tick();
+        #[cfg(windows)]
+        self.tick_filter_updates();
         self.update_tick();
         if self.tick == 8 {
             self.maybe_ask_default();
+        }
+    }
+
+    #[cfg(windows)]
+    fn tick_filter_updates(&mut self) {
+        let enabled = self.store.settings.ad_blocking;
+        let generation = crate::adblock_win::generation();
+        if !self.filter_updates.tick(enabled) {
+            return;
+        }
+        if generation != crate::adblock_win::generation() {
+            if let Some(c) = ctx() {
+                let allowed = c.adblock_allowlist.borrow();
+                for tab in self.wins.iter().flat_map(|w| &w.tabs) {
+                    if let Some(wv) = &tab.wv {
+                        crate::adblock_win::apply_cosmetic_css(wv, &tab.url, enabled, &allowed);
+                    }
+                }
+            }
+        }
+        self.push_filter_status();
+    }
+
+    #[cfg(windows)]
+    pub fn push_filter_status(&mut self) {
+        if self.popup.kind == "site_info" {
+            self.popup_eval(&format!("P.filterStatus({})", self.filter_updates.status()));
         }
     }
 
@@ -1069,6 +1116,7 @@ impl App {
         }
     }
 
+    #[cfg(not(windows))]
     fn sleep_tabs(&mut self) {
         let sleep = self.store.settings.tab_sleep_minutes as u64 * 60;
         let discard = self.store.settings.tab_discard_minutes as u64 * 60;
@@ -1536,6 +1584,8 @@ impl App {
         }
         if let Some(t) = self.tab_mut(id) {
             t.hidden_since = None;
+            #[cfg(windows)]
+            { t.last_sleep_check = None; }
             t.suspended = false;
             if let Some(wv) = &t.wv {
                 let _ = wv.set_bounds(r);
@@ -2165,6 +2215,8 @@ impl App {
         }
         let Some(t) = self.tab_mut(id) else { return };
         t.loading = true;
+        #[cfg(windows)]
+        { t.last_sleep_check = None; t.suspended = false; }
         if !url.starts_with("about:") {
             let same_page = strip_hash(&t.url) == strip_hash(&url);
             if !same_page {
@@ -2195,7 +2247,7 @@ impl App {
 
     pub fn is_site_adblock_allowed(&self, url: &str) -> bool {
         let Some(host) = zoom_site(url) else { return false };
-        self.store.settings.adblock_allowlist.iter().any(|entry| adblock_exception_matches(&host, entry))
+        self.store.settings.adblock_allowlist.iter().any(|entry| site_matches(&host, entry))
     }
 
     pub fn toggle_site_adblock(&mut self, host: &str) {
@@ -2203,11 +2255,11 @@ impl App {
         if host.is_empty() { return }
         let mut exceptions = self.store.settings.adblock_allowlist.clone();
         let former_count = exceptions.len();
-        exceptions.retain(|entry| !adblock_exception_matches(&host, entry));
+        exceptions.retain(|entry| !site_matches(&host, entry));
         if exceptions.len() == former_count {
             #[cfg(windows)]
             let host = psl::domain_str(&host).unwrap_or(&host).to_owned();
-            exceptions.retain(|entry| !adblock_exception_matches(entry, &host));
+            exceptions.retain(|entry| !site_matches(entry, &host));
             exceptions.push(host);
             exceptions.sort();
         }
@@ -2692,6 +2744,10 @@ impl App {
         if let Ok(s) = serde_json::from_value(cur) {
             self.store.settings = s;
         }
+        #[cfg(windows)]
+        if self.store.settings.tab_keep_awake_sites != old.tab_keep_awake_sites {
+            self.resume_keep_awake_sites();
+        }
         self.store.save_settings();
         let s = self.store.settings.clone();
         if s.language != old.language {
@@ -2825,7 +2881,7 @@ pub(crate) fn adblock_site(url: &str) -> Option<String> {
     Some(psl::domain_str(&host).unwrap_or(&host).to_owned())
 }
 
-fn adblock_exception_matches(host: &str, entry: &str) -> bool {
+pub(crate) fn site_matches(host: &str, entry: &str) -> bool {
     let entry = entry.trim().trim_end_matches('.').to_ascii_lowercase();
     !entry.is_empty() && (host == entry || host.strip_suffix(&entry).is_some_and(|prefix| prefix.ends_with('.')))
 }

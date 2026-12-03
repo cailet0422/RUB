@@ -32,6 +32,15 @@
       if (P.kind !== "menu" || !row) return;
       row.querySelector(".lbl").textContent = menuMemoryText(bytes);
     },
+    filterStatus(status) {
+      if (P.kind !== "site_info") return;
+      P.data.filterLists = status;
+      const panel = root.querySelector(".filter-lists");
+      if (panel) {
+        paintFilterStatus(panel, status);
+        resize();
+      }
+    },
     downloadsUpdate(d) {
       if (P.kind !== "downloads" || !d) return;
       const prevHist = !!(P.data && P.data.hasHistory);
@@ -247,6 +256,33 @@
   };
 
   // ------------------------------------------------------------ site info
+  function paintFilterStatus(panel, status) {
+    const state = status.state === "idle" ? (status.pinned ? "rolled_back" : status.bundled ? "bundled" : "cached") : status.state;
+    const message = panel.querySelector("[role=status]");
+    message.textContent = t("filters_" + state);
+    const versions = ["EasyList " + status.easyList, "EasyPrivacy " + status.easyPrivacy];
+    if (status.lastChecked) {
+      const date = new Date(status.lastChecked * 1000).toLocaleString(BRRR.lang);
+      versions.push(t("filters_last_check", { date }));
+    }
+    panel.title = versions.join("\n");
+    message.title = status.error || panel.title;
+    panel.querySelector("[data-filter=update]").disabled = !!status.busy;
+    panel.querySelector("[data-filter=rollback]").disabled = status.busy || !status.canRollback;
+  }
+
+  function filterPanel(status) {
+    const panel = el('<section class="filter-lists"><strong></strong><div role="status" aria-live="polite"></div><div class="filter-actions"><button type="button" data-filter="update"></button><button type="button" data-filter="rollback"></button></div></section>');
+    panel.querySelector("strong").textContent = t("filters_title");
+    for (const button of panel.querySelectorAll("button")) {
+      const action = button.dataset.filter;
+      button.textContent = t("filters_" + action);
+      button.onclick = () => BRRR.send("adblock_lists_" + action);
+    }
+    paintFilterStatus(panel, status);
+    return panel;
+  }
+
   R.site_info = (d) => {
     const icon = d.internal ? "info" : d.file ? "file" : d.secure ? "lock" : "globe";
     const status = d.internal ? t("site_internal") : d.file ? t("site_file") : d.secure ? t("site_secure") : t("site_insecure");
@@ -279,6 +315,7 @@
       if (d.customRules > 0) {
         box.append(mi("trash", t("site_adblock_clear", { n: d.customRules }), { cls: "danger", click: () => BRRR.send("site_adblock_clear_rules", { host: d.host }) }));
       }
+      if (d.filterLists) box.append(sep(), filterPanel(d.filterLists));
     }
     box.append(sep());
     const z = el(`<div class="mrow">${ic("search", 16)}<span class="lbl"></span><div class="zoomctl"><button data-z="zoom_out">${ic("minus", 14)}</button><span class="zoomval" style="cursor:pointer"></span><button data-z="zoom_in">${ic("plus", 14)}</button></div></div>`);
