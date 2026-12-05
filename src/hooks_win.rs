@@ -419,7 +419,10 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
             }
             true
         })
-        .with_new_window_req_handler(move |url, _features| {
+        .with_new_window_req_handler(move |url, features| {
+            if crate::extensions::native_extension_popout(&url, features.size.is_some() || features.position.is_some()) {
+                return NewWindowResponse::Allow;
+            }
             if kind == WinKind::WebApp {
                 if url.starts_with("https://") || url.starts_with("http://") {
                     run(&p5, move |app| app.open_in_browser(Some(url)));

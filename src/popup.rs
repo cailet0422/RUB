@@ -673,7 +673,10 @@ impl App {
                     }
                 });
             })
-            .with_new_window_req_handler(move |u, _| {
+            .with_new_window_req_handler(move |u, features| {
+                if crate::extensions::native_extension_popout(&u, features.size.is_some() || features.position.is_some()) {
+                    return wry::NewWindowResponse::Allow;
+                }
                 run(&link_proxy, move |app| {
                     if app.ext_popup.seq != seq { return }
                     app.hide_ext_popup();

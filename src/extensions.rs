@@ -38,6 +38,22 @@ pub struct ExtState {
 #[cfg(windows)]
 pub const STORE_BRIDGE_JS: &str = include_str!("../ui/shared/store-bridge.js");
 
+/// Keep extension popouts in the runtime that owns their chrome.windows window ID.
+#[cfg(windows)]
+pub fn native_extension_popout(target: &str, has_window_bounds: bool) -> bool {
+    if !target.starts_with("chrome-extension://") {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(target) else { return false };
+    let Some(id) = url.host_str() else { return false };
+    if id.len() != 32 || !id.bytes().all(|b| matches!(b, b'a'..=b'p')) {
+        return false;
+    }
+    // Some WebView2 extension requests omit the window features. Bitwarden also
+    // identifies its independent windows in the URL, before the route fragment.
+    has_window_bounds || url.query_pairs().any(|(key, value)| key == "uilocation" && value == "popout")
+}
+
 pub fn store_kind(url: &str) -> &'static str {
     if (url.contains("chromewebstore.google.com/detail/") || url.contains("chrome.google.com/webstore/detail/")) && chrome_id_from(url).is_some() {
         "chrome"
@@ -1123,6 +1139,19 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{chrome_id_from, store_kind};
+
+    #[cfg(windows)]
+    #[test]
+    fn separate_extension_windows_do_not_capture_web_links_or_ordinary_extension_tabs() {
+        use super::native_extension_popout;
+
+        let page = "chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html";
+        assert!(native_extension_popout(&format!("{page}?uilocation=popout#/fido2"), false));
+        assert!(native_extension_popout(page, true));
+        assert!(!native_extension_popout(page, false));
+        assert!(!native_extension_popout(&format!("{page}#?uilocation=popout"), false));
+        assert!(!native_extension_popout("https://example.org/?uilocation=popout", true));
+    }
 
     #[test]
     fn extracts_chrome_id_from_store_crx_and_encoded_urls() {
