@@ -121,8 +121,94 @@ test("mute the confirmed ad clip and restore only the element RUB muted", () => 
   }
 });
 
-test("anti-adblock honeypot #player-ads and in-player enforcement are not hidden, and onAbnormalityDetected is neutralized", async () => {
+test("a slow first watch keeps its original player and outgoing request", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 10000 });
+  const request = {
+    videoId: "uknQ6njKGxI",
+    context: { client: { clientName: "WEB", clientScreen: "WATCH" } },
+    playbackContext: { contentPlaybackContext: { referer: "https://www.youtube.com/" } },
+  };
+  const video = { paused: true, currentTime: 0, videoWidth: 0 };
+  const reloads = [];
+  const player = {
+    matches: () => false,
+    getPlayerResponse: () => ({ playabilityStatus: { status: "OK" } }),
+    getPlayerStateObject: () => ({ isBuffering: true }),
+    getStatsForNerds: () => ({ buffer_health_seconds: "0.00 s", resolution: "0x0" }),
+    getProgressState: () => ({ current: 0 }),
+    querySelector: () => video,
+    loadVideoById: (...args) => reloads.push(args),
+  };
+  const document = { readyState: "loading", addEventListener() {}, querySelectorAll: () => [],
+    querySelector: () => null, getElementById: id => id === "movie_player" ? player : null };
+  let sent;
+  const page = browser([], undefined, [], {
+    Date, performance: { now: () => Date.now() }, setTimeout, clearTimeout, setInterval, document,
+    fetch: async (url, init) => { sent = init.body; return { ok: false }; },
+  });
+  // Keep the native player buffering beyond both startup and retry timers.
+  for (let elapsed = 0; elapsed < 21000; elapsed += 300) t.mock.timers.tick(300);
+  page.playerRequest = request;
+  await vm.runInContext(`fetch("/youtubei/v1/player", { method: "POST", body: JSON.stringify(playerRequest) })`, page);
+  assert.deepEqual({ reloads, sent }, { reloads: [], sent: JSON.stringify(request) });
+});
+
+function checkEndedPreroll(t, scenario) {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 10000 });
+  const location = new URL("https://www.youtube.com/watch?v=uknQ6njKGxI");
+  let reloads = 0;
+  location.reload = () => { reloads++; };
+  const video = {
+    style: { getPropertyValue: () => "", getPropertyPriority: () => "", setProperty() {} },
+    muted: true, isConnected: true, duration: 15, currentTime: 5, currentSrc: "https://example.org/clip",
+    paused: false, ended: false, seekable: { length: 0 },
+  };
+  let status = "OK";
+  let state = 1;
+  let currentVideo = video;
+  const player = {
+    matches: () => true, isConnected: true, getPresentingPlayerType: () => 2,
+    getPlayerResponse: () => ({ playabilityStatus: { status } }),
+    getPlayerState: () => state,
+    querySelector: () => currentVideo, querySelectorAll: () => [],
+  };
+  const events = {};
+  const document = {
+    readyState: "loading", visibilityState: "visible",
+    addEventListener(name, fn) { events[name] = fn; },
+    querySelector: selector => selector.includes("#movie_player") ? player : null,
+    getElementById: id => id === "movie_player" ? player : null, querySelectorAll: () => [],
+  };
+  const stored = new Map();
+  browser([], undefined, [], {
+    document, location, Date, performance: { now: () => Date.now() },
+    setTimeout, clearTimeout, setInterval, queueMicrotask: fn => fn(),
+    sessionStorage: { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
+  });
+  Object.assign(video, { ended: true, paused: true, currentTime: video.duration });
+  events.visibilitychange();
+  if (scenario === "playback error") status = "ERROR";
+  if (scenario === "media error") video.error = { code: 3 };
+  if (scenario === "replacement video") currentVideo = { ...video, duration: NaN, ended: false };
+  if (scenario === "buffering") state = 3;
+  // Give repeated checks time to see the same ended clip after the first timeout.
+  for (let elapsed = 0; elapsed < 12000; elapsed += 300) {
+    events.visibilitychange();
+    t.mock.timers.tick(300);
+  }
+  assert.equal(reloads, scenario === "stranded ad" ? 1 : 0);
+}
+
+for (const scenario of ["playback error", "media error", "replacement video", "buffering", "stranded ad"]) {
+  test(`an ended preroll reloads only for a stranded ad: ${scenario}`, t => checkEndedPreroll(t, scenario));
+}
+
+test("a site playback warning keeps its response, dialog and Promise callbacks", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const styles = [];
+  let removed = 0;
+  const dialog = { remove() { removed++; } };
+  const notice = { closest: () => dialog };
   const head = { appendChild(el) { styles.push(el.textContent); } };
   const document = {
     readyState: "complete",
@@ -131,17 +217,21 @@ test("anti-adblock honeypot #player-ads and in-player enforcement are not hidden
     createElement: () => ({ id: "", textContent: "" }),
     getElementById: () => null,
     querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelectorAll: selector => selector.includes("enforcement-message") ? [notice] : [],
   };
-  const page = browser([], undefined, [], { document });
+  const page = browser([], undefined, [], { document, setInterval });
+  const error = {
+    playabilityStatus: { status: "UNPLAYABLE", reason: "Unavailable", errorScreen: { playerErrorMessageRenderer: {} } },
+    auxiliaryUi: { messageRenderers: { enforcementMessageViewModel: { title: "Playback notice" } } },
+  };
+  const expected = JSON.stringify(error);
+  page.ytInitialPlayerResponse = error;
+  t.mock.timers.tick(2000);
+  assert.equal(JSON.stringify(page.ytInitialPlayerResponse), expected);
   assert.equal(styles.length, 1);
   assert.equal(styles[0].includes("#player-ads"), false);
-  assert.equal(/\n\s*ytd-enforcement-message-view-model,/.test(styles[0]), false);
-  assert.equal(styles[0].includes("tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)"), true);
-  const fired = await vm.runInContext(`(async () => {
-    let hit = false;
-    await Promise.resolve().then(function check() { const onAbnormalityDetected = 1; hit = true; });
-    return hit;
-  })()`, page);
-  assert.equal(fired, false);
+  assert.doesNotMatch(styles[0], /enforcement-message|#error-screen/);
+  assert.equal(removed, 0);
+  assert.equal(await vm.runInContext(
+    `Promise.resolve(12).then(function onAbnormalityDetected(value) { return value + 1; })`, page), 13);
 });
