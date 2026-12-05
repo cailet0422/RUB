@@ -18,6 +18,12 @@ app.dcinside.com,m.dcinside.com##.detail-top-lst > li.survey
 app.dcinside.com,m.dcinside.com##.detail-top-lst li:has(.detail-top-lnk > a > .ntc-line-ad)
 app.dcinside.com,m.dcinside.com##.gall-detail-lst > li.dcads_list_boost
 app.dcinside.com,m.dcinside.com##.gall-detail-lst > li.adv-inner:has(.adv-group.pwlink)
+! Paid results in the unified search and the gallery's own search.
+search.dcinside.com##.integrate_sch .power_link.ad_premium
+search.dcinside.com##.search_left_sticky > div:has(> ins.kakao_ad_area)
+gall.dcinside.com##.gall_list tr.power_lk:has(> td > .power_link)
+app.dcinside.com,m.dcinside.com##section.grid.clkhigh:has(> ul#topNaverAD)
+app.dcinside.com,m.dcinside.com##section.grid.clkhigh:has(> .adv-group.pwlink)
 ! DCInside's automated comment cards, including those inserted on comment refresh.
 gall.dcinside.com##.comment_wrap li.ub-content.dory
 app.dcinside.com,m.dcinside.com##li.comment:has(> .dori-box[id^="reple_dori_txt_"])

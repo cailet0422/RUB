@@ -809,6 +809,28 @@ mod tests {
     }
 
     #[test]
+    fn dcinside_search_ads_are_scoped_to_their_result_layout() {
+        for (url, unified, gallery, mobile) in [
+            ("https://search.dcinside.com/combine/q/kart", true, false, false),
+            ("https://gall.dcinside.com/mgallery/board/lists/?id=singlekartrider&s_keyword=kart", false, true, false),
+            ("https://m.dcinside.com/search/search_main?keyword=kart", false, false, true),
+            ("https://app.dcinside.com/board/singlekartrider?serval=kart", false, false, true),
+            ("https://www.example.org/search?q=kart", false, false, false),
+        ] {
+            let rules = super::cosmetic_selectors_for(url);
+            for (selector, expected) in [
+                (".integrate_sch .power_link.ad_premium", unified),
+                (".search_left_sticky > div:has(> ins.kakao_ad_area)", unified),
+                (".gall_list tr.power_lk:has(> td > .power_link)", gallery),
+                ("section.grid.clkhigh:has(> ul#topNaverAD)", mobile),
+                ("section.grid.clkhigh:has(> .adv-group.pwlink)", mobile),
+            ] {
+                assert_eq!(rules.iter().any(|r| r == selector), expected, "{url} {selector}");
+            }
+        }
+    }
+
+    #[test]
     fn dcinside_comment_cards_use_the_rules_for_their_layout() {
         let pc = ".comment_wrap li.ub-content.dory";
         let mobile = r#"li.comment:has(> .dori-box[id^="reple_dori_txt_"])"#;
