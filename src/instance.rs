@@ -35,6 +35,26 @@ fn pipe_name_for(dir: &Path) -> String {
 /// Nothing to clean up: the named pipe goes away with the process.
 pub fn cleanup() {}
 
+pub fn owner_for(dir: &Path) -> Option<u32> {
+    let file = std::fs::OpenOptions::new().write(true).open(pipe_name_for(dir)).ok()?;
+    let mut pid = 0;
+    unsafe { GetNamedPipeServerProcessId(HANDLE(file.as_raw_handle()), &mut pid).ok()?; }
+    Some(pid)
+}
+
+/// Hold the single-instance reservation during an offline profile transaction.
+pub fn reserve_for(dir: &Path) -> io::Result<OwnedHandle> {
+    let name = HSTRING::from(pipe_name_for(dir));
+    let pipe = unsafe {
+        CreateNamedPipeW(&name, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 0, 64 * 1024, 0, None)
+    };
+    if pipe.is_invalid() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { OwnedHandle::from_raw_handle(pipe.0) })
+}
+
 /// Is a RUB using this profile folder running right now?
 pub fn is_running_for(dir: &Path) -> bool {
     let name = pipe_name_for(dir);

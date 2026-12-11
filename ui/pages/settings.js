@@ -3,6 +3,7 @@
   const $ = (id) => document.getElementById(id);
   let S = {}, ST = {}, BM = null;
   let bmCard = null, bmImportSrc = "whale";
+  let backupPending = false, backupState = null;
   $("logo").classList.add("ruby");
   $("logo").innerHTML = '<img src="/shared/rub.png" alt="">';
   $("sic").innerHTML = ic("search", 15);
@@ -33,6 +34,7 @@
       { type: "button", label: "s_newtab_open", desc: "s_newtab_d", btn: "s_newtab_open", kw: "newtab shortcut background ai 바로가기 배경 새 탭", fn: () => BRRR.send("navigate", { text: "rub://newtab#customize" }) },
     ] },
     { id: "bookmarks", icon: "bookmark", title: "s_bookmarks", kw: "bookmark bookmarks favorites 북마크 즐겨찾기", custom: bookmarks },
+    { id: "backup", icon: "folder", title: "s_backup", kw: "backup restore profile export import 백업 복원 설정 프로필", custom: backup },
     { id: "translate", icon: "translate", title: "s_translate", kw: "translate translation 번역기 번역 파파고 papago deepl 딥엘 구글 빙 bing", custom: translateSec },
     { id: "downloads", icon: "download", title: "s_downloads", kw: "download downloads 다운로드", rows: [
       { type: "path", key: "download_dir", label: "s_dl_dir", kw: "download path folder 저장 위치 폴더", def: () => ST.downloadDir },
@@ -293,6 +295,69 @@
       eye.title = t(show ? "pw_hide" : "pw_show");
     };
     card.append(r);
+  }
+
+  function updateBackupState() {
+    document.querySelectorAll("[data-backup-mode]").forEach(button => { button.disabled = backupPending; });
+    const status = $("profile-backup-status");
+    if (!status) return;
+    const labels = {
+      selecting: "s_backup_selecting", starting: "s_backup_starting",
+      exported: "s_backup_saved", restored: "s_backup_restored", error: "s_backup_failed",
+    };
+    const state = backupState?.state;
+    status.textContent = state ? t(labels[state] || "s_backup_failed") : "";
+    status.className = "status" + (state === "error" ? " err" : ["exported", "restored"].includes(state) ? " ok" : "");
+    if (state === "error" && backupState.error) status.textContent += " " + backupState.error;
+    const path = $("profile-backup-path");
+    if (path) path.textContent = ["exported", "restored"].includes(state) ? backupState.path || "" : "";
+    const previous = $("profile-backup-previous");
+    if (previous) previous.textContent = state === "restored" && backupState.previous_profile
+      ? t("s_backup_previous") + " · " + backupState.previous_profile : "";
+  }
+
+  async function startBackup(mode) {
+    if (backupPending) return;
+    backupPending = true;
+    backupState = { state: "selecting" };
+    updateBackupState();
+    try {
+      const result = await BRRR.call("profile_backup", { mode });
+      if (result?.ok) {
+        backupState = { state: "starting" };
+      } else {
+        backupPending = false;
+        backupState = result?.error === "cancel" || result?.cancelled
+          ? null : { state: "error", error: result?.error || "" };
+      }
+    } catch (error) {
+      backupPending = false;
+      backupState = { state: "error", error: String(error?.message || error || "") };
+    }
+    updateBackupState();
+  }
+
+  function backup(card) {
+    for (const [mode, label, desc, button] of [
+      ["export", "s_backup_create", "s_backup_create_d", "s_backup_save"],
+      ["restore", "s_backup_restore", "s_backup_restore_d", "s_backup_choose"],
+    ]) {
+      const item = row({ type: "button", label, desc, btn: button,
+        kw: "backup restore profile zip settings extension 백업 복원 전체 설정 확장 프로그램", fn: () => startBackup(mode) });
+      item.querySelector("button").dataset.backupMode = mode;
+      card.append(item);
+    }
+    const note = document.createElement("div");
+    note.className = "set-row";
+    note.innerHTML = '<div class="lbl"><small></small></div>';
+    note.querySelector("small").textContent = t("s_backup_private");
+    card.append(note);
+    const result = document.createElement("div");
+    result.className = "set-row";
+    result.innerHTML = '<div class="lbl"><div id="profile-backup-status" role="status" aria-live="polite"></div><small id="profile-backup-path" style="overflow-wrap:anywhere"></small><small id="profile-backup-previous" style="overflow-wrap:anywhere"></small></div>';
+    card.append(result);
+    // The section is appended to the document after this custom renderer returns.
+    queueMicrotask(updateBackupState);
   }
 
   function translateSec(card) {
@@ -1012,7 +1077,7 @@
     bmCard = null;
     sysCard = null;
     // Features the engine on this OS doesn't have (passwords need Windows for now).
-    SECTIONS.filter((sec) => !(sec.id === "passwords" && ST.passwords === false)).forEach((sec) => {
+    SECTIONS.filter((sec) => !(sec.id === "passwords" && ST.passwords === false) && !(sec.id === "backup" && ST.os !== "windows")).forEach((sec) => {
       const a = document.createElement("a");
       a.innerHTML = `${ic(sec.icon, 16)}<span></span>`;
       a.querySelector("span").textContent = t(sec.title);
@@ -1112,6 +1177,9 @@
     ]);
     S = st.settings;
     BRRR.applySettings(S);
+    if (ST.os === "windows") {
+      try { backupState = await BRRR.call("profile_backup_status"); } catch { backupState = null; }
+    }
     document.title = t("s_title");
     build();
   });

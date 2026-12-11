@@ -112,6 +112,10 @@ impl App {
             return self.pw_dispatch(src, cmd, m, reply);
         }
         match cmd {
+            #[cfg(windows)]
+            "profile_backup" => self.profile_backup(src, &s(m, "mode"), reply),
+            #[cfg(windows)]
+            "profile_backup_status" => Some(crate::backup_win::status(&self.store.dir)),
             "theme_import" => {
                 self.theme_import(&s(m, "value"), reply);
                 None

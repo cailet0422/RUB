@@ -5,6 +5,10 @@
 #[cfg(windows)]
 mod adblock_win;
 mod app;
+#[cfg(windows)]
+mod backup;
+#[cfg(windows)]
+mod backup_win;
 mod bookmark_html;
 mod capture;
 #[cfg(windows)]
@@ -63,6 +67,10 @@ fn main() {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
+    if backup_win::run_helper(&args) {
+        return;
+    }
+    #[cfg(windows)]
     if let Some(m) = setup::mode(&args) {
         setup::run(m, &args);
         return;
@@ -82,6 +90,13 @@ fn main() {
             return;
         }
     };
+    #[cfg(windows)]
+    if let Err(error) = backup::recover(&util::data_dir()) {
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        use windows::core::HSTRING;
+        unsafe { MessageBoxW(None, &HSTRING::from(error), &HSTRING::from("RUB 프로필 복구"), MB_OK | MB_ICONERROR); }
+        return;
+    }
     #[cfg(not(windows))]
     if !after_update && instance::forward(&args) {
         return;

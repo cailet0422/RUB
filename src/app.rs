@@ -1471,7 +1471,15 @@ impl App {
         }
         let focus_address = url.is_none() && activate;
         let id = next_tab_id();
-        let url = url.map(|u| self.resolve_input(u)).unwrap_or_else(|| NEWTAB.to_string());
+        let url = url.map(|u| self.resolve_input(u)).unwrap_or_else(|| {
+            #[cfg(windows)]
+            if self.win(win).is_some_and(|w| w.kind == WinKind::Normal) {
+                if let Some(page) = extensions::profile_newtab(&self.store.dir.join("extensions"), &mut self.store.exts.items, &self.ext_cache) {
+                    return page;
+                }
+            }
+            NEWTAB.to_string()
+        });
         if let Some(p) = util::path_from_file_url(&url) {
             if docview::is_convertible(&util::ext_of(&p.to_string_lossy())) {
                 let vurl = viewer_url(&p);

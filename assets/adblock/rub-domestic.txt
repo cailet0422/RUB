@@ -24,6 +24,10 @@ search.dcinside.com##.search_left_sticky > div:has(> ins.kakao_ad_area)
 gall.dcinside.com##.gall_list tr.power_lk:has(> td > .power_link)
 app.dcinside.com,m.dcinside.com##section.grid.clkhigh:has(> ul#topNaverAD)
 app.dcinside.com,m.dcinside.com##section.grid.clkhigh:has(> .adv-group.pwlink)
+! Post views use separate Powerlink slots below the article and near the comments.
+gall.dcinside.com##.view_ad_wrap:has(> .power_link)
+app.dcinside.com,m.dcinside.com##.adv-group.pwlink
+||ssl.pstatic.net/adimg3.search/adpost/js/adpost_show_ads_v2.min.js^$script,domain=dcinside.com
 ! DCInside's automated comment cards, including those inserted on comment refresh.
 gall.dcinside.com##.comment_wrap li.ub-content.dory
 app.dcinside.com,m.dcinside.com##li.comment:has(> .dori-box[id^="reple_dori_txt_"])

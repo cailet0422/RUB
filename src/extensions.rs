@@ -326,11 +326,65 @@ fn meta_from(dir: &Path, m: &Value, lang: &str) -> ExtInfo {
         dir: dir.file_name().map(|d| d.to_string_lossy().to_string()).unwrap_or_default(),
         popup,
         options,
+        newtab: Some(manifest_newtab(m).to_owned()),
         icon: pick_icon(m),
         enabled: true,
         installed: util::now_ms(),
         ..Default::default()
     }
+}
+
+fn manifest_newtab(m: &Value) -> &str {
+    m.pointer("/chrome_url_overrides/newtab").and_then(Value::as_str).unwrap_or("")
+}
+
+#[cfg(windows)]
+fn newtab_page(dir: &Path, id: &str, raw: &str) -> Option<String> {
+    if id.len() != 32 || !id.bytes().all(|b| matches!(b, b'a'..=b'p')) || raw.trim() != raw || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let path = raw.split(['?', '#']).next()?;
+    let path = path.strip_prefix('/').unwrap_or(path);
+    let mut file = dir.to_path_buf();
+    for component in path.split('/') {
+        let decoded = percent_encoding::percent_decode_str(component).decode_utf8().ok()?;
+        if matches!(decoded.as_ref(), "" | "." | "..") || decoded.contains(['/', '\\', ':']) || decoded.chars().any(char::is_control) {
+            return None;
+        }
+        file.push(decoded.as_ref());
+    }
+    let file = file.canonicalize().ok()?;
+    if !file.starts_with(dir) || !file.is_file() {
+        return None;
+    }
+    let ext = file.extension()?.to_str()?;
+    if !["html", "htm", "xhtml"].iter().any(|e| ext.eq_ignore_ascii_case(e)) {
+        return None;
+    }
+    let url = url::Url::parse(&format!("chrome-extension://{id}/")).ok()?.join(raw).ok()?;
+    (url.scheme() == "chrome-extension" && url.host_str() == Some(id)).then(|| url.into())
+}
+
+#[cfg(windows)]
+pub fn profile_newtab(root: &Path, items: &mut [ExtInfo], states: &[ExtState]) -> Option<String> {
+    // Registry order breaks ties for installs completed in the same millisecond.
+    let mut candidates: Vec<_> = items.iter_mut().rev().filter(|e| {
+        states.iter().find(|s| s.id == e.id).map_or(e.enabled, |s| s.enabled)
+            && e.newtab.as_deref() != Some("")
+            && Path::new(&e.dir).file_name() == Some(e.dir.as_ref())
+    }).collect();
+    if candidates.is_empty() { return None; }
+    candidates.sort_by_key(|e| std::cmp::Reverse(e.installed));
+    let root = root.canonicalize().ok()?;
+    candidates.into_iter().find_map(|e| {
+        let dir = root.join(&e.dir);
+        if dir.canonicalize().ok()? != dir { return None; }
+        if e.newtab.is_none() {
+            if !dir.join("manifest.json").canonicalize().ok()?.starts_with(&dir) { return None; }
+            e.newtab = Some(manifest_newtab(&read_manifest(&dir).ok()?).to_owned());
+        }
+        newtab_page(&dir, &e.id, e.newtab.as_deref()?)
+    })
 }
 
 fn is_firefox(m: &Value) -> bool {
@@ -1139,6 +1193,43 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{chrome_id_from, store_kind};
+
+    #[cfg(windows)]
+    #[test]
+    fn new_tabs_use_the_latest_enabled_override_inside_its_installed_package() {
+        use super::{ExtInfo, ExtState, newtab_page, profile_newtab};
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("rub-newtab-{}-{}", std::process::id(), crate::util::now_ms()));
+        fs::create_dir(&root).unwrap();
+        let older = "a".repeat(32);
+        let newer = "b".repeat(32);
+        let mut entries = Vec::new();
+        for id in [&older, &newer] {
+            let dir = root.join(id);
+            fs::create_dir_all(dir.join("pages")).unwrap();
+            fs::write(dir.join("pages/new tab.html"), "").unwrap();
+            fs::write(dir.join("manifest.json"), r#"{"chrome_url_overrides":{"newtab":"pages/new%20tab.html#home"}}"#).unwrap();
+            entries.push(ExtInfo { id: id.clone(), dir: id.clone(), enabled: true, installed: 123, ..Default::default() });
+        }
+        let current = |id: &str| Some(format!("chrome-extension://{id}/pages/new%20tab.html#home"));
+        assert_eq!(profile_newtab(&root, &mut entries, &[]), current(&newer));
+        let disabled = ExtState { id: newer.clone(), enabled: false, ..Default::default() };
+        assert_eq!(profile_newtab(&root, &mut entries, &[disabled]), current(&older));
+        entries[1].installed = 122;
+        assert_eq!(profile_newtab(&root, &mut entries, &[]), current(&older));
+        fs::remove_file(root.join(&older).join("pages/new tab.html")).unwrap();
+        assert_eq!(profile_newtab(&root, &mut entries, &[]), current(&newer));
+        entries[1].enabled = false;
+        assert_eq!(profile_newtab(&root, &mut entries, &[]), None);
+
+        let dir = root.join(&newer).canonicalize().unwrap();
+        for invalid in ["../manifest.json", "%2e%2e/newtab.html", "pages%2fnew%20tab.html", "//host/page.html", "https://example.org/a.html", "C:\\x.html", "manifest.json"] {
+            assert_eq!(newtab_page(&dir, &newer, invalid), None, "{invalid}");
+        }
+        assert_eq!(newtab_page(&dir, "not-an-extension-id", "pages/new%20tab.html"), None);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[cfg(windows)]
     #[test]

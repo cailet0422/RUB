@@ -831,6 +831,25 @@ mod tests {
     }
 
     #[test]
+    fn dcinside_powerlink_slots_on_post_pages_are_scoped_to_their_hosts() {
+        let pc = ".view_ad_wrap:has(> .power_link)";
+        let mobile = ".adv-group.pwlink";
+        for (url, desktop_post, mobile_post) in [
+            ("https://gall.dcinside.com/mgallery/board/view/?id=singlekartrider&no=969", true, false),
+            ("https://m.dcinside.com/board/singlekartrider/969", false, true),
+            ("https://app.dcinside.com/board/singlekartrider/969", false, true),
+            ("https://search.dcinside.com/", false, false),
+            ("https://example.org/", false, false),
+        ] {
+            let rules = super::cosmetic_selectors_for(url);
+            assert_eq!(rules.iter().any(|s| s == pc), desktop_post, "{url}");
+            assert_eq!(rules.iter().any(|s| s == mobile), mobile_post, "{url}");
+        }
+        let post = "https://m.dcinside.com/board/singlekartrider/969";
+        assert!(blocked("https://ssl.pstatic.net/adimg3.search/adpost/js/adpost_show_ads_v2.min.js", post, "script", "GET"));
+    }
+
+    #[test]
     fn dcinside_comment_cards_use_the_rules_for_their_layout() {
         let pc = ".comment_wrap li.ub-content.dory";
         let mobile = r#"li.comment:has(> .dori-box[id^="reple_dori_txt_"])"#;

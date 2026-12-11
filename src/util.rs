@@ -62,6 +62,10 @@ pub fn data_dir() -> PathBuf {
                 Some(p) => p,
                 None => {
                     let d = default_data_dir();
+                    #[cfg(windows)]
+                    if crate::backup::recovery_pending(&d) {
+                        return d;
+                    }
                     if let Some(base) = d.parent() {
                         migrate_from_brrr(&base.join("BRRR"), &d);
                     }
@@ -69,6 +73,11 @@ pub fn data_dir() -> PathBuf {
                 }
             },
         };
+        #[cfg(windows)]
+        if crate::backup::recovery_pending(&d) {
+            // Recover only after the single-instance reservation has been obtained.
+            return d;
+        }
         let _ = std::fs::create_dir_all(&d);
         d
     })

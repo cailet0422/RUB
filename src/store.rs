@@ -751,6 +751,9 @@ pub struct ExtInfo {
     pub dir: String,
     pub popup: String,
     pub options: String,
+    /// None for registrations written before RUB recorded new-tab overrides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newtab: Option<String>,
     pub icon: String,
     pub enabled: bool,
     pub installed: u64,
