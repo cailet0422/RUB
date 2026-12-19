@@ -395,6 +395,10 @@ impl LayoutBoxBase {
 
     pub(crate) fn mark_fragments_as_descendants_changed(&self) {
         for fragment in self.fragments.borrow().iter() {
+            // Relayout of an absolute descendant can replace its fragment
+            // without rebuilding the ancestor. Its previous transformed
+            // bounds must no longer contribute to the cached scroll area.
+            fragment.clear_scrollable_overflow();
             if let Some(base) = fragment.base() {
                 base.set_status(FragmentStatus::OnlyDescendantsChanged);
             }
