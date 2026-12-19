@@ -230,6 +230,16 @@ impl Painter {
                 .expect("Unable to initialize WebRender worker pool."),
         ));
 
+        // RUB uses distinct painters for the chrome, transient popups and
+        // the tab group. Avoid allocating 2048² RGBA pages for just a few
+        // glyphs or icons in each painter. WebRender allocates further pages
+        // on demand. A large output retains the upstream tile dimensions.
+        let size = rendering_context.size2d().to_i32();
+        let tile = match (size.width, size.height) {
+            (_, 0..=192) => Some((512, 128)),
+            (0..=1920, 0..=1080) => Some((512, 256)),
+            _ => None,
+        };
         let painter_id = PainterId::next();
         let (mut webrender_renderer, webrender_api_sender) = webrender::create_webrender_instance(
             webrender_gl.clone(),
@@ -251,6 +261,14 @@ impl Painter {
                 enable_subpixel_aa: pref!(gfx_subpixel_text_antialiasing_enabled),
                 allow_texture_swizzling: pref!(gfx_texture_swizzling_enabled),
                 enable_dithering: true,
+                texture_cache_config: webrender::TextureCacheConfig {
+                    color8_linear_texture_size: 1024,
+                    color8_glyph_texture_size: 512,
+                    alpha8_glyph_texture_size: 1024,
+                    alpha8_texture_size: 512,
+                    ..webrender::TextureCacheConfig::DEFAULT
+                },
+                picture_tile_size: tile.map(|(w, h)| webrender_api::units::DeviceIntSize::new(w, h)),
                 clear_color,
                 upload_method,
                 workers,
