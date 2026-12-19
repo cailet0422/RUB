@@ -4,7 +4,12 @@ version = "0.4.6"
 edition = "2024"
 description = "RUB - a lightweight Rust web browser"
 
+[features]
+default = []
+webcodecs = ["dep:servo-script", "servo-script/webcodecs"]
+
 [dependencies]
+servo-script = { version = "=0.9.0", default-features = false, optional = true }
 aes = "0.9.4"
 arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 base64 = "0.23.1"
@@ -91,6 +96,7 @@ libc = "0.2"
 servo-script = { path = "vendor/servo-script" }
 servo-script-bindings = { path = "vendor/servo-script-bindings" }
 servo-media-webrtc = { path = "vendor/servo-media-webrtc" }
+servo-media-player = { path = "vendor/servo-media-player" }
 servo-paint = { path = "vendor/servo-paint" }
 servo-net = { path = "vendor/servo-net" }
 servo-media-gstreamer = { path = "vendor/servo-media-gstreamer" }

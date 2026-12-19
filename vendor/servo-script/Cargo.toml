@@ -29,6 +29,12 @@ repository = "https://github.com/servo/servo"
 resolver = "2"
 
 [features]
+webcodecs = [
+    "script_bindings/webcodecs",
+    "dep:gstreamer",
+    "dep:gstreamer-app",
+    "dep:gstreamer-video",
+]
 bluetooth = [
     "servo-bluetooth-traits",
     "script_bindings/bluetooth",
@@ -170,6 +176,18 @@ package = "servo-fonts-traits"
 
 [dependencies.glow]
 version = "0.17.0"
+
+[dependencies.gstreamer]
+version = "0.25"
+optional = true
+
+[dependencies.gstreamer-app]
+version = "0.25"
+optional = true
+
+[dependencies.gstreamer-video]
+version = "0.25"
+optional = true
 
 [dependencies.hashlink]
 version = "0.11"

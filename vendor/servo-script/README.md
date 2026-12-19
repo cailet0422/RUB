@@ -17,3 +17,35 @@ same changes without patching a developer's Cargo cache.
 - Form controls dismiss the select popup on blur, commit color changes through
   the native input and change events, and leave programmatic updates alone
   when the embedder dismisses either picker.
+- The `webcodecs` feature connects Servo's generated WebIDL to native
+  EncodedVideoChunk, VideoDecoder, VideoFrame and VideoColorSpace objects.
+  The Rust implementation in `dom/webcodecs` sends complete elementary
+  video chunks through GStreamer and exposes decoded RGB frames to
+  Canvas 2D, createImageBitmap and copyTo. The codec worker never receives
+  raw JavaScript heap pointers.
+
+### WebCodecs scope
+
+Enable the feature on `servo-script` so Cargo also enables the matching
+`servo-script-bindings` feature. It only exposes these interfaces to a secure
+Window or dedicated worker. The decoder probes installed plugins, honors
+disabled factory ranks and consumes elementary streams. It does not demux
+MP4 or WebM files. A caller must supply access units, the applicable codec
+description and timestamps in microseconds.
+
+Supported families depend on local plugins. The initial video subset covers
+VP8, 8-bit profile 0 VP9 and AV1, AVC and HEVC including Annex B and
+length-prefixed samples with avcC or hvcC, and Annex B VVC. It does not
+implement video encoding, audio codecs, DRM, frame serialization across
+realms, YUV copy-out or direct GPU texture interop. A decoded frame is
+copied into a bounded packed RGBA buffer. VideoFrame construction currently
+accepts packed RGB buffer sources only. Use per-configuration probing
+rather than checking only the presence of VideoDecoder.
+
+From RUB's root, run the isolated offline test with GStreamer VP8 and GL
+installed. It checks both the document and worker, ordering, cancellation,
+buffer lifetimes, pixel readback and rendering.
+
+```sh
+cargo test --features webcodecs webcodecs_decodes_in_window_and_worker -- --ignored
+```

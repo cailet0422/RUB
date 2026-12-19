@@ -30,6 +30,7 @@ repository = "https://github.com/servo/servo"
 resolver = "2"
 
 [features]
+webcodecs = []
 bluetooth = []
 devtools = []
 gamepad = []

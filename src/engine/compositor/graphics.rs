@@ -21,6 +21,10 @@ impl WebViewDelegate for GraphicsPage {
         // Serve a secure origin in memory. No network or public service is used.
         let (mime, body): (&str, &[u8]) = match load.request().url.as_url().path() {
             "/graphics" => ("text/html;charset=utf-8", include_bytes!("graphics.html")),
+            #[cfg(feature = "webcodecs")]
+            "/webcodecs.html" => ("text/html;charset=utf-8", include_bytes!("webcodecs.html")),
+            #[cfg(feature = "webcodecs")]
+            "/webcodecs.js" => ("text/javascript", include_bytes!("webcodecs.js")),
             "/shared/web-platform.js" => (
                 "text/javascript",
                 include_bytes!("../../../ui/shared/web-platform.js"),
@@ -35,23 +39,73 @@ impl WebViewDelegate for GraphicsPage {
     }
 }
 
-#[test]
-#[ignore = "requires GL and a WebGPU adapter (software or hardware)"]
-fn webgpu_and_webgl_render_to_the_shared_tab_surface() {
-    // Servo's preferences can be initialized only once per process. Keep this
-    // test independent of the GL-only test even with cargo test -- --ignored.
-    const CHILD: &str = "RUB_WEBGPU_TEST_PROCESS";
-    if std::env::var_os(CHILD).is_none() {
+// Servo's preferences can be initialized only once per process.
+fn run_in_child(marker: &str) -> bool {
+    if std::env::var_os(marker).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--ignored",
                 "--exact",
                 std::thread::current().name().unwrap(),
             ])
-            .env(CHILD, "1")
+            .env(marker, "1")
             .status()
             .unwrap();
         assert!(status.success(), "graphics test exited with {status}");
+        return false;
+    }
+    true
+}
+
+#[cfg(feature = "webcodecs")]
+#[test]
+#[ignore = "requires GStreamer, VP8 and software GL"]
+fn webcodecs_decodes_in_window_and_worker() {
+    if !run_in_child("RUB_WEBCODECS_TEST_PROCESS") {
+        return;
+    }
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    crate::engine::media::init(false).unwrap();
+    let servo = ServoBuilder::default()
+        .opts(Opts {
+            temporary_storage: true,
+            ..Opts::default()
+        })
+        .build();
+    let target = Target::Software(Rc::new(
+        SoftwareRenderingContext::new(Size::new(256, 128)).unwrap(),
+    ));
+    let page = WebViewBuilder::new(&servo, target.context())
+        .url(url::Url::parse("https://rub.invalid/webcodecs.html").unwrap())
+        .delegate(Rc::new(GraphicsPage))
+        .build();
+    let start = Instant::now();
+    loop {
+        servo.spin_event_loop();
+        page.paint();
+        let state = page.page_title().unwrap_or_default();
+        assert!(!state.starts_with("error "), "{state}");
+        if state == "WebCodecs PASS" {
+            let frame = target.read().expect("WebRender frame");
+            if [24, 96].into_iter().all(|x| {
+                let [r, g, b, a] = frame.get_pixel(x, 24).0;
+                r > 220 && g < 24 && b < 24 && a == 255
+            }) {
+                break;
+            }
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "page state: {state}"
+        );
+        std::thread::sleep(Duration::from_millis(12));
+    }
+}
+
+#[test]
+#[ignore = "requires GL and a WebGPU adapter (software or hardware)"]
+fn webgpu_and_webgl_render_to_the_shared_tab_surface() {
+    if !run_in_child("RUB_WEBGPU_TEST_PROCESS") {
         return;
     }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();

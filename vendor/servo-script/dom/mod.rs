@@ -338,6 +338,10 @@ pub(crate) mod values;
 pub(crate) mod visualviewport;
 pub(crate) mod wakelock;
 pub(crate) use self::wakelock::*;
+#[cfg(feature = "webcodecs")]
+mod webcodecs;
+#[cfg(feature = "webcodecs")]
+pub(crate) use self::webcodecs::*;
 #[cfg(feature = "webgl")]
 pub(crate) mod webgl;
 #[cfg(feature = "webgl")]

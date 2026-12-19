@@ -13,7 +13,9 @@ typedef (HTMLOrSVGImageElement or
          HTMLCanvasElement or
          ImageBitmap or
          OffscreenCanvas or
-         /*VideoFrame or*/
+         // skip-unless CARGO_FEATURE_WEBCODECS begin
+         VideoFrame or
+         // skip-unless CARGO_FEATURE_WEBCODECS end
          /*CSSImageValue*/ CSSStyleValue) CanvasImageSource;
 
 enum PredefinedColorSpace { "srgb", "srgb-linear", "display-p3", "display-p3-linear" };

@@ -382,6 +382,17 @@ impl ImageBitmap {
                 // to resolve promise with imageBitmap.
                 fullfill_promise_on_bitmap_task_source(&p, &image_bitmap);
             },
+            #[cfg(feature = "webcodecs")]
+            ImageBitmapSource::VideoFrame(ref frame) => {
+                let Some(bitmap_data) = frame.snapshot().ok().and_then(|snapshot| {
+                    Self::crop_and_transform_bitmap_data(snapshot, sx, sy, sw, sh, options)
+                }) else {
+                    p.reject_error(realm, Error::InvalidState(None));
+                    return p;
+                };
+                let bitmap = Self::new(realm, global_scope, bitmap_data);
+                fullfill_promise_on_bitmap_task_source(&p, &bitmap);
+            },
             ImageBitmapSource::HTMLVideoElement(ref video) => {
                 // <https://html.spec.whatwg.org/multipage/#check-the-usability-of-the-image-argument>
                 if !video.is_usable() {

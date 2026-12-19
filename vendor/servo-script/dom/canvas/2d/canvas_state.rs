@@ -83,7 +83,6 @@ use crate::dom::element::Element;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::html::htmlcanvaselement::HTMLCanvasElement;
 use crate::dom::html::htmlimageelement::HTMLImageElement;
-use crate::dom::html::htmlvideoelement::HTMLVideoElement;
 use crate::dom::imagebitmap::ImageBitmap;
 use crate::dom::imagedata::ImageData;
 use crate::dom::node::{Node, NodeTraits};
@@ -463,6 +462,9 @@ impl CanvasState {
                 image.same_origin(&GlobalScope::entry().origin())
             },
             CanvasImageSource::HTMLVideoElement(video) => video.origin_is_clean(),
+            // WebCodecs accepts only caller-supplied bytes. A frame has no external origin.
+            #[cfg(feature = "webcodecs")]
+            CanvasImageSource::VideoFrame(_) => true,
             CanvasImageSource::HTMLCanvasElement(canvas) => canvas.origin_is_clean(),
             CanvasImageSource::ImageBitmap(bitmap) => bitmap.origin_is_clean(),
             CanvasImageSource::OffscreenCanvas(canvas) => canvas.origin_is_clean(),
@@ -572,7 +574,16 @@ impl CanvasState {
                     return Ok(());
                 }
 
-                self.draw_html_video_element(video, htmlcanvas, sx, sy, sw, sh, dx, dy, dw, dh);
+                if let Some(snapshot) = video.get_current_frame_data() {
+                    self.draw_video_snapshot(snapshot, htmlcanvas, sx, sy, sw, sh, dx, dy, dw, dh);
+                }
+                Ok(())
+            },
+            #[cfg(feature = "webcodecs")]
+            CanvasImageSource::VideoFrame(ref frame) => {
+                self.draw_video_snapshot(
+                    frame.snapshot()?, htmlcanvas, sx, sy, sw, sh, dx, dy, dw, dh,
+                );
                 Ok(())
             },
             CanvasImageSource::HTMLCanvasElement(ref canvas) => {
@@ -667,9 +678,9 @@ impl CanvasState {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-drawimage>
     #[expect(clippy::too_many_arguments)]
-    fn draw_html_video_element(
+    fn draw_video_snapshot(
         &self,
-        video: &HTMLVideoElement,
+        snapshot: Snapshot,
         canvas: Option<&HTMLCanvasElement>,
         sx: f64,
         sy: f64,
@@ -680,10 +691,6 @@ impl CanvasState {
         dw: Option<f64>,
         dh: Option<f64>,
     ) {
-        let Some(snapshot) = video.get_current_frame_data() else {
-            return;
-        };
-
         // Step 4. Establish the source and destination rectangles.
         let video_size = snapshot.size();
         let dw = dw.unwrap_or(video_size.width as f64);
@@ -1400,6 +1407,8 @@ impl CanvasState {
         mut repetition: DOMString,
     ) -> Fallible<Option<DomRoot<CanvasPattern>>> {
         let snapshot = match image {
+            #[cfg(feature = "webcodecs")]
+            CanvasImageSource::VideoFrame(ref frame) => frame.snapshot()?,
             CanvasImageSource::HTMLImageElement(ref image) => {
                 // <https://html.spec.whatwg.org/multipage/#check-the-usability-of-the-image-argument>
                 if !image.is_usable()? {
