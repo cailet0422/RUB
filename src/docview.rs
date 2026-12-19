@@ -555,6 +555,9 @@ fn pptx(mut pkg: Pkg) -> Result<String, String> {
     let sz = pres.find("sldSz");
     let cx = sz.and_then(|s| s.attr_f("cx")).unwrap_or(12192000.0);
     let cy = sz.and_then(|s| s.attr_f("cy")).unwrap_or(6858000.0);
+    if !cx.is_finite() || !cy.is_finite() || cx < 1.0 || cy < 1.0 {
+        return Err("잘못된 슬라이드 크기".into());
+    }
     let mut theme = HashMap::new();
     if let Some(t) = pkg.xml("ppt/theme/theme1.xml") {
         if let Some(cs) = t.find("clrScheme") {
@@ -711,9 +714,8 @@ impl Pptx {
             self.shapes(tree, &rels, &ph, Tf::id(), &mut out);
         }
         format!(
-            "<section class=\"slide\" style=\"aspect-ratio:{:.0}/{:.0};{}\">{out}</section>",
-            self.cx,
-            self.cy,
+            "<section class=\"slide\" style=\"height:calc(var(--slide-width) * {:.9});{}\">{out}</section>",
+            self.cy / self.cx,
             bg.unwrap_or_else(|| "background:#fff;".into())
         )
     }
@@ -787,7 +789,7 @@ impl Pptx {
             if ln.child("noFill").is_none() {
                 if let Some(c) = ln.child("solidFill").and_then(|f| self.color(f)) {
                     let w = ln.attr_f("w").unwrap_or(12700.0) / 12700.0;
-                    css.push_str(&format!("border:{:.3}cqw solid {c};", (w / (self.cx / 12700.0) * 100.0).max(0.05)));
+                    css.push_str(&format!("border:calc(var(--slide-width) * {:.8}) solid {c};", (w * 12700.0 / self.cx).max(0.0005)));
                 }
             }
         }
@@ -819,7 +821,8 @@ impl Pptx {
     }
 
     fn pt_css(&self, pt: f64) -> String {
-        format!("font-size:{:.3}cqw;", pt / (self.cx / 12700.0) * 100.0)
+        // DrawingML stores geometry in English Metric Units (12,700 per point).
+        format!("font-size:calc(var(--slide-width) * {:.8});", pt * 12700.0 / self.cx)
     }
 
     fn text_body(&mut self, tx: &XNode, ph_type: Option<&str>) -> String {

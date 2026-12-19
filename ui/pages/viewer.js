@@ -3,11 +3,56 @@
   let z = 1;
   const zoomer = document.querySelector(".v-zoomer");
   const label = document.querySelector(".v-zoom");
+  const main = document.querySelector(".v-main");
+  const slides = zoomer.querySelector(".slides");
+  const pdf = zoomer.querySelector(".pdf-page");
+  const page = zoomer.querySelector(".page");
+  const naturalWidth = page && parseFloat(page.style.width);
+  const holder = page && document.createElement("div");
+  if (holder) {
+    // Word and HWP contain mixed absolute and relative lengths. Keep their
+    // layout and give scrolling the actual scaled extents of the paper.
+    holder.className = "v-paper";
+    page.before(holder);
+    holder.appendChild(page);
+  }
+
+  function layout() {
+    if (pdf) {
+      pdf.style.width = Number(pdf.getAttribute("width")) * z + "px";
+      return;
+    }
+    if (!slides && !page) return;
+    const css = getComputedStyle(main);
+    const contentWidth = main.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    if (contentWidth <= 0) return;
+    if (slides) {
+      const gutters = 2 * parseFloat(getComputedStyle(slides).paddingLeft);
+      const base = Math.min(1100, Math.max(1, contentWidth - gutters));
+      slides.style.setProperty("--slide-width", base * z + "px");
+    } else {
+      page.style.width = Math.min(naturalWidth, contentWidth) + "px";
+      page.style.transform = "scale(" + z + ")";
+      holder.style.width = Math.ceil(Math.max(page.offsetWidth, page.scrollWidth) * z) + "px";
+      holder.style.height = Math.ceil(Math.max(page.offsetHeight, page.scrollHeight) * z) + "px";
+    }
+  }
   const setZ = (v) => {
     z = Math.max(0.3, Math.min(3, Math.round(v * 10) / 10));
-    if (zoomer) zoomer.style.setProperty("--z", z);
+    zoomer.style.setProperty("--z", z);
     if (label) label.textContent = Math.round(z * 100) + "%";
+    layout();
   };
+  if (slides || page) {
+    window.addEventListener("resize", layout);
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(layout);
+      observer.observe(main);
+      if (page) observer.observe(page);
+    }
+    if (page) window.addEventListener("load", layout);
+  }
+  setZ(pdf ? Number(new URL(location.href).searchParams.get("zoom")) || 1 : 1);
   const number = document.getElementById("pdf-number");
   if (number) {
     const current = Number(number.value);
@@ -18,6 +63,8 @@
       }
       const target = new URL(location.href);
       target.searchParams.set("page", String(v));
+      if (z === 1) target.searchParams.delete("zoom");
+      else target.searchParams.set("zoom", String(z));
       location.assign(target.href);
     };
     for (const btn of document.querySelectorAll("[data-step]"))
