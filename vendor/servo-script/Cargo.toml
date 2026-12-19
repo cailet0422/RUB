@@ -32,6 +32,7 @@ resolver = "2"
 mse = ["script_bindings/mse", "dep:servo-media-gstreamer", "servo-media-gstreamer/mse"]
 webcodecs = [
     "script_bindings/webcodecs",
+    "dep:servo-media-gstreamer",
     "dep:gstreamer",
     "dep:gstreamer-app",
     "dep:gstreamer-video",

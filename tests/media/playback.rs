@@ -14,6 +14,26 @@ fn ranks_preserve_software_fallback_and_driver_policy() {
     assert_eq!(preferred_rank(Rank::PRIMARY, false, true), Rank::NONE);
 }
 
+#[cfg(feature = "fast-vvc")]
+#[test]
+fn vvc_uses_bounded_workers_and_retains_libav_fallback() {
+    init(false).unwrap();
+    let Ok(decoder) = gst::ElementFactory::make("vvdec").build() else {
+        panic!("VVdeC did not register");
+    };
+    servo_media_gstreamer::player::limit_vvc_workers(&decoder);
+    assert!((1..=8).contains(&decoder.property::<i32>("n-threads")));
+    decoder.set_property("n-threads", 0i32);
+    servo_media_gstreamer::player::limit_vvc_workers(&decoder);
+    assert_eq!(decoder.property::<i32>("n-threads"), 0);
+    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() &&
+        let Some(backup) = ElementFactory::find("avdec_h266")
+    {
+        assert!(backup.rank() >= Rank::MARGINAL);
+        assert!(decoder.factory().unwrap().rank() > backup.rank());
+    }
+}
+
 #[test]
 fn rank_respects_downloadable_frames_and_unknown_capabilities() {
     init(false).unwrap();
@@ -146,6 +166,17 @@ fn decode(file: &str, mime: &str, has_audio: bool) {
         frames.len(),
         sound.len()
     );
+    #[cfg(feature = "fast-vvc")]
+    if matches!(file, "vvc1.mp4" | "vvi1.mp4") {
+        let expected = match std::env::var("GST_PLUGIN_FEATURE_RANK").as_deref() {
+            Err(std::env::VarError::NotPresent) => Some("vvdec"),
+            Ok("avdec_h266:300") => Some("avdec_h266"),
+            _ => None,
+        };
+        if let Some(expected) = expected {
+            assert!(decoders.iter().any(|name| name == expected), "{file}: {decoders:?}");
+        }
+    }
     let has_video = mime.starts_with("video/");
     assert_eq!(frames.len(), if has_video { 12 } else { 0 }, "{file}");
     let pixels = |sample: &gst::Sample| {

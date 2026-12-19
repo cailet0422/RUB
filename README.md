@@ -58,7 +58,7 @@ Windows와 Linux에서 같은 Rust 웹뷰를 쓰는 RUB 실험판입니다. 탭,
 
 ## 직접 빌드하기
 
-안정판 소스는 [main](https://github.com/cailet0422/RUB/tree/main), 이 버전의 소스는 [rust-webview](https://github.com/cailet0422/RUB/tree/rust-webview)에 있습니다. 최신 안정 Rust 툴체인을 사용하세요. Linux와 Windows 모두 릴리스 빌드에 상당한 디스크 공간이 필요합니다.
+안정판 소스는 [main](https://github.com/cailet0422/RUB/tree/main), 이 버전의 소스는 [rust-webview](https://github.com/cailet0422/RUB/tree/rust-webview)에 있습니다. 최신 안정 Rust 툴체인을 사용하세요. 배포본과 같은 H.266 디코더를 포함하려면 [VVdeC 빌드 방법](docs/media.md#h266-소프트웨어-디코더)에 따라 `fast-vvc`를 켭니다. Linux와 Windows 모두 릴리스 빌드에 상당한 디스크 공간이 필요합니다.
 
 ### Linux
 
@@ -113,4 +113,4 @@ Windows에서 외부 앱의 링크를 RUB로 열려면 RUB의 설정 → 시스�
 
 ## 소스와 라이선스
 
-`src/engine/`에 웹뷰, 합성, 입력, 페이지 권한, 미디어와 탐색 제어가 있습니다. `vendor/`에는 수정한 Servo 구성 요소와 Stylo 0.25.0([Mozilla Public License 2.0](vendor/servo-paint/LICENSE)), Taffy 0.16.1([MIT](vendor/taffy/LICENSE))이 있습니다. [렌더링 라이브러리 고지](docs/render-licenses.md)에서 AVIF 파서와 관련 의존성도 확인할 수 있습니다. 배포된 버전에 해당하는 태그에서 전체 수정 소스를 받을 수 있습니다. 8비트와 10비트 영상의 픽셀 변환에는 [yuv 0.8.23](docs/yuv-license.md)을 사용합니다. Windows 미디어 라이브러리와 배포 조건은 [NOTICE](packaging/windows/launcher/NOTICE.txt)와 함께 제공하는 라이선스 파일을 확인하세요.
+`src/engine/`에 웹뷰, 합성, 입력, 페이지 권한, 미디어와 탐색 제어가 있습니다. `vendor/`에는 수정한 Servo 구성 요소와 Stylo 0.25.0([Mozilla Public License 2.0](vendor/servo-paint/LICENSE)), Taffy 0.16.1([MIT](vendor/taffy/LICENSE))이 있습니다. [렌더링 라이브러리 고지](docs/render-licenses.md)에서 AVIF 파서와 관련 의존성도 확인할 수 있습니다. 배포된 버전에 해당하는 태그에서 전체 수정 소스를 받을 수 있습니다. 8비트와 10비트 영상의 픽셀 변환에는 [yuv 0.8.23](docs/yuv-license.md)을 사용합니다. H.266 재생을 위해 배포본에 [VVdeC 3.3.0](docs/vvdec-licenses.md)을 포함합니다. Windows 미디어 라이브러리와 배포 조건은 [NOTICE](packaging/windows/launcher/NOTICE.txt)와 함께 제공하는 라이선스 파일을 확인하세요.

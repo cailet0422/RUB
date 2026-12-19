@@ -29,6 +29,10 @@ if ($env:LIBCLANG_PATH) {
     & $env:CLANG_PATH -print-resource-dir
 }
 $buildArgs = @("build", "--locked", "--message-format=json-render-diagnostics")
+if ($env:RUB_VVDEC_ROOT) {
+    $env:PKG_CONFIG_PATH = "$env:RUB_VVDEC_ROOT\lib\pkgconfig;$env:PKG_CONFIG_PATH"
+    $buildArgs += @("--features", "fast-vvc")
+}
 if (-not $DebugBuild) { $buildArgs += "--release" }
 # Use this build's Cargo messages. An older target tree can contain multiple
 # ANGLE builds with identical file names and incompatible exported functions.
@@ -56,6 +60,7 @@ Remove-Item -LiteralPath $report
 if ($RunTests) {
     $env:PATH = "$dir;$env:PATH"
     $testArgs = @("test", "--locked")
+    if ($env:RUB_VVDEC_ROOT) { $testArgs += @("--features", "fast-vvc") }
     if (-not $DebugBuild) { $testArgs += "--release" }
     & cargo @testArgs
     if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }

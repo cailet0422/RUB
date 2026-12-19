@@ -7,6 +7,8 @@ description = "RUB - a lightweight Rust web browser"
 [features]
 default = ["webcodecs", "mse"]
 webcodecs = ["servo-script/webcodecs"]
+# Release builds link the pinned VVdeC library. Local builds can use libav alone.
+fast-vvc = ["dep:gst-plugin-vvdec"]
 mse = ["servo-script/mse", "servo-media-gstreamer/mse"]
 
 [dependencies]
@@ -34,6 +36,7 @@ euclid = "0.22"
 gleam = "0.15"
 getrandom = "0.4"
 gstreamer = { version = "0.25", features = ["v1_18"] }
+gst-plugin-vvdec = { version = "=0.15.0", optional = true }
 http = "1"
 content-security-policy = "0.9"
 tempfile = "3"

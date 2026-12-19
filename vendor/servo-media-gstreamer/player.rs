@@ -685,15 +685,28 @@ fn preserve_seekable_inputs(pipeline: &gstreamer::Element) {
     });
 }
 
+/// VVdeC normally uses every logical CPU for *each* decoder. A separate
+/// worker pool per video can otherwise dominate both thread count and memory
+/// on workstations. Keep a caller's explicit thread count, including zero.
+pub fn limit_vvc_workers(element: &gstreamer::Element) {
+    let Some(property) = element.find_property("n-threads") else { return; };
+    if property.value_type() != i32::static_type() ||
+        !property.flags().contains(glib::ParamFlags::READWRITE) ||
+        property.flags().contains(glib::ParamFlags::CONSTRUCT_ONLY) ||
+        element.property::<i32>("n-threads") != -1
+    {
+        return;
+    }
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
+    element.set_property("n-threads", threads);
+}
+
 // Report the decoder which actually emitted a frame. A factory added by
 // decodebin may fail negotiation, so logging the element alone is misleading.
 // The probe drops itself after one buffer and never logs media URLs or bytes.
-fn trace_video_decoder(pipeline: &gstreamer::Element, source: &'static str) {
+fn configure_video_decoders(pipeline: &gstreamer::Element, source: &'static str) {
     let log = std::env::var_os("RUB_LOG").is_some();
     let observer = VIDEO_OUTPUT_OBSERVER.get().copied();
-    if !log && observer.is_none() {
-        return;
-    }
     let Some(bin) = pipeline.downcast_ref::<gstreamer::Bin>() else {
         return;
     };
@@ -703,8 +716,14 @@ fn trace_video_decoder(pipeline: &gstreamer::Element, source: &'static str) {
         if !factory.has_type(Kind::DECODER | Kind::MEDIA_VIDEO) {
             return;
         }
-        let Some(pad) = element.static_pad("src") else { return; };
         let decoder = factory.name();
+        if decoder == "vvdec" {
+            limit_vvc_workers(element);
+        }
+        if !log && observer.is_none() {
+            return;
+        }
+        let Some(pad) = element.static_pad("src") else { return; };
         let hardware = factory.has_type(Kind::HARDWARE);
         pad.add_probe(gstreamer::PadProbeType::BUFFER, move |pad, _| {
             let caps = pad.current_caps();
@@ -795,7 +814,7 @@ impl GStreamerPlayer {
             StreamType::Stream => "mediastream",
             StreamType::Seekable => "media",
         };
-        trace_video_decoder(&pipeline, source_kind);
+        configure_video_decoders(&pipeline, source_kind);
         if matches!(self.stream_type, StreamType::Seekable) {
             preserve_seekable_inputs(&pipeline);
         }

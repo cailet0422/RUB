@@ -21,7 +21,9 @@ node tests/tools/sleep.cjs
 node --test tests/extensions/*.cjs
 python3 -B tests/tools/test_memory.py
 python3 -B tests/compat/check.py "$binary"
-python3 -B packaging/media/verify_runtime.py "$binary"
+media_args=()
+if [[ ${RUB_EXPECT_VVDEC:-0} == 1 ]]; then media_args+=(--expect-vvdec); fi
+python3 -B packaging/media/verify_runtime.py "$binary" "${media_args[@]}"
 xvfb-run -a -s "-screen 0 1400x900x24" python3 -B tests/platform/packaged.py "$binary"
 python3 -B tests/media/check-frames.py "$binary"
 python3 -B tests/extensions/integration.py "$binary"

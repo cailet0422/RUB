@@ -45,6 +45,10 @@ jobs:
       - name: Install pinned GStreamer MSVC packages
         shell: pwsh
         run: ./packaging/windows/ci-gstreamer.ps1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
       - name: Build, pack and verify stable ↔ beta updates
         shell: pwsh
         run: |
@@ -56,8 +60,11 @@ jobs:
           clang --version
           node tests/update-ui.cjs
           if ($LASTEXITCODE -ne 0) { throw "Update UI tests failed" }
+          $env:RUB_VVDEC_ROOT = Join-Path $env:RUNNER_TEMP 'rub-vvdec'
+          python -B packaging/media/build-vvdec.py $env:RUB_VVDEC_ROOT
+          if ($LASTEXITCODE -ne 0) { throw "VVdeC build failed" }
           ./packaging/windows/build.ps1 -RunTests
-          cargo test --release --locked network_policy::win::loopback_pac_resolves_explicit_routes -- --exact --ignored --nocapture
+          cargo test --release --locked --features fast-vvc network_policy::win::loopback_pac_resolves_explicit_routes -- --exact --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw "Local Windows PAC test failed" }
           ./packaging/windows/bundle.ps1
           # Exercise both swap directions against the published stable binary.
@@ -68,13 +75,13 @@ jobs:
           $env:RUB_TEST_BETA_EXE = (Resolve-Path target/release/rub-beta.exe).Path
           $env:RUB_TEST_BETA_VERSION = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           $env:RUB_TEST_BETA_SHA256 = (Get-FileHash $env:RUB_TEST_BETA_EXE -Algorithm SHA256).Hash.ToLowerInvariant()
-          cargo test --locked --release verified_release_binaries_roundtrip -- --ignored --nocapture
+          cargo test --locked --release --features fast-vvc verified_release_binaries_roundtrip -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw "Updater round trip failed" }
       - name: Verify MSVC software decoders
         shell: pwsh
         run: |
           $env:PATH = "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64\bin;$env:PATH"
-          python -B packaging/media/verify_runtime.py target/release/rub.exe --expect-version 1.26.11
+          python -B packaging/media/verify_runtime.py target/release/rub.exe --expect-version 1.26.11 --expect-vvdec
       - name: Exercise the packaged Windows desktop browser
         shell: pwsh
         run: |

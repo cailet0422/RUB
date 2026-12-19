@@ -78,7 +78,8 @@ fn hardware_rank(
         // The Windows player requires downloadable BGRA frames. decodebin3
         // cannot retry a decoder after the output negotiation already failed.
         Some(false) if windows => Rank::NONE,
-        Some(true) => rank.max(Rank::PRIMARY + 1),
+        // Leave one rank above libav for the optional optimized VVC decoder.
+        Some(true) => rank.max(Rank::PRIMARY + 2),
         _ => rank,
     }
 }
@@ -100,6 +101,23 @@ pub fn init(hardware_acceleration: bool) -> Result<(), String> {
         }
         apply_registry_workarounds();
         let custom_ranks = std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_some();
+        #[cfg(feature = "fast-vvc")]
+        {
+            if ElementFactory::find("vvdec").is_none() &&
+                let Err(error) = gstvvdec::plugin_register_static() &&
+                std::env::var_os("RUB_LOG").is_some()
+            {
+                eprintln!("RUB could not register VVdeC: {error}");
+            }
+            // Prefer VVdeC to avdec_h266 while retaining libav for formats
+            // the byte-stream decoder cannot negotiate. User ranks win.
+            if !custom_ranks && let Some(factory) = ElementFactory::find("vvdec") {
+                let rank = factory.rank();
+                if rank >= Rank::MARGINAL && rank <= Rank::PRIMARY {
+                    factory.set_rank(Rank::PRIMARY + 1);
+                }
+            }
+        }
         let decoders =
             ElementFactory::factories_with_type(Kind::DECODER | Kind::MEDIA_VIDEO, Rank::NONE);
         let mut hardware_candidates = 0;

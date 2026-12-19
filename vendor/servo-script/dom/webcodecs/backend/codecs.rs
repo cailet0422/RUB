@@ -174,7 +174,7 @@ impl Codec {
                 "vah265dec",
                 "avdec_h265",
             ],
-            Self::Vvc => &["avdec_h266"],
+            Self::Vvc => &["vvdec", "avdec_h266"],
         }
     }
 }

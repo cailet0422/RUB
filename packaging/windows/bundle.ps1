@@ -81,6 +81,7 @@ try {
     }
     Copy-RubFile "$launcher/NOTICE.txt" "$stage/NOTICE.txt"
     Copy-RubFile "$repo/docs/yuv-license.md" "$stage/licenses/yuv.txt"
+    Copy-RubFile "$repo/docs/vvdec-licenses.md" "$stage/licenses/vvdec.txt"
     Copy-RubFile "$repo/docs/render-licenses.md" "$stage/licenses/render.txt"
     Copy-RubFile "$repo/vendor/servo-script/LICENSE" "$stage/licenses/Servo-MPL.txt"
     foreach ($file in Get-ChildItem -LiteralPath "$launcher/licenses" -File -Filter "*.txt") {

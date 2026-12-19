@@ -586,6 +586,26 @@ dependencies = [
 
 [[package]]
 name = "bindgen"
+version = "0.71.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f58bf3d7db68cfbac37cfc485a8d711e87e064c3d0fe0435b92f7a407f9d6b3"
+dependencies = [
+ "bitflags 2.13.2",
+ "cexpr",
+ "clang-sys",
+ "itertools 0.13.0",
+ "log",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash 2.1.3",
+ "shlex 1.3.0",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
@@ -2753,6 +2773,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gst-plugin-vvdec"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87cc20e2e06ae67db28e8a25a9020616ab398bfc987431264d143375c43d7038"
+dependencies = [
+ "gst-plugin-version-helper",
+ "gstreamer",
+ "gstreamer-audio",
+ "gstreamer-video",
+ "vvdec",
+]
+
+[[package]]
 name = "gstreamer"
 version = "0.25.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4708,7 +4741,7 @@ version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5892d91814b6681a2406067efec53abe9ba4fe8748dcd99e4f5a96a99a05ac0"
 dependencies = [
- "bindgen",
+ "bindgen 0.72.1",
  "cc",
  "gl_generator",
  "libz-sys",
@@ -4721,7 +4754,7 @@ version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1afd2f24cf023a6da81deaf9c4b48903b2871911cec60ba7c60cbb51cf72bc57"
 dependencies = [
- "bindgen",
+ "bindgen 0.72.1",
  "cc",
  "encoding_rs",
  "libc",
@@ -4857,7 +4890,7 @@ version = "153.8.0-0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c908d60b1ec57e192d370d84f91778e0c7b13b01d59b89e3defa3097d11e37f7"
 dependencies = [
- "bindgen",
+ "bindgen 0.72.1",
  "cc",
  "encoding_c",
  "encoding_c_mem",
@@ -6822,6 +6855,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gleam",
  "gst-plugin-dav1d",
+ "gst-plugin-vvdec",
  "gstreamer",
  "hayro",
  "html5ever",
@@ -10555,6 +10589,27 @@ name = "void"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a02e4885ed3bc0f2de90ea6dd45ebcbb66dacffe03547fadbb0eeae2770887d"
+
+[[package]]
+name = "vvdec"
+version = "0.6.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "689743f6dc5c608197123319f088d73d3048a9e5d93682b95b8a347243975cb0"
+dependencies = [
+ "thiserror 2.0.21",
+ "vvdec-sys",
+]
+
+[[package]]
+name = "vvdec-sys"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18df9e7fd48eb13204c547ccd570774b701981878489779c9a427ee97579f24d"
+dependencies = [
+ "bindgen 0.71.1",
+ "cmake",
+ "system-deps 7.0.8",
+]
 
 [[package]]
 name = "walkdir"

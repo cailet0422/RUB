@@ -342,11 +342,13 @@ impl Pipeline {
             .build();
         let mut chain = vec![src.clone().upcast::<gst::Element>()];
         for name in [parser, Some(decoder), Some(convert)].into_iter().flatten() {
-            chain.push(
-                gst::ElementFactory::make(name)
-                    .build()
-                    .map_err(|_| Failure::Unsupported)?,
-            );
+            let element = gst::ElementFactory::make(name)
+                .build()
+                .map_err(|_| Failure::Unsupported)?;
+            if name == "vvdec" {
+                servo_media_gstreamer::player::limit_vvc_workers(&element);
+            }
+            chain.push(element);
         }
         chain.push(sink.clone().upcast());
         pipeline

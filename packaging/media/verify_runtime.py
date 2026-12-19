@@ -69,6 +69,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Path to rub.exe or rub")
     parser.add_argument("--expect-version", help="Exact GStreamer release, for example 1.26.11")
+    parser.add_argument("--expect-vvdec", action="store_true", help="Require the VVdeC software decoder")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     if os.name == "nt" and (root := os.environ.get("GSTREAMER_1_0_ROOT_MSVC_X86_64")):
@@ -114,6 +115,9 @@ def main():
         if not any(item["name"] == "dav1ddec" and not item["hardware"]
                    for item in codecs["AV1"]["decoders"]):
             raise RuntimeError("The packaged AV1 software decoder dav1d is missing")
+        if args.expect_vvdec and not any(item["name"] == "vvdec" and not item["hardware"]
+                                         for item in codecs["VVC / H.266"]["decoders"]):
+            raise RuntimeError("The packaged VVC software decoder VVdeC is missing")
         for filename in VIDEO:
             decode(launch, cwd, filename, True)
         for filename in AUDIO:

@@ -18,6 +18,7 @@ try {
     Copy-Item "packaging\RUB-portable.txt", "README.md", "docs", "packaging\windows\launcher\NOTICE.txt", "packaging\windows\launcher\licenses" $folder -Recurse
     Copy-Item "vendor\servo-paint\LICENSE" "$folder\licenses\Servo-MPL.txt"
     Copy-Item "docs\yuv-license.md" "$folder\licenses\yuv.txt"
+    Copy-Item "docs\vvdec-licenses.md" "$folder\licenses\vvdec.txt"
     Copy-Item "docs\render-licenses.md" "$folder\licenses\render.txt"
     $rev = if ($env:GITHUB_SHA) { $env:GITHUB_SHA } else { git rev-parse HEAD }
     if ($env:GITHUB_ACTIONS -and $rev -notmatch '^[0-9a-f]{40}$') { throw "Expected a full source revision" }

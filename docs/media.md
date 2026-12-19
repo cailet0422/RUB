@@ -25,11 +25,11 @@ Windows에서 콘솔 출력이 보이지 않으면 PowerShell에서 `.\rub.exe -
 | --- | --- | --- |
 | AV1 | WebM·MP4 `av01` | `matroskademux` 또는 `qtdemux`, `av1parse`, `av1dec` 또는 `dav1ddec` |
 | HEVC / H.265 | MP4 `hvc1`, `hev1` | `qtdemux`, `h265parse`, `avdec_h265` 또는 `libde265dec` |
-| VVC / H.266 | MP4 `vvc1`, `vvi1` | 1.26 이상 `qtdemux`, `h266parse`, VVC 지원 `avdec_h266` |
+| VVC / H.266 | MP4 `vvc1`, `vvi1` | 1.26 이상 `qtdemux`, `h266parse`, `vvdec` 또는 VVC 지원 `avdec_h266` |
 | AVC / H.264 + AAC | MP4 `avc1`, `mp4a.40.2` | `qtdemux`, `h264parse`, `avdec_h264`, `avdec_aac` |
 | VP9 + Opus | WebM `vp09`, `opus` | `matroskademux`, `vp9dec`, `opusdec` |
 
-VVC는 GStreamer의 **플러그인**도 1.26 이상이어야 하며, libav 플러그인을 빌드한 FFmpeg에 VVC 디코더가 있어야 합니다. 일부 배포판은 특정 코덱을 제외합니다. 다음 세 명령으로 VVC 구성 요소를 각각 점검할 수 있습니다.
+VVC는 GStreamer **플러그인**도 1.26 이상이어야 합니다. 보조 디코더인 `avdec_h266`은 VVC를 지원하는 FFmpeg로 빌드된 libav 플러그인에 포함됩니다. 일부 배포판은 특정 코덱을 제외합니다. 다음 세 명령으로 VVC 구성 요소를 각각 점검할 수 있습니다.
 
 ```sh
 gst-inspect-1.0 qtdemux
@@ -54,6 +54,32 @@ Windows 설치와 RUB가 같은 GStreamer를 사용하는지 검사하려면 저
 ```powershell
 python packaging/media/verify_runtime.py target\release\rub.exe --expect-version 1.26.11
 ```
+
+## H.266 소프트웨어 디코더
+
+Windows와 Linux 베타 배포본에서는 `fast-vvc` 기능을 켜고 [VVdeC 3.3.0](vvdec-licenses.md)을 정적으로 연결합니다.
+출력 형식이 맞는 하드웨어 디코더를 우선합니다. 소프트웨어 디코더 중에서는 `vvdec`의 우선순위를 `avdec_h266`보다 높입니다. 장치와 스트림 형식에 따라 실제 선택이 달라질 수 있습니다. 재생 중 오류가 발생했을 때 다른 디코더로 자동 전환되지는 않습니다.
+다운로드한 브라우저에서 `rub --media-info --no-hw-accel`을 실행하면 VVC 디코더 목록을 볼 수 있습니다. `gst-inspect-1.0`은 시스템에 설치된 플러그인만 표시합니다.
+
+탭별 영상과 WebCodecs가 동시에 CPU를 과점하지 않도록 VVdeC의 자동 스레드 수는 사용 가능한 논리 CPU 수와 8 중 작은 값으로 설정합니다. 사용자가 지정한 수는 유지합니다. `GST_PLUGIN_FEATURE_RANK=avdec_h266:300`으로 실행하면 libav를 우선하도록 시험할 수 있습니다. 드라이버나 CPU 성능에 따라 4K 10비트 영상에서 프레임이 빠질 수 있습니다.
+
+직접 빌드할 때 `fast-vvc`를 생략하면 시스템 GStreamer의 디코더를 사용합니다. 배포본과 같은 기능을 켜려면 Python 3.12 이상과 CMake, Linux에서는 Ninja를 준비합니다. 아래 스크립트는 고정한 소스 압축 파일의 SHA-256을 확인하고 빈 디렉터리에 라이브러리를 설치합니다. 이미 설치한 디렉터리는 다음 빌드에서 그대로 사용할 수 있습니다.
+
+```sh
+python3 -B packaging/media/build-vvdec.py "$PWD/target/rub-vvdec"
+export PKG_CONFIG_PATH="$PWD/target/rub-vvdec/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+cargo build --locked --release --features fast-vvc
+```
+
+Windows에서는 Visual Studio 2022 x64 개발자 PowerShell을 사용하세요.
+
+```powershell
+$env:RUB_VVDEC_ROOT = Join-Path $PWD 'target\rub-vvdec'
+python -B packaging/media/build-vvdec.py $env:RUB_VVDEC_ROOT
+./packaging/windows/build.ps1 -RunTests
+```
+
+라이브러리의 소스 코드 라이선스에는 코덱 특허 사용권이 포함되지 않습니다. 재배포 시 적용되는 조건을 확인하세요.
 
 ## 가속과 메모리
 
