@@ -43,15 +43,19 @@ def main():
                 bundle.extractall(root, filter="data")
 
         source, build = root / f"vvdec-{COMMIT}", root / "build"
+        # Ninja can pick clang.exe in GNU mode from the bindgen toolchain
+        # on Windows. Use the same MSVC compiler as RUB for all SIMD targets.
+        generator = (["-G", "Visual Studio 17 2022", "-A", "x64"]
+                     if os.name == "nt" else ["-G", "Ninja"])
         subprocess.run([
-            "cmake", "-S", source, "-B", build, "-G", "Ninja",
+            "cmake", "-S", source, "-B", build, *generator,
             "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={prefix.as_posix()}",
             "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=OFF",
             "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DVVDEC_LIBRARY_ONLY=ON",
             "-DVVDEC_ENABLE_BITSTREAM_DOWNLOAD=OFF", "-DVVDEC_ENABLE_LINK_TIME_OPT=OFF",
             "-DVVDEC_TOPLEVEL_OUTPUT_DIRS=OFF", "-DVVDEC_ENABLE_WERROR=OFF",
         ], check=True)
-        subprocess.run(["cmake", "--build", build, "--target", "install",
+        subprocess.run(["cmake", "--build", build, "--config", "Release", "--target", "install",
                         "--parallel", str(args.jobs)], check=True)
 
     library = prefix / "lib" / ("vvdec.lib" if os.name == "nt" else "libvvdec.a")
