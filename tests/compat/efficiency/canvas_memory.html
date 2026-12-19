@@ -5,6 +5,8 @@
   body { margin: 0; background: #16283b }
   header { height: 32px; background: #b13b92 }
   canvas { display: block; width: 100%; height: 120px }
+  #dashboard { display: grid; grid-template-columns: repeat(3, 1fr) }
+  #dashboard canvas { min-width: 0; height: 90px }
 </style>
 <header></header>
 <script>
@@ -23,9 +25,85 @@ async function step(name, action) {
   const start = performance.now();
   action();
   const elapsed = performance.now() - start;
+  if (query.has('dashboard')) {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  }
   // Leave the contexts alive until the harness has sampled the process.
-  const response = await fetch('/sample/' + name + '?ms=' + elapsed, {cache: 'no-store'});
+  const timings = '?ms=' + elapsed + '&frames=' + (performance.now() - start);
+  const response = await fetch('/sample/' + name + timings, {cache: 'no-store'});
   if (!response.ok) throw Error('sampling ' + name);
+}
+function bars(ctx, style) {
+  ctx.save();
+  ctx.fillStyle = style;
+  for (let i = 0; i < 32; ++i)
+    ctx.fillRect(10 + i * 32, 16, 22, 40 + (i * 19) % 140);
+  ctx.restore();
+}
+
+// All twelve surfaces stay visible. Verify that a read after presentation,
+// partial updates and complete repaints each preserve the other pixels.
+async function dashboard(red, green) {
+  const blue = [17, 91, 207, 255];
+  const panel = document.createElement('main');
+  panel.id = 'dashboard';
+  document.body.append(panel);
+  const saved = new OffscreenCanvas(8, 8).getContext('2d');
+  await step('present', () => {
+    for (let i = 0; i < count; i++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      panel.append(canvas);
+      const ctx = canvas.getContext('2d');
+      stores.push(ctx);
+      ctx.fillStyle = 'rgb(212,53,16)';
+      ctx.fillRect(0, 0, width, height);
+      bars(ctx, 'rgb(21,186,119)');
+    }
+  });
+  await step('read', () => {
+    for (const ctx of stores) {
+      check(ctx, 12, 18, green);
+      check(ctx, 640, 360, red);
+    }
+    saved.drawImage(stores[0].canvas, 636, 356, 8, 8, 0, 0, 8, 8);
+  });
+  const patch = new ImageData(320, 300);
+  for (let i = 0; i < patch.data.length; i += 4) patch.data.set(green, i);
+  await step('partial', () => {
+    for (const ctx of stores) {
+      ctx.putImageData(patch, 480, 210);
+      check(ctx, 640, 360, green);
+      check(ctx, 479, 360, red);
+      check(ctx, 12, 18, green);
+    }
+    check(saved, 2, 2, red);
+  });
+  await step('repaint', () => {
+    for (const ctx of stores) {
+      ctx.fillStyle = 'rgb(17,91,207)';
+      ctx.fillRect(0, 0, width, height);
+      bars(ctx, 'rgb(212,53,16)');
+      check(ctx, 640, 360, blue);
+      check(ctx, 12, 18, red);
+    }
+  });
+  await step('overlay', () => {
+    for (const ctx of stores) {
+      ctx.fillStyle = 'rgb(212,53,16)';
+      ctx.fillRect(480, 210, 320, 300);
+      check(ctx, 640, 360, red);
+      check(ctx, 479, 360, blue);
+    }
+  });
+  await step('resize', () => {
+    for (const ctx of stores) {
+      ctx.canvas.width = 1;
+      check(ctx, 0, height - 1, [0, 0, 0, 0]);
+    }
+  });
 }
 async function run() {
   const blank = [0, 0, 0, 0];
@@ -40,6 +118,7 @@ async function run() {
     check(ctx, 0, 0, red);
   }
   await step('before', () => {});
+  if (query.has('dashboard')) return dashboard(red, green);
   await step('blank', () => {
     for (let i = 0; i < count; i++) {
       const canvas = i % 2 ? new OffscreenCanvas(width, height) : document.createElement('canvas');
@@ -69,12 +148,8 @@ async function run() {
       if (chart) {
         // Force a non-uniform display list on every surface, leaving the
         // visible center and bottom-right corner the background color.
-        ctx.save();
-        ctx.fillStyle = 'rgb(21,186,119)';
-        for (let i = 0; i < 32; ++i)
-          ctx.fillRect(10 + i * 32, 16, 22, 40 + (i * 19) % 140);
+        bars(ctx, 'rgb(21,186,119)');
         check(ctx, 12, 18, green);
-        ctx.restore();
       }
       check(ctx, width - 1, height - 1, red);
     }

@@ -5,6 +5,16 @@ from [Servo d3c09dcb](https://github.com/servo/servo/tree/d3c09dcb1e33f1106af961
 with RUB patches under [MPL 2.0](LICENSE). The original crate archive's SHA-256
 is `be975c7ab3c4ffa64e5209bdf1689e91eb3b5e1c92c8136b3eb25b889fd7c2f4`.
 
+The CPU backend delays allocating pixels and workers for transparent
+or solid-color canvases. Large targets can reuse one idle Vello context
+on the canvas thread between flushes. Open clips and pending scenes remain
+exclusive to their own target.
+
+A presented CPU canvas shares its immutable RGBA buffer with WebRender
+in single-process mode. Reads can use the same storage. A partial update
+gets a private copy only while another reader still needs the old image.
+A full replacement can discard the old image without copying it.
+
 The original Vello backends discarded shadowed rectangle and image draws.
 RUB sends the source through the regular drawing code in every case.
 When a shadow is visible, it paints the shadow with the same composition

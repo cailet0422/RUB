@@ -116,11 +116,28 @@ raster pass for every canvas.
 After warming up both types, the test measures blank contexts, one-pixel
 writes, a first full draw, complete clears, sparse writes after a clear,
 clipped redraws, width changes and a final draw. Each step reports
-anonymous memory, PSS, process peak RSS, thread count, cumulative minor faults
-and elapsed JavaScript time. Compare each memory sample with the
+anonymous memory, PSS, process peak RSS, thread count, cumulative CPU time
+and minor faults, and elapsed JavaScript time. Compare each memory sample with the
 `before` reading in that run. Some work moves to the first draw when
 the canvas defers allocating its backing store. Timing excludes the
 subsequent screenshot and resource sampling.
+
+Add `--dashboard` to show twelve charts simultaneously in a 3 × 4 grid.
+The probe checks each screen position after presentation and reads back
+two colors from every surface. It then updates a rectangle with
+`putImageData`, repaints each chart, draws an overlay and resizes.
+A copy drawn into a separate canvas must retain the original color.
+The test waits two animation frames before checking each screenshot.
+The JavaScript time excludes those frames. `twoFramesMs` includes both
+animation callbacks and can vary with scheduling. `visibleMs` adds the
+time spent waiting for a matching screenshot. This estimate includes
+capture and polling overhead, and excludes local HTTP transit. Differences
+in the process CPU counter include rendering up to each sample.
+
+`rssMiB` reports resident pages and `privateMiB` counts private clean and
+dirty resident pages. `heapRssMiB` covers only Linux mappings labeled
+`[heap]`. It excludes separate anonymous mappings and allocator arenas.
+Use `anonMiB` to include those anonymous allocations.
 
 ## Canvas web font retention
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use euclid::default::{Point2D, Rect, Size2D, Transform2D};
 use kurbo::Shape;
-use malloc_size_of::MallocSizeOf;
+use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf};
 use paint_api::SerializableImageData;
 use pixels::{Snapshot, SnapshotAlphaMode, SnapshotPixelFormat};
 use profile_traits::mem::ReportKind;
@@ -37,12 +37,55 @@ enum State {
     Rendered,
 }
 
+// WebRender accepts immutable shared bytes. Publish the current pixels
+// directly and detach on the next partial write, if readers still exist.
+#[derive(Default)]
+enum Backing {
+    #[default]
+    Empty,
+    Writable(vello_cpu::Pixmap),
+    Shared(Arc<Vec<u8>>),
+}
+
+impl Backing {
+    fn writable(&mut self, size: Size2D<u16>) -> &mut vello_cpu::Pixmap {
+        if let Self::Writable(pixmap) = self {
+            return pixmap;
+        }
+        let bytes = if let Self::Shared(bytes) = std::mem::take(self) {
+            Arc::unwrap_or_clone(bytes)
+        } else {
+            // Zeroed bytes let sparse writes leave untouched pages uncommitted.
+            vec![0u8; size.to_usize().area() * 4]
+        };
+        *self = Self::Writable(vello_cpu::Pixmap::from_parts(
+            bytemuck::cast_vec(bytes),
+            size.width,
+            size.height,
+        ));
+        let Self::Writable(pixmap) = self else {
+            unreachable!()
+        };
+        pixmap
+    }
+
+    fn publish(&mut self) -> Arc<Vec<u8>> {
+        let bytes = match std::mem::take(self) {
+            Self::Writable(pixmap) => Arc::new(bytemuck::cast_vec(pixmap.take())),
+            Self::Shared(bytes) => bytes,
+            Self::Empty => unreachable!("a rendered canvas has pixels"),
+        };
+        *self = Self::Shared(Arc::clone(&bytes));
+        bytes
+    }
+}
+
 pub(crate) struct VelloCPUDrawTarget {
     size: Size2D<u16>,
     state: State,
     // Blank canvases need neither a backing buffer nor a Vello worker pool.
     // Direct pixel transfers only need the backing buffer.
-    pixmap: Option<vello_cpu::Pixmap>,
+    backing: Backing,
     rasterizer: RasterizerSlot,
     resources: vello_cpu::Resources,
 }
@@ -195,14 +238,9 @@ impl VelloCPUDrawTarget {
         // A partial putImageData after a full clear must not expose old pixels.
         // A normal clear/draw sequence instead reuses the allocation in Replace mode.
         if self.state == State::Blank {
-            self.pixmap = None;
+            self.backing = Backing::Empty;
         }
-        let size = self.size;
-        let pixmap = self.pixmap.get_or_insert_with(|| {
-            // Use zero-initialized bytes so sparse writes need not touch every page.
-            let bytes = vec![0u8; size.to_usize().area() * 4];
-            vello_cpu::Pixmap::from_parts(bytemuck::cast_vec(bytes), size.width, size.height)
-        });
+        let pixmap = self.backing.writable(self.size);
         if let State::Solid(color) = self.state {
             // A partial putImageData requires writable pixels outside the patch.
             pixmap.data_mut().fill(color.premultiply().to_rgba8());
@@ -230,6 +268,10 @@ impl VelloCPUDrawTarget {
     fn replace_contents(&mut self, state: State) {
         if matches!(self.state, State::Drawing(_)) {
             self.rasterizer.finish(|_| {});
+        }
+        // Neither a clear nor a complete replacement needs the old contents.
+        if matches!(self.backing, Backing::Shared(_)) {
+            self.backing = Backing::Empty;
         }
         self.state = state;
     }
@@ -274,7 +316,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         Self {
             size: size.cast(),
             state: State::Blank,
-            pixmap: None,
+            backing: Backing::Empty,
             rasterizer: RasterizerSlot::default(),
             resources: vello_cpu::Resources::new(),
         }
@@ -286,7 +328,11 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
     ) -> Option<Vec<CanvasStoreSizesPerType>> {
         Some(vec![CanvasStoreSizesPerType {
             name: "backing-buffer",
-            size: self.pixmap.as_ref().map_or(0, |pixmap| pixmap.size_of(ops)),
+            size: match &self.backing {
+                Backing::Empty => 0,
+                Backing::Writable(pixmap) => pixmap.size_of(ops),
+                Backing::Shared(bytes) => bytes.conditional_size_of(ops),
+            },
             kind: ReportKind::ExplicitJemallocHeapSize,
         }])
     }
@@ -346,7 +392,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
             surface = match Arc::try_unwrap(surface) {
                 Ok(replacement) => {
                     self.replace_contents(State::Rendered);
-                    self.pixmap = Some(replacement);
+                    self.backing = Backing::Writable(replacement);
                     return;
                 },
                 Err(shared) => shared,
@@ -603,14 +649,19 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         // decision. Uniform canvases only need the transfer buffer.
         let bytes = match self.state {
             State::Blank => {
-                self.pixmap = None;
+                self.backing = Backing::Empty;
                 GenericSharedMemory::from_byte(0, self.size.to_usize().area() * 4)
             },
             State::Solid(color) => {
-                self.pixmap = None;
+                self.backing = Backing::Empty;
                 GenericSharedMemory::from_vec(Self::solid_pixels(color, self.size()))
             },
-            _ => GenericSharedMemory::from_bytes(self.pixmap().data_as_u8_slice()),
+            _ => {
+                if matches!(self.state, State::Drawing(_)) {
+                    self.pixmap();
+                }
+                GenericSharedMemory::from_arc_vec(self.backing.publish())
+            },
         };
         (image_desc, SerializableImageData::Raw(bytes))
     }
@@ -624,9 +675,11 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
             return Snapshot::cleared(self.size());
         }
         self.pixmap();
-        let pixels = self.pixmap.take().expect("rendered canvas");
+        let Backing::Writable(pixels) = self.backing else {
+            unreachable!()
+        };
         Snapshot::from_vec(
-            self.size(),
+            self.size.cast(),
             SnapshotPixelFormat::RGBA,
             SnapshotAlphaMode::Transparent {
                 premultiplied: true,
@@ -639,16 +692,28 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         // Copy only the requested pixels, even for a one-pixel sample of a
         // large canvas. Uniform content does not need a full backing store.
         let size = self.size();
-        let pixels = match self.state {
-            State::Blank => {
-                self.pixmap = None;
+        let pixels = match (self.state, &self.backing) {
+            (State::Blank, _) => {
+                self.backing = Backing::Empty;
                 return Snapshot::cleared(rect.size);
             },
-            State::Solid(color) => {
-                self.pixmap = None;
+            (State::Solid(color), _) => {
+                self.backing = Backing::Empty;
                 Self::solid_pixels(color, rect.size)
             },
             _ if rect.is_empty() => return Snapshot::cleared(rect.size),
+            (State::Rendered, Backing::Shared(bytes)) => {
+                if rect == Rect::from_size(size) {
+                    return Snapshot::from_arc_vec(
+                        size,
+                        SnapshotPixelFormat::RGBA,
+                        SnapshotAlphaMode::Transparent { premultiplied: true },
+                        Arc::clone(bytes),
+                        ..,
+                    );
+                }
+                pixels::rgba8_get_rect(bytes, size, rect).into_owned()
+            },
             _ => pixels::rgba8_get_rect(self.pixmap().data_as_u8_slice(), size, rect).into_owned(),
         };
         Snapshot::from_vec(
@@ -753,5 +818,31 @@ fn paint(style: FillOrStrokeStyle, alpha: f64) -> vello_cpu::PaintType {
                 vello_cpu::PaintType::Image(image)
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publishing_transfers_and_later_writes_detach_only_with_readers() {
+        let size = Size2D::new(2, 1);
+        let mut backing = Backing::Empty;
+        let pixels = backing.writable(size).data_as_u8_slice_mut();
+        pixels.copy_from_slice(&[7, 6, 5, 255, 4, 3, 2, 255]);
+        let original = pixels.as_ptr();
+        let reader = backing.publish();
+        assert_eq!(reader.as_ptr(), original);
+        assert!(Arc::ptr_eq(&reader, &backing.publish()));
+
+        let pixels = backing.writable(size).data_as_u8_slice_mut();
+        pixels[0] = 42;
+        assert_eq!(reader.as_slice(), &[7, 6, 5, 255, 4, 3, 2, 255]);
+        let current = backing.publish();
+        assert_eq!(current.as_slice(), &[42, 6, 5, 255, 4, 3, 2, 255]);
+        let pointer = current.as_ptr();
+        drop(current);
+        assert_eq!(backing.writable(size).data_as_u8_slice().as_ptr(), pointer);
     }
 }
