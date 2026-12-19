@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Font source priority and independent completion</title>
+<body>
+<script>
+"use strict";
+// Original test fonts with the same square X and advances of 0.6em and 0.9em.
+const narrow = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBETGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhyR+Bl8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQC/+wTSAAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const wide = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBFeGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHgAAACQFegQcaG10eAAAAZQAAAAIAAAACAOEADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhMx2/l8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4bwEkWxiMGOOY1BiAIiiAEQBFSQKeAAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZm5hnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQDQVQT/AAADhAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const broken = "url(data:font/woff;base64,AAECAwQ=)";
+const invalid = "url('http://[')";
+const rows = [];
+function check(label, ok, message = "") {
+  rows.push([label, ok ? 0 : 1, String(message)]);
+}
+async function settle(face) {
+  let timer;
+  const deadline = new Promise(resolve => {
+    timer = setTimeout(() => resolve("pending"), 4000);
+  });
+  try {
+    return await Promise.race([face.load().then(value => value === face ? "loaded" : "wrong",
+      error => error.name), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function width(family) {
+  const run = document.createElement("span");
+  run.style.font = "100px " + family;
+  run.textContent = "X";
+  document.body.append(run);
+  const width = run.getBoundingClientRect().width;
+  run.remove();
+  return width;
+}
+async function run() {
+  const tests = [
+    ["FirstSource", [narrow, wide], 60],
+    ["ReverseSource", [wide, narrow], 90],
+    ["FailedSource", [broken, narrow, wide], 60],
+    ["MissingLocal", ['local("NonExistentFontXYZ123")', wide, narrow], 90],
+    ["InvalidSource", [invalid, narrow], 60],
+    ["UnsupportedFormat", [wide + ' format("no-such-format")', narrow], 60],
+  ];
+  for (const [name, sources, expected] of tests) {
+    const font = new FontFace(name, sources.join(", "));
+    document.fonts.add(font);
+    const result = await settle(font);
+    const measured = width(name);
+    check(name + " uses the first loadable source", result === "loaded" &&
+      Math.abs(measured - expected) < 1, result + " width " + measured);
+  }
+  const sheet = document.createElement("style");
+  sheet.textContent = "@font-face{font-family:CommonUrl;src:" + narrow + "}";
+  document.head.append(sheet);
+  document.body.offsetWidth;
+  const normal = [...document.fonts].find(f => f.family === "CommonUrl");
+  check("first CSS rule loads", normal && await settle(normal) === "loaded");
+  const later = document.createElement("style");
+  later.textContent = "@font-face{font-family:CommonUrl;font-weight:bold;src:" + narrow + "}";
+  document.head.append(later);
+  document.body.offsetWidth;
+  const bold = [...document.fonts].find(f => f.family === "CommonUrl" && f !== normal);
+  const result = bold && await settle(bold);
+  check("a second rule with the same URL and family loads separately", result === "loaded", result);
+  check("the original face remains present and settled", document.fonts.has(normal) &&
+    normal.status === "loaded");
+  const bad = new FontFace("InvalidOnly", invalid);
+  const rejected = await settle(bad);
+  check("an unresolvable source settles with NetworkError", rejected === "NetworkError", rejected);
+  const unsupported = new FontFace("UnknownFormat", narrow + ' format("not-a-web-font")');
+  const initial = unsupported.status;
+  const ultimate = await settle(unsupported);
+  check("an unsupported format without fallback is rejected during parsing",
+    initial === "error" && ultimate === "SyntaxError", initial + " then " + ultimate);
+}
+run().catch(error => check("completed without an unexpected exception", false, error))
+  .finally(() => parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin));
+</script>

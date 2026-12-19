@@ -72,6 +72,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `radio-groups.html` | 같은 ID를 다시 설정했을 때의 폼 소유권, 변경 관찰자 및 반복된 이름, 연결되지 않은 트리와 문서에 삽입한 뒤의 라디오 그룹 |
 | `processing-instruction.html` | 처리 명령 생성과 XML 가상 속성의 유효성 검사, 문자 참조와 순서, 변경 관찰자 및 복제 |
 | `pi-html.html` | 문서와 HTML 조각의 처리 명령, 잘못된 대상의 주석 변환, 스트리밍과 직렬화 |
+| `font-sources.html` | 글자 폭이 다른 두 내장 시험 글꼴로 확인하는 출처 우선순위와 대체 처리, 동일한 주소를 쓰는 여러 규칙과 잘못된 주소의 완료 상태 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 

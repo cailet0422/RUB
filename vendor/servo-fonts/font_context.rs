@@ -40,7 +40,7 @@ use skrifa::font::Blob;
 use style::Atom;
 use style::computed_values::font_variant_caps::T as FontVariantCaps;
 use style::font_face::{
-    FontFaceSourceFormat, FontFaceSourceFormatKeyword, Source, SourceList, UrlSource,
+    FontFaceSourceFormat, FontFaceSourceFormatKeyword, Source, SourceList,
 };
 use style::properties::generated::font_face::Descriptors as FontFaceRuleDescriptors;
 use style::properties::style_structs::Font as FontStyleStruct;
@@ -554,8 +554,8 @@ impl FontContext {
         self.resolved_font_groups.write().clear();
     }
 
-    pub fn is_supported_web_font_source(source: &&Source) -> bool {
-        let url_source = match &source {
+    pub fn is_supported_web_font_source(source: &Source) -> bool {
+        let url_source = match source {
             Source::Url(url_source) => url_source,
             Source::Local(_) => return true,
         };
@@ -592,35 +592,6 @@ impl FontContext {
         false
     }
 
-    fn is_local_or_unknown_url_font(
-        &self,
-        family_name: &LowercaseFontFamilyName,
-        source: &Source,
-    ) -> bool {
-        match source {
-            Source::Url(url) => !url
-                .url
-                .url()
-                .cloned()
-                .map(ServoUrl::from)
-                .map(FontIdentifier::Web)
-                .filter(|font_identifier| self.font_data.read().contains_key(font_identifier))
-                .is_some_and(|font_identifier| {
-                    self.web_fonts
-                        .read()
-                        .families
-                        .get(family_name)
-                        .is_some_and(|templates| {
-                            templates
-                                .templates
-                                .iter()
-                                .any(|template| template.borrow().identifier == font_identifier)
-                        })
-                }),
-            Source::Local(_) => true,
-        }
-    }
-
     /// Adds the provided new web font request to the list of pending downloads.
     ///
     /// Returns a boolean indicating whether a new download should be started. If there is
@@ -647,7 +618,7 @@ impl FontContext {
     ///
     /// All download states waiting for this entry to load will have their promise fulfilled.
     pub(crate) fn handle_web_font_request_succeeded(
-        &self,
+        self: &Arc<Self>,
         font_data: FontData,
         url: ServoUrl,
     ) -> bool {
@@ -664,6 +635,8 @@ impl FontContext {
         let Some(skrifa_font) = self.skrifa_font_cache().get(&identifier, || {
             SkrifaFont::new(Blob::Shared(Arc::new(font_data.clone())), 0)
         }) else {
+            // A decoder failure after sanitization still has waiting subscribers.
+            self.retry_web_font_sources(download_states);
             return false;
         };
 
@@ -697,12 +670,18 @@ impl FontContext {
     ///
     /// A font face rule might be removed from this set if its stylesheet is removed for example.
     pub(crate) fn is_font_active(&self, web_font: &ServoArc<FontFaceRuleInfo>) -> bool {
+        let Some(family) = web_font.descriptors.font_family.as_ref() else {
+            return false;
+        };
         self.known_font_face_rules
             .lock()
             .contents
-            .values()
-            .flat_map(|bucket| bucket.iter())
-            .any(|known_web_font| ServoArc::ptr_eq(&known_web_font.font_face_rule_entry, web_font))
+            .get(&family.name)
+            .is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| ServoArc::ptr_eq(&entry.font_face_rule_entry, web_font))
+            })
     }
 
     /// Record the outcome of the existing stylesheet load for its DOM FontFace.
@@ -967,6 +946,12 @@ impl FontContextWebFontMethods for Arc<FontContext> {
             return;
         };
 
+        self.retry_web_font_sources(subscribers);
+    }
+}
+
+impl FontContext {
+    fn retry_web_font_sources(self: &Arc<Self>, subscribers: Vec<WebFontDownloadState>) {
         for subscriber in subscribers {
             // See if the font load was cancelled in the meantime
             if let WebFontLoadInitiator::Stylesheet(stylesheet_initiator) = &subscriber.initiator &&
@@ -988,9 +973,7 @@ impl FontContextWebFontMethods for Arc<FontContext> {
             self.process_next_web_font_source(subscriber);
         }
     }
-}
 
-impl FontContext {
     /// Removes all of the WebRender font resources that this `FontContext` created. This is for
     /// owners that don't have a layout thread to do it when they go away, such as workers.
     pub fn remove_all_webrender_resources(&self, painter_id: PainterId) {
@@ -1144,52 +1127,35 @@ impl FontContext {
         self.number_of_loading_web_fonts
             .fetch_add(1, Ordering::SeqCst);
 
+        // Reverse only here so popping a source preserves the author's order.
+        // Each rule needs an outcome even if the URL was loaded for this family
+        // earlier. Concurrent downloads of the same URL already share a request.
         let sources: Vec<Source> = source_list
             .0
             .iter()
             .rev()
-            .filter(Self::is_supported_web_font_source)
-            // A script `FontFace` must load even if the same URL was already loaded for this
-            // family, otherwise the load would fail with no sources left.
-            .filter(|source| {
-                matches!(completion_handler, WebFontLoadInitiator::Script(_)) ||
-                    self.is_local_or_unknown_url_font(
-                        &css_font_face_descriptors.family_name,
-                        source,
-                    )
-            })
+            .filter(|source| Self::is_supported_web_font_source(source))
             .cloned()
             .collect();
 
-        // Fetch all local fonts first, beacause if we try to fetch them later on during the process of
-        // loading the list of web font `src`s we may be running in the context of the router thread, which
-        // means we won't be able to seend IPC messages to the FontCacheThread.
-        //
-        // TODO: This is completely wrong. The specification says that `local()` font-family should match
-        // against full PostScript names, but this is matching against font family names. This works...
-        // sometimes.
-        let sources_transformed = sources
-            .iter()
-            .filter_map(|source| {
-                if let Source::Local(family_name) = source {
-                    Some(family_name)
-                } else {
-                    None
-                }
-            })
-            .map(|family_name| {
-                let family = SingleFontFamily::FamilyName(FamilyName {
-                    name: family_name.name.clone(),
-                    syntax: FontFamilyNameSyntax::Quoted,
+        // Local lookup uses IPC, which isn't available later on the router thread.
+        // Resolve each distinct local source only once, including misses.
+        // TODO: Match full PostScript names instead of family names.
+        let mut local_fonts = FxHashMap::default();
+        for source in &sources {
+            if let Source::Local(family_name) = source {
+                local_fonts.entry(family_name.name.clone()).or_insert_with(|| {
+                    let family = SingleFontFamily::FamilyName(FamilyName {
+                        name: family_name.name.clone(),
+                        syntax: FontFamilyNameSyntax::Quoted,
+                    });
+                    self.system_font_service_proxy
+                        .find_matching_font_templates(None, &family)
+                        .first()
+                        .cloned()
                 });
-                let matching_font_templates = self
-                    .system_font_service_proxy
-                    .find_matching_font_templates(None, &family);
-                let value = matching_font_templates.first();
-                (family_name.name.clone(), value.cloned())
-            });
-
-        let local_fonts = FxHashMap::from_iter(sources_transformed);
+            }
+        }
 
         self.process_next_web_font_source(WebFontDownloadState::new(
             webview_id,
@@ -1203,42 +1169,37 @@ impl FontContext {
     }
 
     pub(crate) fn process_next_web_font_source(
-        self: &Arc<FontContext>,
+        self: &Arc<Self>,
         mut state: WebFontDownloadState,
     ) {
-        let Some(source) = state.remaining_sources.pop() else {
-            state.handle_web_font_load_failure();
-            return;
-        };
-
-        let this = self.clone();
-        let web_font_family_name = state.css_font_face_descriptors.family_name.clone();
-        match source {
-            Source::Url(url_source) => {
-                RemoteWebFontDownloader::download(url_source, this, web_font_family_name, state)
-            },
-            Source::Local(ref local_family_name) => {
-                if let Some(new_template) = state
-                    .local_fonts
-                    .get(&local_family_name.name)
-                    .cloned()
-                    .flatten()
-                    .and_then(|local_template| {
-                        let template = FontTemplate::new_for_local_web_font(
-                            local_template,
-                            &state.css_font_face_descriptors,
-                            state.initiator.font_face_rule().cloned(),
-                        )
-                        .ok()?;
-                        Some(template)
-                    })
-                {
-                    state.handle_web_font_load_success(new_template);
-                } else {
-                    this.process_next_web_font_source(state);
-                }
-            },
+        // A page can provide arbitrarily many unusable sources. Local misses
+        // and malformed URLs should not recurse or leave the load pending.
+        while let Some(source) = state.remaining_sources.pop() {
+            match source {
+                Source::Url(source) => {
+                    let Some(url) = source.url.url() else {
+                        continue;
+                    };
+                    let family = state.css_font_face_descriptors.family_name.clone();
+                    RemoteWebFontDownloader::download(url.clone(), self.clone(), family, state);
+                    return;
+                },
+                Source::Local(family) => {
+                    let Some(Some(local)) = state.local_fonts.get(&family.name) else {
+                        continue;
+                    };
+                    if let Ok(template) = FontTemplate::new_for_local_web_font(
+                        local.clone(),
+                        &state.css_font_face_descriptors,
+                        state.initiator.font_face_rule().cloned(),
+                    ) {
+                        state.handle_web_font_load_success(template);
+                        return;
+                    }
+                },
+            }
         }
+        state.handle_web_font_load_failure();
     }
 
     /// Resolves the value of `font-variant-alternates` to a set of OpenType features to apply.
@@ -1444,17 +1405,12 @@ enum DownloaderResponseResult {
 
 impl RemoteWebFontDownloader {
     fn download(
-        url_source: UrlSource,
+        url: ServoArc<Url>,
         font_context: Arc<FontContext>,
         web_font_family_name: LowercaseFontFamilyName,
         state: WebFontDownloadState,
     ) {
         // https://drafts.csswg.org/css-fonts/#font-fetching-requirements
-        let url = match url_source.url.url() {
-            Some(url) => url.clone(),
-            None => return,
-        };
-
         let webview_id = state.webview_id;
         let document_context = state.document_context.clone();
         if !font_context.handle_web_font_request_started(url.clone().into(), state) {

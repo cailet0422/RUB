@@ -12,3 +12,4 @@ css/css-font-loading/fontfaceset-load-css-connected.html
 css/css-font-loading/fontfaceset-load-css-wide-keywords.html
 css/css-font-loading/fontfaceset-load-var.html
 css/css-font-loading/fontfaceset-has.html
+css/css-fonts/format-specifiers-variations.html

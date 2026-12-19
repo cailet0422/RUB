@@ -146,22 +146,15 @@ fn parse_font_face_descriptors(
     // TODO: Should this be the source location in the script that invoked the font face API?
     let location = cssparser::SourceLocation { line: 0, column: 0 };
     let mut parser = Parser::new(&font_face_rule);
-    let mut parsed_font_face_rule =
+    let parsed_font_face_rule =
         style::font_face::parse_font_face_block(&parser_context, &mut parser, location);
 
-    if let Some(ref mut sources) = parsed_font_face_rule.descriptors.src {
-        let supported_sources: Vec<_> = sources
-            .0
-            .iter()
-            .rev()
-            .filter(FontContext::is_supported_web_font_source)
-            .cloned()
-            .collect();
-        if supported_sources.is_empty() {
-            error_reporter.not_encountered_error.set(false);
-        } else {
-            sources.0 = supported_sources;
-        }
+    // Validate the format list without reversing or cloning it. The loader
+    // skips unsupported entries and pops the remaining URLs in author order.
+    if let Some(sources) = &parsed_font_face_rule.descriptors.src &&
+        !sources.0.iter().any(FontContext::is_supported_web_font_source)
+    {
+        error_reporter.not_encountered_error.set(false);
     }
 
     if error_reporter.not_encountered_error.get() {
