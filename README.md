@@ -23,7 +23,7 @@ Windows와 Linux에서 같은 Rust 웹뷰를 쓰는 RUB 실험판입니다. 탭,
 | 운영체제 | 설치형 | 포터블 | 자동 업데이트용 파일 |
 | --- | --- | --- | --- |
 | Windows x64 | `RUB-Setup-v…-windows-x64.exe` | `RUB-v…-portable-windows-x64.zip` | `rub-beta.exe` |
-| Linux x64 | `rub_…~beta.N_amd64.deb` | `RUB-v…-portable-linux-x64.tar.gz` | `rub-beta-linux-x64` |
+| Linux x64 | `rub_…-beta.N_amd64.deb` | `RUB-v…-portable-linux-x64.tar.gz` | `rub-beta-linux-x64` |
 
 - Windows 10·11 x64용 단일 파일에는 엔진, ANGLE과 GStreamer가 들어 있습니다. 처음 실행할 때 `%LOCALAPPDATA%\RUB-runtime`에 검증한 런타임을 풀기 때문에 추가 디스크 공간이 필요합니다. [Windows 패키지 구조와 캐시](packaging/windows/launcher/README.md)를 참고하세요.
 - Linux 베타 빌드는 Debian 13 x64에서 검사합니다. 다운로드 폴더에서 `sudo apt install ./rub_…_amd64.deb`로 실제 파일을 지정하세요. 포터블과 단일 실행 파일도 [런타임 의존성](packaging/linux/control)이 필요합니다. H.266은 GStreamer 1.26 이상과 VVC 디코더가 포함된 libav 플러그인이 필요합니다.
@@ -35,15 +35,16 @@ Windows와 Linux에서 같은 Rust 웹뷰를 쓰는 RUB 실험판입니다. 탭,
 | 기능 | 베타에서의 동작 |
 | --- | --- |
 | 브라우징 | 탭·창, 시크릿 창, 세션 복원, 뒤로·앞으로 목록, 사이트별 배율, 주소창 검색, 북마크 폴더, 방문 기록, 테마와 다크 모드 |
-| 파일 | 다운로드 분류·검색, PDF와 오피스 문서 뷰어, 화면·영역·전체 페이지 캡처, 동영상 저장 및 외부 도구 연동 |
+| 파일 | 다운로드 분류·검색, 페이지에서 만든 Blob·data 파일 저장, PDF와 오피스 문서 뷰어, 화면·영역·전체 페이지 캡처, 동영상 저장 및 외부 도구 연동 |
 | 페이지 도구 | 페이지 찾기, 현재 HTML 확인과 저장, PDF 인쇄, 읽기 전용 DOM 검사기, 프로세스 메모리와 탭 상태를 보여 주는 작업 관리자 |
 | 차단과 확장 | Rust 광고 차단, EasyList·EasyPrivacy 갱신, 선택한 사이트에 제한된 확장앱 권한과 설치 파일 무결성 검사 |
 | 그래픽 | WebRender, Windows ANGLE, WebGL 2, WebGPU와 WGSL 연산, 오프스크린 캔버스, 소프트웨어 렌더링 경로 |
-| 웹 API | WebAssembly, Web Crypto, IndexedDB, Web Workers, Web Audio, WebSocket, 선택적으로 WebRTC 데이터 채널 |
+| 웹 API | WebAssembly SIMD, Web Crypto, IndexedDB, Web Workers, Web Audio, WebSocket, URLPattern, 압축 스트림, 선택적으로 WebRTC 데이터 채널 |
+| 페이지 표시 | CSS `aspect-ratio`, 가변 글꼴, `backdrop-filter` |
 | 미디어 | AV1, H.265, H.266, H.264, VP8·VP9 등 HTML 미디어 재생, 제한된 WebCodecs 디코더, MediaCapabilities, MSE와 HLS VOD |
 | 메모리 | 같은 창의 탭이 WebRender와 렌더 타깃을 공유합니다. 뷰포트에 맞춘 텍스처 크기, 백그라운드 탭 절전·해제, 지연 복원과 미디어 버퍼 제한을 사용합니다. |
 
-`rub://about`에서 **연산 테스트**를 누르면 어댑터를 요청하고 실제 WGSL 계산 결과를 읽습니다. 정상 결과는 `7, 14, 21, 28`입니다. 소프트웨어 어댑터에서도 실행될 수 있습니다. 명령행 `--media-info`는 코덱별 디코더 후보를 보여 줍니다. 하드웨어 가속을 끄거나 `--no-hw-accel`로 실행하면 GPU 경로의 차이를 확인할 수 있습니다.
+`rub://about`에서 **연산 테스트**를 누르면 어댑터를 요청하고 실제 WGSL 계산 결과를 읽습니다. 정상 결과는 `7, 14, 21, 28`입니다. 소프트웨어 어댑터에서도 실행될 수 있습니다. 일반 창에서 영상을 재생한 뒤에는 최근 프레임을 출력한 디코더와 픽셀 형식을 같은 화면에서 확인할 수 있습니다. 명령행 `--media-info`는 코덱별 디코더 후보를 보여 줍니다. 하드웨어 가속을 끄거나 `--no-hw-accel`로 실행하면 GPU 경로의 차이를 확인할 수 있습니다.
 
 ## 베타에서 주의할 점
 
