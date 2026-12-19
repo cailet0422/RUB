@@ -126,7 +126,7 @@ pub struct Win {
 impl Win {
     fn session_snapshot(&self) -> SessionWin {
         let mut session = SessionWin { maximized: self.window.is_maximized(), ..Default::default() };
-        for tab in self.tabs.iter().filter(|tab| !tab.url.is_empty() && !tab.url.starts_with("about:")) {
+        for tab in self.tabs.iter().filter(|tab| SessionTab::restorable(tab.saved_url()) && !tab.url.starts_with("about:")) {
             if tab.id == self.active {
                 session.active = session.tabs.len();
             }
@@ -1561,7 +1561,7 @@ impl App {
         if was_active {
             w.active = 0;
         }
-        let meaningful = !t.url.starts_with(NEWTAB) && !t.url.is_empty();
+        let meaningful = !t.url.starts_with(NEWTAB) && SessionTab::restorable(t.saved_url());
         if matches!(kind, WinKind::Normal | WinKind::Mobile) && meaningful {
             if remaining == 0 && only_window {
                 if let Some(window) = last_tab_snapshot.filter(|s| !s.tabs.is_empty()) {

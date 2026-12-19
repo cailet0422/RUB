@@ -617,6 +617,36 @@ pub struct SessionTab {
     pub pinned: bool,
 }
 
+impl SessionTab {
+    /// Object URLs expire with their owner. A data URL can contain an entire
+    /// private document. Neither belongs in a session or recently closed list.
+    pub(crate) fn restorable(url: &str) -> bool {
+        let url = url.trim_start_matches(|ch: char| ch <= ' ');
+        !url.is_empty() && url.len() <= 16 * 1024 &&
+            !url.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("blob:") || p.eq_ignore_ascii_case("data:"))
+    }
+
+    fn filter_restorable(tabs: &mut Vec<Self>, active: &mut usize) {
+        let before = tabs.iter().take(*active).filter(|t| Self::restorable(&t.url)).count();
+        tabs.retain(|t| Self::restorable(&t.url));
+        *active = before.min(tabs.len().saturating_sub(1));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn restored_sessions_skip_generated_content_and_keep_the_active_tab() {
+    let mut tabs: Vec<_> = ["https://one.example/", "BLOB:https://one.example/123",
+        " data:text/plain,secret", "https://two.example/", "rub://newtab"]
+        .into_iter().map(|url| SessionTab { url: url.into(), ..Default::default() }).collect();
+    let mut active = 3;
+    SessionTab::filter_restorable(&mut tabs, &mut active);
+    assert_eq!(tabs.len(), 3);
+    assert_eq!(tabs[active].url, "https://two.example/");
+    assert!(!SessionTab::restorable(&"a".repeat(16 * 1024 + 1)));
+    assert!(SessionTab::restorable("https://one.example/?source=blob:test"));
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct SessionWin {
@@ -821,13 +851,26 @@ impl Store {
         save(&self.dir.join("extensions.json"), &self.exts);
     }
     pub fn load_session(&self) -> Session {
-        load(&self.dir.join("session.json"))
+        let mut session: Session = load(&self.dir.join("session.json"));
+        SessionTab::filter_restorable(&mut session.tabs, &mut session.active);
+        for window in &mut session.windows {
+            SessionTab::filter_restorable(&mut window.tabs, &mut window.active);
+        }
+        session
     }
     pub fn save_session(&self, s: &Session) {
         save_compact(&self.dir.join("session.json"), s);
     }
     pub fn load_closed(&self) -> Vec<ClosedItem> {
-        load(&self.dir.join("recently-closed.json"))
+        let mut items: Vec<ClosedItem> = load(&self.dir.join("recently-closed.json"));
+        items.retain_mut(|item| match item {
+            ClosedItem::Tab { tab, .. } => SessionTab::restorable(&tab.url),
+            ClosedItem::Window { window, .. } => {
+                SessionTab::filter_restorable(&mut window.tabs, &mut window.active);
+                !window.tabs.is_empty()
+            }
+        });
+        items
     }
     pub fn save_closed(&self, items: &[ClosedItem]) {
         save_compact(&self.dir.join("recently-closed.json"), &items);

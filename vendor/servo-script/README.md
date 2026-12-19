@@ -11,6 +11,12 @@ same changes without patching a developer's Cargo cache.
 
 ## Local changes
 
+- `link_download.rs` handles generated `download` hyperlinks during the
+  default action of a trusted primary click in an active HTTP(S) document.
+  A native receiver verifies the active tab and consumes the pointer release.
+  The browser decodes bounded data URLs on a worker and opens live same-origin
+  Blob claims through the memory-only net reader. Denied actions leave the
+  document open. See [the Linux test](../../tests/platform/generated_downloads.py).
 - `dom/webrtc/rtcdatachannel.rs` creates an outgoing data channel only for a
   local request. The original eager `unwrap_or` would also create one while
   accepting a peer's channel, causing both peers to create further channels.

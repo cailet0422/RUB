@@ -12,6 +12,7 @@ RUB uses it together with the corresponding local `servo-script` source.
 
 ## Local changes
 
+- Anchor and area elements reflect the `download` attribute for generated files.
 - WebCodecs audio and video interfaces, WebIDL generation settings and CanvasImageSource
   support for VideoFrame.
 - MediaCapabilities.decodingInfo and the Navigator and WorkerNavigator getters.

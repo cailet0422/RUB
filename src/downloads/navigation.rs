@@ -183,7 +183,7 @@ impl App {
             }
         } else {
             let url = stream.url.clone();
-            self.start_download(&url, &name, Some(stream));
+            self.start_download(&url, &name, super::Transfer::Navigation(stream));
             if let Some(tab) = self.tab_mut(id) {
                 tab.loading = false;
                 if let Some(old) = tab.wv.as_ref().and_then(|wv| wv.inner().url())

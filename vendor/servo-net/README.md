@@ -52,6 +52,16 @@ devtools builds and script fetches retain their usual buffering. The
 [stream benchmark](../../tests/media/stream_memory.py) samples process-tree
 memory during playback and after removing the video element.
 
+## Generated downloads
+
+`filemanager_thread/download.rs` lends an immutable memory Blob to the
+file worker after checking the URL claim, revocation status and creator
+origin. A weak list of in-process stores lets the host locate the existing
+buffer. Each memory-backed slice holds an immutable `bytes::Bytes` view
+with its own URL, token and lifetime. Fetch and downloads use the same view,
+even when the parent URL has expired. No disk access is added. The download
+reader rejects disk-backed entries and views over 256 MiB.
+
 ## Navigation
 
 RUB's host registers one receiver for attachments and PDF documents.

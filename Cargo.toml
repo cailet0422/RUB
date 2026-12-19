@@ -6,12 +6,12 @@ description = "RUB - a lightweight Rust web browser"
 
 [features]
 default = ["webcodecs", "mse"]
-webcodecs = ["dep:servo-script", "servo-script/webcodecs"]
-mse = ["dep:servo-script", "servo-script/mse", "servo-media-gstreamer/mse"]
+webcodecs = ["servo-script/webcodecs"]
+mse = ["servo-script/mse", "servo-media-gstreamer/mse"]
 
 [dependencies]
 semver = "1"
-servo-script = { version = "=0.9.0", default-features = false, optional = true }
+servo-script = { version = "=0.9.0", default-features = false }
 aes = "0.9.4"
 arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 base64 = "0.23.1"

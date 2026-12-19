@@ -4,7 +4,6 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
-use std::ops::Index;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{self, AtomicBool, AtomicUsize, Ordering};
@@ -40,6 +39,9 @@ use crate::embedder::NetToEmbedderMsg;
 use crate::fetch::methods::{CancellationListener, Data, RangeRequestBounds};
 use crate::protocols::get_range_request_bounds;
 
+mod download;
+pub use download::MemoryDownload;
+
 pub const FILE_CHUNK_SIZE: usize = 32768; // 32 KB
 
 /// FileManagerStore's entry
@@ -74,7 +76,7 @@ enum FileImpl {
     /// Metadata of on-disk file
     MetaDataOnly(FileMetaData),
     /// In-memory Blob buffer object
-    Memory(BlobBuf),
+    Memory { bytes: Bytes, type_string: Arc<str> },
     /// A reference to parent entry in `FileManagerStore`,
     /// representing a sliced version of the parent entry data
     Sliced(Uuid, RelativePos),
@@ -92,9 +94,11 @@ impl FileManager {
         embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
         blob_token_communicator: Arc<Mutex<BlobTokenCommunicator>>,
     ) -> FileManager {
+        let store = Arc::new(FileManagerStore::new());
+        download::register(&store);
         FileManager {
             embedder_proxy,
-            store: Arc::new(FileManagerStore::new()),
+            store,
             blob_token_communicator,
         }
     }
@@ -287,24 +291,25 @@ impl FileManager {
         */
         let mut is_range_requested = false;
         match file_impl {
-            FileImpl::Memory(buf) => {
+            FileImpl::Memory { bytes, type_string } => {
+                let size = bytes.len() as u64;
                 let bounds = match bounds {
                     BlobBounds::Unresolved(range) => {
                         if range.is_some() {
                             is_range_requested = true;
                         }
-                        get_range_request_bounds(range, buf.size)
+                        get_range_request_bounds(range, size)
                     },
                     BlobBounds::Resolved(bounds) => bounds,
                 };
                 let range = bounds
-                    .get_final(Some(buf.size))
+                    .get_final(Some(size))
                     .map_err(|_| BlobURLStoreError::InvalidRange)?;
 
-                let range = range.to_abs_blob_range(buf.size as usize);
+                let range = range.to_abs_blob_range(bytes.len());
                 let len = range.len() as u64;
                 let content_range = if is_range_requested {
-                    ContentRange::bytes(range.start as u64..range.end as u64, buf.size).ok()
+                    ContentRange::bytes(range.start as u64..range.end as u64, size).ok()
                 } else {
                     None
                 };
@@ -312,14 +317,11 @@ impl FileManager {
                 set_blob_response_headers(
                     &mut response.headers,
                     len,
-                    buf.type_string.parse().unwrap_or(mime::TEXT_PLAIN),
+                    type_string.parse().unwrap_or(mime::TEXT_PLAIN),
                     content_range,
                 );
 
-                let mut bytes = vec![];
-                bytes.extend_from_slice(buf.bytes.index(range));
-
-                let _ = done_sender.send(Data::Payload(Bytes::copy_from_slice(&bytes)));
+                let _ = done_sender.send(Data::Payload(bytes.slice(range)));
                 let _ = done_sender.send(Data::Done);
 
                 Ok(())
@@ -506,18 +508,28 @@ impl FileManagerStore {
         self.entries.write().remove(id);
     }
 
-    fn inc_ref(&self, id: &Uuid, origin_in: &ImmutableOrigin) -> Result<(), BlobURLStoreError> {
-        match self.entries.read().get(id) {
-            Some(entry) => {
-                if entry.origin == *origin_in {
-                    entry.refs.fetch_add(1, Ordering::Relaxed);
-                    Ok(())
-                } else {
-                    Err(BlobURLStoreError::InvalidOrigin)
-                }
-            },
-            None => Err(BlobURLStoreError::InvalidFileID),
+    fn sliced_impl(
+        &self,
+        id: Uuid,
+        pos: RelativePos,
+        origin: &ImmutableOrigin,
+    ) -> Result<FileImpl, BlobURLStoreError> {
+        let entries = self.entries.read();
+        let entry = entries.get(&id).ok_or(BlobURLStoreError::InvalidFileID)?;
+        if entry.origin != *origin {
+            return Err(BlobURLStoreError::InvalidOrigin);
         }
+        // Memory slices own immutable views, with a distinct URL and token.
+        // Their parent may never have had a URL, or it may be revoked before
+        // the slice is read. No parent lookup or extra allocation is needed.
+        if let FileImpl::Memory { bytes, type_string } = &entry.file_impl {
+            return Ok(FileImpl::Memory {
+                bytes: bytes.slice(pos.to_abs_range(bytes.len())),
+                type_string: Arc::clone(type_string),
+            });
+        }
+        entry.refs.fetch_add(1, Ordering::Relaxed);
+        Ok(FileImpl::Sliced(id, pos))
     }
 
     fn add_sliced_url_entry(
@@ -527,14 +539,14 @@ impl FileManagerStore {
         sender: GenericSender<Result<Uuid, BlobURLStoreError>>,
         origin_in: ImmutableOrigin,
     ) {
-        match self.inc_ref(&parent_id, &origin_in) {
-            Ok(_) => {
+        match self.sliced_impl(parent_id, rel_pos, &origin_in) {
+            Ok(file_impl) => {
                 let new_id = Uuid::new_v4();
                 self.insert(
                     new_id,
                     FileStoreEntry {
                         origin: origin_in,
-                        file_impl: FileImpl::Sliced(parent_id, rel_pos),
+                        file_impl,
                         refs: AtomicUsize::new(1),
                         // Valid here since AddSlicedURLEntry implies URL creation
                         // from a BlobImpl::Sliced
@@ -697,13 +709,13 @@ impl FileManagerStore {
     ) -> Result<(), BlobURLStoreError> {
         let file_impl = self.get_impl(id, file_token, origin_in)?;
         match file_impl {
-            FileImpl::Memory(buf) => {
-                let range = rel_pos.to_abs_range(buf.size as usize);
+            FileImpl::Memory { bytes, type_string } => {
+                let range = rel_pos.to_abs_range(bytes.len());
                 let buf = BlobBuf {
                     filename: None,
-                    type_string: buf.type_string,
+                    type_string: type_string.to_string(),
                     size: range.len() as u64,
-                    bytes: buf.bytes.index(range).to_vec(),
+                    bytes: bytes[range].to_vec(),
                 };
 
                 let _ = sender.send(Ok(ReadFileProgress::Meta(buf)));
@@ -837,7 +849,10 @@ impl FileManagerStore {
             id,
             FileStoreEntry {
                 origin,
-                file_impl: FileImpl::Memory(blob_buf),
+                file_impl: FileImpl::Memory {
+                    bytes: Bytes::from(blob_buf.bytes),
+                    type_string: Arc::from(blob_buf.type_string),
+                },
                 refs: AtomicUsize::new(1),
                 is_valid_url: AtomicBool::new(set_valid),
                 outstanding_tokens: Default::default(),

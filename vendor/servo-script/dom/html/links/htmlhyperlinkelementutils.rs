@@ -641,6 +641,17 @@ impl<T: HyperlinkElement + DerivedFrom<Element> + Castable> Activatable for T {
         // to hyperlinkSuffix and userInvolvement set to userInvolvement.
         // TODO
 
+        // RUB handles local generated downloads at the default action, after
+        // cancelable click listeners. Never fall back to navigating a data or
+        // blob payload, including for synthetic clicks or an absent embedder.
+        if element.has_attribute(&local_name!("download")) &&
+            let Some(url) = self.get_url().borrow().as_ref() &&
+            matches!(url.scheme(), "data" | "blob")
+        {
+            crate::link_download::offer(element, event, url);
+            return;
+        }
+
         // Step 7. Otherwise, follow the hyperlink created by element with hyperlinkSuffix
         // set to hyperlinkSuffix and userInvolvement set to userInvolvement.
         follow_hyperlink(cx, element, self.relations(), hyperlink_suffix);

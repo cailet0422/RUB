@@ -1,6 +1,8 @@
 //! Rust streaming downloads and the download organizer. Files become visible
 //! under their final name only after the stream has completed successfully.
 
+mod generated;
+pub(crate) use generated::register_generated_downloads;
 mod navigation;
 pub(crate) use navigation::RemotePdf;
 
@@ -141,6 +143,13 @@ fn copy_body(mut body: impl Read, path: &Path, total: i64, mime: Option<String>,
     Ok(())
 }
 
+enum Transfer {
+    Request,
+    Navigation(net::navigation_body::NavigationBody),
+    Blob(net::filemanager_thread::MemoryDownload),
+    Data(script::link_download::Data),
+}
+
 impl App {
     pub fn record_dl_sample(&mut self, id: u64, got: i64) {
         let now = Instant::now();
@@ -173,21 +182,32 @@ impl App {
     }
 
     pub fn download_url(&mut self, uri: &str, name: &str) {
-        self.start_download(uri, name, None);
+        self.start_download(uri, name, Transfer::Request);
     }
 
-    fn start_download(&mut self, uri: &str, name: &str, body: Option<net::navigation_body::NavigationBody>) {
-        let Ok(url) = url::Url::parse(uri) else { return };
-        if !crate::app::is_web(uri) || crate::protocol::is_reserved(&url)
-            || !url.username().is_empty() || url.password().is_some() || self.dl_pause.len() >= 12 { return }
-        let Some(path) = destination_for(name, uri) else { return };
-        let req = self.media_request(self.active(), uri);
-        let uri = uri.to_owned();
+    fn start_download(&mut self, uri: &str, name: &str, body: Transfer) {
+        if self.dl_pause.len() >= 12 { return }
+        let generated = matches!(body, Transfer::Blob(_) | Transfer::Data(_));
+        let uri = if generated {
+            // Generated content is never a network address or a retry target.
+            String::new()
+        } else {
+            let Ok(url) = url::Url::parse(uri) else { return };
+            if !crate::app::is_web(uri) || crate::protocol::is_reserved(&url)
+                || !url.username().is_empty() || url.password().is_some() { return }
+            uri.to_owned()
+        };
+        let Some(path) = destination_for(name, &uri) else { return };
+        let req = if matches!(body, Transfer::Request) { self.media_request(self.active(), &uri) }
+            else { crate::media::Req::default() };
         let path = util::unique_path(path);
         let paused = Arc::new(AtomicBool::new(false));
         let fname = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let cat = util::category_for(&util::ext_of(&fname));
         let page = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
+        let page = if generated {
+            url::Url::parse(&page).map(|url| url.origin().ascii_serialization()).unwrap_or_default()
+        } else { page };
         let id = self.store.downloads.add(DlItem {
             url: uri.clone(),
             path: path.to_string_lossy().to_string(),
@@ -196,7 +216,7 @@ impl App {
             received: 0,
             state: "progress".into(),
             category: cat.into(),
-            source: "web".into(),
+            source: if generated { "generated" } else { "web" }.into(),
             page,
             ..Default::default()
         });
@@ -221,12 +241,21 @@ impl App {
                     }
                 });
             };
-            let result = if let Some(stream) = body {
-                let length = stream.content_length.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1);
-                let mime = stream.content_type.clone();
-                copy_body(stream, &path, length, Some(mime), &req.cancel, &paused, progress)
-            } else {
-                fetch_to_disk(&req, &uri, &path, &paused, progress)
+            let result = match body {
+                Transfer::Request => fetch_to_disk(&req, &uri, &path, &paused, progress),
+                Transfer::Navigation(stream) => {
+                    let length = stream.content_length.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1);
+                    let mime = stream.content_type.clone();
+                    copy_body(stream, &path, length, Some(mime), &req.cancel, &paused, progress)
+                }
+                Transfer::Blob(stream) => {
+                    let length = stream.remaining() as i64;
+                    copy_body(stream, &path, length, None, &req.cancel, &paused, progress)
+                }
+                Transfer::Data(data) => match data.decode() {
+                    Some(bytes) => copy_body(bytes.as_slice(), &path, bytes.len() as i64, None, &req.cancel, &paused, progress),
+                    None => Err("Invalid data URL".into()),
+                },
             };
             let canceled = req.cancel.load(Ordering::Relaxed);
             run(&proxy, move |app| app.finish_web_download(id, result.is_ok(), canceled, result.err().unwrap_or_default()));

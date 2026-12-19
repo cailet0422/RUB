@@ -113,6 +113,7 @@ impl Env {
         net::navigation_body::set_receiver(move |body| {
             hooks::run(&events, move |app| app.on_navigation_body(body));
         });
+        crate::downloads::register_generated_downloads(proxy.clone());
         let servo = ServoBuilder::default()
             .preferences(prefs)
             .opts(opts)
@@ -310,6 +311,13 @@ impl WebView {
     }
 
     pub fn inner(&self) -> &servo::WebView { &self.view }
+
+    pub(crate) fn accepts_generated_download(&self, view: servo::WebViewId, page: &str) -> bool {
+        self.delegate.role == Role::Web && self.view.id() == view && self.layer.visible()
+            && self.delegate.last_url.borrow().as_str() == page
+            && self.view.url().is_some_and(|url| url.as_str() == page)
+            && self.take_activation() == Some(winit::event::MouseButton::Left)
+    }
 
     pub(crate) fn accepts_body(&self, body: &net::navigation_body::NavigationBody) -> bool {
         if self.delegate.role != Role::Web || self.view.id() != body.view { return false; }
