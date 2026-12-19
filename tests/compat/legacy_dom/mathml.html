@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MathML namespace objects, focus and presentation hints</title>
+<style>body { color: black; font-size: 16px }</style>
+<math id="sample"><mi data-term-index="1">x</mi><mo>+</mo><mn>2</mn></math>
+<script>
+"use strict";
+const rows = [];
+const ns = "http://www.w3.org/1998/Math/MathML";
+const math = document.getElementById("sample");
+const term = math.firstElementChild;
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+check("namespace determines the interface of parsed and constructed nodes", () => {
+  for (const node of [math, term, document.createElementNS(ns, "custom")]) {
+    equal(node instanceof MathMLElement, true);
+    equal(node instanceof HTMLElement, false);
+    equal(node.namespaceURI, ns);
+    equal(Object.getPrototypeOf(node), MathMLElement.prototype);
+  }
+  equal(document.createElement("math") instanceof MathMLElement, false);
+});
+check("dataset is live and scoped to the owner", () => {
+  const data = term.dataset;
+  equal(data.termIndex, "1");
+  data.termIndex = "2";
+  equal(data, term.dataset);
+  equal(term.getAttribute("data-term-index"), "2");
+  const copy = term.cloneNode(true);
+  delete copy.dataset.termIndex;
+  equal(data.termIndex, "2");
+  equal(copy.dataset.termIndex, undefined);
+});
+check("tabIndex, focus and blur use the same element", () => {
+  term.tabIndex = 0;
+  equal(term.getAttribute("tabindex"), "0");
+  term.focus({preventScroll:true});
+  equal(document.activeElement, term);
+  equal(term.matches(":focus"), true);
+  term.blur();
+  equal(term.matches(":focus"), false);
+});
+check("event handlers receive the MathML target", () => {
+  let target;
+  term.onclick = event => target = event.currentTarget;
+  term.dispatchEvent(new MouseEvent("click"));
+  equal(target, term);
+  term.onclick = null;
+});
+for (const [name, value, property, expected] of [
+  ["mathcolor", "#123456", "color", "rgb(18, 52, 86)"],
+  ["mathbackground", "#345678", "backgroundColor", "rgb(52, 86, 120)"],
+  ["mathsize", "27px", "fontSize", "27px"],
+  ["dir", "rtl", "direction", "rtl"]
+]) {
+  check(name + " is a live presentation hint", () => {
+    const before = getComputedStyle(term)[property];
+    try {
+      term.setAttribute(name, value);
+      equal(getComputedStyle(term)[property], expected);
+    } finally {
+      term.removeAttribute(name);
+    }
+    equal(getComputedStyle(term)[property], before);
+  });
+}
+check("author style overrides a presentation hint", () => {
+  term.setAttribute("mathcolor", "red");
+  term.setAttribute("style", "color: green");
+  equal(getComputedStyle(term).color, "rgb(0, 128, 0)");
+  term.removeAttribute("style");
+  equal(getComputedStyle(term).color, "rgb(255, 0, 0)");
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

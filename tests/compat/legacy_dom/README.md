@@ -28,6 +28,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/aria.txt \
   --json /tmp/legacy-aria.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/mathml.txt \
+  --json /tmp/legacy-mathml.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -50,6 +53,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `fieldset-state.html` | 중첩된 필드 집합 안에서 내장 입력란과 폼 연결 사용자 정의 요소를 제거하거나 옮겼을 때 모든 조상에 적용되는 `:valid`와 `:invalid` 상태 |
 | `dataset-lookup.html` | 키 변환, 대소문자, 여러 종류의 하이픈과 문자가 섞인 이름, 수정 직후 재조회, 256개 속성의 뒤쪽에 있는 키와 누락된 키를 반복 조회하는 비용 |
 | `aria-defaults.html` | 사용자 정의 요소의 기본 역할과 ARIA 문자열, 작성자의 속성 덮어쓰기, 선택자와 변경 관찰자, 복제 후 독립성과 사용자 정의 상태 |
+| `mathml.html` | MathML 네임스페이스의 요소 인터페이스, 데이터 속성, 포커스와 이벤트, 색상과 글자 크기 등 표시 속성 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -65,10 +69,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `aria-wpt.txt`는 [ElementInternals의 기본 접근성 의미](https://html.spec.whatwg.org/multipage/custom-elements.html#accessibility-semantics)에 관한 속성 정의와 값을 확인합니다. 현재 DOM은 문자열 속성을 지원하며 접근성 트리에는 Servo가 지원하는 역할만 전달합니다. 요소 참조 속성과 화면 읽기 프로그램의 출력은 지원 범위에 포함되지 않습니다.
 
+`mathml-wpt.txt`는 [MathML Core](https://w3c.github.io/mathml-core/)의 DOM 인터페이스와 표시 속성을 확인합니다. 분수, 첨자 등 수식의 전문 조판은 이 범위에 포함되지 않습니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

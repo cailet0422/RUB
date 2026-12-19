@@ -62,6 +62,8 @@ fn web_preferences(settings: &Settings, cpus: u64) -> Preferences {
         dom_composition_event_enabled: true,
         dom_fontface_enabled: true,
         dom_intersection_observer_enabled: true,
+        // Use MathMLElement and its presentation hints for MathML namespace nodes.
+        mathml_core_enabled: true,
         dom_offscreen_canvas_enabled: true,
         dom_visual_viewport_enabled: true,
         dom_web_animations_enabled: true,
