@@ -255,7 +255,11 @@ fn supports_orthogonal_auto_size<E: TElement>(
         && box_style.get_contain().is_empty()
         && !box_style.get_container_type().is_size_container_type()
         && *box_style.get_content_visibility() == computed::ContentVisibility::Visible
-        && !style.get_column().is_multicol()
+        // A definite inline extent lets multicol compute column widths before
+        // it measures the block extent of the wrapped rows. Intrinsic inline
+        // sizing still needs the orthogonal fallback for column fragments.
+        && (!style.get_column().is_multicol()
+            || matches!(inline, computed::Size::LengthPercentage(v) if v.0.to_length().is_some()))
         && !matches!(&**element.local_name(),
             "audio" | "button" | "canvas" | "embed" | "iframe" | "img" | "input" |
             "meter" | "object" | "progress" | "select" | "textarea" | "video")

@@ -271,19 +271,80 @@ impl BuilderForBoxFragment<'_> {
                     .push_border(&common, rect, widths.to_webrender(), details);
             };
             match info {
-                SpecificLayoutInfo::Columns(rules) if column => {
-                    // Each row separated by a column spanner restarts the pattern.
-                    for group in rules.chunk_by(|a, b| a.start_corner.block == b.start_corner.block)
-                    {
-                        for (rule, pen) in group.iter().zip(pens(group.len())) {
-                            let start = rule.start_corner;
+                SpecificLayoutInfo::Columns(rows) => {
+                    let mut row_pens = pens(rows.iter().filter(|row| row.wrapped).count());
+                    let mut budget = MAX_RULES;
+                    for (index, row) in rows.iter().enumerate() {
+                        if budget == 0 {
+                            break;
+                        }
+                        let previous = index
+                            .checked_sub(1)
+                            .and_then(|i| rows.get(i))
+                            .filter(|_| row.wrapped);
+                        if !column {
+                            let Some(prev) = previous else { continue };
+                            let pen = row_pens.next().flatten();
+                            let mid = (row.start + prev.end) / 2;
+                            if !matches!(breaks, RuleBreak::Intersection)
+                                && !matches!(
+                                    visibility,
+                                    RuleVisibility::Between | RuleVisibility::Around
+                                )
+                            {
+                                stroke(pen, mid, End::cap(Au(0)), End::cap(extent));
+                                budget -= 1;
+                                continue;
+                            }
+                            let used = match visibility {
+                                RuleVisibility::Between => row.used.min(prev.used),
+                                RuleVisibility::Around => row.used.max(prev.used),
+                                _ => row.slots,
+                            };
+                            let mut start = End::cap(Au(0));
+                            let slots = if matches!(breaks, RuleBreak::Intersection) {
+                                used
+                            } else {
+                                1
+                            };
+                            for slot in 1..=slots.min(budget) {
+                                let end_slot = if slot == slots { used } else { slot };
+                                let edge = row.stride.scale_by(end_slot as f32);
+                                let end = if end_slot == row.slots {
+                                    End::cap(extent)
+                                } else {
+                                    End::junction(edge - row.gap, row.gap)
+                                };
+                                stroke(pen, mid, start, end);
+                                start = End::junction(edge, row.gap);
+                                budget -= 1;
+                            }
+                            continue;
+                        }
+                        let slots = match visibility {
+                            RuleVisibility::All => row.slots,
+                            RuleVisibility::Around => row.used.saturating_add(1).min(row.slots),
+                            _ => row.used,
+                        };
+                        let count = slots.saturating_sub(1);
+                        let a = previous.map_or(End::cap(row.start), |prev| {
+                            End::junction(row.start, row.start - prev.end)
+                        });
+                        let b = rows
+                            .get(index + 1)
+                            .filter(|next| next.wrapped)
+                            .map_or(End::cap(row.end), |next| {
+                                End::junction(row.end, next.start - row.end)
+                            });
+                        for (slot, pen) in pens(count).take(budget).enumerate() {
                             stroke(
                                 pen,
-                                start.inline,
-                                End::cap(start.block),
-                                End::cap(start.block + rule.size.block),
+                                row.stride.scale_by((slot + 1) as f32) - row.gap / 2,
+                                a,
+                                b,
                             );
                         }
+                        budget = budget.saturating_sub(count);
                     }
                 }
                 SpecificLayoutInfo::Grid(grid) => {

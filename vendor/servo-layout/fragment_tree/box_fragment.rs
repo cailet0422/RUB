@@ -55,10 +55,22 @@ pub(crate) struct ExtraBackground {
     pub rect: PhysicalRect<Au>,
 }
 
+/// The geometry of one decorated row. Keep O(rows) storage instead of
+/// recording a rectangle for every occupied (or empty) column gap.
+#[derive(Clone, Debug, MallocSizeOf)]
+pub(crate) struct ColumnRow {
+    pub start: Au,
+    pub end: Au,
+    pub stride: Au,
+    pub gap: Au,
+    pub slots: usize,
+    pub used: usize,
+    pub wrapped: bool,
+}
+
 #[derive(Clone, Debug, MallocSizeOf)]
 pub(crate) enum SpecificLayoutInfo {
-    /// Center lines of column rules. Allocate only for nonempty painted gaps.
-    Columns(Box<[crate::geom::LogicalRect<Au>]>),
+    Columns(Box<[ColumnRow]>),
     Grid(Box<SpecificTaffyGridInfo>),
     FlexRules(Box<[crate::flexbox::DecoratedLine]>),
     TableCellWithCollapsedBorders,

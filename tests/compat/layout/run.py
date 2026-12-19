@@ -162,6 +162,8 @@ def inspect(browser, steps, report):
                 ]):
                     groups["gaps-" + kind] = [(24 + 76 * index + x, 470 + y, color)
                                                for x, y, color in points]
+                groups["column-wrap"] = [(514, 514, BLUE), (546, 532, BLUE), (490, 523, RED),
+                                          (514, 523, BG if changed else RED)]
                 auto = [RED, BLUE, RED, BLUE] if changed else [BLUE, GREEN, RED, ORANGE]
                 for index, colors in enumerate([auto, auto[::-1], [GREEN, ORANGE] * 2]):
                     groups["gap-pattern-" + str(index)] = [

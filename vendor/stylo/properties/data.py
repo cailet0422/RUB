@@ -607,6 +607,7 @@ class Longhand(Property):
                 "MathShift",
                 "ColumnSpan",
                 "ColumnFill",
+                "column::ColumnWrap",
                 "column::RuleBreak",
                 "column::RuleOverlap",
                 "column::RuleVisibility",

@@ -403,8 +403,41 @@ function gapLists(stage, changed) {
   }
 }
 
+function columnRows() {
+  const words = '<div style="block-size:20px"></div>'.repeat(6);
+  const fixture = extra => box("width:104px;columns:3 / 20px;column-fill:auto;gap:12px 10px;" + extra, words);
+  const rects = el => Array.from(el.children, node => [x(node), y(node)]);
+  const rows = [[0,0],[38,0],[76,0],[0,32],[38,32],[76,32]];
+  sample("columns.height-wrap", [52, rows], () => {
+    const el = fixture("");
+    return [h(el), rects(el)];
+  });
+  sample("columns.explicit-wrap", rows, () => rects(fixture("column-wrap:wrap")));
+  sample("columns.nowrap-overflow", [[0,0],[38,0],[76,0],[114,0],[152,0],[190,0]],
+    () => rects(fixture("column-wrap:nowrap")));
+  sample("columns.wrap-rtl", [[76,0],[38,0],[0,0],[76,32],[38,32],[0,32]],
+    () => rects(fixture("direction:rtl")));
+  sample("columns.wrap-vertical", [[0,0],[0,38],[0,76],[32,0],[32,38],[32,76]],
+    () => rects(fixture("writing-mode:vertical-lr;width:auto;height:104px")));
+  sample("columns.reset-wrap", ["auto","28px 3 / 20px",rows], () => {
+    const el = fixture("column-wrap:nowrap");
+    el.style.columns = "3 28px / 20px";
+    const s = getComputedStyle(el);
+    return [s.columnWrap,s.columns,rects(el)];
+  });
+  sample("columns.height-mutation", [[[0,0],[0,20],[38,0],[38,20],[76,0],[76,20]],rows], () => {
+    const el = fixture("column-height:40px");
+    const first = rects(el);
+    el.style.columnHeight = "20px";
+    return [first,rects(el)];
+  });
+  sample("columns.invalid-height", [false,false,false,false], () =>
+    ["3 / -1px","2 2 / 1em","/ 2px","2 / 25%"].map(v => CSS.supports("columns", v)));
+}
+
 function extended() {
   motionPaths();
+  columnRows();
   const single = "display:grid;grid-template-columns:subgrid;grid-column:1/-1;";
   const tracks = "display:grid;width:96px;grid-template-columns:20px 40px 30px;gap:3px";
   const sub = (parent = tracks, style = "", content = "<i></i>") =>
@@ -989,6 +1022,16 @@ async function stage(name) {
       clipPaths(name, changed);
       gapRules(name, changed);
       gapLists(name, changed);
+      let columns = byId("wrapRules");
+      if (!columns) {
+        columns = document.createElement("div");
+        columns.id = "wrapRules";
+        columns.style.cssText = "top:509px;left:486px;width:88px;columns:3 / 10px;gap:8px;column-fill:auto;" +
+          "column-rule:4px solid #1569d4;row-rule:4px solid #c42255";
+        columns.innerHTML = '<div style="height:10px"></div>'.repeat(6);
+        byId("board").appendChild(columns);
+      }
+      columns.style.rowRuleBreak = changed ? "intersection" : "none";
     }
     byId("edgeGrid").firstChild.firstChild.style.gridColumn = changed ? "-15" : "17";
     byId("flow").style.writingMode = changed ? "vertical-lr" : "vertical-rl";

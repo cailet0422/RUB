@@ -248,19 +248,19 @@ impl PositioningContext {
         mode: WritingMode,
         size: LogicalVec2<Au>,
         offset: Au,
-        stride: Au,
-        starts: &[Au],
+        starts: &[(Au, LogicalVec2<Au>)],
     ) {
         for item in &mut self.absolutes[before.0..] {
             let pos = item.static_position_rect().in_writing_mode(size, mode);
-            let col = starts.partition_point(|s| *s <= pos.rect.start_corner.block);
-            let start = if col == 0 { Au(0) } else { starts[col - 1] };
+            let col = starts.partition_point(|(s, _)| *s <= pos.rect.start_corner.block);
+            let start_corner = if col == 0 {
+                LogicalVec2 { inline: Au(0), block: offset }
+            } else {
+                starts[col - 1].1
+            };
             item.adjust_static_position_rect(
                 &LogicalRect {
-                    start_corner: LogicalVec2 {
-                        inline: stride.scale_by(col as f32),
-                        block: offset - start,
-                    },
+                    start_corner,
                     size,
                 },
                 mode,

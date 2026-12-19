@@ -8,12 +8,13 @@
 
 use style::logical_geometry::WritingMode;
 use style::values::computed::box_::BreakBetween;
+use style::values::computed::column::ColumnWrap;
 use style::values::computed::length::NonNegativeLengthOrAuto;
 use style::values::computed::{ColumnCount, ColumnFill, ColumnSpan};
 use style::values::generics::length::LengthPercentageOrNormal;
 
 use super::*;
-use crate::fragment_tree::SpecificLayoutInfo;
+use crate::fragment_tree::{ColumnRow, SpecificLayoutInfo};
 
 struct Columns {
     width: Au,
@@ -160,6 +161,29 @@ pub(super) fn layout(
 ) -> IndependentFormattingContextLayoutResult {
     let mode = cb.style.writing_mode;
     let columns = Columns::resolve(cb);
+    let c = cb.style.get_column();
+    let desired = match &c.column_height {
+        NonNegativeLengthOrAuto::Auto => None,
+        NonNegativeLengthOrAuto::LengthPercentage(px) => Some(Au::from(px.0)),
+    };
+    let wrap = match c.column_wrap {
+        ColumnWrap::Auto => desired.is_some(),
+        ColumnWrap::Wrap => true,
+        ColumnWrap::Nowrap => false,
+    };
+    let row_gap = if wrap {
+        match cb.style.get_row_gap() {
+            LengthPercentageOrNormal::Normal => {
+                cb.style.get_font().font_size.computed_size().into()
+            }
+            LengthPercentageOrNormal::LengthPercentage(v) => {
+                v.to_used_value(cb.block_size().unwrap_or_default())
+            }
+        }
+    } else {
+        Au(0)
+    };
+    let paint = !c.column_rule_style.none_or_hidden() || !c.row_rule_style.none_or_hidden();
     let mut fragments = FragmentChildren::default();
     let mut offset = Au(0);
     let mut baselines = Baselines::default();
@@ -210,6 +234,7 @@ pub(super) fn layout(
         let mut starts = Vec::new();
         let stride = columns.width + columns.gap;
         let mut last_start = Au(0);
+        let mut row_height = Au(0);
         let (used, height) = if span {
             for item in items {
                 item.logical_rect.start_corner.block += offset;
@@ -217,26 +242,41 @@ pub(super) fn layout(
             (1, full)
         } else {
             let units = units(items, mode);
-            let remaining = cb.block_size().map(|size| (size - offset).max(Au(0)));
-            let auto = cb.style.get_column().column_fill == ColumnFill::Auto;
+            let remaining =
+                desired.or_else(|| cb.block_size().map(|size| (size - offset).max(Au(0))));
+            let auto = c.column_fill == ColumnFill::Auto;
             let limit = match (auto, remaining) {
                 (true, Some(size)) => size,
                 _ => balance(&units, columns.count, full, remaining),
             };
+            let step = remaining.unwrap_or(limit) + row_gap;
             let (used, measured) = distribute(&units, limit, |i, col, start| {
+                let (row, slot) = if wrap {
+                    (col / columns.count, col % columns.count)
+                } else {
+                    (0, col)
+                };
+                let shift = LogicalVec2 {
+                    inline: stride.scale_by(slot as f32),
+                    block: offset + step.scale_by(row as f32) - start,
+                };
                 if before != positioned.len() && start != last_start {
-                    starts.push(start);
+                    starts.push((start, shift));
                 }
                 last_start = start;
-                let rect = &mut items[i].logical_rect;
-                rect.start_corner.inline += stride.scale_by(col as f32);
-                rect.start_corner.block += offset - start;
+                items[i].logical_rect.start_corner += shift;
             });
             let height = if used == 1 { full } else { measured };
-            (
-                used,
-                remaining.map_or(height, |max| if auto { max } else { height.min(max) }),
-            )
+            let extra_rows = if wrap { (used - 1) / columns.count } else { 0 };
+            let last = remaining.map_or(height, |max| {
+                if auto || desired.is_some() || extra_rows > 0 {
+                    max
+                } else {
+                    height.min(max)
+                }
+            });
+            row_height = if extra_rows > 0 { step - row_gap } else { last };
+            (used, step.scale_by(extra_rows as f32) + last)
         };
         if before != positioned.len() {
             positioned.adjust_for_columns(
@@ -247,7 +287,6 @@ pub(super) fn layout(
                     block: full,
                 },
                 offset,
-                stride,
                 &starts,
             );
         }
@@ -255,27 +294,39 @@ pub(super) fn layout(
             baselines.first = result.baselines.first.map(|baseline| baseline + offset);
         }
         if let Some(last) = result.baselines.last {
-            baselines.last = Some(last + offset - last_start);
+            let row = if wrap && !span {
+                (used - 1) / columns.count
+            } else {
+                0
+            };
+            baselines.last =
+                Some(last + offset + (row_height + row_gap).scale_by(row as f32) - last_start);
         }
-        if !cb.style.get_column().column_rule_style.none_or_hidden() {
-            for col in 1..used {
+        if paint && !span {
+            let count = if wrap {
+                columns.count
+            } else {
+                columns.count.max(used)
+            };
+            let rows = 1 + (used - 1) / count;
+            for row in 0..rows.min(4096) {
                 if rules.len() >= 4096 {
                     break;
                 }
-                let extent = if offset == Au(0) && !span {
-                    cb.block_size().unwrap_or(height)
+                let start = offset + (row_height + row_gap).scale_by(row as f32);
+                let end = if desired.is_none() && row == 0 && rows == 1 && offset == Au(0) {
+                    cb.block_size().unwrap_or(row_height)
                 } else {
-                    height
+                    start + row_height
                 };
-                rules.push(LogicalRect {
-                    start_corner: LogicalVec2 {
-                        inline: stride.scale_by(col as f32) - columns.gap / 2,
-                        block: offset,
-                    },
-                    size: LogicalVec2 {
-                        inline: Au(0),
-                        block: extent,
-                    },
+                rules.push(ColumnRow {
+                    start,
+                    end,
+                    stride,
+                    gap: columns.gap,
+                    slots: count as usize,
+                    used: (used - row * count).min(count) as usize,
+                    wrapped: row > 0,
                 });
             }
         }

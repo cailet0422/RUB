@@ -773,6 +773,25 @@ animation_type = "discrete"
 spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-style"
 affects = "paint"
 
+[column-height]
+type = "length::NonNegativeLengthOrAuto"
+initial = "computed::length::NonNegativeLengthOrAuto::auto()"
+struct = "column"
+servo_pref = "layout.css.columns.enabled"
+spec = "https://drafts.csswg.org/css-multicol-2/#propdef-column-height"
+servo_restyle_damage = "rebuild_box"
+affects = "layout"
+
+[column-wrap]
+type = "column::ColumnWrap"
+initial = "computed::column::ColumnWrap::Auto"
+struct = "column"
+servo_pref = "layout.css.columns.enabled"
+spec = "https://drafts.csswg.org/css-multicol-2/#propdef-column-wrap"
+servo_restyle_damage = "rebuild_box"
+animation_type = "discrete"
+affects = "layout"
+
 [column-width]
 type = "length::NonNegativeLengthOrAuto"
 initial = "computed::length::NonNegativeLengthOrAuto::auto()"

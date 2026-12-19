@@ -718,7 +718,7 @@ pub mod columns {
     pub use crate::properties::generated::shorthands::columns::*;
 
     use super::*;
-    use crate::properties::longhands::{column_count, column_width};
+    use crate::properties::longhands::{column_count, column_height, column_width, column_wrap};
 
     pub fn parse_value(
         context: &ParserContext,
@@ -759,9 +759,16 @@ pub mod columns {
         if values == 0 || values > 2 {
             Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError))
         } else {
+            let column_height = if input.try_parse(|i| i.expect_delim('/')).is_ok() {
+                Some(column_height::parse(context, input)?)
+            } else {
+                None
+            };
             Ok(expanded! {
                 column_count: unwrap_or_initial!(column_count),
                 column_width: unwrap_or_initial!(column_width),
+                column_height: unwrap_or_initial!(column_height),
+                column_wrap: column_wrap::get_initial_specified_value(),
             })
         }
     }
@@ -771,13 +778,22 @@ pub mod columns {
         where
             W: fmt::Write,
         {
-            if self.column_width.is_auto() {
-                return self.column_count.to_css(dest);
+            // column-wrap is reset-only and cannot be expressed in this shorthand.
+            if *self.column_wrap != specified::column::ColumnWrap::Auto {
+                return Ok(());
             }
-            self.column_width.to_css(dest)?;
-            if !self.column_count.is_auto() {
-                dest.write_char(' ')?;
+            if self.column_width.is_auto() {
                 self.column_count.to_css(dest)?;
+            } else {
+                self.column_width.to_css(dest)?;
+                if !self.column_count.is_auto() {
+                    dest.write_char(' ')?;
+                    self.column_count.to_css(dest)?;
+                }
+            }
+            if !self.column_height.is_auto() {
+                dest.write_str(" / ")?;
+                self.column_height.to_css(dest)?;
             }
             Ok(())
         }

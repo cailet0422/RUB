@@ -65,6 +65,22 @@ pub enum ColumnSpan {
     All,
 }
 
+/// Overflow direction for a multicol container.
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, FromPrimitive, Hash, MallocSizeOf,
+    Parse, PartialEq, Serialize, SpecifiedValueInfo, ToComputedValue, ToCss,
+    ToResolvedValue, ToShmem, ToTyped,
+)]
+#[repr(u8)]
+pub enum ColumnWrap {
+    /// Wrap when the column height is specified.
+    Auto,
+    /// Create additional rows in the block direction.
+    Wrap,
+    /// Create additional columns in the inline direction.
+    Nowrap,
+}
+
 /// Specified rule endpoint offset.
 pub type GapInset = crate::values::generics::column::GenericGapInset<super::LengthPercentage>;
 
