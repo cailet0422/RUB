@@ -152,6 +152,16 @@ def inspect(browser, steps, report):
                         (24 + 76 * n + (96 if n >= 6 else 0) + u, 392 + v, GREEN if bit == "1" else BG)
                         for (u, v), bit in zip(points, mask, strict=True)
                     ]
+                for index, (kind, points) in enumerate([
+                    ("grid", [(26, 8, BLUE), (8, 26, RED), (26, 26, BLUE if changed else RED)]),
+                    ("inset", [(26, 3, BG), (26, 10, BLUE), (26, 26, BG), (42, 26, RED)]),
+                    ("flex-row", [(26, 8, BLUE), (26, 44, BLUE), (8, 26, RED)]),
+                    ("flex-column", [(8, 26, RED), (44, 26, RED), (26, 8, BLUE)]),
+                    ("rtl", [(48, 26, BG), (4, 26, RED), (26, 8, BLUE)]),
+                    ("occupied", [(26, 8, BLUE), (26, 44, BLUE if changed else BG)]),
+                ]):
+                    groups["gaps-" + kind] = [(24 + 76 * index + x, 470 + y, color)
+                                               for x, y, color in points]
                 if name in ("initial", "zoom"):
                     groups["last-baseline"] = [(504, 408, ORANGE), (504, 436, RED)]
             for label, points in groups.items():

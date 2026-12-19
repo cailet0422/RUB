@@ -821,6 +821,10 @@ impl FlexContainer {
         let inline_axis_is_main_axis = self.config.flex_axis == FlexAxis::Row;
         let mut baseline_alignment_participating_baselines = Baselines::default();
         let mut all_baselines = Baselines::default();
+        let rule_style = self.style.get_column();
+        let paint_gaps = !rule_style.column_rule_style.none_or_hidden() ||
+            !rule_style.row_rule_style.none_or_hidden();
+        let mut rules = paint_gaps.then(Vec::new);
         let mut flex_item_fragments = initial_line_layouts.into_iter().enumerate().flat_map(
             |(index, initial_line_layout)| {
                 // We call `allocate_free_cross_space_for_flex_line` for each line to avoid having
@@ -899,6 +903,21 @@ impl FlexContainer {
                 for (fragment_and_rect, _) in &mut final_line_layout.item_fragments {
                     fragment_and_rect.logical_rect.start_corner += flow_relative_line_position;
                 }
+                if let Some(lines) = &mut rules && lines.len() < 4096 {
+                    let start = if inline_axis_is_main_axis {
+                        flow_relative_line_position.block
+                    } else {
+                        flow_relative_line_position.inline
+                    };
+                    lines.push(DecoratedLine::new(
+                        inline_axis_is_main_axis,
+                        start,
+                        final_line_cross_size,
+                        self.style.writing_mode,
+                        &final_line_layout.item_fragments,
+                        self.config.flex_direction_is_reversed,
+                    ));
+                }
                 final_line_layout.item_fragments
             },
         );
@@ -935,6 +954,10 @@ impl FlexContainer {
 
         // There should be no more flex items
         assert!(flex_item_fragments.next().is_none());
+        drop(flex_item_fragments);
+        if flex_wrap_is_reversed && let Some(lines) = &mut rules {
+            lines.reverse();
+        }
 
         let baselines = Baselines {
             first: baseline_alignment_participating_baselines
@@ -965,7 +988,7 @@ impl FlexContainer {
             content_inline_size_for_table: None,
             baselines,
             depends_on_block_constraints,
-            specific_layout_info: None,
+            specific_layout_info: rules.map(|v| SpecificLayoutInfo::FlexRules(v.into_boxed_slice())),
             collapsible_margins_in_children: CollapsedBlockMargins::zero(),
         }
     }
@@ -2819,5 +2842,46 @@ impl FlexItemBox {
         self.independent_formatting_context
             .inline_content_sizes(flex_context.layout_context, &constraint_space)
             .sizes
+    }
+}
+
+// Preserve each final flex line and its real margin-box gaps, including
+// distributed free space. Nothing is collected unless a rule is visible.
+#[derive(Clone, Debug, malloc_size_of_derive::MallocSizeOf)]
+pub(crate) struct DecoratedLine {
+    pub column_gaps: bool,
+    pub cross_start: Au,
+    pub cross_end: Au,
+    pub gaps: Vec<(Au, Au)>,
+}
+
+impl DecoratedLine {
+    pub(crate) fn new(
+        column_gaps: bool,
+        cross_start: Au,
+        cross_size: Au,
+        mode: WritingMode,
+        items: &[(FragmentAndLogicalRect, PositioningContext)],
+        reverse: bool,
+    ) -> Self {
+        let mut gaps = Vec::with_capacity(items.len().saturating_sub(1).min(4096));
+        let mut end = None;
+        for i in 0..items.len().min(4097) {
+            let index = if reverse { items.len() - i - 1 } else { i };
+            let f = &items[index].0;
+            let Some(b) = f.fragment.retrieve_box_fragment() else { continue };
+            let margin = LogicalSides::from_physical(&(b.padding() + b.border() + b.margin()), mode);
+            let rect = f.logical_rect.inflate(&margin);
+            let (start, size) = if column_gaps {
+                (rect.start_corner.inline, rect.size.inline)
+            } else {
+                (rect.start_corner.block, rect.size.block)
+            };
+            if let Some(previous) = end {
+                gaps.push((previous, start));
+            }
+            end = Some(start + size);
+        }
+        Self { column_gaps, cross_start, cross_end: cross_start + cross_size, gaps }
     }
 }

@@ -621,6 +621,158 @@ initial_specified_value = "specified::BorderSideWidth::medium()"
 spec = "https://drafts.csswg.org/css-multicol/#propdef-column-rule-width"
 affects = "layout"
 
+[column-rule-inset-cap-start]
+engine = "servo"
+type = "column::GapInset"
+initial = "computed::column::GapInset::LengthPercentage(computed::LengthPercentage::zero())"
+struct = "column"
+servo_restyle_damage = "repaint"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-column-rule-inset-cap-start"
+affects = "paint"
+
+[column-rule-inset-cap-end]
+engine = "servo"
+type = "column::GapInset"
+initial = "computed::column::GapInset::LengthPercentage(computed::LengthPercentage::zero())"
+struct = "column"
+servo_restyle_damage = "repaint"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-column-rule-inset-cap-end"
+affects = "paint"
+
+[column-rule-inset-junction-start]
+engine = "servo"
+type = "column::GapInset"
+initial = "computed::column::GapInset::LengthPercentage(computed::LengthPercentage::zero())"
+struct = "column"
+servo_restyle_damage = "repaint"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-column-rule-inset-junction-start"
+affects = "paint"
+
+[column-rule-inset-junction-end]
+engine = "servo"
+type = "column::GapInset"
+initial = "computed::column::GapInset::LengthPercentage(computed::LengthPercentage::zero())"
+struct = "column"
+servo_restyle_damage = "repaint"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-column-rule-inset-junction-end"
+affects = "paint"
+
+[column-rule-break]
+engine = "servo"
+type = "column::RuleBreak"
+initial = "computed::column::RuleBreak::Normal"
+struct = "column"
+servo_restyle_damage = "repaint"
+animation_type = "discrete"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-column-rule-break"
+affects = "paint"
+
+[column-rule-visibility-items]
+engine = "servo"
+type = "column::RuleVisibility"
+initial = "computed::column::RuleVisibility::Normal"
+struct = "column"
+servo_restyle_damage = "repaint"
+animation_type = "discrete"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-column-rule-visibility-items"
+affects = "paint"
+
+[row-rule-inset-cap-start]
+engine = "servo"
+type = "column::GapInset"
+initial = "computed::column::GapInset::LengthPercentage(computed::LengthPercentage::zero())"
+struct = "column"
+servo_restyle_damage = "repaint"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-inset-cap-start"
+affects = "paint"
+
+[row-rule-inset-cap-end]
+engine = "servo"
+type = "column::GapInset"
+initial = "computed::column::GapInset::LengthPercentage(computed::LengthPercentage::zero())"
+struct = "column"
+servo_restyle_damage = "repaint"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-inset-cap-end"
+affects = "paint"
+
+[row-rule-inset-junction-start]
+engine = "servo"
+type = "column::GapInset"
+initial = "computed::column::GapInset::LengthPercentage(computed::LengthPercentage::zero())"
+struct = "column"
+servo_restyle_damage = "repaint"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-inset-junction-start"
+affects = "paint"
+
+[row-rule-inset-junction-end]
+engine = "servo"
+type = "column::GapInset"
+initial = "computed::column::GapInset::LengthPercentage(computed::LengthPercentage::zero())"
+struct = "column"
+servo_restyle_damage = "repaint"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-inset-junction-end"
+affects = "paint"
+
+[row-rule-break]
+engine = "servo"
+type = "column::RuleBreak"
+initial = "computed::column::RuleBreak::Normal"
+struct = "column"
+servo_restyle_damage = "repaint"
+animation_type = "discrete"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-break"
+affects = "paint"
+
+[row-rule-visibility-items]
+engine = "servo"
+type = "column::RuleVisibility"
+initial = "computed::column::RuleVisibility::Normal"
+struct = "column"
+servo_restyle_damage = "repaint"
+animation_type = "discrete"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-visibility-items"
+affects = "paint"
+
+[rule-overlap]
+engine = "servo"
+type = "column::RuleOverlap"
+initial = "computed::column::RuleOverlap::RowOverColumn"
+struct = "column"
+servo_restyle_damage = "repaint"
+animation_type = "discrete"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-rule-overlap"
+affects = "paint"
+
+[row-rule-width]
+engine = "servo"
+type = "BorderSideWidth"
+initial = "computed::BorderSideWidth::medium()"
+struct = "column"
+servo_restyle_damage = "repaint"
+initial_specified_value = "specified::BorderSideWidth::medium()"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-width"
+affects = "paint"
+
+[row-rule-color]
+engine = "servo"
+type = "Color"
+initial = "computed_value::T::currentcolor()"
+struct = "column"
+servo_restyle_damage = "repaint"
+ignored_when_colors_disabled = true
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-color"
+affects = "paint"
+
+[row-rule-style]
+engine = "servo"
+type = "BorderStyle"
+initial = "computed::BorderStyle::None"
+struct = "column"
+servo_restyle_damage = "rebuild_box"
+animation_type = "discrete"
+spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-style"
+affects = "paint"
+
 [column-width]
 type = "length::NonNegativeLengthOrAuto"
 initial = "computed::length::NonNegativeLengthOrAuto::auto()"

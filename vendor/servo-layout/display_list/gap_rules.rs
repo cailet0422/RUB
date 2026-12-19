@@ -1,0 +1,349 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! CSS Gap Decorations. Work in the content box's logical coordinates so the
+//! rule endpoints follow writing direction. Share the final stroke between
+//! grid, multi-column layout and flex lines.
+
+use style::values::computed::column::{GapInset, RuleBreak, RuleOverlap, RuleVisibility};
+
+use super::*;
+use crate::geom::{LogicalRect, LogicalSides, LogicalVec2};
+
+const MAX_RULES: usize = 8192;
+const MAX_CELLS: usize = 65536;
+
+#[derive(Clone, Copy)]
+struct End {
+    position: Au,
+    // None denotes the outer edge, Some(0) a zero-sized gap.
+    gap: Option<Au>,
+}
+
+impl End {
+    fn cap(position: Au) -> Self {
+        Self {
+            position,
+            gap: None,
+        }
+    }
+
+    fn junction(position: Au, gap: Au) -> Self {
+        Self {
+            position,
+            gap: Some(gap.max(Au(0))),
+        }
+    }
+
+    fn inset(self, cap: &GapInset, junction: &GapInset, other: Au) -> Au {
+        let value = if self.gap.is_some() { junction } else { cap };
+        match value {
+            GapInset::LengthPercentage(v) => v.to_used_value(self.gap.unwrap_or(Au(0))),
+            GapInset::OverlapJoin => self.gap.map_or(Au(0), |gap| -(gap + other) / 2),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Cells {
+    entries: Vec<u8>,
+    columns: usize,
+}
+
+impl Cells {
+    const USED: u8 = 1;
+    const CROSS_COLUMN: u8 = 2;
+    const CROSS_ROW: u8 = 4;
+
+    // Never allocate proportional to an unbounded implicit grid or iterate
+    // over arbitrarily many overlapping spans.
+    fn new(grid: &crate::taffy::SpecificTaffyGridInfo) -> Self {
+        let g = &grid.info;
+        let columns = g.columns.positions.len();
+        let rows = g.rows.positions.len();
+        let size = rows.saturating_mul(columns);
+        if size > MAX_CELLS || g.items.is_empty() {
+            return Self::default();
+        }
+        let mut entries = vec![0; size];
+        let mut budget = MAX_CELLS * 4;
+        for item in &g.items {
+            let x = item.column_start.saturating_sub(1) as usize;
+            let y = item.row_start.saturating_sub(1) as usize;
+            let right = (item.column_end.saturating_sub(1) as usize).min(columns);
+            let bottom = (item.row_end.saturating_sub(1) as usize).min(rows);
+            let cost = right
+                .saturating_sub(x)
+                .saturating_mul(bottom.saturating_sub(y));
+            if cost > budget {
+                return Self::default();
+            }
+            budget -= cost;
+            for r in y..bottom {
+                for c in x..right {
+                    let mut flags = Self::USED;
+                    if c > x {
+                        flags |= Self::CROSS_COLUMN;
+                    }
+                    if r > y {
+                        flags |= Self::CROSS_ROW;
+                    }
+                    entries[r * columns + c] |= flags;
+                }
+            }
+        }
+        Self { entries, columns }
+    }
+
+    fn visible(&self, column: bool, line: usize, track: usize, visibility: RuleVisibility) -> bool {
+        if self.entries.is_empty() {
+            return !matches!(visibility, RuleVisibility::Between | RuleVisibility::Around);
+        }
+        let (i, delta, bit) = if column {
+            (track * self.columns + line, 1, Self::CROSS_COLUMN)
+        } else {
+            (line * self.columns + track, self.columns, Self::CROSS_ROW)
+        };
+        if self.entries[i] & bit != 0 {
+            return false;
+        }
+        let before = self.entries[i - delta] & Self::USED != 0;
+        let after = self.entries[i] & Self::USED != 0;
+        match visibility {
+            RuleVisibility::Between => before && after,
+            RuleVisibility::Around => before || after,
+            _ => true,
+        }
+    }
+}
+
+impl BuilderForBoxFragment<'_> {
+    pub(super) fn build_gap_rules(&self, builder: &mut DisplayListBuilder, state: &TraversalState) {
+        let style = self.fragment.style();
+        let c = style.get_column();
+        if c.column_rule_style.none_or_hidden() && c.row_rule_style.none_or_hidden() {
+            return;
+        }
+        let info = self.fragment.specific_layout_info();
+        let Some(info) = info.as_deref() else { return };
+        let content = self.fragment.content_rect();
+        let mode = style.writing_mode;
+        let size = LogicalVec2::from_physical_size(&content.size, mode);
+        let origin = content.origin.to_vector() + self.containing_block_origin.to_vector();
+        let cells = match info {
+            SpecificLayoutInfo::Grid(g) => Cells::new(g),
+            _ => Cells::default(),
+        };
+        let first_column = matches!(c.rule_overlap, RuleOverlap::RowOverColumn);
+        let mut remaining = MAX_RULES;
+        for column in [first_column, !first_column] {
+            let (
+                kind,
+                color,
+                width,
+                other,
+                breaks,
+                visibility,
+                cap_start,
+                cap_end,
+                join_start,
+                join_end,
+            ) = if column {
+                (
+                    c.column_rule_style,
+                    &c.column_rule_color,
+                    c.column_rule_width.0,
+                    c.row_rule_width.0,
+                    c.column_rule_break,
+                    c.column_rule_visibility_items,
+                    &c.column_rule_inset_cap_start,
+                    &c.column_rule_inset_cap_end,
+                    &c.column_rule_inset_junction_start,
+                    &c.column_rule_inset_junction_end,
+                )
+            } else {
+                (
+                    c.row_rule_style,
+                    &c.row_rule_color,
+                    c.row_rule_width.0,
+                    c.column_rule_width.0,
+                    c.row_rule_break,
+                    c.row_rule_visibility_items,
+                    &c.row_rule_inset_cap_start,
+                    &c.row_rule_inset_cap_end,
+                    &c.row_rule_inset_junction_start,
+                    &c.row_rule_inset_junction_end,
+                )
+            };
+            if kind.none_or_hidden() || width <= Au(0) {
+                continue;
+            }
+            let kind = match kind {
+                BorderStyle::Inset => BorderStyle::Ridge,
+                BorderStyle::Outset => BorderStyle::Groove,
+                v => v,
+            };
+            let side =
+                self.build_border_side(BorderStyleColor::new(kind, style.resolve_color(color)));
+            let mut widths = PhysicalSides::new(Au(0), Au(0), Au(0), Au(0));
+            if mode.is_horizontal() == column {
+                widths.left = width
+            } else {
+                widths.top = width
+            }
+            let details = wr::BorderDetails::Normal(wr::NormalBorder {
+                top: side,
+                right: side,
+                bottom: side,
+                left: side,
+                radius: wr::BorderRadius::default(),
+                do_aa: true,
+            });
+            let extent = if column { size.block } else { size.inline };
+            let mut stroke = |mid: Au, a: End, b: End| {
+                if remaining == 0 {
+                    return;
+                }
+                remaining -= 1;
+                let begin = a.position + a.inset(cap_start, join_start, other);
+                let end = b.position - b.inset(cap_end, join_end, other);
+                if end <= begin {
+                    return;
+                }
+                let corner = mid - width / 2;
+                let line = if column {
+                    LogicalRect {
+                        start_corner: LogicalVec2 {
+                            inline: corner,
+                            block: begin,
+                        },
+                        size: LogicalVec2 {
+                            inline: width,
+                            block: end - begin,
+                        },
+                    }
+                } else {
+                    LogicalRect {
+                        start_corner: LogicalVec2 {
+                            inline: begin,
+                            block: corner,
+                        },
+                        size: LogicalVec2 {
+                            inline: end - begin,
+                            block: width,
+                        },
+                    }
+                };
+                let rect = line
+                    .as_physical(mode, size)
+                    .translate(origin)
+                    .to_webrender();
+                let common = builder.common_properties(state, rect, style);
+                builder
+                    .wr()
+                    .push_border(&common, rect, widths.to_webrender(), details);
+            };
+            match info {
+                SpecificLayoutInfo::Columns(rules) if column => {
+                    for rule in rules.iter() {
+                        let start = rule.start_corner;
+                        stroke(
+                            start.inline,
+                            End::cap(start.block),
+                            End::cap(start.block + rule.size.block),
+                        );
+                    }
+                }
+                SpecificLayoutInfo::Grid(grid) => {
+                    let g = &grid.info;
+                    let (tracks, cross) = if column {
+                        (&g.columns.positions, &g.rows.positions)
+                    } else {
+                        (&g.rows.positions, &g.columns.positions)
+                    };
+                    let padding = LogicalSides::from_physical(
+                        &(self.fragment.border() + self.fragment.padding()),
+                        mode,
+                    );
+                    let (offset, other_offset) = if column {
+                        (padding.inline_start, padding.block_start)
+                    } else {
+                        (padding.block_start, padding.inline_start)
+                    };
+                    let split = matches!(breaks, RuleBreak::Intersection);
+                    let continuous = !split
+                        && cells.entries.is_empty()
+                        && !matches!(visibility, RuleVisibility::Between | RuleVisibility::Around);
+                    let mut budget = MAX_CELLS * 2;
+                    for (n, pair) in tracks.windows(2).take(MAX_RULES).enumerate() {
+                        let mid = Au::from_f32_px((pair[0].end + pair[1].start) * 0.5) - offset;
+                        if continuous || cross.is_empty() {
+                            stroke(mid, End::cap(Au(0)), End::cap(extent));
+                            continue;
+                        }
+                        if budget < cross.len() {
+                            break;
+                        }
+                        budget -= cross.len();
+                        let edge = |i: usize, start: bool| {
+                            if i == 0 {
+                                return End::cap(Au(0));
+                            }
+                            if i == cross.len() {
+                                return End::cap(extent);
+                            }
+                            let a = Au::from_f32_px(cross[i - 1].end) - other_offset;
+                            let b = Au::from_f32_px(cross[i].start) - other_offset;
+                            End::junction(if start { b } else { a }, b - a)
+                        };
+                        let mut begin = None;
+                        for i in 0..cross.len() {
+                            if cells.visible(column, n + 1, i, visibility) {
+                                begin.get_or_insert(i);
+                                if split || i + 1 == cross.len() {
+                                    if let Some(s) = begin.take() {
+                                        stroke(mid, edge(s, true), edge(i + 1, false))
+                                    }
+                                }
+                            } else if let Some(s) = begin.take() {
+                                stroke(mid, edge(s, true), edge(i, false))
+                            }
+                        }
+                    }
+                }
+                SpecificLayoutInfo::FlexRules(lines) => {
+                    for (i, line) in lines.iter().enumerate() {
+                        if column != line.column_gaps {
+                            if let Some(next) = lines.get(i + 1) {
+                                stroke(
+                                    (line.cross_end + next.cross_start) / 2,
+                                    End::cap(Au(0)),
+                                    End::cap(extent),
+                                );
+                            }
+                            continue;
+                        }
+                        let first = if i == 0 {
+                            End::cap(Au(0))
+                        } else {
+                            End::junction(
+                                line.cross_start,
+                                line.cross_start - lines[i - 1].cross_end,
+                            )
+                        };
+                        let last = if let Some(next) = lines.get(i + 1) {
+                            End::junction(line.cross_end, next.cross_start - line.cross_end)
+                        } else {
+                            End::cap(extent)
+                        };
+                        for &(a, b) in &line.gaps {
+                            stroke((a + b) / 2, first, last)
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

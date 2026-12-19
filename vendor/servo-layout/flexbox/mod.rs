@@ -28,6 +28,7 @@ use crate::positioned::AbsolutelyPositionedBox;
 
 mod geom;
 mod layout;
+pub(crate) use layout::DecoratedLine;
 
 /// A structure to hold the configuration of a flex container for use during layout
 /// and preferred width calculation.

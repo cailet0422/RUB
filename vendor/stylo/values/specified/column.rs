@@ -64,3 +64,48 @@ pub enum ColumnSpan {
     None,
     All,
 }
+
+/// Specified rule endpoint offset.
+pub type GapInset = crate::values::generics::column::GenericGapInset<super::LengthPercentage>;
+
+/// CSS Gap Decorations Level 1
+#[allow(missing_docs)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, FromPrimitive, Hash, MallocSizeOf,
+    Parse, PartialEq, Serialize, SpecifiedValueInfo, ToComputedValue, ToCss,
+    ToResolvedValue, ToShmem, ToTyped,
+)]
+#[repr(u8)]
+pub enum RuleBreak {
+    Normal,
+    None,
+    Intersection,
+}
+
+/// CSS Gap Decorations Level 1
+#[allow(missing_docs)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, FromPrimitive, Hash, MallocSizeOf,
+    Parse, PartialEq, Serialize, SpecifiedValueInfo, ToComputedValue, ToCss,
+    ToResolvedValue, ToShmem, ToTyped,
+)]
+#[repr(u8)]
+pub enum RuleOverlap {
+    RowOverColumn,
+    ColumnOverRow,
+}
+
+/// CSS Gap Decorations Level 1
+#[allow(missing_docs)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, FromPrimitive, Hash, MallocSizeOf,
+    Parse, PartialEq, Serialize, SpecifiedValueInfo, ToComputedValue, ToCss,
+    ToResolvedValue, ToShmem, ToTyped,
+)]
+#[repr(u8)]
+pub enum RuleVisibility {
+    Normal,
+    Between,
+    Around,
+    All,
+}

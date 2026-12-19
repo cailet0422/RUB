@@ -60,6 +60,7 @@ pub(crate) enum SpecificLayoutInfo {
     /// Center lines of column rules. Allocate only for nonempty painted gaps.
     Columns(Box<[crate::geom::LogicalRect<Au>]>),
     Grid(Box<SpecificTaffyGridInfo>),
+    FlexRules(Box<[crate::flexbox::DecoratedLine]>),
     TableCellWithCollapsedBorders,
     TableGridWithCollapsedBorders(Box<SpecificTableGridInfo>),
     TableWrapper,

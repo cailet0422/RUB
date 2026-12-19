@@ -75,6 +75,7 @@ mod clip;
 pub(crate) use clip::{compute_shape_radius_for_circle, compute_shape_radius_for_ellipse, resolve_inset};
 mod conversions;
 pub(crate) mod corners;
+mod gap_rules;
 mod gradient;
 mod hit_test;
 mod mask;
@@ -1834,7 +1835,7 @@ impl<'a> BuilderForBoxFragment<'a> {
 
         self.build_backdrop_filter(builder, state);
         self.build_background(builder, state);
-        self.build_column_rules(builder, state);
+        self.build_gap_rules(builder, state);
         self.build_box_shadow(builder, state);
         if !self.fragment.is_table_grid_with_collapsed_borders() {
             self.build_border(builder, state);
@@ -2235,59 +2236,6 @@ impl<'a> BuilderForBoxFragment<'a> {
                 BorderStyle::Inset => wr::BorderStyle::Inset,
                 BorderStyle::Outset => wr::BorderStyle::Outset,
             },
-        }
-    }
-
-    fn build_column_rules(
-        &self,
-        builder: &mut DisplayListBuilder,
-        state: &TraversalState,
-    ) {
-        let style = self.fragment.style();
-        let column = style.get_column();
-        if column.column_rule_style.none_or_hidden() || !column.is_multicol() {
-            return;
-        }
-        let layout_info = self.fragment.specific_layout_info();
-        let Some(SpecificLayoutInfo::Columns(rules)) = layout_info.as_deref() else {
-            return;
-        };
-        let width = column.column_rule_width.0;
-        if width == Au(0) {
-            return;
-        }
-        let border_style = match column.column_rule_style {
-            BorderStyle::Inset => BorderStyle::Ridge,
-            BorderStyle::Outset => BorderStyle::Groove,
-            other => other,
-        };
-        let side = self.build_border_side(BorderStyleColor::new(
-            border_style, style.resolve_color(&column.column_rule_color)
-        ));
-        let mut widths = PhysicalSides::new(Au(0),Au(0),Au(0),Au(0));
-        if style.writing_mode.is_horizontal() {
-            widths.left = width;
-        } else {
-            widths.top = width;
-        }
-        let content = self.fragment.content_rect();
-        let size = crate::geom::LogicalVec2::from_physical_size(&content.size,style.writing_mode);
-        for rule in rules.iter() {
-            if rule.size.block <= Au(0) { continue; }
-            let mut rule = *rule;
-            rule.size.inline = width;
-            rule.start_corner.inline -= width/2;
-            let rect = rule.as_physical(style.writing_mode,size)
-                .translate(content.origin.to_vector())
-                .translate(self.containing_block_origin.to_vector())
-                .to_webrender();
-            let common = builder.common_properties(state,rect,style);
-            let details = wr::BorderDetails::Normal(wr::NormalBorder {
-                top: side, right:side, bottom:side, left:side,
-                radius:wr::BorderRadius::default(),
-                do_aa:true,
-            });
-            builder.wr().push_border(&common,rect,widths.to_webrender(),details);
         }
     }
 

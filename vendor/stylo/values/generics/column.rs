@@ -42,3 +42,18 @@ impl<I> ColumnCount<I> {
         matches!(self, ColumnCount::Auto)
     }
 }
+
+/// Offset at an outer rule cap or at an intersection with another rule.
+#[derive(
+    Animate, Clone, ComputeSquaredDistance, Copy, Debug, MallocSizeOf, Parse,
+    PartialEq, SpecifiedValueInfo, ToAnimatedValue, ToAnimatedZero, ToComputedValue,
+    ToCss, ToResolvedValue, ToShmem, ToTyped,
+)]
+#[repr(C, u8)]
+pub enum GenericGapInset<L> {
+    /// Positive values shorten the line.
+    LengthPercentage(L),
+    /// Extend through the perpendicular line at the intersection.
+    #[animation(error)]
+    OverlapJoin,
+}

@@ -327,6 +327,38 @@ function clipPaths(stage, changed) {
   });
 }
 
+function gapRules(stage, changed) {
+  const grid = "display:grid;grid:20px 20px / 20px 20px;";
+  const flex = "display:flex;flex-wrap:wrap;";
+  const style = [
+    grid,
+    grid + "rule-break:intersection;rule-inset:8px;",
+    flex,
+    flex + "flex-direction:column;",
+    grid + "direction:rtl;row-rule-inset-start:12px;",
+    grid + "column-rule-visibility-items:between;",
+  ];
+  for (const [i, mode] of style.entries()) {
+    let box = byId("gaps" + i);
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "gaps" + i;
+      box.style.cssText = "top:470px;left:" + (24 + i*76) + "px;width:52px;height:52px;gap:12px;" +
+        "column-rule:6px solid #1569d4;row-rule:6px solid #c42255;" + mode;
+      box.innerHTML = '<b style="width:20px;height:20px"></b>'.repeat(i === 5 ? 3 : 4);
+      byId("board").appendChild(box);
+    }
+    box.style.ruleOverlap = changed ? "column-over-row" : "row-over-column";
+    if (i === 5) {
+      box.style.columnRuleVisibilityItems = changed ? "around" : "between";
+    }
+    if (!i) {
+      sample("gap.layout-" + stage, [[0,0,20,20],[32,32,20,20]], () =>
+        [metrics(box.firstChild),metrics(box.lastChild)]);
+    }
+  }
+}
+
 function extended() {
   motionPaths();
   const single = "display:grid;grid-template-columns:subgrid;grid-column:1/-1;";
@@ -909,7 +941,10 @@ async function stage(name) {
   byId("relation").firstChild.className = ["narrow","zoom"].includes(name) ? "hot" : "";
   if (location.hash === "#extended") {
     const changed = ["narrow","zoom"].includes(name);
-    if (name !== "done") clipPaths(name, changed);
+    if (name !== "done") {
+      clipPaths(name, changed);
+      gapRules(name, changed);
+    }
     byId("edgeGrid").firstChild.firstChild.style.gridColumn = changed ? "-15" : "17";
     byId("flow").style.writingMode = changed ? "vertical-lr" : "vertical-rl";
   }

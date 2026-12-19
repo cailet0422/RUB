@@ -818,6 +818,179 @@ pub mod column_rule {
     }
 }
 
+// CSS Gap Decorations. Share parsing and canonical serialization across
+// both axes. A bidirectional shorthand is empty when its two axes differ.
+#[cfg(feature = "servo")]
+pub mod row_rule {
+    pub use crate::properties::generated::shorthands::row_rule::*;
+    use super::*;
+
+    pub fn parse_value(context: &ParserContext, input: &mut Parser) -> Result<Longhands, ParseError> {
+        let v = super::column_rule::parse_value(context, input)?;
+        Ok(Longhands {
+            row_rule_width: v.column_rule_width,
+            row_rule_style: v.column_rule_style,
+            row_rule_color: v.column_rule_color,
+        })
+    }
+}
+
+#[cfg(feature = "servo")]
+pub mod rule {
+    pub use crate::properties::generated::shorthands::rule::*;
+    use super::*;
+
+    pub fn parse_value(context: &ParserContext, input: &mut Parser) -> Result<Longhands, ParseError> {
+        let v = super::column_rule::parse_value(context, input)?;
+        Ok(Longhands {
+            row_rule_width: v.column_rule_width.clone(),
+            row_rule_style: v.column_rule_style.clone(),
+            row_rule_color: v.column_rule_color.clone(),
+            column_rule_width: v.column_rule_width,
+            column_rule_style: v.column_rule_style,
+            column_rule_color: v.column_rule_color,
+        })
+    }
+
+    impl ToCss for LonghandsToSerialize<'_> {
+        fn to_css<W: Write>(&self, dest: &mut CssWriter<W>) -> fmt::Result {
+            if self.column_rule_width != self.row_rule_width ||
+                self.column_rule_color != self.row_rule_color ||
+                self.column_rule_style != self.row_rule_style
+            {
+                return Ok(());
+            }
+            self.column_rule_width.to_css(dest)?;
+            dest.write_char(' ')?;
+            self.column_rule_style.to_css(dest)?;
+            dest.write_char(' ')?;
+            self.column_rule_color.to_css(dest)
+        }
+    }
+}
+
+macro_rules! rule_single {
+    ($module:ident, $first:ident, $($other:ident),+) => {
+        #[cfg(feature = "servo")]
+        pub mod $module {
+            pub use crate::properties::generated::shorthands::$module::*;
+            use super::*;
+            pub fn parse_value(context: &ParserContext, input: &mut Parser) -> Result<Longhands, ParseError> {
+                let value = crate::properties::longhands::$first::parse(context, input)?;
+                Ok(expanded! { $($other: value.clone(),)+ $first: value, })
+            }
+            impl ToCss for LonghandsToSerialize<'_> {
+                fn to_css<W: Write>(&self, dest: &mut CssWriter<W>) -> fmt::Result {
+                    if $(self.$first != self.$other)||+ {
+                        return Ok(());
+                    }
+                    self.$first.to_css(dest)
+                }
+            }
+        }
+    };
+}
+
+#[cfg(feature = "servo")]
+fn parse_gap_ends(context: &ParserContext, input: &mut Parser)
+    -> Result<(specified::column::GapInset, specified::column::GapInset), ParseError> {
+    let start = specified::column::GapInset::parse(context, input)?;
+    let end = input.try_parse(|p| specified::column::GapInset::parse(context, p))
+        .unwrap_or_else(|_| start.clone());
+    Ok((start, end))
+}
+
+macro_rules! rule_pair {
+    ($module:ident, $start:ident, $end:ident $(, $second_start:ident, $second_end:ident)?) => {
+        #[cfg(feature = "servo")]
+        pub mod $module {
+            pub use crate::properties::generated::shorthands::$module::*;
+            use super::*;
+            pub fn parse_value(context: &ParserContext, input: &mut Parser) -> Result<Longhands, ParseError> {
+                let (a,b) = parse_gap_ends(context,input)?;
+                Ok(expanded! {
+                    $($second_start: a.clone(), $second_end: b.clone(),)?
+                    $start: a, $end: b,
+                })
+            }
+            impl ToCss for LonghandsToSerialize<'_> {
+                fn to_css<W: Write>(&self, dest: &mut CssWriter<W>) -> fmt::Result {
+                    $(if self.$second_start != self.$start || self.$second_end != self.$end {
+                        return Ok(());
+                    })?
+                    self.$start.to_css(dest)?;
+                    if self.$start != self.$end {
+                        dest.write_char(' ')?;
+                        self.$end.to_css(dest)?;
+                    }
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+macro_rules! rule_edges {
+    ($module:ident, $a:ident, $b:ident, $c:ident, $d:ident
+        $(, $e:ident, $f:ident, $g:ident, $h:ident)?) => {
+        #[cfg(feature = "servo")]
+        pub mod $module {
+            pub use crate::properties::generated::shorthands::$module::*;
+            use super::*;
+            pub fn parse_value(context: &ParserContext, input: &mut Parser) -> Result<Longhands, ParseError> {
+                let (a,b) = parse_gap_ends(context,input)?;
+                let (c,d) = if input.try_parse(|p| p.expect_delim('/')).is_ok() {
+                    parse_gap_ends(context,input)?
+                } else {
+                    (a.clone(), b.clone())
+                };
+                Ok(expanded! {
+                    $($e: a.clone(), $f: b.clone(), $g: c.clone(), $h: d.clone(),)?
+                    $a: a, $b: b, $c: c, $d: d,
+                })
+            }
+            impl ToCss for LonghandsToSerialize<'_> {
+                fn to_css<W: Write>(&self, dest: &mut CssWriter<W>) -> fmt::Result {
+                    $(if self.$a != self.$e || self.$b != self.$f || self.$c != self.$g || self.$d != self.$h {
+                        return Ok(());
+                    })?
+                    self.$a.to_css(dest)?;
+                    if self.$a != self.$b || self.$a != self.$c || self.$a != self.$d {
+                        dest.write_char(' ')?;
+                        self.$b.to_css(dest)?;
+                        dest.write_str(" / ")?;
+                        self.$c.to_css(dest)?;
+                        dest.write_char(' ')?;
+                        self.$d.to_css(dest)?;
+                    }
+                    Ok(())
+                }
+            }
+        }
+    };
+}
+
+rule_single!(rule_width, column_rule_width, row_rule_width);
+rule_single!(rule_style, column_rule_style, row_rule_style);
+rule_single!(rule_color, column_rule_color, row_rule_color);
+rule_single!(rule_break, column_rule_break, row_rule_break);
+rule_single!(rule_visibility_items, column_rule_visibility_items, row_rule_visibility_items);
+rule_single!(column_rule_inset_start, column_rule_inset_cap_start, column_rule_inset_junction_start);
+rule_single!(column_rule_inset_end, column_rule_inset_cap_end, column_rule_inset_junction_end);
+rule_pair!(column_rule_inset_cap, column_rule_inset_cap_start, column_rule_inset_cap_end);
+rule_pair!(column_rule_inset_junction, column_rule_inset_junction_start, column_rule_inset_junction_end);
+rule_edges!(column_rule_inset, column_rule_inset_cap_start, column_rule_inset_cap_end, column_rule_inset_junction_start, column_rule_inset_junction_end);
+rule_single!(row_rule_inset_start, row_rule_inset_cap_start, row_rule_inset_junction_start);
+rule_single!(row_rule_inset_end, row_rule_inset_cap_end, row_rule_inset_junction_end);
+rule_pair!(row_rule_inset_cap, row_rule_inset_cap_start, row_rule_inset_cap_end);
+rule_pair!(row_rule_inset_junction, row_rule_inset_junction_start, row_rule_inset_junction_end);
+rule_edges!(row_rule_inset, row_rule_inset_cap_start, row_rule_inset_cap_end, row_rule_inset_junction_start, row_rule_inset_junction_end);
+rule_single!(rule_inset_start, column_rule_inset_cap_start, column_rule_inset_junction_start, row_rule_inset_cap_start, row_rule_inset_junction_start);
+rule_single!(rule_inset_end, column_rule_inset_cap_end, column_rule_inset_junction_end, row_rule_inset_cap_end, row_rule_inset_junction_end);
+rule_pair!(rule_inset_cap, column_rule_inset_cap_start, column_rule_inset_cap_end, row_rule_inset_cap_start, row_rule_inset_cap_end);
+rule_pair!(rule_inset_junction, column_rule_inset_junction_start, column_rule_inset_junction_end, row_rule_inset_junction_start, row_rule_inset_junction_end);
+rule_edges!(rule_inset, column_rule_inset_cap_start, column_rule_inset_cap_end, column_rule_inset_junction_start, column_rule_inset_junction_end, row_rule_inset_cap_start, row_rule_inset_cap_end, row_rule_inset_junction_start, row_rule_inset_junction_end);
+
 pub mod text_wrap {
     pub use crate::properties::generated::shorthands::text_wrap::*;
 
