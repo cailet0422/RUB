@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scroll anchoring and offset query timings</title>
+<style>
+  #list { width:300px; height:100px; overflow:auto }
+  .row { height:20px }
+  #root { position:relative; width:280px; font:12px/15px monospace }
+</style>
+<div id="list"></div>
+<div id="root"></div>
+<script>
+"use strict";
+const cases = [];
+const send = value => fetch("/results", {method:"POST", body:JSON.stringify(value)});
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const list = document.getElementById("list");
+const root = document.getElementById("root");
+
+function measure(id, iterations, fn, expected) {
+  const start = performance.now();
+  let actual = 0;
+  for (let i = 0; i < iterations; i++) actual += fn(i);
+  const ms = performance.now() - start;
+  cases.push({id, iterations, actual, expected, ms, ok:actual === expected});
+}
+
+async function run() {
+  for (const count of [64, 1024]) {
+    list.innerHTML = '<div class="row"></div>'.repeat(count);
+    const last = list.lastChild;
+    const pos = 20 * (count - 10);
+    function resize(i) {
+      last.style.height = i % 2 ? "20px" : "21px";
+      return list.scrollTop;
+    }
+    // Warm layout before timing. Each batch ends with the original height.
+    for (let i = 0; i < 4; i++) resize(i);
+    const modes = ["zero", "disabled", "scrolled"];
+    for (let round = 0; round < 3; round++) {
+      for (const mode of modes) {
+        const scroll = mode === "zero" ? 0 : pos;
+        list.style.overflowAnchor = mode === "disabled" ? "none" : "auto";
+        list.scrollTop = scroll;
+        await frame();
+        await frame();
+        const reps = count === 64 ? 24 : 10;
+        measure(count + "." + mode + "." + round, reps, resize, reps * scroll);
+      }
+      modes.push(modes.shift());
+    }
+  }
+  list.remove();
+
+  for (const count of [1, 128, 512]) {
+    root.innerHTML = "<span><span><span id='target'>" + "line<br>".repeat(count) +
+      "</span></span></span>";
+    const target = document.getElementById("target");
+    await frame();
+    await frame();
+    const fragments = target.getClientRects().length;
+    for (let i = 0; i < 5; ++i) {
+      const iterations = 300;
+      measure("offset." + count + "." + i, iterations,
+              () => Number(target.offsetParent === root), iterations);
+      cases[cases.length - 1].fragments = fragments;
+    }
+  }
+  await send(cases);
+}
+
+window.addEventListener("load", () => run().catch(error => send({error:String(error)})));
+</script>

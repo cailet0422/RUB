@@ -57,10 +57,10 @@ python3 tests/compat/scroll/run.py target/debug/rub --lookup --json /tmp/rub-loo
 
 ## Smooth scrolling
 
-`--smooth` runs 55 checks on the CSS default and explicit DOM behaviors for the
+`--smooth` runs 61 checks on the CSS default and explicit DOM behaviors for the
 viewport and elements. It checks intermediate offsets, exact endpoints,
 independent animations, interruption by an instant or a replacement scroll,
-nested and repeated `scrollIntoView` requests, layout clamping, mandatory
+nested and repeated `scrollIntoView` requests, focus, layout clamping, mandatory
 snap targets and the number of `scrollend` events.
 Run this mode with reduced motion disabled to check the animation path.
 
@@ -74,11 +74,38 @@ python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --smooth --json 
 `--anchor` checks whether visible content keeps its position when siblings
 resize, appear or disappear. It also checks `overflow-anchor` exclusions,
 explicit scrolling, a zero offset, changes in computed style, scroll padding,
-independent nested scroll boxes, a vertical writing mode and the viewport.
+independent nested scroll boxes, transitions into and out of flow, a vertical
+writing mode and the viewport.
 
 ```sh
 python3 tests/compat/scroll/run.py target/debug/rub --anchor --json /tmp/rub-anchor.json
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --anchor --json /tmp/chromium-anchor.json
+```
+
+## CSSOM View geometry
+
+`--geometry` checks the offset parent and coordinates for fixed, absolute
+and in-flow descendants of transformed and contained boxes. It also checks
+zoom boundaries and the first fragment of positioned inline parents in
+horizontal and vertical text, with left-to-right and right-to-left direction.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --geometry --json /tmp/rub-geometry.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --geometry --json /tmp/chromium-geometry.json
+```
+
+## Layout timings
+
+`--measure` times repeated changes to the last row of a 64- or 1,024-row
+list. The scroll position must stay stable at the top, after scrolling with
+`overflow-anchor: none`, and with anchoring enabled. Each case runs three
+batches in rotating order. It then times five batches of 300 `offsetParent`
+reads for inline ancestors spanning 1, 128 or 512 lines. The report includes
+the actual fragment counts. Compare medians across multiple launches on the
+same build profile and hardware. Only correctness determines pass or fail.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --measure --json /tmp/rub-scroll-measure.json
 ```
 
 ## Pinned web-platform tests
@@ -94,7 +121,7 @@ python3 tests/compat/wpt/run.py target/debug/rub --root /path/to/wpt \
 ```
 
 The second command covers five overscroll parsing and logical-axis pages,
-32 pages for smooth scrolling, snap changes and scroll completion, and
-57 scroll anchoring pages.
+32 pages for smooth scrolling, snap changes and scroll completion,
+57 scroll anchoring pages and 17 CSSOM View offset geometry pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.

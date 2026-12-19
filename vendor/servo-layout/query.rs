@@ -640,67 +640,55 @@ impl OffsetParentFragments {
             .and_then(|grandparent| grandparent.retrieve_box_fragment())
     }
 }
-/// <https://www.w3.org/TR/2016/WD-cssom-view-1-20160317/#dom-htmlelement-offsetparent>
+/// <https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent>
 #[expect(unsafe_code)]
-fn offset_parent_fragments(node: ServoLayoutNode<'_>) -> Option<OffsetParentFragments> {
-    // 1. If any of the following holds true return null and terminate this algorithm:
-    //  * The element does not have an associated CSS layout box.
-    //  * The element is the root element.
-    //  * The element is the HTML body element.
-    //  * The element’s computed value of the position property is fixed.
-    let fragment = node.fragments_for_pseudo(None).first().cloned()?;
-    let flags = fragment.base()?.flags;
-    if flags.intersects(
+fn offset_parent_fragments(
+    node: ServoLayoutNode<'_>,
+    fragment: &Fragment,
+) -> Option<OffsetParentFragments> {
+    if fragment.base()?.flags.intersects(
         FragmentFlags::IS_ROOT_ELEMENT | FragmentFlags::IS_BODY_ELEMENT_OF_HTML_ELEMENT_ROOT,
     ) {
         return None;
     }
 
-    if fragment
-        .retrieve_box_fragment()
-        .is_some_and(|fragment| fragment.style().get_box().position == Position::Fixed)
-    {
-        return None;
-    }
-
-    // 2.  Return the nearest ancestor element of the element for which at least one of
-    //     the following is true and terminate this algorithm if such an ancestor is found:
-    //  * The computed value of the position property is not static.
-    //  * It is the HTML body element.
-    //  * The computed value of the position property of the element is static and the
-    //    ancestor is one of the following HTML elements: td, th, or table.
+    let (position, zoom) = fragment.retrieve_box_fragment()
+        .map_or((Position::Static, None), |fragment| {
+            let style = fragment.style();
+            (style.get_box().position, Some(style.effective_zoom))
+        });
     let mut maybe_parent_node = unsafe { node.dangerous_dom_parent() };
     while let Some(parent_node) = maybe_parent_node {
         maybe_parent_node = unsafe { parent_node.dangerous_dom_parent() };
-
-        if let Some(parent_fragment) = parent_node.fragments_for_pseudo(None).first() {
-            let Some(parent_fragment) = parent_fragment.retrieve_box_fragment() else {
-                continue;
+        // Inline ancestors may span hundreds of line fragments. Only
+        // clone the box once a matching ancestor has been found.
+        let found = parent_node.with_fragments(|fragments| {
+            let parent = fragments.first()?.retrieve_box_fragment()?;
+            let style = parent.style();
+            let flags = parent.base.flags;
+            let body = flags.contains(FragmentFlags::IS_BODY_ELEMENT_OF_HTML_ELEMENT_ROOT);
+            let matches = if position == Position::Fixed {
+                // Positioned ancestors alone do not trap a fixed descendant.
+                // With no fixed containing block it belongs to the viewport.
+                style.establishes_containing_block_for_all_descendants(flags)
+            } else {
+                body || zoom.is_some_and(|zoom| zoom != style.effective_zoom) ||
+                    style.establishes_containing_block_for_absolute_descendants(flags) ||
+                    (position == Position::Static &&
+                        flags.contains(FragmentFlags::IS_TABLE_TH_OR_TD_ELEMENT))
             };
-
-            let grandparent_fragment =
-                maybe_parent_node.and_then(|node| node.fragments_for_pseudo(None).first().cloned());
-
-            if parent_fragment.style().get_box().position != Position::Static {
-                return Some(OffsetParentFragments {
-                    parent: parent_fragment.clone(),
-                    grandparent: grandparent_fragment,
-                });
-            }
-
-            let flags = parent_fragment.base.flags;
-            if flags.intersects(
-                FragmentFlags::IS_BODY_ELEMENT_OF_HTML_ELEMENT_ROOT |
-                    FragmentFlags::IS_TABLE_TH_OR_TD_ELEMENT,
-            ) {
-                return Some(OffsetParentFragments {
-                    parent: parent_fragment.clone(),
-                    grandparent: grandparent_fragment,
-                });
-            }
-        }
+            matches.then(|| (parent.clone(), body && style.get_box().position == Position::Static))
+        });
+        let Some((parent, static_body)) = found.flatten() else {
+            continue;
+        };
+        let grandparent = if static_body {
+            maybe_parent_node.and_then(|node| node.with_fragments(|fragments| fragments.first().cloned())?)
+        } else {
+            None
+        };
+        return Some(OffsetParentFragments { parent, grandparent });
     }
-
     None
 }
 
@@ -726,7 +714,7 @@ pub fn process_offset_parent_query(
     // [1]: https://github.com/w3c/csswg-drafts/issues/4541
     // > 1. If the element is the HTML body element or does not have any associated CSS
     //      layout box return zero and terminate this algorithm.
-    let fragment = node.fragments_for_pseudo(None).first().cloned()?;
+    let fragment = node.with_fragments(|fragments| fragments.first().cloned())??;
     let mut border_box =
         fragment.cumulative_box_area_rect(BoxAreaType::Border, layout_thread.into())?;
     let cumulative_sticky_offsets = fragment.spatial_tree_node().map(|node_id| {
@@ -741,7 +729,7 @@ pub fn process_offset_parent_query(
     //     border edge of the first CSS layout box associated with the element, relative to
     //     the initial containing block origin, ignoring any transforms that apply to the
     //     element and its ancestors, and terminate this algorithm.
-    let Some(offset_parent_fragment) = offset_parent_fragments(node) else {
+    let Some(offset_parent_fragment) = offset_parent_fragments(node, &fragment) else {
         return Some(OffsetParentResponse {
             node_address: None,
             rect: border_box,
@@ -783,6 +771,10 @@ pub fn process_offset_parent_query(
                 layout_thread.into(),
             )
         }
+    } else if parent_fragment.style().is_inline_box(parent_fragment.base.flags) {
+        // Inline offset parents use the border edge of their first
+        // fragment, even when the child is out of flow.
+        parent_fragment.cumulative_border_box_rect(layout_thread.into())
     } else {
         parent_fragment.offset_by_cumulative_content_offset(
             &parent_fragment.padding_rect(),

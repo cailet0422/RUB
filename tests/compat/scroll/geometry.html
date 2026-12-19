@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSSOM View offset geometry</title>
+<style>
+  body { margin:8px }
+  #host { width:280px; height:130px; border:3px solid black; padding:11px }
+  #target { width:10px; height:10px; left:23px; top:17px }
+</style>
+<div id="host"><div id="middle"><div id="target"></div></div></div>
+<script>
+"use strict";
+const host = document.getElementById("host");
+const middle = document.getElementById("middle");
+const target = document.getElementById("target");
+const cases = [];
+const send = value => fetch("/results", {method:"POST", body:JSON.stringify(value)});
+function check(id, actual, expected) {
+  cases.push({id, actual:actual ?? null, expected, ok:actual === expected});
+}
+
+function run() {
+  target.style.position = "fixed";
+  check("fixed.viewport", target.offsetParent, null);
+  middle.style.position = "relative";
+  check("fixed.positioned", target.offsetParent, null);
+  middle.style.position = "";
+  for (const style of ["transform:translateX(7px)", "rotate:10deg", "perspective:120px",
+                       "filter:opacity(0.7)", "contain:paint", "contain:layout", "will-change:transform"]) {
+    host.style.cssText = style;
+    for (const position of ["fixed", "absolute", "static"]) {
+      target.style.position = position;
+      const prefix = style.replace(":", ".") + "." + position;
+      check(prefix + ".parent", target.offsetParent?.id, host.id);
+      check(prefix + ".left", target.offsetLeft, position === "static" ? 11 : 23);
+      check(prefix + ".top", target.offsetTop, position === "static" ? 11 : 17);
+    }
+  }
+  host.style.cssText = "transform:translateX(7px)";
+  middle.style.position = "relative";
+  target.style.position = "fixed";
+  check("fixed.nested", target.offsetParent?.id, host.id);
+  target.style.position = "absolute";
+  check("absolute.nested", target.offsetParent?.id, middle.id);
+  target.style.position = "static";
+  middle.style.cssText = host.style.cssText = "";
+  check("static.body", target.offsetParent === document.body, true);
+  target.style.zoom = "2";
+  check("zoom.parent", target.offsetParent?.id, middle.id);
+  target.style.display = "none";
+  check("none", target.offsetParent, null);
+  host.style.cssText = "width:380px;height:300px";
+  for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+    host.style.writingMode = mode;
+    for (const dir of ["ltr", "rtl"]) {
+      host.dir = dir;
+      for (const position of ["static", "absolute"]) {
+        host.innerHTML = '<span style="position:relative;border:7px solid;padding:4px">' +
+          'A<i style="display:inline-block;width:8px;height:8px;position:' + position + '"></i>B</span>';
+        const parent = host.firstChild;
+        const child = parent.querySelector("i");
+        const a = child.getClientRects()[0];
+        const b = parent.getClientRects()[0];
+        const prefix = mode + "." + dir + "." + position;
+        check(prefix + ".left", child.offsetLeft, Math.round(a.left - b.left));
+        check(prefix + ".top", child.offsetTop, Math.round(a.top - b.top));
+      }
+    }
+  }
+  send(cases);
+}
+window.addEventListener("load", run);
+</script>
