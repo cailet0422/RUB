@@ -93,6 +93,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--count", type=int, default=12)
+    parser.add_argument("--chart", action="store_true", help="add 32 bars to each first full draw")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or not 1 <= args.count <= 64:
         parser.error("Use Linux with 1 to 64 canvases")
@@ -104,8 +105,9 @@ def main():
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            with launch(args.binary, f"http://{server.host}/?count={args.count}") as browser:
-                print(json.dumps(dict(count=args.count, samples=check(browser, server))))
+            url = f"http://{server.host}/?count={args.count}" + ("&chart" if args.chart else "")
+            with launch(args.binary, url) as browser:
+                print(json.dumps(dict(count=args.count, chart=args.chart, samples=check(browser, server))))
         finally:
             server.shutdown()
             worker.join()

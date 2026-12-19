@@ -57,7 +57,9 @@ the backing buffer to another object.
 The `--incremental` checks combine partial clears, transparency and
 compositing with repeated pixel reads. They interleave clipped and unclipped
 draws on canvases of different sizes and verify that each keeps its own
-transform and backing pixels. The `--crop` checks compare every
+transform and backing pixels. They also cover opaque backgrounds followed
+by a new clip, partial image data writes, alpha blending, compositing
+and small clears. The `--crop` checks compare every
 pixel of clipped drawImage calls, including negative source and destination
 dimensions. They also draw an uninitialized canvas using six composition modes.
 
@@ -96,6 +98,9 @@ The Linux probe uses Pillow and Xvfb to check both canvas readbacks and
 the displayed pixels while keeping 12 canvases of 1280 × 720 alive.
 It alternates between HTML and offscreen canvases and shows the first
 HTML canvas. Use `--count` to choose a different number of contexts.
+The default first full draw paints a solid background. Add `--chart` to
+paint 32 bars on each background and sample both colors, forcing a real
+raster pass for every canvas.
 
 After warming up both types, the test measures blank contexts, one-pixel
 writes, a first full draw, complete clears, sparse writes after a clear,

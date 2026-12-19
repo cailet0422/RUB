@@ -29,6 +29,8 @@ use crate::peniko_conversions::with_canvas_font;
 enum State {
     /// Transparent. The next draw may reuse the previous allocation.
     Blank,
+    /// An unclipped opaque background, before any smaller updates.
+    Solid(peniko::Color),
     /// Pending commands either replace the old pixels or draw on top of them.
     Drawing(CompositeMode),
     /// The pixmap holds the current canvas contents.
@@ -162,14 +164,31 @@ impl RasterizerSlot {
 
 impl VelloCPUDrawTarget {
     fn ensure_drawing(&mut self) -> (&mut Rasterizer, &mut vello_cpu::Resources) {
+        let rasterizer = self.rasterizer.get(self.size);
         self.state = match self.state {
             State::Drawing(_) => self.state,
             State::Blank => State::Drawing(CompositeMode::Replace),
+            State::Solid(color) => {
+                // Replay an opaque background as geometry without materializing
+                // a separate full canvas. Any active clip came after this fill.
+                let size = self.size;
+                rasterizer.ignore_clips(|target| {
+                    target.ctx.set_transform(kurbo::Affine::IDENTITY);
+                    target.ctx.set_paint(color);
+                    target.ctx.fill_rect(&kurbo::Rect::new(
+                        0.0,
+                        0.0,
+                        f64::from(size.width),
+                        f64::from(size.height),
+                    ));
+                });
+                State::Drawing(CompositeMode::Replace)
+            },
             // Vello initializes raster strips from the destination, without
             // cloning and painting the entire previous frame.
             State::Rendered => State::Drawing(CompositeMode::SrcOver),
         };
-        (self.rasterizer.get(self.size), &mut self.resources)
+        (rasterizer, &mut self.resources)
     }
 
     fn pixmap(&mut self) -> &mut vello_cpu::Pixmap {
@@ -184,7 +203,10 @@ impl VelloCPUDrawTarget {
             let bytes = vec![0u8; size.to_usize().area() * 4];
             vello_cpu::Pixmap::from_parts(bytemuck::cast_vec(bytes), size.width, size.height)
         });
-        if let State::Drawing(composite_mode) = self.state {
+        if let State::Solid(color) = self.state {
+            // A partial putImageData requires writable pixels outside the patch.
+            pixmap.data_mut().fill(color.premultiply().to_rgba8());
+        } else if let State::Drawing(composite_mode) = self.state {
             self.rasterizer.finish(|target| {
                 target.ctx.flush();
                 target.ctx.render_with(
@@ -205,7 +227,18 @@ impl VelloCPUDrawTarget {
         self.size.cast()
     }
 
-    fn is_viewport_cleared(&self, rect: &Rect<f32>, transform: Transform2D<f64>) -> bool {
+    fn replace_contents(&mut self, state: State) {
+        if matches!(self.state, State::Drawing(_)) {
+            self.rasterizer.finish(|_| {});
+        }
+        self.state = state;
+    }
+
+    fn solid_pixels(color: peniko::Color, size: Size2D<u32>) -> Vec<u8> {
+        bytemuck::cast_vec(vec![color.premultiply().to_rgba8(); size.to_usize().area()])
+    }
+
+    fn covers_viewport(&self, rect: &Rect<f32>, transform: Transform2D<f64>) -> bool {
         // A clip can have holes, and a rotated or skewed rectangle can miss
         // corners even if its bounding box covers the entire viewport.
         if self.rasterizer.active.as_ref().is_some_and(|r| !r.clips.is_empty()) ||
@@ -262,11 +295,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         if self.state == State::Blank {
             return;
         }
-        if self.is_viewport_cleared(rect, transform) {
-            if matches!(self.state, State::Drawing(_)) {
-                self.rasterizer.finish(|_| {});
-            }
-            self.state = State::Blank;
+        if self.covers_viewport(rect, transform) {
+            self.replace_contents(State::Blank);
             return;
         }
         let (rasterizer, _) = self.ensure_drawing();
@@ -315,11 +345,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         {
             surface = match Arc::try_unwrap(surface) {
                 Ok(replacement) => {
-                    if let State::Drawing(_) = self.state {
-                        self.rasterizer.finish(|_| {});
-                    }
+                    self.replace_contents(State::Rendered);
                     self.pixmap = Some(replacement);
-                    self.state = State::Rendered;
                     return;
                 },
                 Err(shared) => shared,
@@ -442,6 +469,17 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
+        // Only an opaque source-over fill without any clip can discard every
+        // previous pixel. Delay rasterization until a later non-uniform draw.
+        if composition_options.alpha == 1.0 &&
+            composition_options.composition_operation == CompositionOrBlending::default() &&
+            let FillOrStrokeStyle::Color(color) = &style &&
+            color.alpha == 1.0 &&
+            self.covers_viewport(rect, transform)
+        {
+            self.replace_contents(State::Solid((*color).convert()));
+            return;
+        }
         let (rasterizer, _) = self.ensure_drawing();
         rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
@@ -563,46 +601,48 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
             flags: ImageDescriptorFlags::empty(),
         };
         // Preserve the real image dimensions, including WebRender's tiling
-        // decision, while avoiding a full-size copy from a blank backing store.
-        let bytes = if self.state == State::Blank {
-            self.pixmap = None;
-            GenericSharedMemory::from_byte(0, self.size.to_usize().area() * 4)
-        } else {
-            GenericSharedMemory::from_bytes(self.pixmap().data_as_u8_slice())
+        // decision. Uniform canvases only need the transfer buffer.
+        let bytes = match self.state {
+            State::Blank => {
+                self.pixmap = None;
+                GenericSharedMemory::from_byte(0, self.size.to_usize().area() * 4)
+            },
+            State::Solid(color) => {
+                self.pixmap = None;
+                GenericSharedMemory::from_vec(Self::solid_pixels(color, self.size()))
+            },
+            _ => GenericSharedMemory::from_bytes(self.pixmap().data_as_u8_slice()),
         };
         (image_desc, SerializableImageData::Raw(bytes))
     }
 
-    fn snapshot(&mut self) -> pixels::Snapshot {
-        if self.state == State::Blank {
-            self.pixmap = None;
-            return Snapshot::cleared(self.size());
-        }
-        Snapshot::from_vec(
-            self.size().cast(),
-            SnapshotPixelFormat::RGBA,
-            SnapshotAlphaMode::Transparent {
-                premultiplied: true,
-            },
-            self.pixmap().data_as_u8_slice().to_vec(),
-        )
+    fn snapshot(&mut self) -> Snapshot {
+        self.snapshot_rect(Rect::from_size(self.size()))
     }
 
     fn snapshot_rect(&mut self, rect: Rect<u32>) -> Snapshot {
-        if self.state == State::Blank {
-            self.pixmap = None;
-            return Snapshot::cleared(rect.size);
-        }
-        // pixmap() flushes pending commands. Copy only the requested pixels,
-        // even for a one-pixel sample of a large canvas.
+        // Copy only the requested pixels, even for a one-pixel sample of a
+        // large canvas. Uniform content does not need a full backing store.
         let size = self.size();
+        let pixels = match self.state {
+            State::Blank => {
+                self.pixmap = None;
+                return Snapshot::cleared(rect.size);
+            },
+            State::Solid(color) => {
+                self.pixmap = None;
+                Self::solid_pixels(color, rect.size)
+            },
+            _ if rect.is_empty() => return Snapshot::cleared(rect.size),
+            _ => pixels::rgba8_get_rect(self.pixmap().data_as_u8_slice(), size, rect).into_owned(),
+        };
         Snapshot::from_vec(
             rect.size,
             SnapshotPixelFormat::RGBA,
             SnapshotAlphaMode::Transparent {
                 premultiplied: true,
             },
-            pixels::rgba8_get_rect(self.pixmap().data_as_u8_slice(), size, rect).into_owned(),
+            pixels,
         )
     }
 
