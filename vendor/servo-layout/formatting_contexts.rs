@@ -671,19 +671,27 @@ impl IndependentFormattingContext {
         preferred_aspect_ratio: Option<AspectRatio>,
         lazy_block_size: &LazySize,
     ) -> (IndependentFormattingContextLayoutResult, bool) {
-        // Resolve an orthogonal auto inline size before probing the layout
-        // cache so a new available extent also changes the cache key.
+        use style::values::computed::Size as StyleSize;
+
+        // Resolve the child's intrinsic inline extent before probing the
+        // layout cache. In the parent it is a physical block constraint.
         // https://drafts.csswg.org/css-writing-modes-4/#orthogonal-auto
         let adjusted;
         let vertical = containing_block_for_children.style.writing_mode.is_vertical();
-        let containing_block_for_children = if vertical != containing_block.style.writing_mode.is_vertical() &&
-            self.auto_size_axes(containing_block).inline &&
-            matches!(&self.contents, IndependentFormattingContextContents::Flow(_)) &&
+        let orthogonal = vertical != containing_block.style.writing_mode.is_vertical() &&
+            self.is_block_container() &&
             !self.base.base_fragment_info.flags.intersects(
                 FragmentFlags::IS_ROOT_ELEMENT | FragmentFlags::IS_BODY_ELEMENT_OF_HTML_ELEMENT_ROOT,
-            )
-        {
-            let block = if self.auto_size_axes(containing_block).block {
+            );
+        let intrinsic = orthogonal.then(|| {
+            let size = if vertical { self.style().get_height() } else { self.style().get_width() };
+            (size, self.auto_size_axes(containing_block))
+        }).filter(|(size, auto)| {
+            auto.inline ||
+                matches!(size, StyleSize::MinContent | StyleSize::MaxContent | StyleSize::FitContent)
+        });
+        let containing_block_for_children = if let Some((inline_size, auto)) = intrinsic {
+            let block = if auto.block {
                 SizeConstraint::default()
             } else {
                 SizeConstraint::Definite(containing_block_for_children.inline_size())
@@ -694,13 +702,19 @@ impl IndependentFormattingContext {
                 layout_context,
                 &ConstraintSpace::new(block, self.style(), None),
             ).sizes;
-            let available = containing_block.block_size().unwrap_or_else(|| {
-                let viewport = layout_context.style_context.stylist.device().au_viewport_size();
-                if vertical { viewport.height } else { viewport.width }
-            });
-            let pbm = self.layout_style().padding_border_margin(containing_block)
-                .sums_auto_is_zero(crate::geom::LogicalSides1D::new(false, false));
-            let inline = sizes.shrink_to_fit((available - pbm.block).max(Au(0)));
+            let inline = match inline_size {
+                StyleSize::MinContent => sizes.min_content,
+                StyleSize::MaxContent => sizes.max_content,
+                _ => {
+                    let available = containing_block.block_size().unwrap_or_else(|| {
+                        let viewport = layout_context.style_context.stylist.device().au_viewport_size();
+                        if vertical { viewport.height } else { viewport.width }
+                    });
+                    let pbm = self.layout_style().padding_border_margin(containing_block)
+                        .sums_auto_is_zero(crate::geom::LogicalSides1D::new(false, false));
+                    sizes.shrink_to_fit((available - pbm.block).max(Au(0)))
+                },
+            };
             adjusted = ContainingBlock {
                 size: ContainingBlockSize::new(
                     containing_block_for_children.inline_size(),

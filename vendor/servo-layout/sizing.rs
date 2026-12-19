@@ -226,7 +226,7 @@ pub(crate) fn outer_inline(
         };
         // Transfer a definite block size to an automatic intrinsic inline
         // contribution, including a percentage that is cyclic in this pass.
-        // Do this before measuring children and applying the min/max clamps.
+        // Compute this before applying the explicit min/max clamps below.
         // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-size-transfers
         if !is_replaced && !is_table &&
             content_box_sizes.inline.preferred.is_initial() &&
@@ -235,7 +235,16 @@ pub(crate) fn outer_inline(
             let Some(ratio) = constraint_space.preferred_aspect_ratio &&
             let Some(block) = constraint_space.maybe_quirky_block_size.to_definite()
         {
-            let transferred = ratio.compute_dependent_size(LogicalAxis::Inline, block);
+            let mut transferred = ratio.compute_dependent_size(LogicalAxis::Inline, block);
+            // The dependent axis keeps its automatic content minimum unless
+            // it is scrollable. Applying this floor to the contribution lets
+            // an explicit maximum cap it in the ordinary clamping step.
+            // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum
+            if content_box_sizes.inline.min.is_initial() &&
+                !style.establishes_scroll_container(base.base_fragment_info.flags)
+            {
+                transferred.max_assign(get_inline_content_size(&constraint_space).sizes.min_content);
+            }
             return InlineContentSizesResult {
                 sizes: transferred.max(Au::zero()).into(),
                 depends_on_block_constraints: true,

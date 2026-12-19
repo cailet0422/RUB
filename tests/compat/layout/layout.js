@@ -326,6 +326,55 @@ function extended() {
     host.style.height = "32px";
     return [initial,clamped,measure()];
   });
+  // A perpendicular child's inline extent is a block constraint to the
+  // parent. Only fit-content follows changes to available space.
+  for (const [outer, inner] of [
+    ["horizontal-tb","vertical-lr"], ["horizontal-tb","vertical-rl"],
+    ["vertical-lr","horizontal-tb"], ["vertical-rl","horizontal-tb"],
+  ]) {
+    for (const [keyword, sizes] of [
+      ["min-content",[60,60,60,60]],
+      ["max-content",[140,140,140,140]],
+      ["fit-content",[92,60,140,92]],
+    ]) {
+      sample(["logical.intrinsic",outer,inner,keyword].join("."), [inner,sizes], () => {
+        const host = box("width:180px;height:180px;writing-mode:" + outer + ";font:0/0 monospace",
+          '<div style="writing-mode:' + inner + ';inline-size:' + keyword + '">' +
+          [32,48,60].map(n => '<span style="display:inline-block;inline-size:' + n +
+            'px;block-size:12px"></span>').join("<wbr>") + '</div>');
+        const item = host.firstChild;
+        return [getComputedStyle(item).writingMode, [92,32,180,92].map(available => {
+          host.style.blockSize = available + "px";
+          return inner === "horizontal-tb" ? w(item) : h(item);
+        })];
+      });
+    }
+  }
+  // A transferred ratio is only the lower bound for visible overflow.
+  // Exercise both content changes and a return to the original size.
+  for (const mode of ["horizontal-tb","vertical-lr","vertical-rl"]) {
+    const horizontal = mode === "horizontal-tb";
+    const read = horizontal ? w : h;
+    for (const [name, style, expected] of [
+      ["auto","",[100,50,76,100]],
+      ["capped","max-inline-size:80px",[80,50,76,80]],
+      ["zero","min-inline-size:0",[50,50,50,50]],
+      ["min","min-inline-size:64px",[64,64,64,64]],
+      ["clip","overflow:clip",[100,50,76,100]],
+      ["hidden","overflow:hidden",[50,50,50,50]],
+      ["flow","display:flow-root",[100,50,76,100]],
+    ]) {
+      sample(["logical.ratio-minimum",mode,name].join("."), expected, () => {
+        const host = box("inline-size:fit-content;writing-mode:" + mode,
+          '<div style="block-size:100px;aspect-ratio:' + (horizontal ? "1/2" : "2/1") +
+          ';' + style + '"><div></div></div>');
+        return [100,30,76,100].map(width => {
+          host.firstChild.firstChild.style.inlineSize = width + "px";
+          return read(host);
+        });
+      });
+    }
+  }
   // Inter-element spaces at font-size:0 must not add a glyph advance
   // or force an extra line when two atomic boxes fit exactly.
   for (const mode of ["vertical-lr", "vertical-rl"]) {

@@ -235,9 +235,20 @@ fn supports_orthogonal_auto_size<E: TElement>(
                 || (!parent.get_float().is_floating()
                     && !parent.get_box().get_position().is_absolutely_positioned()))
     };
+    // Intrinsic keywords are resolved along this flow's own inline axis.
+    // Its block axis must still be definite or measured by normal layout.
+    let (inline, block) = if style.writing_mode.is_horizontal() {
+        (style.get_width(), style.get_height())
+    } else {
+        (style.get_height(), style.get_width())
+    };
+    let intrinsic_inline = !absolute && matches!(
+        inline,
+        computed::Size::MinContent | computed::Size::MaxContent | computed::Size::FitContent
+    );
     supported_parent
-        && supported(style.get_width())
-        && supported(style.get_height())
+        && (supported(inline) || intrinsic_inline)
+        && supported(block)
         && style.get_min_width().is_auto()
         && style.get_min_height().is_auto()
         && style.get_aspect_ratio() == &AspectRatio::auto()
