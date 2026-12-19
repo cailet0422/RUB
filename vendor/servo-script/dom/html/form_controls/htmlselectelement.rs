@@ -522,7 +522,7 @@ impl HTMLSelectElement {
             })
             .collect();
 
-        let selected_options = self
+        let selected_options: Vec<usize> = self
             .list_of_options(cx.no_gc())
             .enumerate()
             .filter(|(_, option)| option.Selected())
@@ -533,7 +533,7 @@ impl HTMLSelectElement {
             .embedder_controls()
             .show_embedder_control(
                 cx,
-                ControlElement::Select(Dom::from_ref(self)),
+                ControlElement::Select(Dom::from_ref(self), selected_options.clone()),
                 EmbedderControlRequest::SelectElement(SelectElementRequest {
                     options,
                     selected_options,
@@ -544,8 +544,16 @@ impl HTMLSelectElement {
         self.upcast::<Element>().set_open_state(cx.no_gc(), true);
     }
 
-    pub(crate) fn handle_embedder_response(&self, cx: &mut JSContext, selected_values: Vec<usize>) {
+    pub(crate) fn handle_embedder_response(
+        &self,
+        cx: &mut JSContext,
+        initial: &[usize],
+        selected_values: Vec<usize>,
+    ) {
         self.upcast::<Element>().set_open_state(cx.no_gc(), false);
+        if selected_values == initial || !self.may_have_embedder_control() {
+            return;
+        }
 
         let selected_values = if self.Multiple() {
             selected_values
@@ -991,6 +999,7 @@ impl VirtualMethods for HTMLSelectElement {
             _ => {},
         }
         if could_have_had_embedder_control && !self.may_have_embedder_control() {
+            self.upcast::<Element>().set_open_state(cx.no_gc(), false);
             self.owner_document()
                 .embedder_controls()
                 .hide_embedder_control_for_element(self.upcast());
@@ -999,6 +1008,7 @@ impl VirtualMethods for HTMLSelectElement {
 
     fn unbind_from_tree(&self, cx: &mut JSContext, context: &UnbindContext) {
         self.super_type().unwrap().unbind_from_tree(cx, context);
+        self.upcast::<Element>().set_open_state(cx.no_gc(), false);
         self.owner_document_unrooted(cx.no_gc())
             .embedder_controls()
             .hide_embedder_control_for_element(self.upcast());
@@ -1024,9 +1034,11 @@ impl VirtualMethods for HTMLSelectElement {
 
     fn handle_event(&self, cx: &mut js::context::JSContext, event: &Event) {
         self.super_type().unwrap().handle_event(cx, event);
-        if let Some(event) = event.downcast::<FocusEvent>() &&
-            *event.upcast::<Event>().type_() != *"blur"
+        // The focus resulting from the initial mousedown must leave the picker
+        // open. A real blur dismisses it and invalidates its pending response.
+        if event.IsTrusted() && event.is::<FocusEvent>() && *event.type_() == *"blur"
         {
+            self.upcast::<Element>().set_open_state(cx.no_gc(), false);
             self.owner_document()
                 .embedder_controls()
                 .hide_embedder_control_for_element(self.upcast());

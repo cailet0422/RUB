@@ -187,6 +187,7 @@ impl App {
             wv.inner().hide();
         } else {
             tab.discarded_scroll = (x != 0.0 || y != 0.0).then(|| (tab.url.clone(), x, y));
+            tab.discarded_history = Some(crate::engine::tools::retain_history(wv, false));
             tab.wv = None;
             tab.pw = None;
             tab.can_back = false;

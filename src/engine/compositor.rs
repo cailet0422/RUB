@@ -789,3 +789,6 @@ mod tests {
         assert_eq!(buffer, [0x212223; 2]);
     }
 }
+
+#[cfg(test)]
+mod graphics;

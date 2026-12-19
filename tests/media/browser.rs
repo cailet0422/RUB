@@ -23,21 +23,31 @@ impl Drop for Server {
 #[test]
 #[ignore = "run alone with Python 3, FFmpeg 7.1+, GStreamer 1.26+ and all test decoders"]
 fn inline_media_and_fragmented_mp4() {
+    run_browser_suite("stream.py", "index.html?autoplay=1");
+}
+
+#[test]
+#[ignore = "run alone with Python 3, FFmpeg, GStreamer with tsdemux, AVC and AAC"]
+fn inline_hls_vod_and_request_policy() {
+    run_browser_suite("hls.py", "");
+}
+
+fn run_browser_suite(script: &str, entry: &str) {
     let python = std::env::var_os("PYTHON")
         .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
     let mut server = Server(
         Command::new(python)
-            .arg(Path::new(file!()).with_file_name("stream.py"))
+            .arg(Path::new(file!()).with_file_name(script))
             .args(["--port", "0", "--once"])
             .stdout(Stdio::piped())
             .spawn()
-            .expect("could not start stream.py"),
+            .expect("could not start local media server"),
     );
     let stdout = server.0.stdout.take().unwrap();
     let origin = BufReader::new(stdout)
         .lines()
         .next()
-        .expect("stream.py failed")
+        .expect("local media server failed")
         .unwrap();
     assert!(origin.starts_with("http://127.0.0.1:"));
 
@@ -56,14 +66,14 @@ fn inline_media_and_fragmented_mp4() {
         .preferences(prefs)
         .build();
     let view = WebViewBuilder::new(&servo, context.clone())
-        .url(format!("{origin}index.html?autoplay=1").parse().unwrap())
+        .url(format!("{origin}{entry}").parse().unwrap())
         .build();
     view.show();
     view.set_focused(true);
 
     let mut frames = [0; 3];
     let mut last_pixels = Vec::new();
-    let mut phase = "video";
+    let mut phase = if script == "hls.py" { "hls" } else { "video" };
     let mut sample = Instant::now();
     let start = Instant::now();
     loop {
@@ -88,7 +98,10 @@ fn inline_media_and_fragmented_mp4() {
                 view.load(origin.parse().unwrap());
             }
             "RUB stream PASS" if phase == "stream" => break,
-            "RUB media FAIL" | "RUB audio FAIL" | "RUB stream FAIL" => panic!("{title}"),
+            "RUB HLS PASS" if phase == "hls" => break,
+            "RUB media FAIL" | "RUB audio FAIL" | "RUB stream FAIL" | "RUB HLS FAIL" => {
+                panic!("{title}")
+            }
             _ => {}
         }
         if sample.elapsed() >= Duration::from_millis(250)
@@ -114,8 +127,10 @@ fn inline_media_and_fragmented_mp4() {
         context.present();
         std::thread::sleep(Duration::from_millis(15));
     }
-    println!("Changing frames sampled from AV1, HEVC, VVC: {frames:?}");
-    assert!(frames.into_iter().all(|count| count > 2));
+    if phase == "stream" {
+        println!("Changing frames sampled from AV1, HEVC, VVC: {frames:?}");
+        assert!(frames.into_iter().all(|count| count > 2));
+    }
     // Give fetch("/pass") a chance to reach the server before closing the WebView.
     while start.elapsed() < Duration::from_secs(90) {
         servo.spin_event_loop();
@@ -125,5 +140,5 @@ fn inline_media_and_fragmented_mp4() {
         }
         std::thread::sleep(Duration::from_millis(15));
     }
-    panic!("no stream.py completion report");
+    panic!("no {script} completion report");
 }

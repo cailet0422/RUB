@@ -14,7 +14,46 @@ const MAX_HTML: usize = 16 * 1024 * 1024;
 
 impl App {
     pub(crate) fn save_page(&mut self) {
+        if let Some(page) = self.tab(self.active())
+            && let Some(query) = page.url.strip_prefix(crate::protocol::ORIGIN).and_then(|p| p.strip_prefix("/viewer?"))
+            && let Some(file) = util::query_param(query, "path")
+            && util::ext_of(&file) == "pdf" {
+            self.save_pdf_original(Path::new(&file));
+            return;
+        }
         self.read_page(true);
+    }
+
+    fn save_pdf_original(&mut self, source: &Path) {
+        let name = source.file_name().unwrap_or_default().to_string_lossy();
+        let Some(mut path) = rfd::FileDialog::new()
+            .set_directory(self.store.settings.download_dir())
+            .set_file_name(name.as_ref())
+            .add_filter("PDF", &["pdf"])
+            .save_file() else { return };
+        if path.extension().is_none() { path.set_extension("pdf"); }
+        if !Format::Pdf.accepts(&path) { return; }
+        let path = util::unique_path(path);
+        let Ok(mut input) = std::fs::File::open(source) else { return };
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> std::io::Result<()> {
+                let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+                std::io::copy(&mut input, &mut file)?;
+                file.flush()?;
+                crate::downloads::mark_internet_file(file.path());
+                file.persist_noclobber(&path)?;
+                Ok(())
+            })();
+            run(&proxy, move |app| {
+                if app.wins.is_empty() { return; }
+                if result.is_ok() {
+                    app.toast("dl_done", json!({"id":0, "name":path.file_name().unwrap_or_default().to_string_lossy(), "path":path}));
+                } else {
+                    app.toast("info", json!({"text":"save_page_failed"}));
+                }
+            });
+        });
     }
 
     pub(crate) fn view_source(&mut self) {

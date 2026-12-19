@@ -1,6 +1,9 @@
 //! Rust streaming downloads and the download organizer. Files become visible
 //! under their final name only after the stream has completed successfully.
 
+mod navigation;
+pub(crate) use navigation::RemotePdf;
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,6 +15,16 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use crate::app::App;
 use crate::store::DlItem;
 use crate::{docview, util};
+
+pub(crate) fn mark_internet_file(_path: &Path) {
+    #[cfg(windows)]
+    {
+        // Preserve the Internet security zone on files downloaded to NTFS.
+        let mut stream = _path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+}
 
 /// Where downloads go (kept in sync with the settings; read from engine callbacks
 /// that can't reach the app).
@@ -85,23 +98,28 @@ impl DlStat {
 }
 
 fn fetch_to_disk(req: &crate::media::Req, uri: &str, path: &Path, paused: &AtomicBool,
-                 mut progress: impl FnMut(i64, i64, Option<String>)) -> Result<(), String> {
+                 progress: impl FnMut(i64, i64, Option<String>)) -> Result<(), String> {
     let (mut reply, _) = req.get(&util::agent(), uri, None)?;
     let total = reply.headers().get(http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok()?.parse::<i64>().ok()).unwrap_or(-1);
     let mime = reply.headers().get(http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok()).map(String::from);
+    copy_body(reply.body_mut().as_reader(), path, total, mime, &req.cancel, paused, progress)
+}
+
+fn copy_body(mut body: impl Read, path: &Path, total: i64, mime: Option<String>,
+             cancel: &AtomicBool, paused: &AtomicBool,
+             mut progress: impl FnMut(i64, i64, Option<String>)) -> Result<(), String> {
     progress(0, total, mime);
     let dir = path.parent().ok_or("Invalid download directory")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut file = tempfile::Builder::new().prefix(".rub-").suffix(".part").tempfile_in(dir)
         .map_err(|e| e.to_string())?;
-    let mut body = reply.body_mut().as_reader();
     let mut buf = vec![0u8; 64 * 1024];
     let mut got = 0i64;
     let mut last = Instant::now();
     loop {
-        if req.cancel.load(Ordering::Relaxed) { return Err("canceled".into()); }
+        if cancel.load(Ordering::Relaxed) { return Err("canceled".into()); }
         if paused.load(Ordering::Relaxed) {
             std::thread::park_timeout(Duration::from_millis(150));
             continue;
@@ -116,15 +134,9 @@ fn fetch_to_disk(req: &crate::media::Req, uri: &str, path: &Path, paused: &Atomi
         }
     }
     if total >= 0 && got != total { return Err("Incomplete download".into()) }
-    if req.cancel.load(Ordering::Relaxed) { return Err("canceled".into()); }
+    if cancel.load(Ordering::Relaxed) { return Err("canceled".into()); }
     file.flush().map_err(|e| e.to_string())?;
-    #[cfg(windows)]
-    {
-        // Preserve the Internet security zone on files downloaded to NTFS.
-        let mut stream = file.path().as_os_str().to_owned();
-        stream.push(":Zone.Identifier");
-        let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
-    }
+    mark_internet_file(file.path());
     file.persist_noclobber(path).map_err(|e| e.error.to_string())?;
     Ok(())
 }
@@ -161,6 +173,10 @@ impl App {
     }
 
     pub fn download_url(&mut self, uri: &str, name: &str) {
+        self.start_download(uri, name, None);
+    }
+
+    fn start_download(&mut self, uri: &str, name: &str, body: Option<net::navigation_body::NavigationBody>) {
         let Ok(url) = url::Url::parse(uri) else { return };
         if !crate::app::is_web(uri) || crate::protocol::is_reserved(&url)
             || !url.username().is_empty() || url.password().is_some() || self.dl_pause.len() >= 12 { return }
@@ -193,7 +209,7 @@ impl App {
         self.pages_send("downloads_changed", json!({}));
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let result = fetch_to_disk(&req, &uri, &path, &paused, |got, total, mime| {
+            let progress = |got, total, mime| {
                 run(&proxy, move |app| {
                     if let Some(it) = app.store.downloads.get_mut(id)
                         && matches!(it.state.as_str(), "progress" | "paused") {
@@ -204,7 +220,14 @@ impl App {
                         app.push_downloads(false);
                     }
                 });
-            });
+            };
+            let result = if let Some(stream) = body {
+                let length = stream.content_length.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1);
+                let mime = stream.content_type.clone();
+                copy_body(stream, &path, length, Some(mime), &req.cancel, &paused, progress)
+            } else {
+                fetch_to_disk(&req, &uri, &path, &paused, progress)
+            };
             let canceled = req.cancel.load(Ordering::Relaxed);
             run(&proxy, move |app| app.finish_web_download(id, result.is_ok(), canceled, result.err().unwrap_or_default()));
         });

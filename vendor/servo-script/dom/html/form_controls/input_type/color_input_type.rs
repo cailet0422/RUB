@@ -47,12 +47,8 @@ impl ColorInputType {
         &self,
         cx: &mut js::context::JSContext,
         input: &HTMLInputElement,
-        response: Option<RgbColor>,
+        selected_color: RgbColor,
     ) {
-        let Some(selected_color) = response else {
-            return;
-        };
-
         let formatted_color = format!(
             "#{:0>2x}{:0>2x}{:0>2x}",
             selected_color.red, selected_color.green, selected_color.blue
@@ -187,7 +183,10 @@ impl SpecificInputType for ColorInputType {
         };
         document.embedder_controls().show_embedder_control(
             cx,
-            ControlElement::ColorInput(Dom::from_ref(input)),
+            ControlElement::ColorInput(
+                Dom::from_ref(input),
+                [current_color.red, current_color.green, current_color.blue],
+            ),
             EmbedderControlRequest::ColorPicker(current_color),
             None,
         );

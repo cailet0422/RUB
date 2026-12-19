@@ -165,7 +165,7 @@ pub fn render_page_at(path: &Path, lang: &str, page: usize) -> String {
 <body class="viewer kind-{kind}" data-path="{path}" data-ext="{ext}">
 <header class="v-bar"><div class="v-file"><span class="v-badge">{extu}</span><span class="v-name">{title}</span></div>
 <div class="v-tools"><button class="icon-btn" data-act="zoom-out" data-tip="zoom_out">−</button><span class="v-zoom">100%</span><button class="icon-btn" data-act="zoom-in" data-tip="zoom_in">+</button>
-<span class="v-sep"></span><button class="btn ghost" data-act="paper" data-i18n="viewer_paper">종이 색상</button><button class="btn ghost" data-act="print" data-i18n="print">인쇄</button><button class="btn ghost" data-act="folder" data-i18n="show_in_folder">폴더 열기</button><button class="btn" data-act="external" data-i18n="open_external">기본 앱으로 열기</button></div></header>
+<span class="v-sep"></span><button class="btn ghost" data-act="save" data-i18n="save">저장</button><button class="btn ghost" data-act="paper" data-i18n="viewer_paper">종이 색상</button><button class="btn ghost" data-act="print" data-i18n="print">인쇄</button><button class="btn ghost" data-act="folder" data-i18n="show_in_folder">폴더 열기</button><button class="btn" data-act="external" data-i18n="open_external">기본 앱으로 열기</button></div></header>
 <main class="v-main"><div class="v-zoomer">{body}</div></main></body></html>"#,
         lang = esc(lang),
         title = esc(&name),

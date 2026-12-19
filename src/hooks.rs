@@ -126,8 +126,12 @@ pub fn set_muted(wv: &WebView, value: bool) { wv.set_muted(value); }
 pub fn zoom_of(wv: &WebView) -> f64 { wv.inner().page_zoom() as f64 }
 pub fn set_zoom(wv: &WebView, zoom: f64) { wv.inner().set_page_zoom(zoom as f32); }
 pub fn source_of(wv: &WebView) -> String { wv.inner().url().map(String::from).unwrap_or_default() }
-pub fn go_back(wv: &WebView) { if wv.inner().can_go_back() { wv.inner().go_back(1); } }
-pub fn go_forward(wv: &WebView) { if wv.inner().can_go_forward() { wv.inner().go_forward(1); } }
+pub fn go_back(wv: &WebView) {
+    if let Some(c) = ctx() { crate::engine::tools::history_step(wv, true, &c.proxy); }
+}
+pub fn go_forward(wv: &WebView) {
+    if let Some(c) = ctx() { crate::engine::tools::history_step(wv, false, &c.proxy); }
+}
 pub fn stop(wv: &WebView) { wv.evaluate_script("window.stop()"); }
 pub fn clear_browsing_data() { if let Some(c) = ctx() { c.env.clear_site_data(); } }
 pub fn hard_reload(wv: &WebView) {

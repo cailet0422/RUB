@@ -38,6 +38,7 @@ pub struct Tab {
     pub last_sleep_check: Option<Instant>,
     pub suspended: bool,
     pub(crate) discarded_scroll: Option<(String, f64, f64)>,
+    pub(crate) discarded_history: Option<engine::tools::Retained>,
     pub media: Vec<media::MediaItem>,
     pub zoom: f64,
     zoom_site: Option<String>,
@@ -49,11 +50,16 @@ pub struct Tab {
     pub tr_engine: String,
     pub tr_target: String,
     pub tr_token: String,
+    pub(crate) remote_pdf: Option<crate::downloads::RemotePdf>,
     /// Saved logins offered on this page: (isolated world context id, origin, count)
     pub pw: Option<(u64, String, usize)>,
 }
 
 impl Tab {
+    fn saved_url(&self) -> &str {
+        self.remote_pdf.as_ref().filter(|pdf| pdf.matches(&self.url)).map_or(&self.url, |pdf| &pdf.source)
+    }
+
     fn new(id: u64, url: String, title: String, wv: Option<WebView>) -> Tab {
         Tab {
             id,
@@ -70,6 +76,7 @@ impl Tab {
             last_sleep_check: None,
             suspended: false,
             discarded_scroll: None,
+            discarded_history: None,
             media: vec![],
             zoom: 1.0,
             zoom_site: None,
@@ -81,6 +88,7 @@ impl Tab {
             tr_engine: String::new(),
             tr_target: String::new(),
             tr_token: String::new(),
+            remote_pdf: None,
             pw: None,
         }
     }
@@ -122,7 +130,7 @@ impl Win {
             if tab.id == self.active {
                 session.active = session.tabs.len();
             }
-            session.tabs.push(SessionTab { url: tab.url.clone(), title: tab.title.clone(), pinned: tab.pinned });
+            session.tabs.push(SessionTab { url: tab.saved_url().to_owned(), title: tab.title.clone(), pinned: tab.pinned });
         }
         if !session.maximized && self.fs_mode.is_none() {
             let scale = self.window.scale_factor();
@@ -1235,7 +1243,7 @@ impl App {
         json!({
             "id": t.id,
             "title": title,
-            "url": protocol::to_display(&t.url),
+            "url": protocol::to_display(t.saved_url()),
             "raw": t.url,
             "favicon": t.favicon,
             "loading": t.loading,
@@ -1505,6 +1513,10 @@ impl App {
             let url = w.tabs.iter().find(|t| t.id == id).map(|t| t.url.clone()).unwrap_or_default();
             let wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, true, hwnd, kind, scope).ok());
             if let Some(t) = self.tab_mut(id) {
+                if let Some(view) = &wv && let Some(history) = t.discarded_history.take() {
+                    engine::tools::attach_history(view, &t.url, history);
+                    (t.can_back, t.can_fwd) = hooks::can_nav(view);
+                }
                 t.wv = wv;
                 t.loading = t.wv.is_some();
             }
@@ -1546,7 +1558,7 @@ impl App {
                     self.remember_closed(ClosedItem::Window { window, kind, last: true });
                 }
             } else {
-                let tab = SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned };
+                let tab = SessionTab { url: t.saved_url().to_owned(), title: t.title.clone(), pinned: t.pinned };
                 self.remember_closed(ClosedItem::Tab { tab, kind, index: Some(i) });
             }
         }
@@ -1632,8 +1644,9 @@ impl App {
             if w.tabs[i].audio { return false; }
             let new = ctx().and_then(|c| build_tab(&c, tab, Some(&w.tabs[i].url),
                 rect(0.0, 0.0, 1.0, 1.0), false, thwnd, kind, None).ok());
-            if new.is_none() { return false; }
-            w.tabs[i].wv = new;
+            let Some(new) = new else { return false };
+            engine::tools::attach_history(&new, &w.tabs[i].url, engine::tools::retain_history(wv, false));
+            w.tabs[i].wv = Some(new);
             w.tabs[i].loading = true;
         }
         let mut t = w.tabs.remove(i);
@@ -1667,6 +1680,10 @@ impl App {
     }
 
     pub fn navigate(&mut self, id: u64, url: &str) {
+        self.navigate_with_history(id, url, None);
+    }
+
+    pub(crate) fn navigate_with_history(&mut self, id: u64, url: &str, history: Option<engine::tools::Retained>) {
         let url = if let Some(p) = util::path_from_file_url(url) {
             if docview::is_convertible(&util::ext_of(&p.to_string_lossy())) { viewer_url(&p) } else { url.to_string() }
         } else {
@@ -1682,19 +1699,24 @@ impl App {
         let r = self.content_rect_of(win);
         let (hwnd, kind, active) = self.win(win).map(|w| (w.hwnd, w.kind, w.active == id)).unwrap();
         let Some(t) = self.tab_mut(id) else { return };
-        if let Some(wv) = t.wv.as_ref().filter(|v| v.can_load(&url)) {
+        if let Some(wv) = t.wv.as_ref().filter(|v| history.is_none() && v.can_load(&url)) {
             if wv.load_url(&url).is_err() { return; }
             t.loading = true;
         } else {
             // Do not upgrade a page-controlled view to a trusted one. Replace
             // the entire view at the boundary and invalidate old messages.
             let Some(replacement) = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, false, hwnd, kind, scope).ok()) else { return; };
+            let retained = history.or_else(|| t.wv.as_ref().map(|v| engine::tools::retain_history(v, true)));
+            if let Some(retained) = retained {
+                engine::tools::attach_history(&replacement, &url, retained);
+            }
             if let Some(old) = t.wv.take() { old.set_visible(false); }
             replacement.set_visible(active);
+            (t.can_back, t.can_fwd) = hooks::can_nav(&replacement);
             t.wv = Some(replacement);
             t.loading = true;
-            t.can_back = false;
-            t.can_fwd = false;
+            t.discarded_scroll = None;
+            t.discarded_history = None;
         }
         t.url = url;
         if active {

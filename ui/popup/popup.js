@@ -20,6 +20,7 @@
     hidden() {
       clearTimeout(toastTimer);
       P.kind = "";
+      P.onKey = null;
       P.data = null;
       root.innerHTML = "";
     },
@@ -670,7 +671,7 @@
 
   // ------------------------------------------------------------ nav history
   R.nav_history = (d) => {
-    const box = el('<div class="pad"></div>');
+    const box = el('<div class="control-list pad"></div>');
     (d.items || []).forEach((it) => {
       const row = mi("globe", it.title || it.url, { click: () => BRRR.send("nav_history_go", { id: it.id }) });
       const src = BRRR.favicon(it.url);
@@ -684,6 +685,7 @@
       box.append(row);
     });
     root.append(box);
+    menuKeys(box);
   };
 
   // ------------------------------------------------------------ clear browsing data
@@ -1308,14 +1310,18 @@
 
   // ------------------------------------------------------------ capture region
   R.capture_region = (d) => {
-    root.innerHTML = `<img class="shot" src="/api/capture?t=${d.t}" alt=""><div class="mask"></div><div class="hint"></div>`;
-    root.querySelector(".hint").textContent = t("cap_hint");
+    // Keep drag handlers on a disposable element. The popup root is reused
+    // for subsequent captures and unrelated browser menus.
+    const stage = el('<div class="capture-stage"></div>');
+    root.append(stage);
+    stage.innerHTML = `<img class="shot" src="/api/capture?t=${d.t}" alt=""><div class="mask"></div><div class="hint"></div>`;
+    stage.querySelector(".hint").textContent = t("cap_hint") + " · Ctrl+C " + t("cap_copy");
     let sel = null, start = null, box = null, bar = null, sizeEl = null;
-    const W = () => root.clientWidth, H = () => root.clientHeight;
+    const W = () => stage.clientWidth, H = () => stage.clientHeight;
     function draw() {
       if (!sel) return;
-      root.querySelector(".mask").style.display = "none";
-      if (!box) { box = document.createElement("div"); box.className = "sel"; root.append(box); sizeEl = document.createElement("div"); sizeEl.className = "size"; root.append(sizeEl); }
+      stage.querySelector(".mask").style.display = "none";
+      if (!box) { box = document.createElement("div"); box.className = "sel"; stage.append(box); sizeEl = document.createElement("div"); sizeEl.className = "size"; stage.append(sizeEl); }
       Object.assign(box.style, { left: sel.x + "px", top: sel.y + "px", width: sel.w + "px", height: sel.h + "px" });
       Object.assign(sizeEl.style, { left: sel.x + "px", top: Math.max(22, sel.y) + "px" });
       sizeEl.textContent = `${Math.round(sel.w * devicePixelRatio)} × ${Math.round(sel.h * devicePixelRatio)}`;
@@ -1328,40 +1334,51 @@
       bar.querySelector('[data-a="save"] span').textContent = t("cap_save");
       bar.addEventListener("pointerdown", (e) => e.stopPropagation());
       bar.querySelectorAll("button").forEach((b) => (b.onclick = () => finish(b.dataset.a)));
-      root.append(bar);
+      stage.append(bar);
       const bw = bar.offsetWidth, bh = bar.offsetHeight;
       let x = sel.x + sel.w - bw, y = sel.y + sel.h + 8;
       if (y + bh > H() - 6) y = Math.max(6, sel.y + sel.h - bh - 8);
       x = Math.max(6, Math.min(W() - bw - 6, x));
       Object.assign(bar.style, { left: x + "px", top: y + "px" });
     }
+    let finished = false;
     function finish(a) {
+      if (finished || !stage.isConnected) return;
+      finished = true;
       if (a === "cancel" || !sel) { BRRR.send("capture_cancel"); return; }
       BRRR.send("capture_region_done", { x: sel.x / W(), y: sel.y / H(), w: sel.w / W(), h: sel.h / H(), copy: a === "copy" });
     }
-    root.addEventListener("pointerdown", (e) => {
+    stage.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       start = { x: e.clientX, y: e.clientY };
       if (bar) { bar.remove(); bar = null; }
-      root.setPointerCapture(e.pointerId);
-      const hint = root.querySelector(".hint");
+      stage.setPointerCapture(e.pointerId);
+      const hint = stage.querySelector(".hint");
       if (hint) hint.remove();
     });
-    root.addEventListener("pointermove", (e) => {
+    stage.addEventListener("pointermove", (e) => {
       if (!start) return;
       const x = Math.max(0, Math.min(e.clientX, W())), y = Math.max(0, Math.min(e.clientY, H()));
       sel = { x: Math.min(start.x, x), y: Math.min(start.y, y), w: Math.abs(x - start.x), h: Math.abs(y - start.y) };
       draw();
     });
-    root.addEventListener("pointerup", () => {
+    stage.addEventListener("pointerup", () => {
       if (!start) return;
       start = null;
       if (sel && sel.w > 4 && sel.h > 4) showBar();
     });
-    root.addEventListener("dblclick", () => { if (sel) finish("save"); });
+    stage.addEventListener("dblclick", () => { if (sel) finish("save"); });
     P.onKey = (e) => {
-      if (e.key === "Escape") finish("cancel");
-      if (e.key === "Enter" && sel) finish("save");
+      if (e.isComposing || e.repeat) return;
+      if (e.key === "Escape") return finish("cancel");
+      if (start || !sel || sel.w <= 4 || sel.h <= 4) return;
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === "KeyC" || e.key.toLowerCase() === "c")) {
+        e.preventDefault();
+        finish("copy");
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        finish("save");
+      }
     };
   };
 
@@ -1373,6 +1390,7 @@
 
   function render() {
     clearTimeout(toastTimer);
+    P.onKey = null;
     root.onmouseenter = root.onmouseleave = null;
     root.innerHTML = "";
     root.scrollTop = 0;

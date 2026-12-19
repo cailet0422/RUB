@@ -81,9 +81,6 @@ impl ScriptSets {
     fn new(servo: &Servo, private: bool) -> Self {
         let ui = Rc::new(UserContentManager::new(servo));
         let web = Rc::new(UserContentManager::new(servo));
-        let select = Rc::new(UserScript::new(controls::SELECT_FOCUS_SCRIPT.into(), None));
-        ui.add_script(select.clone());
-        web.add_script(select);
         let content = include_str!("content.js")
             .replace("/* gestures */", include_str!("../../ui/shared/mouse-gestures.js"));
         for source in [include_str!("../tab_media_visibility.js").to_owned(), content] {
@@ -100,13 +97,17 @@ impl Env {
     pub fn new(store: &Store, proxy: &Proxy, kind: WinKind) -> Self {
         let private = kind == WinKind::Incognito;
         let accelerated = store.settings.hw_accel;
-        let (opts, prefs) = preferences::build(store, kind);
-        let user_agent = prefs.user_agent.clone();
-        let wake = Waker { proxy: proxy.clone(), pending: Arc::default() };
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         if let Err(error) = media::init(accelerated) {
             eprintln!("GStreamer initialization failed: {error}");
         }
+        let (opts, prefs) = preferences::build(store, kind);
+        let user_agent = prefs.user_agent.clone();
+        let wake = Waker { proxy: proxy.clone(), pending: Arc::default() };
+        let events = proxy.clone();
+        net::navigation_body::set_receiver(move |body| {
+            hooks::run(&events, move |app| app.on_navigation_body(body));
+        });
         let servo = ServoBuilder::default()
             .preferences(prefs)
             .opts(opts)
@@ -260,6 +261,7 @@ impl WebView {
             proto: proto.clone(),
             layer: OnceCell::new(),
             epoch: Cell::new(0),
+            host_navigation: Cell::new(related.is_none() && matches!(url.scheme(), "http" | "https")),
             last_url: RefCell::new(url.clone()),
             bounds: Cell::new(spec.bounds),
             muted: Cell::new(std::env::var_os("RUB_MUTE_AUDIO").is_some()),
@@ -289,6 +291,14 @@ impl WebView {
 
     pub fn inner(&self) -> &servo::WebView { &self.view }
 
+    pub(crate) fn accepts_body(&self, body: &net::navigation_body::NavigationBody) -> bool {
+        if self.delegate.role != Role::Web || self.view.id() != body.view { return false; }
+        let current = self.delegate.last_url.borrow();
+        if current.as_str().split('#').next() != body.url.split('#').next() { return false; }
+        let host = self.delegate.host_navigation.replace(false);
+        host || body.user_activation || self.take_activation() == Some(winit::event::MouseButton::Left)
+    }
+
     pub fn can_load(&self, address: &str) -> bool {
         Url::parse(address).is_ok_and(|u| self.delegate.role.permits(&u) && (self.delegate.role != Role::Extension || u.origin() == self.delegate.last_url.borrow().origin()))
     }
@@ -307,6 +317,7 @@ impl WebView {
             return Err("Incompatible navigation".into());
         }
         self.delegate.invalidate();
+        self.delegate.host_navigation.set(true);
         self.view.load(url);
         Ok(())
     }

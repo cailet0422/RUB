@@ -44,8 +44,11 @@ use crate::messaging::MainThreadScriptMsg;
 #[derive(JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 pub(crate) enum ControlElement {
-    Select(Dom<HTMLSelectElement>),
-    ColorInput(Dom<HTMLInputElement>),
+    // Servo returns the original selection on dismissal. Keep the actual values
+    // offered to the embedder so cancellation cannot undo a later script update
+    // or replace a wide-gamut color with its 8-bit RGB approximation.
+    Select(Dom<HTMLSelectElement>, Vec<usize>),
+    ColorInput(Dom<HTMLInputElement>, [u8; 3]),
     FileInput(Dom<HTMLInputElement>),
     Ime(Dom<HTMLElement>),
     ContextMenu(ContextMenuNodes),
@@ -55,8 +58,8 @@ pub(crate) enum ControlElement {
 impl ControlElement {
     fn node(&self) -> &Node {
         match self {
-            ControlElement::Select(element) => element.upcast::<Node>(),
-            ControlElement::ColorInput(element) => element.upcast::<Node>(),
+            ControlElement::Select(element, _) => element.upcast::<Node>(),
+            ControlElement::ColorInput(element, _) => element.upcast::<Node>(),
             ControlElement::FileInput(element) => element.upcast::<Node>(),
             ControlElement::Ime(element) => element.upcast::<Node>(),
             ControlElement::ContextMenu(context_menu_nodes) => &context_menu_nodes.node,
@@ -232,16 +235,20 @@ impl DocumentEmbedderControls {
 
         match (element, response) {
             (
-                ControlElement::Select(select_element),
+                ControlElement::Select(select_element, initial),
                 EmbedderControlResponse::SelectElement(response),
             ) => {
-                select_element.handle_embedder_response(cx, response);
+                select_element.handle_embedder_response(cx, initial, response);
             },
             (
-                ControlElement::ColorInput(input_element),
+                ControlElement::ColorInput(input_element, initial),
                 EmbedderControlResponse::ColorPicker(response),
             ) => {
-                input_element.handle_color_picker_response(cx, response);
+                if let Some(color) = response &&
+                    [color.red, color.green, color.blue] != *initial
+                {
+                    input_element.handle_color_picker_response(cx, color);
+                }
             },
             (
                 ControlElement::FileInput(input_element),

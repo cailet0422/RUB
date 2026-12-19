@@ -14,3 +14,6 @@ same changes without patching a developer's Cargo cache.
 - `dom/webrtc/rtcdatachannel.rs` creates an outgoing data channel only for a
   local request. The original eager `unwrap_or` would also create one while
   accepting a peer's channel, causing both peers to create further channels.
+- Form controls dismiss the select popup on blur, commit color changes through
+  the native input and change events, and leave programmatic updates alone
+  when the embedder dismisses either picker.

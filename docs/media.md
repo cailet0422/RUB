@@ -11,7 +11,7 @@ rub --media-info
 rub --media-info --no-hw-accel
 ```
 
-Windows에서는 PowerShell에서 `.\rub.exe --media-info | Out-String`으로 출력을 확인할 수 있습니다. 이 명령은 저장된 설정을 바꾸지 않습니다. 앱의 하드웨어 가속 설정을 바꾸면 모든 RUB 창을 닫고 다시 실행하세요.
+Windows에서 콘솔 출력이 보이지 않으면 PowerShell에서 `.\rub.exe --media-info --output media.json`으로 저장한 뒤 `Get-Content .\media.json`으로 확인하세요. 이미 있는 파일을 덮어쓰지 않으므로 새 파일 이름을 지정합니다. 이 명령은 저장된 설정을 바꾸지 않습니다. 앱의 하드웨어 가속 설정을 바꾸면 모든 RUB 창을 닫고 다시 실행하세요.
 
 - `version`은 GStreamer 런타임 버전입니다. `missingElements`에 표시된 구성 요소가 없으면 해당 형식의 재생이 실패할 수 있습니다.
 - `codecs[].decoders`에는 등록된 디코더, 플러그인 이름, 하드웨어 분류와 우선순위가 표시됩니다. `parsers`는 비트스트림을 분석하는 후보 목록입니다.
@@ -45,6 +45,12 @@ apt install gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-go
 apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
 ```
 
+Windows 설치와 RUB가 같은 GStreamer를 사용하는지 검사하려면 저장소 루트에서 아래와 같이 실행합니다. 다음 예시는 MSVC x64 1.26.11을 대상으로 합니다. 실제 설치한 버전에 맞추거나 `--expect-version`을 생략해 RUB가 보고한 버전과 비교하세요. Python 3과 같은 설치의 `gst-inspect-1.0`, `gst-launch-1.0`이 필요합니다. 이 스크립트는 플러그인 버전과 샘플 파일의 소프트웨어 디코딩을 확인합니다.
+
+```powershell
+python packaging/media/verify_runtime.py target\release\rub.exe --expect-version 1.26.11
+```
+
 ## 가속과 메모리
 
 가속을 켜면 GStreamer가 자동 선택할 수 있는 하드웨어 동영상 디코더의 우선순위를 높입니다. 소프트웨어 디코더는 그대로 두므로 장치가 스트림을 받지 못할 때 대체 후보가 남습니다. 재생 중 드라이버 오류까지 자동 복구하지는 않습니다. `GST_PLUGIN_FEATURE_RANK` 환경 변수가 설정돼 있으면 가속 모드에서 사용자의 순위를 유지합니다. 비활성화된 플러그인을 강제로 켜지 않습니다.
@@ -55,27 +61,32 @@ Linux에서는 종료 중 충돌을 일으킬 수 있는 `va`와 `vaapi` 플러�
 
 ## 재현 방법
 
-저장소 루트에서 실행합니다. 아래 두 검사는 전체 디코더가 필요하므로 일반 `cargo test`에서는 건너뜁니다. Servo는 프로세스 전역 서비스를 사용하므로 웹뷰 검사를 별도 명령으로 실행하세요.
+저장소 루트에서 실행합니다. 아래 검사는 전체 디코더가 필요하므로 일반 `cargo test`에서는 건너뜁니다. Servo는 프로세스 전역 서비스를 사용하므로 웹뷰 검사를 별도 명령으로 실행하세요.
 
 ```sh
 cargo test decode_media_fixtures -- --ignored --nocapture
 cargo test inline_media_and_fragmented_mp4 -- --ignored --nocapture
+cargo test inline_hls_vod_and_request_policy -- --ignored --nocapture
 ```
 
-첫 검사는 각 파일에서 실제로 160×96 크기의 BGRA 프레임 12개가 나오고 화상이 바뀌는지 검사합니다. AAC와 Opus 파일은 소리가 있는 PCM 데이터도 검사합니다. 두 번째 검사는 Python 3과 FFmpeg 7.1 이상으로 루프백 서버를 열어 Servo 웹뷰에서 8개 파일을 재생하고 분할 MP4 3종의 화면 픽셀 변화를 확인합니다. Python 실행 파일을 지정하려면 `PYTHON` 환경 변수를 사용하세요.
+1. 파일별 동영상 디코딩 결과에서 160×96 크기의 BGRA 프레임 12개가 나오고 화상이 바뀌는지 확인합니다. 음성 트랙과 오디오 전용 파일은 PCM 데이터에 실제 신호가 있는지 검사합니다.
+2. Python 3과 FFmpeg 7.1 이상으로 루프백 서버를 열어 Servo 웹뷰에서 영상 8개와 오디오 5개를 재생하고 분할 MP4 3종의 화면 픽셀 변화를 확인합니다.
+3. HLS VOD 재생과 다른 출처·리디렉션·암호화·페이지 보안 정책에 따른 차단을 확인합니다. Python 실행 파일을 지정하려면 `PYTHON` 환경 변수를 사용하세요.
 
 직접 RUB 창에서 확인하려면 다음 중 하나를 사용하세요.
 
-- `python3 -m http.server --bind 127.0.0.1 --directory tests/media 8765` 실행 후 [기본 재생 검사](http://127.0.0.1:8765/?autoplay=1)를 엽니다. `<source type>` 선택, 재생 시작, 크기, 재생 시간과 종료 이벤트를 확인합니다. 성공하면 제목에 `RUB media PASS`가 표시됩니다.
+- `python3 -m http.server --bind 127.0.0.1 --directory tests/media 8765` 실행 후 [기본 재생 검사](http://127.0.0.1:8765/?autoplay=1)를 엽니다. `<source type>` 선택, 재생 시작, 크기, 재생 시간과 종료 이벤트를 확인합니다. 성공하면 제목에 `RUB media PASS`가 표시됩니다. 같은 서버에서 [오디오 검사](http://127.0.0.1:8765/?audio=1&autoplay=1)를 열면 AAC, Opus, Vorbis, MP3, FLAC을 확인합니다.
 - `python3 tests/media/stream.py --once` 실행 후 [분할 MP4 검사](http://127.0.0.1:8766/)를 엽니다. 서버는 6초 분량의 영상 중 3초만 먼저 보내고 웹뷰가 재생 진행을 알려야 나머지를 보냅니다. AV1·HEVC·VVC가 모두 끝까지 재생되면 제목이 `RUB stream PASS`로 바뀌고 서버가 종료 코드 0을 반환합니다.
+- `python3 tests/media/hls.py --once` 실행 후 [HLS 검사](http://127.0.0.1:8767/)를 엽니다. 정상 재생과 차단 검사가 모두 통과하면 제목에 `RUB HLS PASS`가 표시됩니다.
 
-샘플은 [generate.sh](../tests/media/generate.sh)로 합성한 영상과 440 Hz 테스트 음입니다. 재생에는 인코더가 필요 없습니다. 다시 만들 때는 FFmpeg의 libaom, libx264, libx265, libvpx, libopus와 VVenC의 `vvencapp`이 필요합니다.
+샘플은 [generate.sh](../tests/media/generate.sh)로 합성한 영상과 440 Hz 테스트 음입니다. 재생에는 인코더가 필요 없습니다. 다시 만들 때는 FFmpeg의 libaom, libx264, libx265, libvpx, libopus, libvorbis, libmp3lame과 VVenC의 `vvencapp`이 필요합니다.
 
 Linux에서 `python3 tests/media/stream_memory.py target/debug/rub`를 실행하면 별도 프로필과 Xvfb에서 64 Mbit/s의 9초짜리 합성 MP4를 재생합니다. FFmpeg의 libx264, Xvfb, xauth, xdotool과 `/proc` 읽기 권한이 필요합니다. 영상 전송 중 약 150 ms 간격으로 RUB 프로세스와 자식 프로세스의 메모리를 합산합니다. PSS는 공유 영역을 사용하는 프로세스 간에 분배하며 RSS 합계에는 중복이 있을 수 있습니다. 같은 환경과 빌드 설정을 사용해 비교하세요.
 
 ## 지원 범위
 
 - 위 검사는 암호화되지 않은 파일과 HTTP 분할 MP4의 순차 재생을 확인합니다. 재생 시간이나 탐색 색인이 없는 분할 MP4는 임의 위치로 이동하지 못할 수 있습니다.
-- Servo 0.9에서 Media Source Extensions, WebCodecs와 EME 기반 DRM을 요구하는 사이트는 정상 동작하지 않을 수 있습니다. 분할 MP4 검사만으로 HLS·MPEG-DASH 사이트나 보호된 스트림의 호환성을 판단할 수 없습니다.
+- HTML 미디어 요소에서 현재 문서와 출처가 같은 HTTP(S) `.m3u8`을 열면 암호화되지 않은 HLS VOD의 MPEG-TS 또는 분할 MP4를 순서대로 재생합니다. 마스터 재생목록은 첫 번째 자체 완결형 스트림을 사용합니다. 각 요청에 Servo의 Fetch 정책이 적용되며 다른 출처의 조각과 리디렉션을 허용하지 않습니다. 재생목록은 512 KiB, 각 조각은 16 MiB, 재생목록당 4,096개로 제한합니다. 조각 길이는 0.1~120초 범위입니다.
+- HLS 라이브·자동 화질 전환·별도 오디오 트랙·바이트 범위·불연속 구간과 EME 기반 DRM은 지원하지 않습니다. 위 검사로 Media Source Extensions나 WebCodecs를 사용하는 사이트 또는 MPEG-DASH의 호환성을 판단할 수 없습니다.
 - 별도 다운로드 기능은 사용자가 미디어 목록을 열 때 HLS 정보를 조회합니다. 일반 탭에서 현재 문서와 출처가 같은 대상에 한해 쿠키 경로를 확인합니다. 리디렉션이 다른 출처로 넘어가면 인증 정보를 전달하지 않으며 시크릿 탭에서는 일반 프로필 쿠키를 읽지 않습니다.
-- GStreamer 1.26.2에서는 재생이 끝나고 플레이어를 정리할 때 `gst_bus_set_flushing` 경고가 기록될 수 있습니다. Servo가 종료 중 스레드 충돌을 피하기 위해 수행하는 정리 작업과 관련됩니다.
+- GStreamer 1.26.2에서 재생 준비 중 바로 창을 닫거나 탐색이 진행 중일 때는 종료 처리와 관련한 경고가 기록될 수 있습니다.

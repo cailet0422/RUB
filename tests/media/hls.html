@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>RUB HLS RUNNING</title>
+<style>
+  body { margin: 1.5rem auto; max-width: 640px; font: 16px/1.55 system-ui, sans-serif }
+  h1 { font-size: 1.5rem }
+  video { display: block; background: #192938; width: 420px; height: 252px }
+  ul { list-style: none; padding: 0 }
+  .pass { color: #096b43 }
+  .fail { color: #ae2020 }
+</style>
+<h1>HLS 재생과 요청 범위 검사</h1>
+<div id="screen"></div>
+<ul aria-live="polite"></ul>
+<script>
+"use strict";
+function result(name, ok) {
+  const item = document.createElement("li");
+  item.className = ok ? "pass" : "fail";
+  item.textContent = (ok ? "PASS  " : "FAIL  ") + name;
+  document.querySelector("ul").appendChild(item);
+  return ok;
+}
+
+function check(id, label, expected) {
+  return new Promise(resolve => {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.setAttribute("playsinline", "");
+    document.getElementById("screen").replaceChildren(video);
+    let playing = false, finished = false;
+    const timer = setTimeout(() => finish(false), 15000);
+    function finish(ok) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      video.pause();
+      video.removeAttribute("src");
+      video.replaceChildren();
+      video.load();
+      resolve(result(label, ok));
+    }
+    const source = document.createElement("source");
+    source.type = "application/vnd.apple.mpegurl";
+    source.src = "/ok/" + id + ".m3u8";
+    source.onerror = video.onerror = () => finish(!expected && !playing);
+    video.onplaying = () => { playing = true; };
+    video.ontimeupdate = () => {
+      if (id === "cancel" && playing && video.currentTime > .25) finish(true);
+    };
+    video.onended = () => finish(expected && playing && video.videoWidth === 160 &&
+      video.videoHeight === 96 && video.currentTime > (id === "ts" ? 2.5 : 5.5));
+    video.appendChild(source);
+    video.play().catch(() => finish(!expected && !playing));
+  });
+}
+
+(async () => {
+  const tests = [];
+  for (const args of [
+    ["ts", "MPEG-TS 세그먼트", true],
+    ["master", "마스터 목록과 분할 MP4 세그먼트", true],
+    ["cross", "다른 출처 세그먼트 차단", false],
+    ["redirect", "다른 출처 리디렉션 차단", false],
+    ["policy", "페이지의 미디어 보안 정책 적용", false],
+    ["encrypted", "암호화 목록 거부", false],
+    ["live", "끝이 없는 목록 거부", false],
+    ["cancel", "재생 중지와 요청 취소", true]
+  ]) tests.push(await check(...args));
+  const body = await (await fetch("/ok/master.m3u8")).text();
+  tests.push(result("일반 fetch에서 원본 목록 유지", body.startsWith("#EXTM3U")));
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  const status = tests.every(Boolean) ? "pass" : "fail";
+  const reply = await fetch("/" + status, {method: "POST"});
+  const ok = result("서버의 요청 경로와 쿠키 검사", reply.ok);
+  document.title = "RUB HLS " + (ok && status === "pass" ? "PASS" : "FAIL");
+})().catch(() => { document.title = "RUB HLS FAIL"; });
+</script>
+</html>

@@ -81,6 +81,7 @@ pub(crate) struct RTCDataChannel {
     negotiated: bool,
     id: Option<u16>,
     ready_state: Cell<RTCDataChannelState>,
+    opened: Cell<bool>,
     binary_type: DomRefCell<TracedDOMString>,
     peer_connection: Dom<RTCPeerConnection>,
     droppable: DroppableRTCDataChannel,
@@ -97,13 +98,15 @@ impl RTCDataChannel {
         init.label = label.0.clone();
 
         let controller = peer_connection.get_webrtc_controller().borrow();
-        let servo_media_id = servo_media_id.unwrap_or(
+        let remote = servo_media_id.is_some();
+        // Do not create another outgoing channel when accepting a remote one.
+        let servo_media_id = servo_media_id.unwrap_or_else(|| {
             controller
                 .as_ref()
                 .unwrap()
                 .create_data_channel(init)
-                .expect("Expected data channel id"),
-        );
+                .expect("Expected data channel id")
+        });
 
         RTCDataChannel {
             eventtarget: EventTarget::new_inherited(),
@@ -114,7 +117,8 @@ impl RTCDataChannel {
             protocol: options.protocol.clone(),
             negotiated: options.negotiated,
             id: options.id,
-            ready_state: Cell::new(RTCDataChannelState::Connecting),
+            ready_state: Cell::new(if remote { RTCDataChannelState::Open } else { RTCDataChannelState::Connecting }),
+            opened: Cell::new(false),
             binary_type: DomRefCell::new(DOMString::from_static("blob").traced()),
             peer_connection: Dom::from_ref(peer_connection),
             droppable: DroppableRTCDataChannel::new(WeakRef::new(peer_connection), servo_media_id),
@@ -151,6 +155,11 @@ impl RTCDataChannel {
     }
 
     pub(crate) fn on_open(&self, cx: &mut JSContext) {
+        if self.opened.replace(true) ||
+            matches!(self.ready_state.get(), RTCDataChannelState::Closing | RTCDataChannelState::Closed) {
+            return;
+        }
+        self.ready_state.set(RTCDataChannelState::Open);
         let event = Event::new(
             cx,
             &self.global(),

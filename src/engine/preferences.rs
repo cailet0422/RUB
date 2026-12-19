@@ -19,6 +19,14 @@ pub fn build(store: &Store, kind: WinKind) -> (Opts, Preferences) {
     };
     let cpus = std::thread::available_parallelism().map_or(2, |n| n.get() as u64);
     let mut prefs = web_preferences(&store.settings, cpus);
+    // ICE candidates can expose local network addresses. Do not circumvent
+    // an HTTP proxy or let private profiles inherit ordinary peer connections.
+    prefs.dom_webrtc_enabled = store.settings.webrtc_data_channels
+        && !private && matches!(store.settings.proxy_mode.as_str(), "system" | "direct")
+        && prefs.network_http_proxy_uri.is_empty() && prefs.network_https_proxy_uri.is_empty()
+        && ["webrtcbin", "sctpenc", "sctpdec", "dtlssrtpenc", "dtlssrtpdec",
+            "nicesrc", "nicesink", "rtpbin"]
+            .iter().all(|element| gstreamer::ElementFactory::find(element).is_some());
     if kind == WinKind::Mobile {
         prefs.user_agent = UserAgentPlatform::Android.to_user_agent_string();
     }

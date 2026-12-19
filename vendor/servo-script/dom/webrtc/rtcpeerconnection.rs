@@ -286,13 +286,20 @@ impl RTCPeerConnection {
         }
 
         match event {
-            DataChannelEvent::NewChannel => {
+            DataChannelEvent::NewChannel(init) => {
                 let channel = RTCDataChannel::new(
                     cx,
                     &self.global(),
                     self,
-                    USVString::from(String::new()),
-                    &RTCDataChannelInit::empty(),
+                    USVString::from(init.label),
+                    &RTCDataChannelInit {
+                        id: init.id,
+                        ordered: init.ordered,
+                        negotiated: init.negotiated,
+                        protocol: USVString::from(init.protocol),
+                        maxPacketLifeTime: init.max_packet_life_time,
+                        maxRetransmits: init.max_retransmits,
+                    },
                     Some(channel_id),
                 );
 
@@ -305,6 +312,8 @@ impl RTCPeerConnection {
                     &channel,
                 );
                 event.upcast::<Event>().fire(cx, self.upcast());
+                // A remote data channel is already usable in ondatachannel.
+                channel.on_open(cx);
             },
             _ => {
                 let channel: DomRoot<RTCDataChannel> =
@@ -324,7 +333,7 @@ impl RTCPeerConnection {
                     DataChannelEvent::Error(error) => channel.on_error(cx, error),
                     DataChannelEvent::OnMessage(message) => channel.on_message(cx, message),
                     DataChannelEvent::StateChange(state) => channel.on_state_change(cx, state),
-                    DataChannelEvent::NewChannel => unreachable!(),
+                    DataChannelEvent::NewChannel(_) => unreachable!(),
                 }
             },
         };

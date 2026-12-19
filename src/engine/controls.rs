@@ -17,19 +17,6 @@ use crate::app::App;
 use crate::hooks::{self, Src};
 use crate::protocol;
 
-// Servo 0.9 opens the picker on mousedown, then dismisses it on the
-// resulting focus event (HTMLSelectElement::handle_event). Complete the
-// normal focus change before the default action opens the picker.
-pub(super) const SELECT_FOCUS_SCRIPT: &str = r#"
-window.addEventListener("mousedown", event => {
-    const field = event.target;
-    if (event.isTrusted && event.button === 0 && !event.defaultPrevented &&
-        field instanceof HTMLSelectElement && !field.disabled && document.activeElement !== field) {
-        field.focus({preventScroll: true});
-    }
-});
-"#;
-
 #[derive(Clone, Copy)]
 pub(crate) struct ControlOwner {
     src: Src,
@@ -165,14 +152,8 @@ impl App {
             }
             Some(EmbedderControl::ColorPicker(mut picker)) => {
                 if let Some(rgb) = m["color"].as_str().and_then(parse_color) {
-                    let changed = picker.current_color().is_none_or(|old| {
-                        (old.red, old.green, old.blue) != (rgb.red, rgb.green, rgb.blue)
-                    });
                     picker.select(Some(rgb));
                     picker.submit();
-                    if changed && let Some(view) = owner.active(self) {
-                        notify_color_change(view, rgb);
-                    }
                 }
             }
             Some(EmbedderControl::SimpleDialog(mut dialog)) => {
@@ -199,15 +180,13 @@ impl App {
             return;
         };
         let Some(ContextMenuItem::Item {
-            action,
-            enabled: true,
-            ..
+            action, enabled, ..
         }) = menu.items().get(index)
         else {
             return;
         };
         let action = *action;
-        if !allowed(view, &menu, action) {
+        if !allowed(view, &menu, action, *enabled) {
             return;
         }
         use ContextMenuAction::*;
@@ -249,16 +228,18 @@ fn openable(url: &url::Url) -> bool {
     matches!(url.scheme(), "http" | "https") && !protocol::is_reserved(url)
 }
 
-fn allowed(view: &WebView, menu: &ContextMenu, action: ContextMenuAction) -> bool {
+fn allowed(view: &WebView, menu: &ContextMenu, action: ContextMenuAction, enabled: bool) -> bool {
     use ContextMenuAction::*;
     let tab = matches!(view.delegate.src, Src::Tab(_));
     match action {
+        // A tab can retain history across a change of WebView.
+        GoBack => tab && hooks::can_nav(view).0,
+        GoForward => tab && hooks::can_nav(view).1,
+        _ if !enabled => false,
         OpenLinkInNewWebView | OpenImageInNewView => {
             tab && menu_url(menu, action).is_some_and(openable)
         }
         CopyLink | CopyImageLink => menu_url(menu, action).is_some(),
-        GoBack => tab && view.inner().can_go_back(),
-        GoForward => tab && view.inner().can_go_forward(),
         Reload => tab,
         _ => true,
     }
@@ -322,7 +303,7 @@ fn describe(view: &WebView, control: &EmbedderControl) -> (Value, [f64; 4], &'st
         EmbedderControl::ContextMenu(menu) => {
             let items: Vec<_> = menu.items().iter().map(|item| match item {
                 ContextMenuItem::Item { action, enabled, .. } =>
-                    json!({ "action": action, "enabled": *enabled && allowed(view, menu, *action) }),
+                    json!({ "action": action, "enabled": allowed(view, menu, *action, *enabled) }),
                 ContextMenuItem::Separator => Value::Null,
             }).collect();
             (
@@ -333,32 +314,6 @@ fn describe(view: &WebView, control: &EmbedderControl) -> (Value, [f64; 4], &'st
         }
         _ => unreachable!("IME, file pickers and tooltips are handled by the delegate"),
     }
-}
-
-// Servo 0.9's ColorInputType::handle_color_picker_response updates the value
-// without dispatching input or change. Wait for that native update and only
-// notify the field if it still owns focus. These DOM events grant no gesture.
-fn notify_color_change(view: &WebView, rgb: RgbColor) {
-    let color = format!("#{:02x}{:02x}{:02x}", rgb.red, rgb.green, rgb.blue);
-    view.evaluate_script(&format!(
-        r#"
-        (() => {{
-            const field = document.activeElement;
-            if (!(field instanceof HTMLInputElement) || field.type !== 'color') return;
-            let attempts = 12;
-            function notify() {{
-                if (document.activeElement !== field || field.type !== 'color') return;
-                if (field.value !== '{color}') {{
-                    if (--attempts > 0) requestAnimationFrame(notify);
-                    return;
-                }}
-                field.dispatchEvent(new Event('input', {{bubbles: true, composed: true}}));
-                field.dispatchEvent(new Event('change', {{bubbles: true}}));
-            }}
-            notify();
-        }})()
-    "#
-    ));
 }
 
 fn parse_color(value: &str) -> Option<RgbColor> {

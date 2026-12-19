@@ -140,6 +140,8 @@ struct PlayerInner {
     player: gstreamer_play::Play,
     #[ignore_malloc_size_of = "External Type"]
     signal_adapter: gstreamer_play::PlaySignalAdapter,
+    #[ignore_malloc_size_of = "GLib main context supplied by GstPlay"]
+    play_context: Option<mpsc::Receiver<glib::MainContext>>,
     source: Option<PlayerSource>,
     #[ignore_malloc_size_of = "External Type"]
     video_sink: gstreamer_app::AppSink,
@@ -556,6 +558,14 @@ impl GStreamerPlayer {
 
         let player = gstreamer_play::Play::default();
         let signal_adapter = gstreamer_play::PlaySignalAdapter::new_sync_emit(&player);
+        // The sync adapter delivers URI-loaded on GstPlay's private main
+        // context. Remember that context, without keeping the player alive.
+        let (context_tx, play_context) = mpsc::sync_channel(1);
+        signal_adapter.connect_uri_loaded(move |_, _| {
+            if let Some(context) = glib::MainContext::thread_default() {
+                let _ = context_tx.try_send(context);
+            }
+        });
         let pipeline = player.pipeline();
 
         // FIXME(#43421): The progressive downloading breaks playback on Android.
@@ -689,6 +699,7 @@ impl GStreamerPlayer {
         *self.inner.borrow_mut() = Some(Arc::new(Mutex::new(PlayerInner {
             player,
             signal_adapter: signal_adapter.clone(),
+            play_context: Some(play_context),
             source: None,
             video_sink,
             input_size: 0,
@@ -1130,6 +1141,44 @@ impl MediaInstance for GStreamerPlayer {
     }
 }
 
+/// GstPlay.stop() is asynchronous. Drain the stop request on its own GLib
+/// context and quiesce the pipeline before dropping the last reference.
+/// GstPlay through 1.28.7 can try to flush a cleared API bus on a second
+/// dispose. The fallback below still forces a join if teardown races a seek.
+fn stop_pipeline(inner: &Mutex<PlayerInner>) -> bool {
+    let (context, pipeline) = {
+        let mut inner = inner.lock().unwrap();
+        let Some(context) = inner.play_context.take() else {
+            return false;
+        };
+        (context, inner.player.pipeline())
+    };
+    // Do not hold the inner lock while GstPlay processes pending signals.
+    let Ok(context) = context.recv_timeout(time::Duration::from_millis(50)) else {
+        return false;
+    };
+    if context.is_owner() {
+        return false;
+    }
+    let (tx, rx) = mpsc::sync_channel(1);
+    let idle = glib::idle_source_new(
+        Some("RUB media shutdown"),
+        glib::Priority::DEFAULT_IDLE,
+        move || {
+            let stopped = pipeline.set_state(gstreamer::State::Null).is_ok()
+                && pipeline.current_state() == gstreamer::State::Null;
+            let _ = tx.try_send(stopped);
+            glib::ControlFlow::Break
+        },
+    );
+    idle.attach(Some(&context));
+    let stopped = rx
+        .recv_timeout(time::Duration::from_millis(250))
+        .unwrap_or(false);
+    idle.destroy();
+    stopped
+}
+
 impl Drop for GStreamerPlayer {
     fn drop(&mut self) {
         let _ = self.stop();
@@ -1153,12 +1202,31 @@ impl Drop for GStreamerPlayer {
         // player. We release it first so that the join does not wait forever.
         if let Some(inner) = self.inner.borrow_mut().take() {
             let seek_lock = inner.lock().unwrap().seek_lock.take();
-            let player = inner.lock().unwrap().player.clone();
             let (ack_sender, _ack_receiver) =
                 generic_channel::channel::<()>().expect("Couldn't create IPC channel");
             if let Some(seek_lock) = seek_lock {
                 let _ = seek_lock.lock_channel.send((false, ack_sender));
             }
+            let inner = if stop_pipeline(&inner) {
+                match Arc::try_unwrap(inner) {
+                    Ok(mutex) => {
+                        let state = mutex.into_inner().unwrap();
+                        if state.play_state == gstreamer_play::PlayState::Stopped
+                            && state.player.ref_count() == 1
+                        {
+                            // Drop the last player reference here on the script
+                            // thread, before the signal adapter and video sink.
+                            drop(state);
+                            return;
+                        }
+                        Arc::new(Mutex::new(state))
+                    }
+                    Err(inner) => inner,
+                }
+            } else {
+                inner
+            };
+            let player = inner.lock().unwrap().player.clone();
             // This code below can be reverted once we ensure we are using the
             // code at
             // https://gitlab.freedesktop.org/gstreamer/gstreamer/-/merge_requests/13022

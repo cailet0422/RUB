@@ -2379,7 +2379,7 @@ async fn http_network_fetch(
 
     // We're about to spawn a future to be waited on here
     let (done_sender, done_receiver) = unbounded_channel();
-    *done_chan = Some((done_sender.clone(), done_receiver));
+    *done_chan = Some((done_sender.clone(), done_receiver, None));
 
     let cancellation_listener = context.cancellation_listener.clone();
     if cancellation_listener.cancelled() {
@@ -2434,6 +2434,19 @@ async fn http_network_fetch(
     *response_body.lock() = ResponseBody::Receiving(Vec::with_capacity(capacity));
     let response_body2 = response_body.clone();
 
+    if let Some((reader, writer)) = crate::navigation_body::NavigationBody::prepare(request, &mut response) {
+        // Keep this stream independent of the page loader. Only main_fetch
+        // can pass the read end to the embedder, after checking the response.
+        if let Some(channels) = done_chan.as_mut() {
+            channels.2 = Some(reader);
+        }
+        *response_body.lock() = ResponseBody::Done(Vec::new());
+        let _ = done_sender.send(Data::Done);
+        spawn_task(async move {
+            crate::navigation_body::pump(response_stream.into_body(), writer).await;
+            timing_ptr2.set_attribute(ResourceAttribute::ResponseEnd);
+        });
+    } else {
     spawn_task(
         response_stream
             .into_body()
@@ -2509,6 +2522,7 @@ async fn http_network_fetch(
                 let _ = done_sender3.send(Data::Done);
             }),
     );
+    }
 
     // TODO these substeps aren't possible yet
     // Substep 1

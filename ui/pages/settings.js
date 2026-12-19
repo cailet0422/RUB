@@ -48,6 +48,7 @@
     { id: "video", icon: "video", title: "s_video", kw: "video 동영상 비디오", custom: video },
     { id: "performance", icon: "activity", title: "s_performance", kw: "performance 성능", rows: [
       { type: "switch", key: "hw_accel", label: "s_hw_accel", desc: "s_hw_accel_d", kw: "gpu hardware acceleration 하드웨어 가속 그래픽", restart: true },
+      { type: "switch", key: "webrtc_data_channels", label: "s_rtc", desc: "s_rtc_d", kw: "webrtc rtc p2p peer connection data channel", restart: true },
       { type: "select", key: "tab_sleep_minutes", num: true, label: "s_sleep", desc: "s_sleep_d", kw: "sleep tab cpu memory 절전", options: () => mins([0, 5, 10, 30, 60]) },
       { type: "switch", key: "tab_sleep_on_pressure", label: "s_pressure", desc: "s_pressure_d", kw: "memory pressure ram 메모리 부족 절전" },
       { type: "hosts", key: "tab_keep_awake_sites", label: "s_keep_awake", desc: "s_keep_awake_d", kw: "keep awake site exception 절전 예외 사이트" },

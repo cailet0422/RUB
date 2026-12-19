@@ -13,7 +13,7 @@ use servo::{
 };
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
-    ElementState, Ime, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
+    DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
 };
 use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::{CursorIcon, ImePurpose, ResizeDirection, Window};
@@ -28,20 +28,28 @@ type Position = PhysicalPosition<f64>;
 /// A pointer release is a short-lived, single-use native gesture. Events
 /// synthesized in a document never enter this path.
 #[derive(Default)]
-pub(super) struct Activation(Cell<Option<(Instant, MouseButton)>>);
+pub(super) struct Activation {
+    release: Cell<Option<(Instant, MouseButton)>>,
+    generation: Cell<u64>,
+}
 
 impl Activation {
-    fn record(&self, button: MouseButton) {
-        self.0.set(Some((Instant::now(), button)));
+    fn record(&self, button: MouseButton, pressed_at: u64) {
+        // A navigation can replace the document between down and up, even
+        // when it keeps the same WebView. Never transfer a gesture to it.
+        if self.generation.get() == pressed_at {
+            self.release.set(Some((Instant::now(), button)));
+        }
     }
 
     fn take(&self) -> Option<MouseButton> {
-        let (at, button) = self.0.take()?;
+        let (at, button) = self.release.take()?;
         (at.elapsed() < Duration::from_secs(1)).then_some(button)
     }
 
     pub(super) fn clear(&self) {
-        self.0.set(None);
+        self.generation.set(self.generation.get().wrapping_add(1));
+        self.release.set(None);
     }
 }
 
@@ -53,10 +61,21 @@ pub(super) struct ImeField {
 }
 
 struct Contact {
+    device: DeviceId,
     native_id: u64,
     touch_id: TouchId,
     view: WebViewId,
     point: DevicePoint,
+    tap: Option<Position>,
+    generation: u64,
+}
+
+fn is_tap(origin: Position, current: Position, scale: f64) -> bool {
+    // Match Servo's TOUCH_PAN_MIN_SCREEN_PX threshold on both axes.
+    (origin.x - current.x)
+        .abs()
+        .max((origin.y - current.y).abs())
+        <= 10. * scale
 }
 
 #[derive(Default)]
@@ -69,7 +88,7 @@ pub(super) struct Input {
     hovered: Option<WebViewId>,
     cursor: Option<Position>,
     capture: Option<WebViewId>,
-    buttons: Vec<MouseButton>,
+    buttons: Vec<(MouseButton, u64)>,
     contacts: Vec<Contact>,
     next_touch_id: i32,
     modifiers: Modifiers,
@@ -344,8 +363,9 @@ impl Input {
         }
         let action = match state {
             ElementState::Pressed => {
-                if !self.buttons.contains(&button) {
-                    self.buttons.push(button);
+                if !self.buttons.iter().any(|(b, _)| *b == button) {
+                    self.buttons
+                        .push((button, layer.activation.generation.get()));
                 }
                 self.capture = Some(layer.view.id());
                 self.hover(owner, Some(&layer));
@@ -358,11 +378,11 @@ impl Input {
             }
             ElementState::Released => {
                 // The original target may have closed while handling mousedown.
-                if !self.buttons.contains(&button) {
+                let Some(index) = self.buttons.iter().position(|(b, _)| *b == button) else {
                     return;
-                }
-                self.buttons.retain(|pressed| *pressed != button);
-                layer.activation.record(button);
+                };
+                let (_, generation) = self.buttons.swap_remove(index);
+                layer.activation.record(button, generation);
                 MouseButtonAction::Up
             }
         };
@@ -384,7 +404,21 @@ impl Input {
     }
 
     fn touch(&mut self, owner: &Compositor, touch: &Touch) {
+        let existing = self
+            .contacts
+            .iter()
+            .position(|contact| contact.device == touch.device_id && contact.native_id == touch.id);
         if touch.phase == TouchPhase::Started {
+            if let Some(i) = existing {
+                // Some backends can recycle a pointer id after a lost cancel.
+                let stale = self.contacts.swap_remove(i);
+                if let Some(layer) = owner.layer(stale.view) {
+                    layer.send_touch(TouchEventType::Cancel, &stale);
+                }
+            }
+            for contact in &mut self.contacts {
+                contact.tap = None;
+            }
             let layer = owner.hit_test(touch.location);
             dismiss_overlay(owner, layer.as_ref().map(|layer| layer.src));
             let Some(layer) = layer else { return };
@@ -392,30 +426,37 @@ impl Input {
                 self.focus(&layer);
             }
             let contact = Contact {
+                device: touch.device_id,
                 native_id: touch.id,
                 touch_id: TouchId(self.next_touch_id),
                 view: layer.view.id(),
                 point: local(layer.rect(), touch.location),
+                tap: self.contacts.is_empty().then_some(touch.location),
+                generation: layer.activation.generation.get(),
             };
             self.next_touch_id = self.next_touch_id.wrapping_add(1);
             layer.send_touch(TouchEventType::Down, &contact);
             self.contacts.push(contact);
             return;
         }
-        let Some(i) = self
-            .contacts
-            .iter()
-            .position(|contact| contact.native_id == touch.id)
-        else {
-            return;
-        };
+        let Some(i) = existing else { return };
         let contact = &mut self.contacts[i];
         if let Some(layer) = owner.layer(contact.view) {
+            if contact
+                .tap
+                .is_some_and(|start| !is_tap(start, touch.location, owner.scale.get()))
+            {
+                contact.tap = None;
+            }
             contact.point = local(layer.rect(), touch.location);
             let event = match touch.phase {
                 TouchPhase::Moved => TouchEventType::Move,
                 TouchPhase::Ended => {
-                    layer.activation.record(MouseButton::Left);
+                    if contact.tap.is_some() {
+                        layer
+                            .activation
+                            .record(MouseButton::Left, contact.generation);
+                    }
                     TouchEventType::Up
                 }
                 _ => TouchEventType::Cancel,
@@ -735,17 +776,28 @@ mod tests {
     fn native_activation_is_one_use_and_expires() {
         let activation = Activation::default();
         assert_eq!(activation.take(), None);
-        activation.record(MouseButton::Right);
+        activation.record(MouseButton::Right, activation.generation.get());
         assert_eq!(activation.take(), Some(MouseButton::Right));
         assert_eq!(activation.take(), None);
-        activation.record(MouseButton::Left);
+        let before_navigation = activation.generation.get();
+        activation.record(MouseButton::Left, before_navigation);
         activation.clear();
         assert_eq!(activation.take(), None);
-        activation.0.set(Some((
+        activation.record(MouseButton::Left, before_navigation);
+        assert_eq!(activation.take(), None);
+        activation.release.set(Some((
             Instant::now() - Duration::from_secs(2),
             MouseButton::Middle,
         )));
         assert_eq!(activation.take(), None);
+    }
+
+    #[test]
+    fn scrolling_is_not_a_tap_at_fractional_dpi() {
+        let start = Position::new(0., 0.);
+        assert!(is_tap(start, Position::new(15., -15.), 1.5));
+        assert!(!is_tap(start, Position::new(15.5, 0.), 1.5));
+        assert!(!is_tap(start, Position::new(0., -11.), 1.));
     }
 
     #[test]

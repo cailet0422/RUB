@@ -639,7 +639,7 @@ fn create_cached_response(
     if let ResponseBody::Receiving(_) = *cached_resource.body.lock() {
         debug!("existing body is in progress");
         let (done_sender, done_receiver) = unbounded();
-        *done_chan = Some((done_sender.clone(), done_receiver));
+        *done_chan = Some((done_sender.clone(), done_receiver, None));
         cached_resource.awaiting_body.lock().push(done_sender);
     }
     response
@@ -959,7 +959,7 @@ pub fn refresh(
         };
         match in_progress_channel {
             Some((done_sender, done_receiver)) => {
-                *done_chan = Some((done_sender.clone(), done_receiver));
+                *done_chan = Some((done_sender.clone(), done_receiver, None));
                 cached_resource.awaiting_body.lock().push(done_sender);
             },
             None => *done_chan = None,

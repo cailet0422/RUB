@@ -45,6 +45,7 @@ pub(super) struct Delegate {
     pub proto: Arc<ProtoCtx>,
     pub layer: OnceCell<Weak<Layer>>,
     pub epoch: Cell<u64>,
+    pub host_navigation: Cell<bool>,
     pub last_url: RefCell<Url>,
     pub bounds: Cell<Rect>,
     pub muted: Cell<bool>,
@@ -152,6 +153,7 @@ impl WebViewDelegate for Delegate {
         match status {
             LoadStatus::Started => self.tab(&view, move |app, tab| app.on_tab_nav_start(tab, url.into())),
             LoadStatus::HeadParsed => {
+                self.host_navigation.set(false);
                 if self.role == Role::Web && self.muted.get() {
                     view.evaluate_javascript("window.__rubSetMuted?.(true)", |_| {});
                 }
@@ -272,7 +274,12 @@ impl WebViewDelegate for Delegate {
         if self.role != Role::Web {
             // Only external images can be used by the shell. A redirect must
             // never inject external script, style or a new document.
-            if self.role == Role::Viewer || req.destination != Destination::Image {
+            // The Rust document converters produce embedded raster images,
+            // including a single PNG for the selected page of a PDF.
+            let allowed_image = req.destination == Destination::Image &&
+                (url.scheme() == "data" || (self.role != Role::Viewer &&
+                    matches!(url.scheme(), "http" | "https" | "blob")));
+            if !allowed_image {
                 bridge::reject(load, StatusCode::FORBIDDEN);
             }
             return;

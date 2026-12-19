@@ -63,7 +63,7 @@ impl ProtocolHandler for BlobProtocolHander {
         }
 
         let (mut done_sender, done_receiver) = unbounded_channel();
-        *done_chan = Some((done_sender.clone(), done_receiver));
+        *done_chan = Some((done_sender.clone(), done_receiver, None));
         *response.body.lock() = ResponseBody::Receiving(vec![]);
 
         if let Err(err) = context.filemanager.fetch_file(

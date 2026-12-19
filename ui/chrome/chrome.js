@@ -526,10 +526,44 @@
     else if (e.button === 4) { e.preventDefault(); BRRR.send("forward"); }
   }, true);
   $("newtab").onclick = () => BRRR.send("new_tab");
-  $("back").onclick = () => BRRR.send("back");
-  $("back").addEventListener("contextmenu", (e) => { e.preventDefault(); if (!$("back").disabled) BRRR.send("nav_history", { dir: "back", rect: rectOf($("back")) }); });
-  $("fwd").onclick = () => BRRR.send("forward");
-  $("fwd").addEventListener("contextmenu", (e) => { e.preventDefault(); if (!$("fwd").disabled) BRRR.send("nav_history", { dir: "fwd", rect: rectOf($("fwd")) }); });
+  for (const [dir, command] of [["back", "back"], ["fwd", "forward"]]) {
+    const button = $(dir);
+    let timer, pressedTab, opened = false;
+    const cancel = () => { clearTimeout(timer); timer = null; };
+    const menu = () => {
+      cancel();
+      if (button.disabled) return;
+      opened = true;
+      BRRR.send("nav_history", { dir, rect: rectOf(button) });
+    };
+    button.addEventListener("pointerdown", e => {
+      cancel();
+      opened = false;
+      pressedTab = activeTab()?.id;
+      if (e.button === 0 && !button.disabled) {
+        timer = setTimeout(() => { if (pressedTab === activeTab()?.id) menu(); }, 450);
+      }
+    });
+    for (const type of ["pointerup", "pointerleave", "pointercancel", "blur"]) {
+      button.addEventListener(type, cancel);
+    }
+    button.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      if (!opened) menu();
+    });
+    button.addEventListener("keydown", e => {
+      if (e.key === "Escape") cancel();
+      if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+        e.preventDefault();
+        if (!e.repeat) menu();
+      }
+    });
+    button.onclick = e => {
+      cancel();
+      if (e.detail === 0 || (!opened && pressedTab === activeTab()?.id)) BRRR.send(command);
+      opened = false;
+    };
+  }
   $("reload").onclick = (e) => { const tab = activeTab(); BRRR.send(tab && tab.loading ? "stop" : "reload", { hard: e.shiftKey || e.ctrlKey }); };
   $("reload").addEventListener("auxclick", (e) => { if (e.button === 1) { e.preventDefault(); BRRR.send("reload", { duplicate: true }); } });
   $("home").onclick = (e) => BRRR.send("home", { newtab: e.ctrlKey || e.metaKey, background: e.ctrlKey && !e.shiftKey });

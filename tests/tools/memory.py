@@ -268,6 +268,15 @@ class Browser:
                     restored_page_loads=dict(restored))
 
 
+def isolated_display(parser):
+    if not sys.platform.startswith("linux") or not all(shutil.which(tool) for tool in ("xvfb-run", "xdotool", "xauth")):
+        parser.error("Linux, xvfb-run, xauth and xdotool are required")
+    # Isolate keyboard shortcuts from any real desktop. Do not reuse DISPLAY.
+    if os.environ.get("RUB_TEST_XVFB_PID") != str(os.getppid()):
+        os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 1400x900x24",
+                                "env", f"RUB_TEST_XVFB_PID={os.getpid()}", sys.executable, *sys.argv])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="RUB executable to test")
@@ -276,12 +285,7 @@ def main():
     parser.add_argument("--settle", type=float, default=3, help="seconds to settle before each median of five samples")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
-    if not sys.platform.startswith("linux") or not all(shutil.which(tool) for tool in ("xvfb-run", "xdotool", "xauth")):
-        parser.error("Linux, xvfb-run, xauth and xdotool are required")
-    # Isolate keyboard shortcuts from any real desktop. Do not reuse DISPLAY.
-    if os.environ.get("RUB_TEST_XVFB_PID") != str(os.getppid()):
-        os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 1400x900x24",
-                                "env", f"RUB_TEST_XVFB_PID={os.getpid()}", sys.executable, *sys.argv])
+    isolated_display(parser)
     with tempfile.TemporaryDirectory(prefix="rub-memory-") as directory:
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -27,8 +27,6 @@ fn mime_checks_respect_containers_and_the_active_registry() {
         r#"video/mp4; codecs="theora""#,
         r#"video/webm; codecs="1""#,
         r#"audio/ogg; codecs="hvc1""#,
-        "application/vnd.apple.mpegurl",
-        "application/x-mpegurl",
         "application/dash+xml",
     ] {
         assert_eq!(can_play_type(mime), "", "{mime}");

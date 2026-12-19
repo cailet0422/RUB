@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebRTC data channel loopback</title>
+<h1>WebRTC loopback</h1>
+<pre id="result"></pre>
+<script>
+const out = document.getElementById("result");
+const log = value => out.textContent += value + "\n";
+const fail = error => {
+  document.title = "FAIL";
+  log(String(error) + " " + (error?.stack || ""));
+};
+window.onerror = (msg, source, line, col, error) => fail(error || msg);
+async function main() {
+  if (!window.RTCPeerConnection) return log(document.title = "DISABLED");
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  if (devices.length) throw Error("Unexpected device enumeration");
+  // Do not request access to real devices in this test.
+  log("No device names exposed");
+  const a = new RTCPeerConnection({iceServers: []});
+  const b = new RTCPeerConnection({iceServers: []});
+  let complete = false;
+  const timeout = setTimeout(() => {
+    if (!complete) fail(Error("Timed out waiting for an echo"));
+    a.close(); b.close();
+  }, 15000);
+  const pending = new Map([[a, []], [b, []]]);
+  for (const [sender, receiver] of [[a,b],[b,a]]) {
+    sender.onicecandidate = event => {
+      if (!event.candidate?.candidate) return;
+      const candidate = {candidate:event.candidate.candidate, sdpMLineIndex:event.candidate.sdpMLineIndex};
+      if (pending.has(receiver)) pending.get(receiver).push(candidate);
+      else receiver.addIceCandidate(candidate).catch(fail);
+    };
+  }
+  const remote = async (pc, sdp) => {
+    await pc.setRemoteDescription(sdp);
+    const buffered = pending.get(pc);
+    pending.delete(pc);
+    for (const ice of buffered) await pc.addIceCandidate(ice);
+  };
+  b.ondatachannel = event => {
+    log("Peer received channel");
+    const incoming = event.channel;
+    if (incoming.label !== "test" || incoming.protocol !== "echo" || incoming.readyState !== "open") {
+      return fail(Error("Incorrect channel properties"));
+    }
+    log("Remote state " + incoming.readyState);
+    incoming.onmessage = message => {
+      log("Message received " + incoming.readyState);
+      incoming.send("echo-" + message.data);
+    };
+  };
+  const dc = a.createDataChannel("test", { protocol: "echo" });
+  dc.onopen = () => { log("Opened " + dc.readyState); dc.send("RUB"); };
+  dc.onmessage = message => {
+    if (message.data !== "echo-RUB") return fail(Error("Incorrect echo"));
+    complete = true;
+    clearTimeout(timeout);
+    log(document.title = "PASS");
+    dc.close();
+    b.close();
+    a.close();
+  };
+  const offer = await a.createOffer();
+  log("Offer created");
+  await a.setLocalDescription(offer);
+  await remote(b,offer);
+  const answer = await b.createAnswer();
+  log("Answer created");
+  await b.setLocalDescription(answer);
+  await remote(a,answer);
+  log("ICE candidates exchanged");
+}
+main().catch(fail);
+</script>

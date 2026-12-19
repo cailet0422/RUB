@@ -6,8 +6,6 @@ pub mod audio_decoder;
 pub mod audio_sink;
 pub mod audio_stream_reader;
 mod datachannel;
-mod device_monitor;
-pub mod media_capture;
 pub mod media_stream;
 mod media_stream_source;
 pub mod player;
@@ -25,7 +23,6 @@ use std::thread;
 use std::vec::Vec;
 
 use data_url::mime::Mime;
-use device_monitor::GStreamerDeviceMonitor;
 use gstreamer::prelude::*;
 use log::warn;
 use media_stream::GStreamerMediaStream;
@@ -42,7 +39,19 @@ use servo_media_player::context::PlayerGLContext;
 use servo_media_player::video::VideoFrameRenderer;
 use servo_media_player::{Player, PlayerEvent, StreamType};
 use servo_media_streams::capture::MediaTrackConstraintSet;
-use servo_media_streams::device_monitor::MediaDeviceMonitor;
+use servo_media_streams::device_monitor::{MediaDeviceInfo, MediaDeviceMonitor};
+
+// Servo 0.9's GetUserMedia/EnumerateDevices calls the backend without a
+// permission request or origin. A global switch here could grant a third-party
+// frame access. Keep peer connections independent of local capture until the
+// script layer supplies a verifiable per-document permission.
+struct NoDevices;
+
+impl MediaDeviceMonitor for NoDevices {
+    fn enumerate_devices(&self) -> Option<Vec<MediaDeviceInfo>> {
+        Some(Vec::new())
+    }
+}
 use servo_media_streams::registry::MediaStreamId;
 use servo_media_streams::{MediaOutput, MediaSocket, MediaStreamType};
 use servo_media_traits::{BackendMsg, ClientContextId, MediaInstance};
@@ -305,20 +314,20 @@ impl Backend for GStreamerBackend {
         (Box::new(socket), id)
     }
 
-    fn create_audioinput_stream(&self, set: MediaTrackConstraintSet) -> Option<MediaStreamId> {
+    fn create_audioinput_stream(&self, _set: MediaTrackConstraintSet) -> Option<MediaStreamId> {
         if self.capture_mocking.load(Ordering::Acquire) {
             // XXXManishearth we should caps filter this
             return Some(self.create_audiostream());
         }
-        media_capture::create_audioinput_stream(set)
+        None
     }
 
-    fn create_videoinput_stream(&self, set: MediaTrackConstraintSet) -> Option<MediaStreamId> {
+    fn create_videoinput_stream(&self, _set: MediaTrackConstraintSet) -> Option<MediaStreamId> {
         if self.capture_mocking.load(Ordering::Acquire) {
             // XXXManishearth we should caps filter this
             return Some(self.create_videostream());
         }
-        media_capture::create_videoinput_stream(set)
+        None
     }
 
     fn can_play_type(&self, media_type: &str) -> SupportsMediaType {
@@ -345,7 +354,7 @@ impl Backend for GStreamerBackend {
     }
 
     fn get_device_monitor(&self) -> Box<dyn MediaDeviceMonitor> {
-        Box::new(GStreamerDeviceMonitor::new())
+        Box::new(NoDevices)
     }
 }
 

@@ -14,7 +14,10 @@ use servo::WebViewId;
 use super::WebView;
 use crate::hooks::{Proxy, run};
 
-pub(crate) use history::{can_nav, get_nav_history, history_changed, nav_to_history_entry, title_changed};
+pub(crate) use history::{
+    Retained, attach_history, can_nav, get_nav_history, history_changed, history_step, nav_to_history_entry,
+    retain_history, title_changed,
+};
 pub(crate) use page::show_pending_source;
 pub(crate) use snapshot::{expire_snapshot, snapshot};
 

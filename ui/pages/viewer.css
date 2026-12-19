@@ -73,3 +73,5 @@ body.dark-paper .doc-table td { border-color: #4a4e55; }
 .pdf-pages { width: max-content; margin: auto; padding: 6px 10px; display: flex; align-items: center; gap: 8px; border-radius: 12px; background: var(--surface); }
 .pdf-pages input { width: 68px; text-align: center; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: var(--surface); }
 .pdf-pages button { font-size: 21px; }
+
+.viewer:not(.kind-pdf) [data-act=save] { display: none; }

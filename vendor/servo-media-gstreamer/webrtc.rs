@@ -600,13 +600,22 @@ impl GStreamerWebRtcController {
                     .expect("Invalid data channel");
                 let id = next_data_channel_id.fetch_add(1, Ordering::Relaxed);
                 let thread_ = thread.lock().unwrap().clone();
+                let properties = DataChannelInit {
+                    label: channel.label().unwrap_or_default().into(),
+                    ordered: channel.is_ordered(),
+                    protocol: channel.protocol().unwrap_or_default().into(),
+                    negotiated: channel.is_negotiated(),
+                    id: channel.id().try_into().ok(),
+                    max_packet_life_time: channel.max_packet_lifetime().try_into().ok(),
+                    max_retransmits: channel.max_retransmits().try_into().ok(),
+                };
                 match GStreamerWebRtcDataChannel::from(&id, channel, &thread_) {
                     Ok(channel) => {
                         let mut closed_channel = false;
                         {
                             thread_.internal_event(InternalEvent::OnDataChannelEvent(
                                 id,
-                                DataChannelEvent::NewChannel,
+                                DataChannelEvent::NewChannel(properties),
                             ));
 
                             let mut data_channels = data_channels.lock().unwrap();

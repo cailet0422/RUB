@@ -174,7 +174,7 @@ pub(crate) fn transfers_request_body_stream_to_later_manual_redirect(
             .is_some_and(|status| status.is_redirection())
 }
 
-pub type DoneChannel = Option<(TokioSender<Data>, TokioReceiver<Data>)>;
+pub type DoneChannel = Option<(TokioSender<Data>, TokioReceiver<Data>, Option<crate::navigation_body::NavigationBody>)>;
 
 /// [Fetch](https://fetch.spec.whatwg.org#concept-fetch)
 pub async fn fetch(request: Request, target: Target<'_>, context: &FetchContext) -> Response {
@@ -413,6 +413,15 @@ pub async fn main_fetch(
     send_early_httprequest_to_devtools(request, context);
     // Step 2: Let response be null.
     let mut response = None;
+
+    // RUB: Servo may reload an evicted document using its previous body.
+    // Without a resubmission dialog, history traversal must never re-send a
+    // payment, upload, or other non-idempotent form request.
+    if request.history_navigation && !matches!(request.method, Method::GET | Method::HEAD) {
+        response = Some(Response::network_error(NetworkError::ResourceLoadError(
+            "RUB prevented automatic form resubmission. Return to the form to submit it again.".into(),
+        )));
+    }
 
     // Servo internal: return a crash error when a crash error page is needed
     if let Some(ref details) = request.crash {
@@ -846,6 +855,10 @@ pub async fn main_fetch(
     } else {
         response
     };
+
+    if let Some(reader) = done_chan.as_mut().and_then(|channel| channel.2.take()) {
+        reader.deliver(&mut response);
+    }
 
     // Step 20.
     if request.synchronous {

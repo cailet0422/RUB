@@ -36,6 +36,11 @@ impl GStreamerRegistryScanner {
     }
 
     pub fn is_codec_supported(&self, container: &str, codec: &str) -> bool {
+        let container = match container {
+            "application/vnd.apple.mpegurl" | "application/x-mpegurl" => "video/mp4",
+            "audio/mpegurl" | "audio/x-mpegurl" => "audio/mp4",
+            _ => container,
+        };
         // RFC 6381 sample entries are case-sensitive. Match a complete fourcc
         // and optional dot-separated parameters, never a loose prefix such as
         // "av01bogus". These checks indicate codec families, not every profile.
@@ -221,6 +226,19 @@ impl GStreamerRegistryScanner {
 
         if has_element_for_media_type(&video_decoder_factories, "video/x-msvideocodec") {
             self.supported_mime_types.insert("video/x-msvideo");
+        }
+
+        // RUB's Servo Fetch path resolves clear, same-origin HLS VOD. The
+        // player receives the selected fMP4 or TS stream, never a playlist.
+        if mp4.is_some() || demuxer("tsdemux").is_some() {
+            if !self.video_codecs.is_empty() {
+                self.supported_mime_types.insert("application/vnd.apple.mpegurl");
+                self.supported_mime_types.insert("application/x-mpegurl");
+            }
+            if self.supported_codecs.contains("mp4a") {
+                self.supported_mime_types.insert("audio/mpegurl");
+                self.supported_mime_types.insert("audio/x-mpegurl");
+            }
         }
 
         if has_element_for_media_type(&demux_factories, "application/x-wav") ||

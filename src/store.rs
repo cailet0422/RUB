@@ -68,6 +68,7 @@ pub struct Settings {
     pub ffmpeg_path: String,
     /// GPU rendering (needs a restart to change).
     pub hw_accel: bool,
+    pub webrtc_data_channels: bool,
     /// Network proxy mode: system | direct | manual | pac (needs a restart to change).
     pub proxy_mode: String,
     /// Manual proxy protocol: http | https | socks5 | socks4.
@@ -121,6 +122,7 @@ impl Default for Settings {
             ytdlp_path: String::new(),
             ffmpeg_path: String::new(),
             hw_accel: true,
+            webrtc_data_channels: false,
             proxy_mode: "system".into(),
             proxy_scheme: "http".into(),
             proxy_host: String::new(),

@@ -51,7 +51,14 @@ impl App {
         if self.active() != tab || body.len() > 32 * 1024 { return }
         let Ok(m) = serde_json::from_str::<Value>(body) else { return };
         let Some(path) = util::query_param(url.query().unwrap_or(""), "path") else { return };
-        match s(&m, "cmd").as_str() {
+        let command = s(&m, "cmd");
+        if matches!(command.as_str(), "open_external" | "show_in_folder" | "print" | "save_original") &&
+            (!crate::docview::is_convertible(&crate::util::ext_of(&path)) ||
+             !Path::new(&path).is_file() ||
+             self.src_wv(src).and_then(|v| v.take_activation()) != Some(winit::event::MouseButton::Left)) {
+            return;
+        }
+        match command.as_str() {
             "get_state" => {
                 let cfg = &self.store.settings;
                 let state = json!({"settings": {"language": cfg.language, "theme": cfg.theme}});
@@ -59,7 +66,9 @@ impl App {
                     wv.evaluate_script(&format!("window.BRRR?._resolve({},{state})", u(&m, "rid")));
                 }
             }
-            "open_external" if s(&m, "path") == path => util::open_path(Path::new(&path)),
+            "open_external" if s(&m, "path") == path &&
+                !matches!(util::ext_of(&path).as_str(), "bat" | "ps1" | "sh" | "js" | "py") => util::open_path(Path::new(&path)),
+            "save_original" if util::ext_of(&path) == "pdf" => self.save_page(),
             "show_in_folder" if s(&m, "path") == path => util::show_in_folder(Path::new(&path)),
             "print" => self.print_tab(),
             _ => {}

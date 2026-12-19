@@ -2451,10 +2451,21 @@ impl HTMLInputElement {
     pub(crate) fn handle_color_picker_response(
         &self,
         cx: &mut JSContext,
-        response: Option<RgbColor>,
+        response: RgbColor,
     ) {
+        if !self.may_have_embedder_control() {
+            return;
+        }
+        let previous = self.Value();
         if let InputType::Color(ref color_input_type) = *self.input_type() {
-            color_input_type.handle_color_picker_response(cx, self, response)
+            color_input_type.handle_color_picker_response(cx, self, response);
+        }
+        // A picker response is a single user commit. Compare sanitized values,
+        // and release the input_type borrow before a listener can change type.
+        if self.Value() != previous {
+            self.changed_by_user_while_focused.set(false);
+            self.set_user_validity(cx.no_gc(), true);
+            self.fire_value_change_events(cx, ValueChangeEvents::Input | ValueChangeEvents::Change);
         }
     }
 

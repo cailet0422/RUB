@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>loading</title>
+<style>
+  canvas { position: absolute; top: 0; left: 0; }
+  #gl { left: 128px; }
+</style>
+<canvas id="gpu" width="128" height="128"></canvas>
+<canvas id="gl" width="128" height="128"></canvas>
+<script src="/shared/web-platform.js"></script>
+<script>
+  async function render() {
+    const compute = await RubPlatform.gpu();
+    if (compute.status !== "pass") throw Error(JSON.stringify(compute));
+
+    const gl = document.getElementById("gl").getContext("webgl2", {
+      antialias: false, preserveDrawingBuffer: true,
+    });
+    if (!gl) throw Error("WebGL 2 unavailable");
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter.requestDevice();
+    device.onuncapturederror = event => { document.title = "error " + event.error.message; };
+    const context = document.getElementById("gpu").getContext("webgpu");
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({device, format, alphaMode: "opaque"});
+    const module = device.createShaderModule({code: [
+      "@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {",
+      "  var xy = array<vec2f, 3>(vec2f(0.,.8), vec2f(-.8,-.8), vec2f(.8,-.8));",
+      "  return vec4f(xy[i], 0., 1.);",
+      "}",
+      "@fragment fn pixel() -> @location(0) vec4f { return vec4f(0., 1., 0., 1.); }",
+    ].join("\n")});
+    const pipeline = device.createRenderPipeline({
+      layout: "auto",
+      vertex: {module, entryPoint: "vertex"},
+      fragment: {module, entryPoint: "pixel", targets: [{format}]},
+    });
+    function draw() {
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({colorAttachments: [{
+        view: context.getCurrentTexture().createView(),
+        clearValue: {r: 0, g: 0, b: 1, a: 1}, loadOp: "clear", storeOp: "store",
+      }]});
+      pass.setPipeline(pipeline);
+      pass.draw(3);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+    }
+    draw();
+    await device.queue.onSubmittedWorkDone();
+    window.addEventListener("resize", draw);
+    document.title = "ready " + compute.result.join(",");
+  }
+  render().catch(error => { document.title = "error " + error; });
+</script>

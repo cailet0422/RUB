@@ -22,5 +22,20 @@ The original crate archive has SHA-256 digest
   backpressure at 8 MiB. This reduces per-player buffering and lets playback
   start with just the first three seconds of fragmented MP4 in the loopback
   test. Neither setting is a hard limit on total browser memory.
+- `lib.rs` disables native adaptive demuxers that would issue secondary
+  network requests outside Servo Fetch. The supported HLS VOD subset
+  is fetched inside `servo-net`.
+- `player.rs` waits for GstPlay's asynchronous stop on its own main context.
+  After pipeline shutdown and an ownership check, the final reference is
+  released from the caller to avoid a double dispose on GStreamer 1.26.
+  Retain Servo's forced join when a clean shutdown cannot be verified.
 
 See [media setup and tests](../../docs/media.md) for reproducible checks.
+
+## Peer connections
+
+`webrtc.rs` sends the received channel's label, protocol, stream ID and
+reliability parameters to the script layer. The backend does not expose
+input devices to script. Servo 0.9 does not pass the requesting document
+to the capture backend. Returning no devices is necessary even when the
+user has elected to allow peer-to-peer data channels.

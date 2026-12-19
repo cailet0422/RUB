@@ -882,7 +882,11 @@ impl CoreResourceManager {
                 },
                 None => {
                     let preload_id = request.preload_id.clone();
-                    let response = fetch(request, &mut sender, &context).await;
+                    let response = if crate::hls::is_playlist(&request) {
+                        crate::hls::play(request, &mut sender, &context).await
+                    } else {
+                        fetch(request, &mut sender, &context).await
+                    };
                     if let Some(preload_id) = preload_id {
                         Self::handle_preloaded_response(preloaded_resources, preload_id, response);
                     }

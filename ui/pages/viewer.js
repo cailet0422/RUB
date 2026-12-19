@@ -36,6 +36,7 @@
       switch (b.dataset.act) {
         case "zoom-in": setZ(z + 0.1); break;
         case "zoom-out": setZ(z - 0.1); break;
+        case "save": BRRR.send("save_original"); break;
         case "print": BRRR.send("print"); break;
         case "external": BRRR.send("open_external", { path }); break;
         case "folder": BRRR.send("show_in_folder", { path }); break;
