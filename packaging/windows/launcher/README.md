@@ -23,7 +23,9 @@ the final bytes of the file. Adding a trailing certificate or other overlay
 after packaging is unsupported in this version. Publish the checksum of the
 finished file with the release.
 
-The script checks a cold `--rub-update-probe <version>` for exit status 73
+Before packing, the script runs the launcher's own tests on the Windows
+filesystem and stops if they fail. It then checks a cold
+`--rub-update-probe <version>` for exit status 73
 and a warm `--media-info --no-hw-accel` for GStreamer version and required
 elements. Both run before publication with an empty private profile and
 only Windows directories on PATH. Full playback tests remain separate.
@@ -56,9 +58,11 @@ The cache is `%LOCALAPPDATA%\RUB-runtime\<SHA-256 of manifest>\`.
 It is separate from browser profile data. The first launch checks the
 archive before decoding, validates every file and publishes the completed
 tree by renaming a private staging directory under an exclusive OS lock.
+The lock is held through engine creation to protect concurrent starts.
 Later launches verify existing content and reject unexpected entries,
-links and junctions. Damaged known files are repaired from the package.
-A damaged directory is retained separately for inspection. The embedded
+symbolic links and junctions. Damaged known files are repaired from the
+package once the engine and plugin scanner are idle. A damaged directory
+is retained separately for inspection. The embedded
 hashes protect against corruption. Authenticity of the outer executable
 must be established by the release and update process.
 
@@ -67,9 +71,26 @@ the updater to replace the outer file while that engine is still running.
 Setup, installation, uninstallation, media diagnostics, update probes and
 backup helpers wait for the child and return its exit code. Different
 versions have independent runtime directories. Identical payloads share a
-directory between installer and installed copies. Old versions may still
-be in use by portable copies. They can be removed after all RUB processes
-have closed and will be reconstructed on the next launch if needed.
+directory between installer and installed copies.
+
+### Windows cache retention
+
+Successful first launches create a per-digest ownership record outside the
+runtime directory. Later launches refresh its last-use time. A new runtime
+publication may retire at most one old version after the engine starts.
+The current and latest predecessor are retained. The candidate must have
+been installed and last used at least 30 days ago.
+
+The launcher checks the ownership record, manifest digest, exact expected
+file names, lengths and SHA-256 hashes. It holds the inspected file handles
+throughout removal and requests a Windows image-section check on the
+executable before removing any libraries. Unexpected content, changed file
+sets, links, alternate data streams, in-use files and unsupported filesystem
+checks prevent automatic removal. Legacy caches without ownership records,
+quarantined directories, browser data and GStreamer's separate registry
+files are outside this cleanup. Skipped old versions may be removed manually
+after closing all RUB processes. The original package can recreate its
+runtime on the next launch.
 
 ## Development checks
 
@@ -79,4 +100,11 @@ cargo test --locked --features pack --manifest-path packaging/windows/launcher/C
 
 The tests run without a browser or multimedia runtime. They cover malformed
 manifests, injected paths, process arguments, plugin isolation, truncated
-payloads, racing first launches, corruption repair and helper exit modes.
+payloads, racing first launches, corruption repair, helper exit modes and
+retention. Linux unit tests simulate file sharing with advisory locks.
+The Windows tests use real NTFS handles. To test two different standalone
+launchers with a Python engine fixture on Linux, run this command.
+
+```sh
+python3 -B packaging/windows/launcher/tests/launcher.py
+```

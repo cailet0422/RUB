@@ -144,7 +144,16 @@ fn verifies_published_files_and_racing_first_launch() {
     let mut bytes = b"stub".to_vec();
     bytes.extend(fs::read(archive).unwrap());
     fs::write(&binary, &bytes[..bytes.len() - 1]).unwrap();
-    let install = || cache::install(&binary, &root, &manifest);
+    let install = || {
+        cache::with_runtime(&binary, &root, &manifest, |dir| {
+            let competing = fs::File::open(root.join("launch.lock"))?;
+            assert!(
+                competing.try_lock().is_err(),
+                "released cache lock before engine spawn"
+            );
+            Ok(dir.to_owned())
+        })
+    };
     assert!(install().is_err());
     assert!(!root.join(&manifest.digest).exists());
     fs::write(&binary, &bytes).unwrap();

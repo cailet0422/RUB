@@ -87,18 +87,21 @@ try {
 
     $triple = "x86_64-pc-windows-msvc"
     $out = Join-Path $target "rub-launcher"
-    $cargoArgs = @("build", "--locked", "--release", "--target", $triple, "--target-dir", $out,
+    $cargoArgs = @("--locked", "--release", "--target", $triple, "--target-dir", $out,
                    "--manifest-path", "$launcher/Cargo.toml")
     $env:RUB_LAUNCHER_VERSION = $version
     $env:RUB_LAUNCHER_MANIFEST = $null
     $env:CARGO_ENCODED_RUSTFLAGS = $null
     $env:RUSTFLAGS = "-C target-feature=+crt-static"
-    & cargo @cargoArgs --features pack --bin rub-pack
+    # Exercise real NTFS sharing and deletion semantics before making an artifact.
+    & cargo test @cargoArgs --features pack
+    if ($LASTEXITCODE -ne 0) { throw "RUB launcher tests failed" }
+    & cargo build @cargoArgs --features pack --bin rub-pack
     if ($LASTEXITCODE -ne 0) { throw "Could not build RUB packer" }
     & "$out/$triple/release/rub-pack.exe" $stage $payload $manifest
     if ($LASTEXITCODE -ne 0) { throw "Could not compress RUB runtime" }
     $env:RUB_LAUNCHER_MANIFEST = $manifest
-    & cargo @cargoArgs --bin rub-launcher
+    & cargo build @cargoArgs --bin rub-launcher
     if ($LASTEXITCODE -ne 0) { throw "Could not build standalone launcher" }
 
     $stream = [IO.File]::Open($binary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)

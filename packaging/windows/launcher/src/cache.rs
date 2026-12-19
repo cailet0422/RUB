@@ -8,6 +8,9 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(any(windows, test))]
+mod retention;
+
 const MARKER: &str = "runtime.manifest";
 
 pub fn root() -> io::Result<PathBuf> {
@@ -66,6 +69,7 @@ fn complete(dir: &Path, manifest: &Manifest<'_>) -> io::Result<bool> {
     if !private_metadata(dir)?.is_dir() {
         return Err(invalid("Invalid RUB runtime directory"));
     }
+    let mut buffer = vec![0; crate::BLOCK];
     let mut count = 0;
     let mut valid = true;
     let mut marker = false;
@@ -105,7 +109,7 @@ fn complete(dir: &Path, manifest: &Manifest<'_>) -> io::Result<bool> {
                 .ok_or_else(|| invalid("Unexpected file in RUB runtime"))?;
             count += 1;
             if valid {
-                valid = manifest.verify_file(&path, record)?;
+                valid = manifest.verify_file(&path, record, &mut buffer)?;
             }
         }
     }
@@ -130,9 +134,10 @@ fn extract(executable: &Path, dir: &Path, manifest: &Manifest<'_>) -> io::Result
         .map_err(|_| invalid("Invalid compressed RUB package"))?;
     create_directory(&dir.join("plugins"))?;
     create_directory(&dir.join("licenses"))?;
+    let mut buffer = vec![0; crate::BLOCK];
     for (name, entry) in &manifest.files {
         let out = File::create_new(dir.join(name))?;
-        let record = Record::copy(decoder.by_ref().take(entry.size), &out)?;
+        let record = Record::copy_buffered(decoder.by_ref().take(entry.size), &out, &mut buffer)?;
         if record != *entry {
             return Err(invalid(format!("Damaged RUB runtime file {name}")));
         }
@@ -158,11 +163,29 @@ fn unique(root: &Path, label: &str) -> PathBuf {
     root.join(format!(".{label}-{}-{stamp}", std::process::id()))
 }
 
-pub fn install(executable: &Path, root: &Path, manifest: &Manifest<'_>) -> io::Result<PathBuf> {
+/// Hold the shared cache's publication lock until the engine is mapped.
+/// Waiting for a helper or keeping a browser window open never holds it.
+pub fn with_runtime<T>(
+    executable: &Path,
+    root: &Path,
+    manifest: &Manifest<'_>,
+    start: impl FnOnce(&Path) -> io::Result<T>,
+) -> io::Result<T> {
     let _lock = lock(root)?;
+    let (runtime, _published) = install(executable, root, manifest)?;
+    let child = start(&runtime)?;
+    #[cfg(windows)]
+    {
+        // Maintenance is best effort and happens after the child starts.
+        let _ = retention::after_start(root, manifest, _published, SystemTime::now());
+    }
+    Ok(child)
+}
+
+fn install(executable: &Path, root: &Path, manifest: &Manifest<'_>) -> io::Result<(PathBuf, bool)> {
     let destination = root.join(&manifest.digest);
     let repair = match complete(&destination, manifest) {
-        Ok(true) => return Ok(destination),
+        Ok(true) => return Ok((destination, false)),
         Ok(false) => true,
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         Err(e) => return Err(e),
@@ -173,11 +196,13 @@ pub fn install(executable: &Path, root: &Path, manifest: &Manifest<'_>) -> io::R
         extract(executable, &staging, manifest)?;
         if repair {
             // Keep evidence of corruption and never delete an existing user's
-            // directory. An in-use Windows image may prevent the rename.
+            // directory. Keep each running engine's DLL paths stable.
+            #[cfg(windows)]
+            retention::check_idle(&destination)?;
             fs::rename(&destination, unique(root, "damaged"))?;
         }
         fs::rename(&staging, &destination)?;
-        Ok(destination)
+        Ok((destination, true))
     })();
     if result.is_err() {
         // Only this invocation's unpublished staging area is disposable.

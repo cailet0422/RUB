@@ -16,6 +16,7 @@ pub const MAGIC: &str = "RUB-runtime-v1";
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_FILES: usize = 512;
 pub const MAX_MANIFEST: usize = 128 * 1024;
+const BLOCK: usize = 256 * 1024;
 
 fn hex(data: &[u8]) -> String {
     use std::fmt::Write;
@@ -107,12 +108,19 @@ impl Record {
         Self::copy(input, io::sink())
     }
 
-    pub fn copy(mut input: impl Read, mut destination: impl Write) -> io::Result<Self> {
+    pub fn copy(input: impl Read, destination: impl Write) -> io::Result<Self> {
+        Self::copy_buffered(input, destination, &mut vec![0; BLOCK])
+    }
+
+    fn copy_buffered(
+        mut input: impl Read,
+        mut destination: impl Write,
+        buffer: &mut [u8],
+    ) -> io::Result<Self> {
         let mut digest = Sha256::new();
-        let mut buffer = vec![0u8; 256 * 1024];
         let mut size = 0;
         loop {
-            let n = input.read(&mut buffer)?;
+            let n = input.read(buffer)?;
             if n == 0 {
                 break;
             }
@@ -187,11 +195,20 @@ impl<'a> Manifest<'a> {
         })
     }
 
-    fn verify_file(&self, path: &Path, entry: &Record) -> io::Result<bool> {
-        let meta = private_metadata(path)?;
-        if !meta.is_file() || meta.len() != entry.size {
+    fn verify_file(&self, path: &Path, entry: &Record, buffer: &mut [u8]) -> io::Result<bool> {
+        let mut options = File::options();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN,
+            };
+            options.custom_flags(FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options.read(true).open(path)?;
+        if file.metadata()?.len() != entry.size {
             return Ok(false);
         }
-        Ok(Record::read(File::open(path)?)? == *entry)
+        Ok(Record::copy_buffered(file, io::sink(), buffer)? == *entry)
     }
 }

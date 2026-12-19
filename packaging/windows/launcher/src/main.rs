@@ -8,8 +8,9 @@ const MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/manifest.txt"));
 fn start(exe: &Path, args: &[std::ffi::OsString], wait: bool) -> io::Result<i32> {
     let manifest = Manifest::parse(MANIFEST)?;
     let root = cache::root()?;
-    let runtime = cache::install(exe, &root, &manifest)?;
-    let mut child = launch::child(exe, &runtime, args)?.spawn()?;
+    let mut child = cache::with_runtime(exe, &root, &manifest, |runtime| {
+        launch::child(exe, runtime, args)?.spawn()
+    })?;
     if wait {
         Ok(child.wait()?.code().unwrap_or(1))
     } else {
