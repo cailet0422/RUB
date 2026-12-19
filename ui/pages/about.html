@@ -7,13 +7,37 @@
 <link rel="stylesheet" href="/pages/pages.css">
 <script src="/shared/i18n.js"></script>
 <script src="/shared/brrr.js"></script>
+<script src="/shared/web-platform.js" defer></script>
 <script src="/pages/about.js" defer></script>
 </head>
 <body>
 <main class="content" style="height:100vh;max-width:900px;margin:0 auto">
   <div class="about-hero"><div class="logo" id="logo"></div><div><h1>RUB</h1><div class="muted" data-i18n="a_desc"></div><div class="muted" id="ver"></div></div></div>
+  <section class="about-system">
+    <h2 id="system-label"></h2>
+    <p class="muted" data-i18n="a_engine"></p>
+    <div class="engine-panel">
+      <div class="engine-row">
+        <b id="renderer"></b>
+        <span class="muted" id="runtime"></span>
+      </div>
+      <div class="engine-row">
+        <div><b>WebGPU</b><div role="status" class="muted" id="gpu-status"></div></div>
+        <button type="button" id="gpu-test" class="btn primary"></button>
+      </div>
+      <details id="web-list">
+        <summary id="web-label"></summary>
+        <p class="muted" id="api-help"></p>
+        <div id="api-list"></div>
+      </details>
+      <details id="codec-list">
+        <summary id="codec-label"></summary>
+        <p class="muted" id="codec-help"></p>
+        <div id="codecs"></div>
+      </details>
+    </div>
+  </section>
   <div class="features" id="features"></div>
-  <p class="muted" style="margin-top:24px" data-i18n="a_engine"></p>
 </main>
 </body>
 </html>

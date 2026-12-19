@@ -13,7 +13,6 @@ use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitFo
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::UI::Shell::{CLSID_ProgressDialog, IProgressDialog, PROGDLG_MARQUEEPROGRESS, PROGDLG_NOCANCEL, PROGDLG_NOTIME};
 use windows::core::HSTRING;
-use wry::WebViewExtWindows;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_YESNO, MB_ICONWARNING, MB_DEFBUTTON2, IDYES};
 
 use crate::{app::App, backup, hooks::Src, instance, util};
@@ -52,7 +51,6 @@ struct Job {
     profile: PathBuf,
     archive: PathBuf,
     parent: u32,
-    engines: Vec<u32>,
     web_apps: Vec<String>,
 }
 
@@ -104,16 +102,8 @@ impl App {
         self.save_session();
         self.store.save_settings();
         self.store.flush();
-        let mut engines = vec![];
-        for win in &self.wins {
-            for view in std::iter::once(&win.ui).chain(win.tabs.iter().filter_map(|t| t.wv.as_ref())) {
-                let mut pid = 0;
-                unsafe { view.webview().BrowserProcessId(&mut pid).map_err(|e| e.to_string())?; }
-                if pid != 0 && !engines.contains(&pid) { engines.push(pid); }
-            }
-        }
         let web_apps = self.wins.iter().filter_map(|w| w.web_app.as_ref().map(|a| a.id.clone())).collect();
-        let job = Job { mode:mode.into(), profile, archive, parent:std::process::id(), engines, web_apps };
+        let job = Job { mode:mode.into(), profile, archive, parent:std::process::id(), web_apps };
         let dir = std::env::temp_dir().join(format!("rub-profile-job-{}-{}", job.parent, util::now_ms()));
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let job_path = dir.join("job.json");
@@ -162,7 +152,7 @@ fn process(pid: u32) -> Result<OwnedHandle, String> {
 
 fn wait(handle: &OwnedHandle, seconds: u32) -> Result<(), String> {
     if unsafe { WaitForSingleObject(HANDLE(handle.as_raw_handle()), seconds * 1000) } != WAIT_OBJECT_0 {
-        return Err("RUB 또는 WebView2가 아직 종료되지 않았습니다. 열린 창을 확인한 뒤 다시 시도해 주세요.".into());
+        return Err("RUB가 아직 종료되지 않았습니다. 열린 창을 확인한 뒤 다시 시도해 주세요.".into());
     }
     Ok(())
 }
@@ -174,14 +164,12 @@ pub fn run_helper(args: &[String]) -> bool {
     let result = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Job>(&b).ok());
     let Some(job) = result else { return true };
     let Some(dir) = path.parent() else { return true };
-    let handles = std::iter::once(job.parent).chain(job.engines.iter().copied()).map(process).collect::<Result<Vec<_>,_>>();
-    let Ok(handles) = handles else { return true };
+    let Ok(parent) = process(job.parent) else { return true };
     if fs::write(dir.join("ready"), b"ready").is_err() { return true; }
-    // Acquire handles while the caller is alive, so PID reuse cannot change what we wait for.
-    if wait(&handles[0], 90).is_err() { return true; }
+    // Servo owns profile files until the browser process exits.
+    if wait(&parent, 90).is_err() { return true; }
     let progress = Progress::start(&job.mode);
     let operation = (|| -> Result<Value,String> {
-        for handle in handles.iter().skip(1) { wait(handle, 90)?; }
         let _reservation = instance::reserve_for(&job.profile).map_err(|_| "RUB가 다시 열렸습니다. 브라우저에서 백업을 다시 실행해 주세요.")?;
         let report = if job.mode == "export" {
             backup::create(&job.profile, &job.archive)?;

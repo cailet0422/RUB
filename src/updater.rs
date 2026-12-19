@@ -19,7 +19,7 @@ use crate::util;
 
 pub const REPO: &str = "cailet0422/RUB";
 /// The release asset this build replaces itself with.
-pub const ASSET: &str = if cfg!(windows) { "rub.exe" } else { "rub-linux-x64" };
+pub const ASSET: &str = if cfg!(windows) { "rub-servo.exe" } else { "rub-servo-linux-x64" };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Default)]
@@ -56,9 +56,10 @@ pub fn newer(remote: &str, local: &str) -> bool {
     parse_ver(remote) > parse_ver(local)
 }
 
-/// Whether this copy may replace itself (not a dev build or test profile).
+/// Only a build explicitly packaged for this channel may replace itself.
+/// The mainline release has different runtime and profile requirements.
 pub fn enabled() -> bool {
-    std::env::var_os("RUB_UPDATE_TEST").is_some() || (option_env!("RUB_LOCAL_ADBLOCK_BUILD").is_none()
+    std::env::var_os("RUB_UPDATE_TEST").is_some() || (option_env!("RUB_SERVO_RELEASE").is_some()
         && !cfg!(debug_assertions) && std::env::var_os("RUB_DATA_DIR").is_none())
 }
 
@@ -432,4 +433,3 @@ b2cfa19184f90168c8eb82fbfb26e6a1baf9dccb0246a1b4a308f136d4cc806f  RUB-Setup-v0.3
         assert_eq!(parse_sha256sums(body, "missing.exe"), None);
     }
 }
-

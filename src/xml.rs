@@ -101,7 +101,7 @@ fn node_from(e: &BytesStart) -> XNode {
     for a in e.attributes().flatten() {
         let k = a.key.as_ref().to_string();
         let v = a
-            .unescape_value()
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map(|c| c.to_string())
             .unwrap_or_else(|_| a.value.to_string());
         n.attrs.push((k, v));

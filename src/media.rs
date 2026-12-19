@@ -33,6 +33,8 @@ pub struct MediaItem {
     pub mime: String,
     pub size: i64,
     pub hidden: bool,
+    #[serde(skip)]
+    metadata_requested: bool,
     pub master: bool,
     pub variants: Vec<Variant>,
     pub duration: f64,
@@ -241,7 +243,7 @@ pub fn page_video_item(url: &str, title: &str) -> Option<MediaItem> {
 const VIDEO_EXT: [&str; 8] = [".mp4", ".webm", ".mov", ".m4v", ".mkv", ".flv", ".ogv", ".avi"];
 const AUDIO_EXT: [&str; 8] = [".mp3", ".m4a", ".ogg", ".oga", ".wav", ".flac", ".opus", ".aac"];
 
-/// Fast pre-filter evaluated before querying HTTP response headers over COM.
+/// Fast pre-filter for media discovery on noisy streaming origins.
 pub fn skip_response_uri(uri: &str) -> bool {
     let rest = uri.strip_prefix("https://").or_else(|| uri.strip_prefix("http://")).unwrap_or("");
     let authority = rest.split('/').next().unwrap_or("");
@@ -476,38 +478,112 @@ fn parse_m3u8(text: &str, base: &str) -> Playlist {
 
 // ------------------------------------------------------------------ HTTP helpers
 
-#[derive(Clone)]
-pub struct Req {
-    pub headers: Vec<(String, String)>,
-    pub cancel: Arc<AtomicBool>,
+#[derive(Default)]
+pub(crate) struct Req {
+    origin: Option<url::Origin>,
+    // The cookie path and name=value pair. Keep these off the UI and job records.
+    cookies: Vec<(String, String)>,
+    pub(crate) cancel: Arc<AtomicBool>,
 }
 
-fn get_bytes(agent: &ureq::Agent, url: &str, req: &Req, range: Option<(u64, u64)>, limit: u64) -> Result<Vec<u8>, String> {
+fn media_url(input: &str) -> Option<url::Url> {
+    let mut url = url::Url::parse(input).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty()
+        || url.password().is_some() || crate::protocol::is_reserved(&url)
+    {
+        return None;
+    }
+    url.set_fragment(None);
+    Some(url)
+}
+
+impl Req {
+    fn cookie_for(&self, target: &url::Url) -> Option<http::HeaderValue> {
+        if self.origin.as_ref() != Some(&target.origin()) {
+            return None;
+        }
+        // RFC 6265 §5.1.4. A cookie for /movie must not follow a playlist
+        // to /movies, even if the two resources have the same origin.
+        let mut pairs = Vec::new();
+        for (path, pair) in &self.cookies {
+            if let Some(tail) = target.path().strip_prefix(path)
+                && (tail.is_empty() || path.ends_with('/') || tail.starts_with('/'))
+            {
+                pairs.push(pair.as_str());
+            }
+        }
+        if pairs.is_empty() {
+            return None;
+        }
+        let mut header = http::HeaderValue::from_str(&pairs.join("; ")).ok()?;
+        header.set_sensitive(true);
+        Some(header)
+    }
+
+    pub(crate) fn get(&self, agent: &ureq::Agent, url: &str, range: Option<(u64, u64)>) -> Result<(http::Response<ureq::Body>, url::Url), String> {
+        let mut target = media_url(url).ok_or("잘못된 미디어 주소입니다.")?;
+        // Check the initial URL and every redirect. Never restore credentials
+        // after leaving the source origin, even if a later hop comes back.
+        let mut same_origin = true;
+        for _ in 0..=10 {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err("canceled".into());
+            }
+            let mut request = agent.get(target.as_str()).config().max_redirects(0).build();
+            same_origin &= self.origin.as_ref() == Some(&target.origin());
+            if same_origin {
+                let origin = target.origin().ascii_serialization();
+                request = request.header("Referer", format!("{origin}/")).header("Origin", origin);
+                if let Some(header) = self.cookie_for(&target) {
+                    request = request.header(http::header::COOKIE, header);
+                }
+            }
+            if let Some((len, off)) = range {
+                let end = len.checked_sub(1).and_then(|n| off.checked_add(n)).ok_or("잘못된 범위입니다.")?;
+                request = request.header("Range", format!("bytes={off}-{end}"));
+            }
+            let response = request.call().map_err(|e| e.to_string())?;
+            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                if !response.status().is_success() {
+                    return Err(response.status().to_string());
+                }
+                return Ok((response, target));
+            }
+            target = response.headers().get(http::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|location| target.join(location).ok())
+                .and_then(|url| media_url(url.as_str()))
+                .ok_or("잘못된 미디어 리디렉션입니다.")?;
+        }
+        Err("미디어 리디렉션이 너무 많습니다.".into())
+    }
+}
+
+fn get_data(agent: &ureq::Agent, url: &str, req: &Req, range: Option<(u64, u64)>, limit: u64) -> Result<(Vec<u8>, url::Url), String> {
     let mut last = String::new();
     for _ in 0..3 {
         if req.cancel.load(Ordering::Relaxed) {
             return Err("canceled".into());
         }
-        let mut r = agent.get(url);
-        for (k, v) in &req.headers {
-            r = r.header(k.as_str(), v.as_str());
-        }
-        if let Some((len, off)) = range {
-            r = r.header("Range", format!("bytes={}-{}", off, off + len.saturating_sub(1)));
-        }
-        match r.call() {
-            Ok(mut resp) => match resp.body_mut().with_config().limit(limit).read_to_vec() {
-                Ok(b) => return Ok(b),
+        match req.get(agent, url, range) {
+            Ok((mut resp, effective_url)) => match resp.body_mut().with_config().limit(limit).read_to_vec() {
+                Ok(b) => return Ok((b, effective_url)),
                 Err(e) => last = e.to_string(),
             },
-            Err(e) => last = e.to_string(),
+            Err(e) => last = e,
         }
     }
     Err(last)
 }
 
-fn get_text(agent: &ureq::Agent, url: &str, req: &Req) -> Result<String, String> {
-    get_bytes(agent, url, req, None, 8 * 1024 * 1024).map(|b| String::from_utf8_lossy(&b).to_string())
+fn get_bytes(agent: &ureq::Agent, url: &str, req: &Req, range: Option<(u64, u64)>, limit: u64) -> Result<Vec<u8>, String> {
+    get_data(agent, url, req, range, limit).map(|(bytes, _)| bytes)
+}
+
+fn get_playlist(agent: &ureq::Agent, url: &str, req: &Req) -> Result<Playlist, String> {
+    let (bytes, effective_url) = get_data(agent, url, req, None, 8 * 1024 * 1024)?;
+    // A redirect to a CDN changes the base for relative segments and keys.
+    Ok(parse_m3u8(&String::from_utf8_lossy(&bytes), effective_url.as_str()))
 }
 
 pub enum Progress {
@@ -677,8 +753,7 @@ fn ffmpeg_run(ffmpeg: &Path, args: &[&std::ffi::OsStr]) -> bool {
 /// Download an HLS stream. Returns the final file.
 fn run_hls(url: &str, variant: Option<&str>, base: &Path, req: &Req, ffmpeg: Option<&Path>, progress: ProgressFn) -> Result<PathBuf, String> {
     let agent = util::agent();
-    let text = get_text(&agent, url, req)?;
-    let mut pl = parse_m3u8(&text, url);
+    let mut pl = get_playlist(&agent, url, req)?;
     let mut audio_url: Option<String> = None;
     if pl.master {
         let v = variant
@@ -690,8 +765,7 @@ fn run_hls(url: &str, variant: Option<&str>, base: &Path, req: &Req, ffmpeg: Opt
             audio_url = pl.audio_groups.get(&v.audio).cloned();
         }
         let media_url = v.url.clone();
-        let t = get_text(&agent, &media_url, req)?;
-        pl = parse_m3u8(&t, &media_url);
+        pl = get_playlist(&agent, &media_url, req)?;
     }
     let fmp4 = pl.map.is_some();
     let vext = if fmp4 { "mp4" } else { "ts" };
@@ -704,8 +778,7 @@ fn run_hls(url: &str, variant: Option<&str>, base: &Path, req: &Req, ffmpeg: Opt
     download_segments(&agent, &pl, &vpath, req, &vprog)?;
     let mut apath = None;
     if let Some(au) = audio_url {
-        let t = get_text(&agent, &au, req)?;
-        let apl = parse_m3u8(&t, &au);
+        let apl = get_playlist(&agent, &au, req)?;
         let aext = if apl.map.is_some() { "m4a" } else { "ts" };
         let ap = util::unique_path(base.with_extension(format!("audio.{aext}")));
         let aprog = |p: Progress| {
@@ -737,11 +810,7 @@ fn run_hls(url: &str, variant: Option<&str>, base: &Path, req: &Req, ffmpeg: Opt
 
 fn run_direct(url: &str, out: &Path, req: &Req, progress: ProgressFn) -> Result<PathBuf, String> {
     let agent = util::agent();
-    let mut r = agent.get(url);
-    for (k, v) in &req.headers {
-        r = r.header(k.as_str(), v.as_str());
-    }
-    let resp = r.call().map_err(|e| e.to_string())?;
+    let (resp, _) = req.get(&agent, url, None)?;
     let total = resp
         .headers()
         .get("content-length")
@@ -1030,12 +1099,10 @@ fn run_ytdlp(exe: &Path, page: &str, dir: &Path, ffmpeg: Option<&Path>, quality:
 
 impl App {
     pub fn on_media_found(&mut self, tab: u64, url: String, kind: &'static str, mime: String, size: i64) {
+        if media_url(&url).is_none() {
+            return;
+        }
         let key = canonical(&url);
-        let (page, title) = match self.tab(tab) {
-            Some(t) => (t.url.clone(), t.title.clone()),
-            None => return,
-        };
-        let cookie = self.cookie_header(tab, &url);
         let Some(t) = self.tab_mut(tab) else { return };
         if let Some(m) = t.media.iter_mut().find(|m| m.key == key) {
             if size > m.size {
@@ -1049,29 +1116,47 @@ impl App {
         let id = MEDIA_ID.fetch_add(1, Ordering::Relaxed);
         t.media.push(MediaItem {
             id,
-            url: url.clone(),
+            url,
             key,
             kind: kind.into(),
             mime,
             size,
-            title,
-            page: page.clone(),
+            title: t.title.clone(),
+            page: t.url.clone(),
             ..Default::default()
         });
-        if kind == "hls" {
-            let req = Req { headers: base_headers(&page, &cookie), cancel: Arc::new(AtomicBool::new(false)) };
-            let proxy = self.proxy.clone();
-            std::thread::spawn(move || {
-                let agent = util::agent();
-                if let Ok(text) = get_text(&agent, &url, &req) {
-                    let pl = parse_m3u8(&text, &url);
-                    let info = (pl.master, pl.variants.clone(), pl.duration, pl.segments.len(), pl.encrypted.clone());
-                    run(&proxy, move |app| app.on_media_info(tab, id, info));
-                }
-            });
-        }
         self.push_tab(tab);
         self.refresh_media_popup();
+    }
+
+    // Servo reports requests before receiving a response. Do not issue extra
+    // HTTP requests or read cookies just because a page mentioned an HLS URL.
+    fn inspect_playlists(&mut self, tab: u64) {
+        let Some(t) = self.tab_mut(tab) else { return };
+        let mut pending = Vec::new();
+        for item in &mut t.media {
+            if item.kind == "hls" && !item.hidden && !item.metadata_requested {
+                item.metadata_requested = true;
+                pending.push((item.id, item.url.clone()));
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let jobs: Vec<_> = pending.into_iter().map(|(id, url)| {
+            let req = self.media_request(tab, &url);
+            (id, url, req)
+        }).collect();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let agent = util::agent();
+            for (id, url, req) in jobs {
+                if let Ok(pl) = get_playlist(&agent, &url, &req) {
+                    let info = (pl.master, pl.variants, pl.duration, pl.segments.len(), pl.encrypted);
+                    run(&proxy, move |app| app.on_media_info(tab, id, info));
+                }
+            }
+        });
     }
 
     fn on_media_info(&mut self, tab: u64, id: u64, info: (bool, Vec<Variant>, f64, usize, String)) {
@@ -1105,7 +1190,8 @@ impl App {
         self.refresh_media_popup();
     }
 
-    pub fn media_popup_data(&self) -> Value {
+    pub fn media_popup_data(&mut self) -> Value {
+        self.inspect_playlists(self.active());
         let t = self.tab(self.active());
         let page = t.map(|t| t.url.clone()).unwrap_or_default();
         let title = t.map(|t| t.title.clone()).unwrap_or_default();
@@ -1138,12 +1224,27 @@ impl App {
         }
     }
 
-    pub fn cookie_header(&self, tab: u64, url: &str) -> String {
-        let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) else { return String::new() };
-        match wv.cookies_for_url(url) {
-            Ok(cs) => cs.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "),
-            Err(_) => String::new(),
+    pub(crate) fn media_request(&self, tab: u64, url: &str) -> Req {
+        // Servo 0.9 SiteDataManager exposes only the public cookie jar.
+        // An incognito request must never fall back to that jar.
+        if self.env.private || self.kind_of_tab(tab) == crate::hooks::WinKind::Incognito {
+            return Req::default();
         }
+        let Some(page) = self.tab(tab).and_then(|t| t.wv.as_ref()?.inner().url()) else {
+            return Req::default();
+        };
+        let Some(target) = media_url(url).filter(|u| u.origin() == page.origin()) else {
+            return Req::default();
+        };
+        let cookies = self.env.servo.site_data_manager()
+            .cookies_for_url(target, servo::CookieSource::HTTP)
+            .into_iter()
+            .filter_map(|cookie| {
+                let path = cookie.path()?.to_owned();
+                Some((path, format!("{}={}", cookie.name(), cookie.value())))
+            })
+            .collect();
+        Req { origin: Some(page.origin()), cookies, ..Req::default() }
     }
 
     /// Start a media download job from the media popup.
@@ -1160,8 +1261,7 @@ impl App {
             self.ytdlp_download(tab, variant);
             return;
         }
-        let cookie = self.cookie_header(tab, &item.url);
-        let req = Req { headers: base_headers(&page, &cookie), cancel: Arc::new(AtomicBool::new(false)) };
+        let req = self.media_request(tab, &item.url);
         let mut stem = util::sanitize_filename(&title);
         if stem.chars().count() > 90 {
             stem = stem.chars().take(90).collect();
@@ -1232,7 +1332,7 @@ impl App {
             dir = dir.join(util::category_folder(if is_audio { "audio" } else { "video" }, &lang));
         }
         let _ = std::fs::create_dir_all(&dir);
-        let req = Req { headers: vec![], cancel: Arc::new(AtomicBool::new(false)) };
+        let req = Req::default();
         let dl_id = self.store.downloads.add(DlItem {
             url: page.clone(),
             path: dir.to_string_lossy().to_string(),
@@ -1332,18 +1432,6 @@ impl App {
     }
 }
 
-fn base_headers(page: &str, cookie: &str) -> Vec<(String, String)> {
-    let mut h = vec![("Referer".to_string(), page.to_string())];
-    if let Ok(u) = url::Url::parse(page) {
-        h.push(("Origin".into(), u.origin().ascii_serialization()));
-    }
-    if !cookie.is_empty() {
-        h.push(("Cookie".into(), cookie.to_string()));
-    }
-    h.push(("Accept".into(), "*/*".into()));
-    h
-}
-
 fn make_progress(proxy: &Proxy, id: u64) -> impl Fn(Progress) + Sync {
     let p = Mutex::new(proxy.clone());
     move |pr: Progress| {
@@ -1353,6 +1441,10 @@ fn make_progress(proxy: &Proxy, id: u64) -> impl Fn(Progress) + Sync {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/media/downloads.rs"]
+mod download_tests;
 
 #[cfg(test)]
 mod tests {

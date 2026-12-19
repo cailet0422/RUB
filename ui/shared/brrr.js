@@ -210,6 +210,18 @@
     try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return ""; }
   }
 
+  // The native host reads the queue from the top-level document. No command,
+  // URL or sensitive argument is ever printed to the developer console.
+  const outbox = [];
+  const notifyHost = console.debug.bind(console, "RUB:outbox");
+  const sendHost = body => {
+    if (outbox.length >= 256 || body.length > 2097152) return false;
+    outbox.push(body);
+    if (outbox.length === 1) notifyHost();
+    return true;
+  };
+  Object.defineProperty(window, "__rubDrain", {value: () => outbox.splice(0)});
+
   const BRRR = {
     lang: "ko",
     settings: null,
@@ -221,11 +233,14 @@
       return new Promise((res) => {
         const id = ++rid;
         pending.set(id, res);
-        window.ipc.postMessage(JSON.stringify(Object.assign({ cmd, rid: id }, args)));
+        if (!sendHost(JSON.stringify(Object.assign({ cmd, rid: id }, args)))) {
+          pending.delete(id);
+          res({ok: false, error: "Message limit exceeded"});
+        }
       });
     },
     send(cmd, args = {}) {
-      window.ipc.postMessage(JSON.stringify(Object.assign({ cmd }, args)));
+      sendHost(JSON.stringify(Object.assign({ cmd }, args)));
     },
     on(type, fn) {
       (listeners[type] = listeners[type] || []).push(fn);

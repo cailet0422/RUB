@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>RUB stream RUNNING</title>
+<style>
+  body { margin: 2rem auto; padding: 0 1rem; max-width: 560px; font: 17px/1.6 system-ui, sans-serif }
+  h1 { font-size: 1.5rem }
+  video { width: 100%; background: #192938 }
+  ul { list-style: none; padding: 0 }
+  li { margin-bottom: .5rem }
+  .pass { color: #096b43 }
+  .fail { color: #ae2020 }
+</style>
+<h1>분할 MP4 재생 검사</h1>
+<p>영상 앞부분이 실제로 재생되면 서버가 나머지 3초를 전송합니다.</p>
+<div id="player"></div>
+<ul aria-live="polite"></ul>
+<script>
+"use strict";
+function test(name) {
+  return new Promise(resolve => {
+    document.title = "RUB stream RUNNING " + name;
+    const label = {av1: "AV1", hvc1: "HEVC / H.265", vvc1: "VVC / H.266"}[name];
+    const item = document.createElement("li");
+    document.querySelector("ul").appendChild(item);
+    item.textContent = label + " · 재생 대기 중";
+    const video = document.createElement("video");
+    video.muted = true;
+    video.setAttribute("playsinline", "");
+    document.getElementById("player").replaceChildren(video);
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      n => n.toString(16).padStart(2, "0")).join("");
+    const url = "/" + name + "/" + id + ".mp4";
+    let finished = false, initial = 0, released = false;
+    const deadline = setTimeout(() => finish(false, "시간 초과"), 16000);
+
+    function finish(ok, note) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(deadline);
+      video.pause();
+      item.className = ok ? "pass" : "fail";
+      item.textContent = label + (ok ? " PASS " : " FAIL ") + note;
+      resolve(ok);
+    }
+    video.ontimeupdate = async () => {
+      if (initial || finished || video.currentTime < .25 || video.currentTime >= 3 ||
+          video.videoWidth !== 160 || video.videoHeight !== 96) return;
+      initial = video.currentTime;
+      item.textContent = label + " · " + initial.toFixed(2) + "초부터 나머지 영상 요청";
+      try {
+        released = (await fetch(url, { method: "POST" })).ok;
+        if (!released) finish(false, "전송 거부");
+      } catch (error) {
+        finish(false, error.name);
+      }
+    };
+    video.onended = () => finish(released && video.currentTime >= 5.5,
+      initial.toFixed(2) + "초 → " + video.currentTime.toFixed(2) + "초");
+    video.onerror = () => finish(false, "video 오류 " + video.error.code);
+    video.src = url;
+    video.play().catch(error => finish(false, error.name));
+  });
+}
+(async () => {
+  const results = [];
+  for (const name of ["av1", "hvc1", "vvc1"]) results.push(await test(name));
+  const result = results.every(Boolean) ? "pass" : "fail";
+  document.title = "RUB stream " + result.toUpperCase();
+  await fetch("/" + result, { method: "POST" });
+})();
+</script>
+</html>

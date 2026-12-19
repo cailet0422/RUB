@@ -22,7 +22,7 @@
       { type: "select", key: "language", label: "s_language", desc: "s_language_d", kw: "language lang 언어", options: () => [["ko", "한국어"], ["en", "English"], ["ja", "日本語"]] },
       { type: "select", key: "startup", label: "s_startup", kw: "startup restore newtab 시작 복원", options: () => [["newtab", t("s_startup_new")], ["restore", t("s_startup_restore")]] },
       { type: "text", key: "home_url", label: "s_home", kw: "home homepage url 홈페이지 주소" },
-      { type: "switch", key: "mouse_gestures", label: "s_mouse_gestures", desc: "s_mouse_gestures_d", kw: "mouse gesture 우클릭 드래그 제스처", when: () => ST.os === "windows" },
+      { type: "switch", key: "mouse_gestures", label: "s_mouse_gestures", desc: "s_mouse_gestures_d", kw: "mouse gesture 우클릭 드래그 제스처" },
     ] },
     { id: "appearance", icon: "sun", title: "s_appearance", kw: "appearance 외관 모양", rows: [
       { type: "seg", key: "theme", label: "s_theme", kw: "theme dark light system 다크모드 라이트 테마", options: () => [["system", t("s_theme_system")], ["light", t("s_theme_light")], ["dark", t("s_theme_dark")]] },
@@ -49,14 +49,13 @@
     { id: "performance", icon: "activity", title: "s_performance", kw: "performance 성능", rows: [
       { type: "switch", key: "hw_accel", label: "s_hw_accel", desc: "s_hw_accel_d", kw: "gpu hardware acceleration 하드웨어 가속 그래픽", restart: true },
       { type: "select", key: "tab_sleep_minutes", num: true, label: "s_sleep", desc: "s_sleep_d", kw: "sleep tab cpu memory 절전", options: () => mins([0, 5, 10, 30, 60]) },
-      { type: "switch", key: "tab_sleep_on_pressure", label: "s_pressure", desc: "s_pressure_d", kw: "memory pressure ram 메모리 부족 절전", when: () => ST.os === "windows" },
-      { type: "hosts", key: "tab_keep_awake_sites", label: "s_keep_awake", desc: "s_keep_awake_d", kw: "keep awake site exception 절전 예외 사이트", when: () => ST.os === "windows" },
+      { type: "switch", key: "tab_sleep_on_pressure", label: "s_pressure", desc: "s_pressure_d", kw: "memory pressure ram 메모리 부족 절전" },
+      { type: "hosts", key: "tab_keep_awake_sites", label: "s_keep_awake", desc: "s_keep_awake_d", kw: "keep awake site exception 절전 예외 사이트" },
       { type: "select", key: "tab_discard_minutes", num: true, label: "s_discard", desc: "s_discard_d", kw: "discard unload memory 메모리 해제", options: () => mins([0, 30, 60, 120, 240]) },
       { type: "button", label: "s_task", desc: "s_task_d", btn: "open", kw: "task manager memory 작업 관리자", fn: () => BRRR.send("action", { name: "task_manager" }) },
     ] },
     { id: "passwords", icon: "key", title: "s_passwords", kw: "password passwords 비밀번호 패스워드", rows: [
       { type: "switch", key: "pw_offer_save", label: "pw_offer", kw: "password save 비밀번호 저장" },
-      { type: "switch", key: "pw_autofill", label: "pw_autofill", kw: "autofill login 자동 입력" },
       { type: "button", label: "s_pw_open", desc: "pw_hello_off", btn: "open", kw: "password manager windows hello 비밀번호 관리자", fn: () => BRRR.send("open_page", { name: "passwords" }) },
     ] },
     { id: "network", icon: "globe", title: "s_network", kw: "network proxy socks5 socks4 http https pac vpn 프록시 네트워크 서버", custom: network, when: () => ST.os === "windows" },
@@ -722,7 +721,7 @@
   }
 
   function privacy(card) {
-    if (ST.os === "windows") {
+    {
       card.append(row({ type: "switch", key: "ad_blocking", label: "s_ad_blocking", desc: "s_ad_blocking_d", kw: "adblock easylist 광고 차단 애드블록" }));
       const allowRow = document.createElement("div");
       allowRow.className = "set-row";
@@ -889,7 +888,7 @@
   }
 
   function about(card) {
-    [["s_version", ST.version, "version 버전"], ["s_webview", (ST.engine || "WebView2") + " " + (ST.webview || ""), "webview webkit engine 엔진"], ["s_data", ST.dataDir, "data folder path 데이터 폴더"]].forEach(([k, v, kw]) => {
+    [["s_version", ST.version, "version 버전"], ["s_webview", ST.engine + " " + (ST.webview || ""), "webview servo engine 엔진"], ["s_data", ST.dataDir, "data folder path 데이터 폴더"]].forEach(([k, v, kw]) => {
       const r = document.createElement("div");
       r.className = "set-row";
       r.dataset.kw = kw;

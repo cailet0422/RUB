@@ -1,5 +1,5 @@
 //! Built-in document viewer: converts DOCX / PPTX / HWPX / HWP / XLSX / text files to HTML.
-//! PDF, images and media are shown by WebView2 itself.
+//! PDF pages use an on-demand Rust rasterizer. Servo displays images and media.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -13,13 +13,13 @@ use crate::xml::{self, XNode};
 pub fn is_native(ext: &str) -> bool {
     matches!(
         ext,
-        "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "ico" | "mp4"
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "ico" | "mp4"
             | "webm" | "mp3" | "wav" | "ogg" | "m4a" | "flac" | "html" | "htm"
     )
 }
 
 pub fn is_convertible(ext: &str) -> bool {
-    matches!(ext, "docx" | "pptx" | "hwpx" | "hwp" | "xlsx") || is_text(ext)
+    matches!(ext, "pdf" | "docx" | "pptx" | "hwpx" | "hwp" | "xlsx") || is_text(ext)
 }
 
 fn is_text(ext: &str) -> bool {
@@ -127,13 +127,16 @@ fn hex_color(v: &str) -> Option<String> {
 
 // ------------------------------------------------------------------ entry
 
-pub fn render_page(path: &Path, lang: &str) -> String {
+mod pdf;
+
+pub fn render_page_at(path: &Path, lang: &str, page: usize) -> String {
     let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let ext = util::ext_of(&name);
     let result = if !path.is_file() {
         Err(tr(lang, "notfound").to_string())
     } else {
         match ext.as_str() {
+            "pdf" => pdf::page(path, page).map(|b| ("pdf", b)),
             "docx" => Pkg::open(path).and_then(docx).map(|b| ("doc", b)),
             "pptx" => Pkg::open(path).and_then(pptx).map(|b| ("slides", b)),
             "hwpx" => Pkg::open(path).and_then(hwpx).map(|b| ("doc", b)),

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::adblock_win;
+use crate::adblock;
 
 const TITLES: [&str; 2] = ["EasyList", "EasyPrivacy"];
 const URLS: [&str; 2] = [
@@ -290,8 +290,8 @@ fn transact(
         }
     }
     let compiled = if &state.active != known {
-        let engine = adblock_win::compile_filter_lists(
-            current_lists.unwrap_or_else(adblock_win::bundled_lists),
+        let engine = adblock::compile_filter_lists(
+            current_lists.unwrap_or_else(adblock::bundled_lists),
         );
         Some(engine.serialize())
     } else {
@@ -326,7 +326,7 @@ impl FilterUpdates {
         let dir = data_dir.join("adblock-filters");
         let (manifest, initial) = recover(&dir);
         if let Some(lists) = initial {
-            adblock_win::prime_filters(lists);
+            adblock::prime_filters(lists);
         }
         Self {
             dir,
@@ -384,7 +384,7 @@ impl FilterUpdates {
             self.next_try = Instant::now() + Duration::from_secs(60 * 60);
             match result.and_then(|done| {
                 if let Some(compiled) = &done.compiled {
-                    adblock_win::use_compiled_filters(compiled)?;
+                    adblock::use_compiled_filters(compiled)?;
                 }
                 self.manifest = done.state;
                 self.label = done.label;
@@ -413,7 +413,7 @@ impl FilterUpdates {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use adblock::request::Request;
+    use ::adblock::request::Request;
 
     struct TestDir(PathBuf);
     impl Drop for TestDir {
@@ -433,7 +433,7 @@ mod tests {
     }
 
     fn sample(v: &str, host: &str) -> Lists {
-        let mut lists = adblock_win::bundled_lists();
+        let mut lists = adblock::bundled_lists();
         for (i, list) in lists.iter_mut().enumerate() {
             let old = format!("! Version: {}", Selection::default().versions[i]);
             *list = list.replacen(&old, &format!("! Version: {v}"), 1);
@@ -443,7 +443,7 @@ mod tests {
     }
 
     fn matches(bytes: &[u8], host: &str) -> bool {
-        let mut engine = adblock::Engine::default();
+        let mut engine = ::adblock::Engine::default();
         engine.deserialize(bytes).unwrap();
         let request = Request::new(
             &format!("https://{host}/asset.js"),

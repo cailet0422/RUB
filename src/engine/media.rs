@@ -1,0 +1,212 @@
+//! Configure the registry shared by Servo's HTML media elements and diagnostics.
+//! A factory in the registry is a candidate, not proof that a stream played.
+
+use std::sync::OnceLock;
+
+use gst::prelude::*;
+use gstreamer::{self as gst, ElementFactory, ElementFactoryType as Kind, Rank};
+use serde_json::{Value, json};
+use servo_media_gstreamer::{SupportsMediaType, apply_registry_workarounds, query_media_type};
+
+static HARDWARE_ACCELERATION: OnceLock<bool> = OnceLock::new();
+
+fn preferred_rank(rank: Rank, accelerated: bool, custom_ranks: bool) -> Rank {
+    if !accelerated {
+        Rank::NONE
+    } else if custom_ranks || rank < Rank::MARGINAL {
+        // Respect GST_PLUGIN_FEATURE_RANK and drivers disabled by the plugin.
+        rank
+    } else {
+        rank.max(Rank::PRIMARY + 1)
+    }
+}
+
+/// Call before Servo starts. Its MIME scanner caches the active registry on
+/// first use, so a change to the browser's acceleration setting needs a restart.
+pub fn init(hardware_acceleration: bool) -> Result<(), String> {
+    gst::init().map_err(|err| format!("GStreamer initialization failed: {err}"))?;
+    let active = HARDWARE_ACCELERATION.get_or_init(|| {
+        apply_registry_workarounds();
+        let custom_ranks = std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_some();
+        let decoders =
+            ElementFactory::factories_with_type(Kind::DECODER | Kind::MEDIA_VIDEO, Rank::NONE);
+        for factory in decoders {
+            if factory.has_type(Kind::HARDWARE) {
+                // Never lower the rank of software decoders. decodebin still
+                // needs them when no hardware decoder accepts the stream.
+                let rank = preferred_rank(factory.rank(), hardware_acceleration, custom_ranks);
+                if rank != factory.rank() {
+                    factory.set_rank(rank);
+                }
+            }
+        }
+        hardware_acceleration
+    });
+    if *active != hardware_acceleration {
+        return Err("Restart RUB to change video acceleration".into());
+    }
+    Ok(())
+}
+
+fn can_play_type(mime: &str) -> &'static str {
+    match query_media_type(mime) {
+        SupportsMediaType::Probably => "probably",
+        SupportsMediaType::Maybe => "maybe",
+        SupportsMediaType::No => "",
+    }
+}
+
+/// Report registry candidates and the actual answer Servo gives <source type>.
+/// Do not create a pipeline, query a website or open a camera/audio device here.
+pub fn diagnostics() -> Value {
+    let Some(hardware_acceleration) = HARDWARE_ACCELERATION.get() else {
+        return json!({ "error": "GStreamer has not been initialized" });
+    };
+    let video = Kind::MEDIA_VIDEO;
+    let audio = Kind::MEDIA_AUDIO;
+    let specs: &[(&str, Kind, &str, &[&str])] = &[
+        (
+            "AV1",
+            video,
+            "video/x-av1",
+            &[
+                r#"video/webm; codecs="av01.0.04M.08""#,
+                r#"video/mp4; codecs="av01.0.04M.08""#,
+            ],
+        ),
+        (
+            "HEVC / H.265",
+            video,
+            "video/x-h265",
+            &[
+                r#"video/mp4; codecs="hvc1.1.6.L93.B0""#,
+                r#"video/mp4; codecs="hev1.1.6.L93.B0""#,
+            ],
+        ),
+        (
+            "VVC / H.266",
+            video,
+            "video/x-h266",
+            &[r#"video/mp4; codecs="vvc1""#, r#"video/mp4; codecs="vvi1""#],
+        ),
+        (
+            "AVC / H.264",
+            video,
+            "video/x-h264",
+            &[r#"video/mp4; codecs="avc1.42E01E""#],
+        ),
+        (
+            "VP9",
+            video,
+            "video/x-vp9,codec-alpha=(boolean)false",
+            &[r#"video/webm; codecs="vp09.00.10.08""#],
+        ),
+        (
+            "VP8",
+            video,
+            "video/x-vp8,codec-alpha=(boolean)false",
+            &[r#"video/webm; codecs="vp8""#],
+        ),
+        (
+            "AAC",
+            audio,
+            "audio/mpeg,mpegversion=(int)4",
+            &[r#"audio/mp4; codecs="mp4a.40.2""#],
+        ),
+        (
+            "Opus",
+            audio,
+            "audio/x-opus",
+            &[r#"audio/webm; codecs="opus""#],
+        ),
+        (
+            "Vorbis",
+            audio,
+            "audio/x-vorbis",
+            &[r#"audio/ogg; codecs="vorbis""#],
+        ),
+        ("FLAC", audio, "audio/x-flac", &["audio/flac"]),
+        (
+            "MP3",
+            audio,
+            "audio/mpeg,mpegversion=(int)1,layer=(int)3",
+            &["audio/mp3"],
+        ),
+    ];
+
+    let decoders =
+        ElementFactory::factories_with_type(Kind::DECODER | video | audio, Rank::MARGINAL);
+    let parsers = ElementFactory::factories_with_type(Kind::PARSER | video | audio, Rank::MARGINAL);
+    let mut codecs = Vec::new();
+    for &(name, kind, caps, types) in specs {
+        let caps: gst::Caps = caps.parse().expect("static GStreamer caps");
+        let matching =
+            |factory: &&ElementFactory| factory.has_type(kind) && factory.can_sink_any_caps(&caps);
+        let candidates: Vec<_> = decoders
+            .iter()
+            .filter(matching)
+            .map(|factory| {
+                json!({
+                    "name": factory.name().as_str(),
+                    "plugin": factory.plugin_name().as_deref(),
+                    "hardware": factory.has_type(Kind::HARDWARE),
+                    "rank": i32::from(factory.rank()),
+                })
+            })
+            .collect();
+        let parsers: Vec<_> = parsers
+            .iter()
+            .filter(matching)
+            .map(|f| f.name().to_string())
+            .collect();
+        let answers: Vec<_> = types
+            .iter()
+            .map(|mime| {
+                json!({
+                    "type": mime,
+                    "canPlayType": can_play_type(mime),
+                })
+            })
+            .collect();
+        codecs.push(json!({
+            "name": name,
+            "decoders": candidates,
+            "parsers": parsers,
+            "types": answers,
+        }));
+    }
+
+    let missing: Vec<_> = [
+        "playbin3",
+        "decodebin3",
+        "queue",
+        "appsrc",
+        "appsink",
+        "typefind",
+        "videoconvert",
+        "videoscale",
+        "audioconvert",
+        "audioresample",
+        "qtdemux",
+        "matroskademux",
+    ]
+    .into_iter()
+    .filter(|name| ElementFactory::find(name).is_none())
+    .collect();
+    let (major, minor, micro, _) = gst::version();
+    json!({
+        "backend": "GStreamer",
+        "version": format!("{major}.{minor}.{micro}"),
+        "hardwareAcceleration": hardware_acceleration,
+        "missingElements": missing,
+        "codecs": codecs,
+    })
+}
+
+#[cfg(test)]
+#[path = "../../tests/media/playback.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/media/browser.rs"]
+mod browser_tests;

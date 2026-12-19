@@ -1,10 +1,9 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! RUB — a lightweight browser shell written in Rust on top of the system web engine
-//! (WebView2 on Windows, WebKitGTK on Linux).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+//! RUB — a Rust browser with its own Servo webview host.
 
-#[cfg(windows)]
-mod adblock_win;
+mod adblock;
 mod app;
+mod engine;
 #[cfg(windows)]
 mod backup;
 #[cfg(windows)]
@@ -19,7 +18,6 @@ mod defaultbrowser;
 mod docview;
 mod downloads;
 mod extensions;
-#[cfg(windows)]
 mod filter_updates;
 mod hooks;
 mod icon;
@@ -46,7 +44,6 @@ mod reg;
 mod setup;
 mod store;
 mod taskman;
-#[cfg(windows)]
 mod tab_sleep;
 mod translate;
 mod updater;
@@ -55,17 +52,49 @@ mod util;
 mod webapp;
 mod xml;
 
-use tao::event_loop::EventLoopBuilder;
+use winit::application::ApplicationHandler;
+use winit::event::{Event, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
 
 use crate::hooks::UserEvent;
 
 fn main() {
+    engine::memory::initialize();
     // One taskbar group (and jump list) for every RUB window.
     #[cfg(windows)]
     unsafe {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(jumplist::aumid()));
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, token, ..] = args.as_slice() && flag == "--content-process" {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let _ = engine::media::init(std::env::var_os("RUB_SOFTWARE").is_none());
+        servo::run_content_process(token.clone());
+        return;
+    }
+    if args.first().is_some_and(|arg| arg == "--media-info") {
+        let acceleration = !args.iter().any(|arg| arg == "--no-hw-accel");
+        if let Err(error) = engine::media::init(acceleration) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        let report = serde_json::to_string_pretty(&engine::media::diagnostics()).unwrap();
+        if let Some(pos) = args.iter().position(|arg| arg == "--output") {
+            use std::io::Write;
+            let Some(path) = args.get(pos + 1) else {
+                eprintln!("--media-info --output requires a new file path");
+                std::process::exit(2);
+            };
+            if let Err(e) = std::fs::File::create_new(path)
+                .and_then(|mut file| writeln!(file, "{report}")) {
+                eprintln!("Could not write media report: {e}");
+                std::process::exit(1);
+            }
+        } else {
+            println!("{report}");
+        }
+        return;
+    }
     #[cfg(windows)]
     if backup_win::run_helper(&args) {
         return;
@@ -81,6 +110,16 @@ fn main() {
         // Started by the updater: let the old version exit first.
         updater::after_update(&args);
     }
+    let launch = app::parse_launch(&args);
+    // Servo's site data, cookie jar and user agent are engine-wide. Incognito
+    // windows run in an independent process using a fresh temporary profile.
+    let _private = match util::select_profile(launch.kind.unwrap_or(hooks::WinKind::Normal)) {
+        Ok(profile) => profile,
+        Err(e) => {
+            eprintln!("Unable to create isolated browser profile: {e}");
+            return;
+        }
+    };
     #[cfg(windows)]
     let listener = match instance::listen_or_forward(&args) {
         Ok(Some(listener)) => listener,
@@ -101,12 +140,50 @@ fn main() {
     if !after_update && instance::forward(&args) {
         return;
     }
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build().expect("window event loop");
+    let proxy = event_loop.create_proxy();
     #[cfg(windows)]
-    instance::serve(listener, event_loop.create_proxy());
+    instance::serve(listener, proxy.clone());
     #[cfg(not(windows))]
-    instance::serve(event_loop.create_proxy());
-    let launch = app::parse_launch(&args);
-    let mut app = app::App::new(&event_loop, launch);
-    event_loop.run(move |event, target, cf| app.on_event(event, target, cf));
+    instance::serve(proxy.clone());
+    let mut runner = Runner { launch: Some(launch), proxy, app: None };
+    if let Err(error) = event_loop.run_app(&mut runner) {
+        eprintln!("RUB event loop: {error}");
+    }
+    hooks::ADOPT.with_borrow_mut(|views| views.clear());
+    hooks::CTX.with_borrow_mut(|ctx| *ctx = None);
+    drop(runner);
+}
+
+struct Runner {
+    launch: Option<app::Launch>,
+    proxy: hooks::Proxy,
+    app: Option<app::App>,
+}
+
+impl ApplicationHandler<UserEvent> for Runner {
+    fn resumed(&mut self, target: &ActiveEventLoop) {
+        if let Some(launch) = self.launch.take() {
+            self.app = Some(app::App::new(target, self.proxy.clone(), launch));
+        }
+    }
+
+    fn user_event(&mut self, target: &ActiveEventLoop, event: UserEvent) {
+        if let Some(app) = &mut self.app { app.on_event(Event::UserEvent(event), target); }
+    }
+
+    fn window_event(&mut self, target: &ActiveEventLoop, window_id: winit::window::WindowId, event: WindowEvent) {
+        if let Some(app) = &mut self.app { app.on_event(Event::WindowEvent { window_id, event }, target); }
+    }
+
+    fn about_to_wait(&mut self, target: &ActiveEventLoop) {
+        if let Some(app) = &mut self.app && !app.exiting {
+            app.env.pump();
+            if app.wins.iter().any(|win| win.compositor.animating()) {
+                target.set_control_flow(winit::event_loop::ControlFlow::wait_duration(std::time::Duration::from_millis(16)));
+            } else {
+                target.set_control_flow(winit::event_loop::ControlFlow::Wait);
+            }
+        }
+    }
 }

@@ -1,302 +1,302 @@
-//! RUB's own task manager: one memory figure for RUB *and* its web engine, split
-//! per tab, so nothing has to be added up across processes by hand.
-//!
-//! Memory is the process's private working set — the same number as the
-//! "Memory" column in Windows Task Manager (Linux: private resident memory).
-//!
-//! - Windows: WebView2 lists its processes together with the frames each one
-//!   runs; frames are matched to tabs by the main frame id.
-//! - Linux: WebKitGTK has no such list, so RUB walks its own child processes;
-//!   the total is exact, the per-tab split is not available.
+//! Servo shares memory between tabs, browser chrome and engine threads.
+//! Sample private resident memory and CPU per process, and report tab states
+//! separately. Never assign a fraction of the process to an individual tab.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use serde_json::{Value, json};
 
 use crate::app::App;
-use crate::hooks::{Src, WinKind};
+use crate::hooks::{Src, WinKind, run};
+use crate::tab_sleep::{CHECK_TIMEOUT, can_discard};
 
-/// Who a renderer works for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Owner {
-    Tab(u64),
-    /// RUB's own screens: tab strip, toolbar, menus.
-    Ui,
-    Ext,
-}
+type Sample = (u32, u64, u64); // process ID, resident bytes, CPU time in 100 ns
 
-/// One engine (or RUB) process.
-#[derive(Clone, Debug)]
-pub struct Proc {
-    pub pid: u32,
-    /// browser | gpu | renderer | utility | helper | rub
-    pub kind: &'static str,
-    pub owners: Vec<Owner>,
-}
-
-/// CPU time samples for the % column: pid -> (when, total cpu time in 100 ns).
 #[derive(Default)]
 pub struct TaskState {
-    pub cpu: HashMap<u32, (Instant, u64)>,
-    pub last_total: Option<u64>,
+    cpu: HashMap<u32, (Instant, u64)>,
+    last_total: Option<u64>,
+    sampling: bool,
+    replies: Vec<Reply>,
+    batch: Option<DiscardBatch>,
 }
 
-// ------------------------------------------------------------------ process stats
+struct Reply {
+    src: Src,
+    rid: u64,
+    view: servo::WebViewId,
+    document: u64,
+}
 
-/// (private working set bytes, total cpu time in 100 ns units)
+impl Reply {
+    fn new(app: &App, (src, rid): (Src, u64)) -> Option<Self> {
+        let view = app.src_wv(src)?;
+        Some(Self { src, rid, view: view.inner().id(), document: view.document_epoch() })
+    }
+
+    fn send(self, app: &App, report: Value) {
+        if app.src_wv(self.src).is_some_and(|v| v.matches_document(self.view, self.document)) {
+            app.respond(self.src, self.rid, report);
+        }
+    }
+}
+
+struct DiscardBatch {
+    pending: HashSet<(u64, Instant)>,
+    completed: usize,
+    replies: Vec<Reply>,
+}
+
 #[cfg(windows)]
 fn stats(pid: u32) -> Option<(u64, u64)> {
     use windows::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2};
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+    };
     use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: Both structures have writable storage of the advertised size.
+    // All paths after OpenProcess close the process handle.
     unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut pmc = PROCESS_MEMORY_COUNTERS_EX2 { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
-        let mem = GetProcessMemoryInfo(h, &mut pmc as *mut _ as *mut PROCESS_MEMORY_COUNTERS, pmc.cb).ok().map(|_| pmc.PrivateWorkingSetSize as u64);
-        let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
-        let ft = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
-        let cpu = GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u).ok().map(|_| ft(k) + ft(u)).unwrap_or(0);
-        let _ = CloseHandle(h);
-        Some((mem?, cpu))
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut pmc = PROCESS_MEMORY_COUNTERS_EX2 {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            ..Default::default()
+        };
+        let memory = GetProcessMemoryInfo(handle, &mut pmc as *mut _ as *mut PROCESS_MEMORY_COUNTERS, pmc.cb);
+        let (mut c, mut e, mut k, mut u) =
+            (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let times = GetProcessTimes(handle, &mut c, &mut e, &mut k, &mut u);
+        let _ = CloseHandle(handle);
+        memory.ok()?;
+        times.ok()?;
+        let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+        Some((pmc.PrivateWorkingSetSize as u64, ticks(k) + ticks(u)))
     }
+}
+
+#[cfg(windows)]
+fn process_ids() -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let mut children = HashMap::<u32, Vec<u32>>::new();
+    let me = std::process::id();
+    // SAFETY: Process32FirstW and Process32NextW use an initialized entry.
+    // The snapshot is read only in this scope and then closed.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![me] };
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snapshot, &mut entry).is_ok();
+        while ok {
+            children.entry(entry.th32ParentProcessID).or_default().push(entry.th32ProcessID);
+            ok = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    process_tree(me, |pid| children.remove(&pid).unwrap_or_default())
+}
+
+#[cfg(not(windows))]
+fn process_ids() -> Vec<u32> {
+    let me = std::process::id();
+    // The per-thread children files require CONFIG_CHECKPOINT_RESTORE,
+    // which is disabled on some kernels. Fall back to the process table.
+    if !std::path::Path::new(&format!("/proc/{me}/task/{me}/children")).exists() {
+        let mut links = HashMap::<u32, Vec<u32>>::new();
+        let Ok(entries) = std::fs::read_dir("/proc") else { return vec![me] };
+        for file in entries.flatten() {
+            let Some(pid) = file.file_name().to_str().and_then(|id| id.parse().ok()) else { continue };
+            let Ok(stat) = std::fs::read(file.path().join("stat")) else { continue };
+            if let Some(parent) = linux_parent(&stat) {
+                links.entry(parent).or_default().push(pid);
+            }
+        }
+        return process_tree(me, |pid| links.remove(&pid).unwrap_or_default());
+    }
+    // A helper can be spawned by any Servo thread.
+    process_tree(me, |pid| {
+        let mut children = Vec::new();
+        if let Ok(threads) = std::fs::read_dir(format!("/proc/{pid}/task")) {
+            for thread in threads.flatten() {
+                if let Ok(line) = std::fs::read_to_string(thread.path().join("children")) {
+                    children.extend(line.split_whitespace().filter_map(|id| id.parse::<u32>().ok()));
+                }
+            }
+        }
+        children
+    })
+}
+
+fn process_tree(root: u32, mut children: impl FnMut(u32) -> Vec<u32>) -> Vec<u32> {
+    let mut ids = vec![root];
+    let mut seen = HashSet::from([root]);
+    let mut i = 0;
+    while i < ids.len() {
+        let next = children(ids[i]);
+        ids.extend(next.into_iter().filter(|pid| seen.insert(*pid)));
+        i += 1;
+    }
+    ids
 }
 
 #[cfg(not(windows))]
 fn stats(pid: u32) -> Option<(u64, u64)> {
-    // Private_Clean + Private_Dirty (kB) from smaps_rollup; CPU from /proc/<pid>/stat.
     let roll = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?;
-    let mut kb = 0u64;
-    for l in roll.lines() {
-        if l.starts_with("Private_Clean:") || l.starts_with("Private_Dirty:") {
-            kb += l.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-        }
-    }
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest = stat.rsplit_once(')').map(|(_, r)| r).unwrap_or("");
-    let f: Vec<&str> = rest.split_whitespace().collect();
-    // after ')': state(0) ppid(1) ... utime(11) stime(12)
-    let ticks = f.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) + f.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
-    Some((kb * 1024, ticks * 10_000_000 / hz))
+    // SAFETY: sysconf with _SC_CLK_TCK takes no pointers.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    linux_stats(&roll, &stat, u64::try_from(hz).ok()?)
 }
 
-/// Linux: every process started by RUB (WebKit's web, network and GPU processes).
-#[cfg(not(windows))]
-fn child_procs() -> Vec<Proc> {
-    let me = std::process::id();
-    let mut parent: HashMap<u32, u32> = HashMap::new();
-    let mut comm: HashMap<u32, String> = HashMap::new();
-    if let Ok(rd) = std::fs::read_dir("/proc") {
-        for e in rd.flatten() {
-            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
-            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
-            let ppid = stat.rsplit_once(')').and_then(|(_, r)| r.split_whitespace().nth(1)).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-            parent.insert(pid, ppid);
-            comm.insert(pid, std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string());
-        }
-    }
-    let descends = |mut p: u32| {
-        for _ in 0..16 {
-            match parent.get(&p) {
-                Some(&pp) if pp == me => return true,
-                Some(&pp) if pp > 1 => p = pp,
-                _ => return false,
-            }
-        }
-        false
+#[cfg(any(not(windows), test))]
+fn linux_parent(stat: &[u8]) -> Option<u32> {
+    // The process name may contain invalid UTF-8 and parenthesis characters.
+    let fields = std::str::from_utf8(&stat[stat.iter().rposition(|b| *b == b')')? + 1..]).ok()?;
+    fields.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(any(not(windows), test))]
+fn linux_stats(roll: &str, stat: &str, hz: u64) -> Option<(u64, u64)> {
+    let kb = |field: &str| -> Option<u64> {
+        roll.lines().find_map(|line| line.strip_prefix(field))?.split_whitespace().next()?.parse().ok()
     };
-    let mut out = vec![];
-    for (&pid, c) in &comm {
-        if pid != me && descends(pid) {
-            let kind = if c.starts_with("WebKitWebProces") {
-                "renderer"
-            } else if c.starts_with("WebKitNetworkPr") {
-                "utility"
-            } else if c.starts_with("WebKitGPUProces") {
-                "gpu"
-            } else {
-                "helper"
-            };
-            out.push(Proc { pid, kind, owners: vec![] });
-        }
-    }
-    out
+    let mem = kb("Private_Clean:")?.checked_add(kb("Private_Dirty:")?)?.checked_mul(1024)?;
+    // The name in parentheses can contain spaces and ')' characters. After
+    // the final ')' come state, ppid, ... and then utime and stime at 11,12.
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+    let user = fields.nth(11)?.parse::<u64>().ok()?;
+    let kernel = fields.next()?.parse::<u64>().ok()?;
+    let cpu = user.checked_add(kernel)?.checked_mul(10_000_000)?.checked_div(hz)?;
+    Some((mem, cpu))
 }
 
-/// Engine processes WebView2 doesn't list (its crash reporter): children of the
-/// engine's browser process that aren't in the list yet.
-#[cfg(windows)]
-fn unlisted_children(procs: &[Proc]) -> Vec<Proc> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
-    let parents: Vec<u32> = procs.iter().filter(|p| p.kind == "browser").map(|p| p.pid).collect();
-    let known: std::collections::HashSet<u32> = procs.iter().map(|p| p.pid).collect();
-    let mut out = vec![];
-    unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
-        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut ok = Process32FirstW(snap, &mut e).is_ok();
-        while ok {
-            if parents.contains(&e.th32ParentProcessID) && !known.contains(&e.th32ProcessID) {
-                out.push(Proc { pid: e.th32ProcessID, kind: "helper", owners: vec![] });
+fn samples() -> Vec<Sample> {
+    process_ids()
+        .into_iter()
+        .filter_map(|pid| {
+            let (bytes, cpu) = stats(pid)?;
+            Some((pid, bytes, cpu))
+        })
+        .collect()
+}
+
+impl TaskState {
+    fn report(&mut self, samples: &[Sample], now: Instant, cpus: usize) -> Value {
+        let mut previous = std::mem::take(&mut self.cpu);
+        let mut processes = Vec::new();
+        let (mut total, mut host) = (0, 0);
+        for &(pid, bytes, cpu) in samples {
+            let usage = previous.remove(&pid).and_then(|(at, before)| {
+                let elapsed = now.saturating_duration_since(at).as_secs_f64() * 10_000_000.0;
+                let delta = cpu.checked_sub(before)?;
+                (elapsed > 0.0).then(|| (delta as f64 / elapsed / cpus.max(1) as f64 * 100.0).min(100.0))
+            });
+            self.cpu.insert(pid, (now, cpu));
+            total += bytes;
+            let main = pid == std::process::id();
+            if main {
+                host = bytes;
             }
-            ok = Process32NextW(snap, &mut e).is_ok();
+            processes.push(json!({
+                "pid": pid, "kind": if main { "rub" } else { "helper" },
+                "mem": bytes, "cpu": usage,
+            }));
         }
-        let _ = CloseHandle(snap);
+        self.last_total = (!samples.is_empty()).then_some(total);
+        json!({
+            "total": self.last_total, "count": processes.len(),
+            "groups": { "rub": host, "engine": total - host },
+            "procs": processes, "windows": cfg!(windows),
+        })
     }
-    out
 }
-
-/// Main frame id of a WebView2 webview (matches the frame ids in the process list).
-#[cfg(windows)]
-fn main_frame_id(wv: &wry::WebView) -> Option<u32> {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_20;
-    use windows::core::Interface;
-    use wry::WebViewExtWindows;
-    let mut id = 0u32;
-    unsafe { wv.webview().cast::<ICoreWebView2_20>().ok()?.FrameId(&mut id).ok()? };
-    Some(id)
-}
-
-// ------------------------------------------------------------------ App integration
 
 impl App {
-    /// Frame id -> owner, for every live webview.
-    #[cfg(windows)]
-    fn frame_owners(&self) -> HashMap<u32, Owner> {
-        let mut m = HashMap::new();
-        for w in &self.wins {
-            if let Some(f) = main_frame_id(&w.ui) {
-                m.insert(f, Owner::Ui);
-            }
-            for t in &w.tabs {
-                if let Some(f) = t.wv.as_ref().and_then(main_frame_id) {
-                    m.insert(f, Owner::Tab(t.id));
-                }
-            }
-        }
-        if let Some(f) = self.popup.wv.as_ref().and_then(main_frame_id) {
-            m.insert(f, Owner::Ui);
-        }
-        if let Some(f) = self.ext_popup.wv.as_ref().and_then(main_frame_id) {
-            m.insert(f, Owner::Ext);
-        }
-        m
-    }
-
-    /// Answer `task_info` (asynchronously on Windows: WebView2 builds the list).
+    /// Reading smaps can fault in page tables. Keep that work off the paint
+    /// thread, and coalesce menu requests and task windows into one sample.
     pub fn task_info(&mut self, reply: Option<(Src, u64)>) {
-        #[cfg(windows)]
+        // Some documents keep polling while hidden. Skip the OS sample until
+        // this task-manager tab is actually visible.
+        if let Some((Src::Tab(id), rid)) = reply
+            && !self.wins.iter().any(|win| win.active == id)
         {
-            use webview2_com::GetProcessExtendedInfosCompletedHandler;
-            use webview2_com::Microsoft::Web::WebView2::Win32::*;
-            use windows::core::Interface;
-            let owners = self.frame_owners();
-            let Ok(env13) = self.env.cast::<ICoreWebView2Environment13>() else {
-                self.finish_task_info(vec![], reply);
-                return;
-            };
-            let p = self.proxy.clone();
-            let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |hr, list| {
-                let mut procs = vec![];
-                if let (Ok(()), Some(list)) = (hr, list) {
-                    unsafe {
-                        let mut n = 0u32;
-                        let _ = list.Count(&mut n);
-                        for i in 0..n {
-                            let Ok(x) = list.GetValueAtIndex(i) else { continue };
-                            let Ok(info) = x.ProcessInfo() else { continue };
-                            let (mut pid, mut kind) = (0i32, COREWEBVIEW2_PROCESS_KIND::default());
-                            let _ = info.ProcessId(&mut pid);
-                            let _ = info.Kind(&mut kind);
-                            let kind = match kind {
-                                COREWEBVIEW2_PROCESS_KIND_BROWSER => "browser",
-                                COREWEBVIEW2_PROCESS_KIND_GPU => "gpu",
-                                COREWEBVIEW2_PROCESS_KIND_RENDERER => "renderer",
-                                COREWEBVIEW2_PROCESS_KIND_UTILITY => "utility",
-                                _ => "helper",
-                            };
-                            let mut who: Vec<Owner> = vec![];
-                            if let Ok(frames) = x.AssociatedFrameInfos() {
-                                if let Ok(it) = frames.GetIterator() {
-                                    let mut has = windows::core::BOOL::default();
-                                    while it.HasCurrent(&mut has).is_ok() && has.as_bool() {
-                                        if let Ok(f) = it.GetCurrent() {
-                                            // Walk up to the top frame (iframes may run in their own process).
-                                            let mut cur = f.cast::<ICoreWebView2FrameInfo2>().ok();
-                                            let mut top_id = None;
-                                            for _ in 0..32 {
-                                                let Some(c) = cur.clone() else { break };
-                                                let mut id = 0u32;
-                                                let _ = c.FrameId(&mut id);
-                                                top_id = Some(id);
-                                                cur = c.ParentFrameInfo().ok().and_then(|p| p.cast::<ICoreWebView2FrameInfo2>().ok());
-                                            }
-                                            if let Some(o) = top_id.and_then(|id| owners.get(&id)) {
-                                                if !who.contains(o) {
-                                                    who.push(*o);
-                                                }
-                                            }
-                                        }
-                                        let mut more = windows::core::BOOL::default();
-                                        if it.MoveNext(&mut more).is_err() || !more.as_bool() {
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            procs.push(Proc { pid: pid as u32, kind, owners: who });
-                        }
-                    }
-                }
-                crate::hooks::run(&p, move |app| app.finish_task_info(procs, reply));
-                Ok(())
-            }));
-            unsafe {
-                if env13.GetProcessExtendedInfos(&handler).is_err() {
-                    self.finish_task_info(vec![], reply);
-                }
-            }
+            self.respond(Src::Tab(id), rid, Value::Null);
+            return;
         }
-        #[cfg(not(windows))]
-        {
-            let procs = child_procs();
-            self.finish_task_info(procs, reply);
+        if let Some(reply) = reply.and_then(|pair| Reply::new(self, pair)) {
+            self.task.replies.push(reply);
+        }
+        if self.task.sampling {
+            return;
+        }
+        self.task.sampling = true;
+        let proxy = self.proxy.clone();
+        let worker = std::thread::Builder::new().name("rub-memory".into()).spawn(move || {
+            let samples = samples();
+            run(&proxy, move |app| app.finish_task_info(&samples));
+        });
+        if worker.is_err() {
+            self.finish_task_info(&[]);
         }
     }
 
-    fn finish_task_info(&mut self, procs: Vec<Proc>, reply: Option<(Src, u64)>) {
-        #[cfg(windows)]
-        let procs = {
-            let mut procs = procs;
-            let extra = unlisted_children(&procs);
-            procs.extend(extra);
-            procs
-        };
-        let v = self.task_report(procs);
-        match reply {
-            Some((s, r)) => self.respond(s, r, v),
-            // A refresh for the menu: update its memory line in place.
-            None => {
-                if self.popup.visible && self.popup.kind == "menu" {
-                    self.popup_eval(&format!("P.menuMemory({})", self.task.last_total.unwrap_or(0)));
-                }
+    fn finish_task_info(&mut self, samples: &[Sample]) {
+        self.task.sampling = false;
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut report = self.task.report(samples, Instant::now(), cpus);
+        if self.popup.kind == "menu" {
+            self.popup_eval(&format!("P.menuMemory({})", report["total"]));
+        }
+        if self.task.replies.is_empty() {
+            return;
+        }
+        let mut tabs = vec![];
+        for win in &self.wins {
+            for tab in &win.tabs {
+                let state = if tab.id == win.active {
+                    "active"
+                } else if tab.wv.is_none() {
+                    "discarded"
+                } else if tab.suspended {
+                    "sleeping"
+                } else {
+                    "background"
+                };
+                let url = if tab.url.starts_with("data:") {
+                    "data:…".into()
+                } else {
+                    crate::protocol::to_display(&tab.url)
+                };
+                tabs.push(json!({
+                    "id": tab.id, "title": tab.title, "url": url,
+                    "favicon": tab.favicon, "internal": crate::protocol::is_internal(&tab.url),
+                    "winKind": win.kind.as_str(), "state": state, "audio": tab.audio,
+                    "canSleep": can_discard(&self.store.settings, win, tab),
+                }));
             }
+        }
+        report["tabs"] = Value::Array(tabs);
+        report["wins"] = json!(self.wins.len());
+        if let Some(last) = self.task.replies.pop() {
+            for reply in std::mem::take(&mut self.task.replies) {
+                reply.send(self, report.clone());
+            }
+            last.send(self, report);
         }
     }
 
     /// Data for the main menu popup.
     pub fn menu_data(&self) -> Value {
         let z = self.tab(self.active()).map(|t| t.zoom).unwrap_or(1.0);
-        #[cfg(windows)]
-        let adblock = self.tab(self.active()).and_then(|tab| {
-            crate::app::adblock_site(&tab.url).map(|site| {
-                json!({ "site": site, "on": !self.is_site_adblock_allowed(&tab.url) })
+        let adblock = self
+            .tab(self.active())
+            .and_then(|tab| {
+                crate::app::adblock_site(&tab.url)
+                    .map(|site| json!({ "site": site, "on": !self.is_site_adblock_allowed(&tab.url) }))
             })
-        }).filter(|_| self.store.settings.ad_blocking);
-        #[cfg(not(windows))]
-        let adblock: Option<Value> = None;
+            .filter(|_| self.store.settings.ad_blocking);
         #[cfg(windows)]
         let web_app = self.web_app_menu();
         #[cfg(not(windows))]
@@ -310,167 +310,123 @@ impl App {
             "back": self.tab(self.active()).is_some_and(|tab| tab.can_back),
             "forward": self.tab(self.active()).is_some_and(|tab| tab.can_fwd),
             "bmBar": self.store.settings.show_bookmark_bar && self.cw().kind != WinKind::WebApp,
-            "translate": cfg!(windows) && self.tab(self.active()).is_some_and(|tab| crate::app::is_web(&tab.url)),
+            "translate": self.tab(self.active()).is_some_and(|tab| crate::app::is_web(&tab.url)),
             "adblock": adblock,
             "webApp": web_app,
             "mem": self.task.last_total,
         })
     }
 
-    fn task_report(&mut self, mut procs: Vec<Proc>) -> Value {
-        procs.push(Proc { pid: std::process::id(), kind: "rub", owners: vec![] });
-        let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
-        let now = Instant::now();
-        let mut rows = vec![];
-        let (mut total, mut g_rub, mut g_ui, mut g_tabs, mut g_engine, mut g_ext) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-        let mut tab_mem: HashMap<u64, (u64, f64, bool)> = HashMap::new();
-        // Linux can't tell which page process serves which tab: they all count as "tabs".
-        let per_tab = cfg!(windows);
-        let mut seen = std::collections::HashSet::new();
-        for p in &procs {
-            if !seen.insert(p.pid) {
-                continue;
-            }
-            let Some((mem, cpu_t)) = stats(p.pid) else { continue };
-            let cpu = match self.task.cpu.get(&p.pid) {
-                Some((at, prev)) if cpu_t >= *prev => {
-                    let el = now.duration_since(*at).as_secs_f64() * 10_000_000.0;
-                    if el > 0.0 { ((cpu_t - prev) as f64 / el / ncpu * 100.0).min(100.0) } else { 0.0 }
-                }
-                _ => 0.0,
-            };
-            self.task.cpu.insert(p.pid, (now, cpu_t));
-            total += mem;
-            let tabs: Vec<u64> = p.owners.iter().filter_map(|o| if let Owner::Tab(t) = o { Some(*t) } else { None }).collect();
-            let group = if p.kind == "rub" {
-                g_rub += mem;
-                "rub"
-            } else if !tabs.is_empty() {
-                // A process shared by several tabs is split evenly between them.
-                let share = mem / tabs.len() as u64;
-                for t in &tabs {
-                    let e = tab_mem.entry(*t).or_insert((0, 0.0, false));
-                    e.0 += share;
-                    e.1 += cpu / tabs.len() as f64;
-                    e.2 |= tabs.len() > 1;
-                }
-                g_tabs += mem;
-                "tabs"
-            } else if !per_tab && p.kind == "renderer" {
-                g_tabs += mem;
-                "tabs"
-            } else if p.owners.contains(&Owner::Ui) {
-                g_ui += mem;
-                "ui"
-            } else if p.owners.contains(&Owner::Ext) {
-                g_ext += mem;
-                "ext"
-            } else {
-                g_engine += mem;
-                "engine"
-            };
-            rows.push(json!({ "pid": p.pid, "kind": p.kind, "group": group, "mem": mem, "cpu": (cpu * 10.0).round() / 10.0, "tabs": tabs }));
-        }
-        let live: std::collections::HashSet<u32> = procs.iter().map(|p| p.pid).collect();
-        self.task.cpu.retain(|pid, _| live.contains(pid));
-        self.task.last_total = Some(total);
-        let mut tabs = vec![];
-        for w in &self.wins {
-            for t in &w.tabs {
-                let (mem, cpu, shared) = tab_mem.get(&t.id).copied().unwrap_or((0, 0.0, false));
-                let state = if t.id == w.active {
-                    "active"
-                } else if t.wv.is_none() {
-                    "discarded"
-                } else if t.suspended {
-                    "sleeping"
-                } else {
-                    "background"
-                };
-                tabs.push(json!({
-                    "id": t.id,
-                    "title": if t.title.trim().is_empty() { crate::protocol::to_display(&t.url) } else { t.title.clone() },
-                    "url": crate::protocol::to_display(&t.url),
-                    "favicon": t.favicon,
-                    "internal": crate::protocol::is_internal(&t.url),
-                    "win": w.id,
-                    "winKind": w.kind.as_str(),
-                    "state": state,
-                    "audio": t.audio,
-                    "mem": if per_tab { json!(mem) } else { Value::Null },
-                    "cpu": (cpu * 10.0).round() / 10.0,
-                    "shared": shared,
-                }));
-            }
-        }
-        json!({
-            "total": total,
-            "count": rows.len(),
-            "groups": { "rub": g_rub, "ui": g_ui, "tabs": g_tabs, "engine": g_engine, "ext": g_ext },
-            "perTab": per_tab,
-            "tabs": tabs,
-            "procs": rows,
-            "wins": self.wins.len(),
-        })
-    }
-
-    /// Tab actions from the task manager: show | sleep | close.
     pub fn task_tab(&mut self, id: u64, action: &str) -> Value {
-        match action {
+        let Some(win) = self.win_of_tab(id) else { return json!({ "ok": false }) };
+        let ok = match action {
             "show" => {
-                if let Some(w) = self.win_of_tab(id) {
-                    self.cur = w;
-                    if let Some(win) = self.win(w) {
-                        win.window.set_minimized(false);
-                        win.window.set_focus();
-                    }
+                self.cur = win;
+                if let Some(window) = self.win(win) {
+                    window.window.set_minimized(false);
+                    window.window.focus_window();
                 }
                 self.activate(id);
+                true
             }
-            "sleep" => {
-                self.discard_tab(id);
+            "sleep" => self.discard_tab(id),
+            "close" => {
+                self.close_tab(id);
+                true
             }
-            "close" => self.close_tab(id),
-            _ => return json!({ "ok": false }),
-        }
-        json!({ "ok": true })
+            _ => false,
+        };
+        json!({ "ok": ok })
     }
 
-    /// Release a background tab's page from memory (it reloads when clicked).
     pub fn discard_tab(&mut self, id: u64) -> bool {
-        let mut done = false;
-        for w in self.wins.iter_mut() {
-            if w.kind == WinKind::Incognito {
-                continue;
-            }
-            let active = w.active;
-            if let Some(t) = w.tabs.iter_mut().find(|t| t.id == id) {
-                if t.id != active && t.wv.is_some() {
-                    t.wv = None;
-                    t.suspended = true;
-                    t.pw = None;
-                    if t.hidden_since.is_none() {
-                        t.hidden_since = Some(Instant::now());
-                    }
-                    done = true;
-                }
-            }
-        }
-        if done {
-            self.push_tab(id);
-        }
-        done
+        self.request_discard(id).is_some()
     }
 
-    /// "Sleep every background tab" button.
-    pub fn task_sleep_all(&mut self) -> Value {
-        let ids: Vec<u64> = self
-            .wins
-            .iter()
-            .filter(|w| w.kind != WinKind::Incognito)
-            .flat_map(|w| w.tabs.iter().filter(move |t| t.id != w.active && t.wv.is_some() && !t.audio).map(|t| t.id))
-            .collect();
-        let n = ids.iter().filter(|id| self.discard_tab(**id)).count();
-        json!({ "ok": true, "count": n })
+    /// Each page gets a safety probe. Report the number actually released,
+    /// including zero for a batch containing only edited or playing pages.
+    pub fn task_sleep_all(&mut self, reply: Option<(Src, u64)>) {
+        let reply = reply.and_then(|pair| Reply::new(self, pair));
+        if let Some(batch) = &mut self.task.batch {
+            batch.replies.extend(reply);
+            return;
+        }
+        let ids: Vec<_> = self.wins.iter().flat_map(|w| w.tabs.iter().map(|tab| tab.id)).collect();
+        let pending = ids.into_iter().filter_map(|id| Some((id, self.request_discard(id)?))).collect();
+        self.task.batch = Some(DiscardBatch { pending, completed: 0, replies: reply.into_iter().collect() });
+        self.expire_task_checks();
+    }
+
+    pub(crate) fn discard_checked(&mut self, id: u64, check: Instant, released: bool) {
+        let Some(batch) = &mut self.task.batch else { return };
+        if batch.pending.remove(&(id, check)) && released {
+            batch.completed += 1;
+        }
+        if batch.pending.is_empty() {
+            self.expire_task_checks();
+        }
+    }
+
+    pub(crate) fn expire_task_checks(&mut self) {
+        let Some(batch) = &mut self.task.batch else { return };
+        batch.pending.retain(|(_, check)| check.elapsed() < CHECK_TIMEOUT);
+        if !batch.pending.is_empty() {
+            return;
+        }
+        if let Some(batch) = self.task.batch.take() {
+            for reply in batch.replies {
+                reply.send(self, json!({ "ok": true, "count": batch.completed }));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn finds_parent_with_spaces_parentheses_and_non_utf8_process_names() {
+        assert_eq!(linux_parent(b"24 (name ) containing \xff) R 132 9 2"), Some(132));
+        assert_eq!(linux_parent(b"1 (init) S 0 1"), Some(0));
+        assert_eq!(linux_parent(b"2 (bad data"), None);
+    }
+
+    #[test]
+    fn linux_private_pages_and_cpu_ignore_shared_mappings() {
+        let roll = "Rss: 1024 kB\nPrivate_Clean: 111 kB\nPrivate_Dirty: 22 kB\nShared_Clean: 891 kB\n";
+        let stat = "20 (name with ) and spaces) R 1 2 3 4 5 6 7 8 9 10 35 15 99";
+        assert_eq!(linux_stats(roll, stat, 100), Some((133 * 1024, 5_000_000)));
+        assert_eq!(linux_stats(roll, stat, 0), None);
+        assert_eq!(linux_stats("Rss: 500 kB", stat, 100), None);
+        assert_eq!(linux_stats(roll, "malformed", 100), None);
+    }
+
+    #[test]
+    fn process_tree_never_counts_a_process_twice() {
+        let pids = process_tree(8, |pid| match pid {
+            8 => vec![2, 3],
+            2 => vec![4, 8],
+            3 => vec![4, 5],
+            _ => vec![],
+        });
+        assert_eq!(pids, vec![8, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn cpu_requires_a_delta_and_exited_helpers_are_removed() {
+        let mut state = TaskState::default();
+        let start = Instant::now();
+        let pid = std::process::id();
+        let first = state.report(&[(pid, 300, 1), (pid + 1, 40, 200)], start, 2);
+        assert_eq!(first["total"], 340);
+        assert_eq!(first["groups"]["rub"], 300);
+        assert_eq!(first["groups"]["engine"], 40);
+        assert!(first["procs"][0]["cpu"].is_null());
+        let next = state.report(&[(pid, 400, 10_000_001)], start + Duration::from_secs(1), 2);
+        assert_eq!(next["procs"][0]["cpu"], 50.0);
+        assert_eq!(state.cpu.len(), 1);
+        assert_eq!(state.last_total, Some(400));
     }
 }

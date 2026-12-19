@@ -1,26 +1,21 @@
 //! Installer and uninstaller (Windows).
 //!
-//! The installer is rub.exe itself: a copy whose file name contains "setup"
+//! A copy of rub.exe whose file name contains "setup"
 //! (the release asset `RUB-Setup-....exe`) or one started with `--install`
 //! opens the setup window and copies itself to `<folder>\rub.exe`.
 //! `rub.exe --uninstall` (Apps & features) removes it again.
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
-use tao::dpi::LogicalSize;
-use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::window::WindowBuilder;
+use serde_json::Value;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile, STGM_READ};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW,
+    IDYES, IDNO, MB_YESNOCANCEL, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW,
 };
 use windows::core::{HSTRING, Interface};
-use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
 use crate::{defaultbrowser, reg, updater, util};
 
@@ -261,122 +256,36 @@ pub fn refresh_installed_version() {
     }
 }
 
-fn installer_html() -> String {
-    use base64::Engine;
-    let logo = base64::engine::general_purpose::STANDARD.encode(crate::icon::logo_png(64));
-    INSTALLER_HTML
-        .replace("{LOGO}", &logo)
-        .replace("{VERSION}", updater::VERSION)
-        .replace("{DIR}", &serde_json::to_string(&default_dir().to_string_lossy()).unwrap_or_default())
-        .replace("{LANG}", lang())
-}
-
-enum SetupEvent {
-    Msg(String),
-}
-
+/// Run setup with native dialogs. The browser, site storage and graphics
+/// backend should never start just to select an installation directory.
 fn installer() {
-    let event_loop = EventLoopBuilder::<SetupEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
-    let window = WindowBuilder::new()
-        .with_title("RUB Setup")
-        .with_inner_size(LogicalSize::new(560.0, 460.0))
-        .with_resizable(false)
-        .with_maximizable(false)
-        .with_window_icon(Some(crate::icon::window_icon_for(crate::hooks::WinKind::Normal)))
-        .build(&event_loop)
-        .expect("setup window");
-    // Keep WebView2's profile out of the Downloads folder.
-    let tmp = std::env::temp_dir().join("RUB-Setup-WebView");
-    let mut ctx = WebContext::new(Some(tmp.clone()));
-    let mut b = WebViewBuilder::new_with_web_context(&mut ctx);
-    if let Ok(port) = std::env::var("RUB_DEBUG_PORT") {
-        b = b.with_additional_browser_args(format!("--remote-debugging-port={port}"));
-    }
-    let webview = b
-        .with_html(installer_html())
-        .with_devtools(false)
-        .with_default_context_menus(false)
-        .with_ipc_handler(move |req| {
-            let _ = proxy.send_event(SetupEvent::Msg(req.into_body()));
-        })
-        .build(&window);
-    let webview = match webview {
-        Ok(w) => w,
-        Err(_) => {
-            message(
-                "Microsoft Edge WebView2 Runtime is required.\nhttps://developer.microsoft.com/microsoft-edge/webview2/",
-                MB_OK | MB_ICONWARNING,
-            );
-            return;
-        }
+    let text = |ko: &str, en: &str, ja: &str| match lang() {
+        "en" => en.to_owned(),
+        "ja" => ja.to_owned(),
+        _ => ko.to_owned(),
     };
-    let mut webview = Some(webview);
-    let mut installed: Option<PathBuf> = None;
-    event_loop.run(move |event, _, cf| {
-        let Some(wv) = webview.as_ref() else {
-            if let Event::LoopDestroyed = event {
-                remove_profile(&tmp);
-            }
-            return;
-        };
-        *cf = ControlFlow::Wait;
-        match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *cf = ControlFlow::Exit,
-            Event::UserEvent(SetupEvent::Msg(body)) => {
-                let m: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-                match m.get("cmd").and_then(Value::as_str).unwrap_or("") {
-                    "pick" => {
-                        if let Some(p) = rfd::FileDialog::new().set_parent(&window).pick_folder() {
-                            let d = with_app_folder(p);
-                            let js = format!("onPicked({})", serde_json::to_string(&d.to_string_lossy()).unwrap_or_default());
-                            let _ = wv.evaluate_script(&js);
-                        }
-                    }
-                    "install" => {
-                        let raw = m.get("dir").and_then(Value::as_str).unwrap_or("").trim().trim_matches('"').to_string();
-                        let dir = if raw.is_empty() { default_dir() } else { PathBuf::from(raw) };
-                        let desktop = m.get("desktop").and_then(Value::as_bool).unwrap_or(false);
-                        let res = install(&dir, desktop);
-                        let js = match &res {
-                            Ok(p) => format!("onDone({})", json!({ "ok": true, "path": p.to_string_lossy() })),
-                            Err(e) => format!("onDone({})", json!({ "ok": false, "error": e })),
-                        };
-                        installed = res.ok();
-                        let _ = wv.evaluate_script(&js);
-                    }
-                    "finish" => {
-                        if m.get("launch").and_then(Value::as_bool).unwrap_or(false) {
-                            if let Some(p) = &installed {
-                                let _ = std::process::Command::new(p).spawn();
-                            }
-                        }
-                        *cf = ControlFlow::Exit;
-                    }
-                    "close" => *cf = ControlFlow::Exit,
-                    _ => {}
-                }
-            }
-            Event::LoopDestroyed => {
-                webview = None;
-                remove_profile(&tmp);
-            }
-            _ => {}
+    let mut dir = installed_dir().unwrap_or_else(default_dir);
+    let prompt = text("다음 폴더에 RUB를 설치할까요? 다른 폴더를 지정하려면 아니요를 선택하세요.",
+        "Install RUB in this folder? Choose No to select another location.",
+        "このフォルダーにRUBをインストールしますか？別の場所を選ぶ場合は「いいえ」を選択してください。");
+    match message(&format!("{prompt}\n\n{}", dir.display()), MB_YESNOCANCEL | MB_ICONQUESTION) {
+        answer if answer == IDYES.0 => {}
+        answer if answer == IDNO.0 => {
+            let Some(path) = rfd::FileDialog::new().pick_folder() else { return };
+            dir = with_app_folder(path);
         }
-        if *cf == ControlFlow::Exit {
-            // Release WebView2 first so its files can be deleted.
-            webview = None;
+        _ => return,
+    }
+    let desktop = message(&text("바탕 화면에 바로 가기를 만들까요?", "Add a desktop shortcut?",
+        "デスクトップにショートカットを作りますか？"), MB_YESNO | MB_ICONQUESTION) == IDYES.0;
+    match install(&dir, desktop) {
+        Ok(exe) => {
+            if message(&text("설치가 완료됐습니다. RUB를 시작할까요?", "RUB is installed. Start it now?",
+                "インストールが完了しました。RUBを起動しますか？"), MB_YESNO | MB_ICONINFORMATION) == IDYES.0 {
+                let _ = std::process::Command::new(exe).spawn();
+            }
         }
-    });
-}
-
-/// Delete the setup window's temporary WebView2 profile (its processes may need a moment to exit).
-fn remove_profile(dir: &Path) {
-    for _ in 0..30 {
-        if !dir.exists() || std::fs::remove_dir_all(dir).is_ok() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        Err(error) => { message(&error, MB_OK | MB_ICONWARNING); }
     }
 }
 
@@ -421,86 +330,3 @@ fn uninstall(quiet: bool, wipe_data: bool) {
     use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("cmd.exe").raw_arg(format!("/d /c {script}")).creation_flags(0x0800_0000).spawn();
 }
-
-const INSTALLER_HTML: &str = r#"<!doctype html>
-<html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
-<style>
-:root { --bg:#ffffff; --fg:#1f2328; --muted:#656d76; --line:#d0d7de; --field:#f6f8fa; --accent:#d0102a; --accent2:#ff4b83; }
-@media (prefers-color-scheme: dark) { :root { --bg:#1b1c1f; --fg:#e6e6e6; --muted:#9aa0a6; --line:#3a3d42; --field:#25272b; } }
-* { box-sizing:border-box; }
-html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px "Segoe UI Variable Text","Segoe UI","Malgun Gothic",sans-serif; user-select:none; }
-main { display:flex; flex-direction:column; height:100%; padding:28px 32px 24px; }
-.hero { display:flex; align-items:center; gap:16px; }
-.hero img { width:64px; height:64px; image-rendering:pixelated; }
-h1 { margin:0; font-size:24px; font-weight:650; }
-.ver { color:var(--muted); margin-top:2px; }
-p.lead { color:var(--muted); line-height:1.55; margin:20px 0 18px; }
-label.f { display:block; font-weight:600; margin-bottom:8px; }
-.row { display:flex; gap:8px; }
-input[type=text] { flex:1; min-width:0; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:var(--field); color:var(--fg); font:inherit; }
-input[type=text]:focus { outline:2px solid var(--accent2); outline-offset:-1px; }
-.hint { color:var(--muted); font-size:12.5px; margin:7px 0 16px; }
-.chk { display:flex; align-items:center; gap:9px; margin:9px 0; cursor:pointer; }
-.chk input { width:16px; height:16px; accent-color:var(--accent); }
-.grow { flex:1; }
-.btns { display:flex; justify-content:flex-end; gap:10px; }
-button { font:inherit; padding:9px 18px; border-radius:8px; border:1px solid var(--line); background:var(--field); color:var(--fg); cursor:pointer; }
-button:hover { filter:brightness(.97); }
-button.primary { background:linear-gradient(135deg,var(--accent2),var(--accent)); border:0; color:#fff; font-weight:600; min-width:110px; }
-button:disabled { opacity:.6; cursor:default; }
-.err { color:#e5484d; margin-top:10px; min-height:20px; font-size:13px; }
-.done { display:none; flex-direction:column; align-items:center; justify-content:center; text-align:center; flex:1; gap:10px; }
-.done img { width:96px; height:96px; image-rendering:pixelated; }
-.done h2 { margin:6px 0 0; font-size:21px; }
-.done .muted { color:var(--muted); word-break:break-all; max-width:460px; }
-</style></head>
-<body><main>
-<section id="form" style="display:flex;flex-direction:column;flex:1">
-  <div class="hero"><img src="data:image/png;base64,{LOGO}" alt=""><div><h1 data-t="title"></h1><div class="ver">v{VERSION}</div></div></div>
-  <p class="lead" data-t="lead"></p>
-  <label class="f" data-t="folder"></label>
-  <div class="row"><input type="text" id="dir" spellcheck="false"><button id="pick" data-t="change"></button></div>
-  <div class="hint" data-t="hint"></div>
-  <label class="chk"><input type="checkbox" id="desktop" checked><span data-t="desktop"></span></label>
-  <div class="err" id="err"></div>
-  <div class="grow"></div>
-  <div class="btns"><button id="cancel" data-t="cancel"></button><button class="primary" id="go" data-t="install"></button></div>
-</section>
-<section class="done" id="done">
-  <img src="data:image/png;base64,{LOGO}" alt="">
-  <h2 data-t="done"></h2>
-  <div class="muted" id="where"></div>
-  <label class="chk" style="margin-top:14px"><input type="checkbox" id="launch" checked><span data-t="launch"></span></label>
-  <div class="btns" style="margin-top:10px"><button class="primary" id="finish" data-t="finish"></button></div>
-</section>
-</main>
-<script>
-const L = {
-  ko: { title:"RUB 설치", lead:"Rust로 만든 가벼운 웹 브라우저 RUB을 이 PC에 설치해요. 관리자 권한은 필요 없어요.", folder:"설치 폴더", change:"변경…",
-        hint:"폴더를 고르면 그 안의 RUB 폴더에 설치돼요. 비워 두면 기본 위치에 설치돼요.", desktop:"바탕 화면에 바로 가기 만들기",
-        cancel:"취소", install:"설치", installing:"설치 중…", done:"설치가 끝났어요", launch:"지금 RUB 실행하기", finish:"마침" },
-  en: { title:"Install RUB", lead:"Installs RUB, a lightweight web browser written in Rust. No administrator rights needed.", folder:"Install folder", change:"Change…",
-        hint:"A folder you pick gets a RUB folder inside it. Leave empty for the default location.", desktop:"Create a desktop shortcut",
-        cancel:"Cancel", install:"Install", installing:"Installing…", done:"RUB is installed", launch:"Start RUB now", finish:"Finish" },
-  ja: { title:"RUB のインストール", lead:"Rust製の軽量ブラウザー RUB をこのPCにインストールします。管理者権限は不要です。", folder:"インストール先", change:"変更…",
-        hint:"選んだフォルダーの中の RUB フォルダーにインストールします。空欄なら既定の場所です。", desktop:"デスクトップにショートカットを作成",
-        cancel:"キャンセル", install:"インストール", installing:"インストール中…", done:"インストールが完了しました", launch:"今すぐ RUB を起動", finish:"完了" },
-};
-const T = L["{LANG}"] || L.ko;
-document.querySelectorAll("[data-t]").forEach(e => e.textContent = T[e.dataset.t]);
-document.title = T.title;
-const $ = id => document.getElementById(id);
-const send = m => window.ipc.postMessage(JSON.stringify(m));
-$("dir").value = {DIR};
-$("pick").onclick = () => send({ cmd: "pick" });
-$("cancel").onclick = () => send({ cmd: "close" });
-$("go").onclick = () => { $("go").disabled = true; $("go").textContent = T.installing; $("err").textContent = "";
-  setTimeout(() => send({ cmd: "install", dir: $("dir").value, desktop: $("desktop").checked }), 30); };
-$("finish").onclick = () => send({ cmd: "finish", launch: $("launch").checked });
-window.onPicked = p => { $("dir").value = p; };
-window.onDone = r => {
-  if (r.ok) { $("form").style.display = "none"; $("done").style.display = "flex"; $("where").textContent = r.path; $("finish").focus(); }
-  else { $("err").textContent = r.error; $("go").disabled = false; $("go").textContent = T.install; }
-};
-$("go").focus();
-</script></body></html>"#;

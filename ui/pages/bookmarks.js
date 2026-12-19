@@ -276,14 +276,11 @@
     renderList();
   }
 
-  $("newfolder").innerHTML = `${ic("folder", 15)}<span></span>`;
-  $("newfolder").querySelector("span").textContent = t("b_new_folder");
-  $("add").innerHTML = `${ic("plus", 15)}<span></span>`;
-  $("add").querySelector("span").textContent = t("b_add");
-  $("export").innerHTML = `${ic("download", 15)}<span></span>`;
-  $("export").querySelector("span").textContent = t("b_export");
-  $("import").innerHTML = `${ic("upload", 15)}<span></span>`;
-  $("import").querySelector("span").textContent = t("b_import");
+  // applySettings localizes these after get_state and on language changes.
+  $("newfolder").innerHTML = `${ic("folder", 15)}<span data-i18n="b_new_folder"></span>`;
+  $("add").innerHTML = `${ic("plus", 15)}<span data-i18n="b_add"></span>`;
+  $("export").innerHTML = `${ic("download", 15)}<span data-i18n="b_export"></span>`;
+  $("import").innerHTML = `${ic("upload", 15)}<span data-i18n="b_import"></span>`;
 
   $("newfolder").onclick = () => dialog(t("b_new_folder"), [{ label: t("b_folder_name"), value: "" }], ([title]) => { if (title) BRRR.call("bm_add", { parent: cur, kind: "folder", title }); });
   $("add").onclick = () => dialog(t("b_add"), [{ label: t("name") }, { label: t("url"), value: "https://" }], ([title, url]) => { if (url) BRRR.call("bm_add", { parent: cur, kind: "url", title: title || url, url }); });

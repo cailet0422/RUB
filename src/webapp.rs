@@ -68,13 +68,13 @@ impl WebApp {
             .then(|| png.to_vec())
     }
 
-    pub fn window_icon(&self) -> Option<tao::window::Icon> {
+    pub fn window_icon(&self) -> Option<winit::window::Icon> {
         let bytes = self.icon_png(64)?;
         let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
             .ok()?
             .into_rgba8();
         let (width, height) = img.dimensions();
-        tao::window::Icon::from_rgba(img.into_raw(), width, height).ok()
+        winit::window::Icon::from_rgba(img.into_raw(), width, height).ok()
     }
 
     pub fn title_icon(&self) -> Option<String> {

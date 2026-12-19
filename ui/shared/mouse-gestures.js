@@ -43,7 +43,7 @@
   window.addEventListener("auxclick", markBgLink, true);
 
   if (!/^https?:$/.test(location.protocol)) return;
-  if (location.origin === "http://rub.app") return;
+  if (location.origin === "https://rub.invalid") return;
 
   // Chromium-style subtle link hover URL preview pill (closed shadow DOM).
   let statusHost = null, statusBox = null, statusUrl = "", statusRight = false;

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use tao::window::Icon;
+use winit::window::Icon;
 
 use crate::hooks::WinKind;
 

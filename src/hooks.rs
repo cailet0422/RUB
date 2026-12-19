@@ -1,4 +1,4 @@
-//! WebView construction and engine event wiring (platform code in `hooks_win.rs` / `hooks_gtk.rs`).
+//! Shared window events and browser commands for the Rust webview host.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -6,8 +6,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use tao::event_loop::EventLoopProxy;
-use wry::WebView;
+use winit::event_loop::EventLoopProxy;
+use crate::engine::{WebView, Rect, ViewSpec};
+pub use crate::engine::Env;
+pub(crate) use crate::engine::tools::{
+    can_nav, find_start, find_stop, find_prev, find_next, get_nav_history,
+    nav_to_history_entry, snapshot,
+};
 
 use crate::app::App;
 use crate::protocol::ProtoCtx;
@@ -15,9 +20,7 @@ use crate::protocol::ProtoCtx;
 #[cfg(windows)]
 #[path = "hooks_win.rs"]
 mod plat;
-#[cfg(target_os = "linux")]
-#[path = "hooks_gtk.rs"]
-mod plat;
+#[cfg(windows)]
 pub use plat::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,7 +32,7 @@ pub enum Src {
 }
 
 pub enum UserEvent {
-    Ipc { src: Src, url: String, body: String },
+    Pump,
     Run(Box<dyn FnOnce(&mut App) + Send>),
     Accel { src: Src, action: &'static str },
     Tick,
@@ -67,20 +70,15 @@ impl WinKind {
     }
 }
 
-pub const MOBILE_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36";
 
 pub struct Ctx {
     pub env: Env,
     pub proxy: Proxy,
     pub proto: Arc<ProtoCtx>,
     pub dark: std::cell::Cell<u8>,
-    #[cfg(windows)]
     pub ad_blocking: Rc<std::cell::Cell<bool>>,
-    #[cfg(windows)]
     pub adblock_allowlist: Rc<RefCell<std::collections::HashSet<String>>>,
-    #[cfg(windows)]
     pub adblock_custom_rules: Rc<RefCell<HashMap<String, Vec<String>>>>,
-    #[cfg(windows)]
     pub mouse_gestures: std::cell::Cell<bool>,
 }
 
@@ -88,18 +86,58 @@ thread_local! {
     pub static CTX: RefCell<Option<Rc<Ctx>>> = const { RefCell::new(None) };
     /// Webviews created synchronously for `window.open`, waiting to be adopted as tabs.
     pub static ADOPT: RefCell<HashMap<u64, WebView>> = RefCell::new(HashMap::new());
-    pub(crate) static TAB_PARENTS: RefCell<HashMap<u64, isize>> = RefCell::new(HashMap::new());
 }
 
 pub fn ctx() -> Option<Rc<Ctx>> {
     CTX.with(|c| c.borrow().clone())
 }
 
-pub fn theme_of(v: u8) -> wry::Theme {
-    match v {
-        1 => wry::Theme::Light,
-        2 => wry::Theme::Dark,
-        _ => wry::Theme::Auto,
+pub fn theme_of(v: u8) -> servo::Theme {
+    if v == 2 { servo::Theme::Dark } else { servo::Theme::Light }
+}
+
+pub fn set_theme(view: &WebView, theme: servo::Theme) { view.inner().notify_theme_change(theme); }
+
+pub fn native_handle(window: &winit::window::Window, wid: u64) -> isize {
+    #[cfg(windows)]
+    {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = window.window_handle()
+            && let RawWindowHandle::Win32(hwnd) = handle.as_raw() {
+            return hwnd.hwnd.get();
+        }
+    }
+    let _ = window;
+    wid as isize
+}
+
+pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: bool,
+    parent: isize, kind: WinKind, scope: Option<String>) -> Result<WebView, String> {
+    let spec = ViewSpec {
+        src: Src::Tab(id), url: url.unwrap_or("about:blank"), bounds, visible,
+        parent, kind, scope, theme: c.dark.get(),
+    };
+    WebView::new(&c.env, &c.proto, spec).inspect_err(|e| crate::util::log(|| format!("Tab {id}: {e}")))
+}
+
+pub fn forget_tab(id: u64) { ADOPT.with_borrow_mut(|v| v.remove(&id)); }
+
+pub fn set_muted(wv: &WebView, value: bool) { wv.set_muted(value); }
+pub fn zoom_of(wv: &WebView) -> f64 { wv.inner().page_zoom() as f64 }
+pub fn set_zoom(wv: &WebView, zoom: f64) { wv.inner().set_page_zoom(zoom as f32); }
+pub fn source_of(wv: &WebView) -> String { wv.inner().url().map(String::from).unwrap_or_default() }
+pub fn go_back(wv: &WebView) { if wv.inner().can_go_back() { wv.inner().go_back(1); } }
+pub fn go_forward(wv: &WebView) { if wv.inner().can_go_forward() { wv.inner().go_forward(1); } }
+pub fn stop(wv: &WebView) { wv.evaluate_script("window.stop()"); }
+pub fn clear_browsing_data() { if let Some(c) = ctx() { c.env.clear_site_data(); } }
+pub fn hard_reload(wv: &WebView) {
+    if let Some(c) = ctx() { c.env.servo.network_manager().clear_cache(); }
+    wv.reload();
+}
+
+pub fn update_gestures(wv: &WebView, enabled: bool, lang: &str) {
+    if !wv.privileged() {
+        wv.evaluate_script(&format!("window.__rubSyncGestures?.({enabled}, {})", serde_json::json!(lang)));
     }
 }
 
@@ -153,4 +191,3 @@ pub(crate) fn map_key(vk: u32, ctrl: bool, shift: bool, alt: bool, src: Src) -> 
         _ => return None,
     })
 }
-

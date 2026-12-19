@@ -1,7 +1,7 @@
 //! Browser extensions: Chrome Web Store (CRX), Firefox Add-ons (XPI, converted), local files.
-//! Extensions run in WebView2's extension host; this module installs and manages them.
-//! (WebKitGTK has no extension host, so on Linux only Chrome Web Store themes work.)
-#![cfg_attr(not(windows), allow(dead_code))]
+//! Each enabled package is served from a unique, unprivileged origin.
+//! Servo's web content APIs do not provide Chromium's extension process or
+//! background workers. Keep unsupported privileges unavailable.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,18 +10,6 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-#[cfg(windows)]
-use {
-    crate::hooks::pwstr_get,
-    webview2_com::Microsoft::Web::WebView2::Win32::*,
-    webview2_com::{
-        BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler, ProfileAddBrowserExtensionCompletedHandler,
-        ProfileGetBrowserExtensionsCompletedHandler,
-    },
-    windows::core::{HSTRING, Interface},
-    wry::WebViewExtWindows,
-};
-use wry::WebView;
 
 use crate::app::App;
 use crate::hooks::{Src, run};
@@ -35,24 +23,9 @@ pub struct ExtState {
     pub enabled: bool,
 }
 
-#[cfg(windows)]
+mod runtime;
+pub(crate) use runtime::{asset, extension_id, refresh, run_content_scripts};
 pub const STORE_BRIDGE_JS: &str = include_str!("../ui/shared/store-bridge.js");
-
-/// Keep extension popouts in the runtime that owns their chrome.windows window ID.
-#[cfg(windows)]
-pub fn native_extension_popout(target: &str, has_window_bounds: bool) -> bool {
-    if !target.starts_with("chrome-extension://") {
-        return false;
-    }
-    let Ok(url) = url::Url::parse(target) else { return false };
-    let Some(id) = url.host_str() else { return false };
-    if id.len() != 32 || !id.bytes().all(|b| matches!(b, b'a'..=b'p')) {
-        return false;
-    }
-    // Some WebView2 extension requests omit the window features. Bitwarden also
-    // identifies its independent windows in the URL, before the route fragment.
-    has_window_bounds || url.query_pairs().any(|(key, value)| key == "uilocation" && value == "popout")
-}
 
 pub fn store_kind(url: &str) -> &'static str {
     if (url.contains("chromewebstore.google.com/detail/") || url.contains("chrome.google.com/webstore/detail/")) && chrome_id_from(url).is_some() {
@@ -91,11 +64,6 @@ fn ext_root() -> PathBuf {
     let d = util::data_dir().join("extensions");
     let _ = std::fs::create_dir_all(&d);
     d
-}
-
-#[cfg(windows)]
-fn profile7(wv: &WebView) -> Option<ICoreWebView2Profile7> {
-    unsafe { wv.webview().cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast::<ICoreWebView2Profile7>().ok() }
 }
 
 // ------------------------------------------------------------------ package handling
@@ -211,24 +179,28 @@ fn parse_crx(b: &[u8]) -> Result<(Vec<u8>, &[u8], Option<String>), String> {
 
 fn extract_zip(bytes: &[u8], dest: &Path) -> Result<(), String> {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("압축 해제 실패: {e}"))?;
-    if dest.exists() {
-        let _ = std::fs::remove_dir_all(dest);
-    }
-    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    if z.len() > 8192 { return Err("Too many extension files".into()); }
+    std::fs::create_dir(dest).map_err(|e| e.to_string())?;
+    let mut remaining = 192 * 1024 * 1024u64;
     for i in 0..z.len() {
-        let mut f = z.by_index(i).map_err(|e| e.to_string())?;
-        let Some(rel) = f.enclosed_name() else { continue };
-        let out = dest.join(rel);
+        let f = z.by_index(i).map_err(|e| e.to_string())?;
+        if f.is_symlink() || f.size() > remaining || f.size() > 48 * 1024 * 1024 {
+            return Err("Invalid extension file or size".into());
+        }
+        let rel = f.enclosed_name().ok_or("Invalid extension path")?;
+        let out = runtime::asset_path(dest, &rel).ok_or("Invalid extension path")?;
         if f.is_dir() {
             let _ = std::fs::create_dir_all(&out);
             continue;
         }
         if let Some(p) = out.parent() {
-            let _ = std::fs::create_dir_all(p);
+            std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
-        let mut buf = Vec::new();
-        f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        std::fs::write(&out, buf).map_err(|e| e.to_string())?;
+        let mut output = std::fs::File::create_new(&out).map_err(|e| e.to_string())?;
+        let limit = f.size();
+        let size = std::io::copy(&mut f.take(limit + 1), &mut output).map_err(|e| e.to_string())?;
+        if size != limit { return Err("Invalid extension size".into()); }
+        remaining -= size;
     }
     // Some archives wrap everything in one folder.
     if !dest.join("manifest.json").is_file() {
@@ -338,7 +310,6 @@ fn manifest_newtab(m: &Value) -> &str {
     m.pointer("/chrome_url_overrides/newtab").and_then(Value::as_str).unwrap_or("")
 }
 
-#[cfg(windows)]
 fn newtab_page(dir: &Path, id: &str, raw: &str) -> Option<String> {
     if id.len() != 32 || !id.bytes().all(|b| matches!(b, b'a'..=b'p')) || raw.trim() != raw || raw.chars().any(char::is_control) {
         return None;
@@ -361,15 +332,14 @@ fn newtab_page(dir: &Path, id: &str, raw: &str) -> Option<String> {
     if !["html", "htm", "xhtml"].iter().any(|e| ext.eq_ignore_ascii_case(e)) {
         return None;
     }
-    let url = url::Url::parse(&format!("chrome-extension://{id}/")).ok()?.join(raw).ok()?;
-    (url.scheme() == "chrome-extension" && url.host_str() == Some(id)).then(|| url.into())
+    let url = url::Url::parse(&format!("https://{id}.rub-extension.invalid/")).ok()?.join(raw).ok()?;
+    (extension_id(&url) == Some(id)).then(|| url.into())
 }
 
-#[cfg(windows)]
 pub fn profile_newtab(root: &Path, items: &mut [ExtInfo], states: &[ExtState]) -> Option<String> {
     // Registry order breaks ties for installs completed in the same millisecond.
     let mut candidates: Vec<_> = items.iter_mut().rev().filter(|e| {
-        states.iter().find(|s| s.id == e.id).map_or(e.enabled, |s| s.enabled)
+        e.servo_approved && states.iter().find(|s| s.id == e.id).map_or(e.enabled, |s| s.enabled)
             && e.newtab.as_deref() != Some("")
             && Path::new(&e.dir).file_name() == Some(e.dir.as_ref())
     }).collect();
@@ -495,6 +465,7 @@ fn inject_polyfill_tags(root: &Path, dir: &Path) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
+        if e.file_type().is_ok_and(|ty| ty.is_symlink()) { continue; }
         if p.is_dir() {
             if p.file_name().map(|n| n != "_locales" && n != "node_modules").unwrap_or(true) {
                 inject_polyfill_tags(root, &p);
@@ -521,11 +492,7 @@ fn inject_polyfill_tags(root: &Path, dir: &Path) {
 fn install_package(bytes: &[u8], hint_id: Option<&str>, source: &str, lang: &str) -> Result<(PathBuf, ExtInfo), String> {
     let (key, zip, crx_id) = parse_crx(bytes)?;
     let id = crx_id.clone().or_else(|| hint_id.map(String::from));
-    let dir_name = match (&id, source) {
-        (Some(i), _) => i.clone(),
-        (None, s) => format!("{s}-{}", util::now_ms()),
-    };
-    let dir = ext_root().join(&dir_name);
+    let dir = ext_root().join(format!("pkg-{:032x}", getrandom::u64().map_err(|e| e.to_string())?));
     extract_zip(zip, &dir)?;
     let mut m = read_manifest(&dir)?;
     let mut converted = false;
@@ -647,6 +614,7 @@ fn prepare(source: &str, value: &str, lang: &str) -> Result<(PathBuf, ExtInfo), 
                 return Err("선택한 폴더에 manifest.json이 없습니다".into());
             }
             let dir = ext_root().join(format!("local-{}", util::now_ms()));
+            if dir.starts_with(src.canonicalize().map_err(|e| e.to_string())?) { return Err("Invalid extension directory".into()); }
             copy_dir(&src, &dir).map_err(|e| e.to_string())?;
             let mut m = read_manifest(&dir)?;
             let mut converted = false;
@@ -667,13 +635,6 @@ fn prepare(source: &str, value: &str, lang: &str) -> Result<(PathBuf, ExtInfo), 
 // ------------------------------------------------------------------ App integration
 
 impl App {
-    fn ext_host(&self) -> Option<&WebView> {
-        // Extensions live in the regular profile, never in InPrivate tabs.
-        let ok = |w: &&crate::app::Win| w.kind != crate::hooks::WinKind::Incognito;
-        let cur = Some(self.cw()).filter(ok).and_then(|w| w.tabs.iter().find(|t| t.id == w.active)).and_then(|t| t.wv.as_ref());
-        cur.or_else(|| self.wins.iter().filter(ok).flat_map(|w| w.tabs.iter()).find_map(|t| t.wv.as_ref()))
-    }
-
     pub fn ext_list_json(&self) -> Value {
         let items: Vec<Value> = self
             .store
@@ -712,75 +673,15 @@ impl App {
         self.ui_send("pinned_ext", p);
     }
 
-    #[cfg(windows)]
-    /// Query WebView2 for installed extensions and re-add any that went missing.
     pub fn refresh_extensions(&mut self, reply: Option<(Src, u64)>) {
-        let Some(p7) = self.ext_host().and_then(profile7) else {
-            if let Some((s, r)) = reply {
-                let l = self.ext_list_json();
-                self.respond(s, r, l);
-            }
-            return;
-        };
-        let proxy = self.proxy.clone();
-        let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |hr, list| {
-            let mut states = vec![];
-            if hr.is_ok() {
-                if let Some(list) = list {
-                    unsafe {
-                        let mut n = 0u32;
-                        let _ = list.Count(&mut n);
-                        for i in 0..n {
-                            if let Ok(e) = list.GetValueAtIndex(i) {
-                                let mut en = windows::core::BOOL::default();
-                                let _ = e.IsEnabled(&mut en);
-                                states.push(ExtState { id: pwstr_get(|p| e.Id(p)), name: pwstr_get(|p| e.Name(p)), enabled: en.as_bool() });
-                            }
-                        }
-                    }
-                }
-            }
-            run(&proxy, move |app| app.on_ext_list(states, reply));
-            Ok(())
-        }));
-        unsafe {
-            let _ = p7.GetBrowserExtensions(&handler);
-        }
-    }
-
-    #[cfg(windows)]
-    fn on_ext_list(&mut self, states: Vec<ExtState>, reply: Option<(Src, u64)>) {
-        self.ext_cache = states.clone();
-        // Drop entries RUB did not install (WebView2 ships hidden component extensions).
-        let before = self.store.exts.items.len();
-        self.store.exts.items.retain(|e| !e.dir.is_empty());
-        let changed = before != self.store.exts.items.len();
-        // Registry entries whose extension disappeared: re-add from their folder.
-        let missing: Vec<ExtInfo> = self
-            .store
-            .exts
-            .items
-            .iter()
-            .filter(|e| !states.iter().any(|s| s.id == e.id) && !e.dir.is_empty() && ext_root().join(&e.dir).join("manifest.json").is_file())
-            .cloned()
-            .collect();
-        for m in missing {
-            let dir = ext_root().join(&m.dir);
-            self.ext_add_dir(dir, m, None, true);
-        }
-        if changed {
-            self.store.save_exts();
-        }
-        if let Some((s, r)) = reply {
-            let l = self.ext_list_json();
-            self.respond(s, r, l);
-        }
+        self.ext_cache = refresh(&self.store.exts.items, self.env.private);
+        if let Some((src, id)) = reply { self.respond(src, id, self.ext_list_json()); }
         self.push_extensions();
     }
 
-    #[cfg(windows)]
     pub fn sync_store_tab(&self, tab_id: u64) {
         let Some(t) = self.tab(tab_id) else { return };
+        if !self.env.private && let Some(view) = &t.wv { run_content_scripts(view, &t.url); }
         let installed = match store_kind(&t.url) {
             "chrome" => chrome_id_from(&t.url).is_some_and(|id| self.store.exts.items.iter().any(|e| e.store_id == id || e.id == id)),
             "firefox" => amo_slug_from(&t.url).is_some_and(|slug| self.store.exts.items.iter().any(|e| e.source == "firefox" && e.store_id.eq_ignore_ascii_case(&slug))),
@@ -793,7 +694,6 @@ impl App {
         }
     }
 
-    #[cfg(windows)]
     fn notify_store_tabs(&self, store_id: &str, state: &str) {
         if store_id.is_empty() {
             return;
@@ -817,7 +717,6 @@ impl App {
         }
     }
 
-    #[cfg(windows)]
     pub fn ext_install(&mut self, source: &str, value: &str, reply: Option<(Src, u64)>) {
         let store_id = match source {
             "chrome" => chrome_id_from(value).unwrap_or_default(),
@@ -869,36 +768,18 @@ impl App {
         });
     }
 
-    #[cfg(windows)]
     fn ext_add_dir(&mut self, dir: PathBuf, info: ExtInfo, reply: Option<(Src, u64)>, silent: bool) {
-        let Some(p7) = self.ext_host().and_then(profile7) else {
-            if let Some((s, r)) = reply {
-                self.respond(s, r, json!({ "ok": false, "error": "WebView2 확장 기능을 사용할 수 없습니다 (런타임 업데이트 필요)" }));
-            }
-            return;
-        };
-        let proxy = self.proxy.clone();
-        let dir2 = dir.clone();
-        let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |hr, ext| {
-            let res = match (hr, ext) {
-                (Ok(()), Some(e)) => unsafe { Ok((pwstr_get(|p| e.Id(p)), pwstr_get(|p| e.Name(p)))) },
-                (Err(e), _) => Err(e.message().to_string()),
-                _ => Err("unknown".to_string()),
-            };
-            run(&proxy, move |app| app.on_ext_added(dir2, info, res, reply, silent));
-            Ok(())
-        }));
-        unsafe {
-            if let Err(e) = p7.AddBrowserExtension(&HSTRING::from(dir.as_os_str()), &handler) {
-                let msg = e.message().to_string();
-                if let Some((s, r)) = reply {
-                    self.respond(s, r, json!({ "ok": false, "error": msg }));
+        let result = runtime::validate_install(&dir, &info, &self.store.settings.language, self.env.private)
+            .and_then(|id| {
+                if self.store.exts.items.iter().any(|item| item.id == id) {
+                    Err("Already installed".into())
+                } else {
+                    Ok((id, info.name.clone()))
                 }
-            }
-        }
+            });
+        self.on_ext_added(dir, info, result, reply, silent);
     }
 
-    #[cfg(windows)]
     fn on_ext_added(&mut self, dir: PathBuf, mut info: ExtInfo, res: Result<(String, String), String>, reply: Option<(Src, u64)>, silent: bool) {
         match res {
             Ok((id, name)) => {
@@ -908,6 +789,7 @@ impl App {
                 let old = self.store.exts.items.iter().position(|e| e.id == id || (!e.dir.is_empty() && e.dir == info.dir));
                 info.id = id.clone();
                 info.enabled = true;
+                info.servo_approved = true;
                 match old {
                     Some(i) => {
                         let prev = &self.store.exts.items[i];
@@ -917,9 +799,7 @@ impl App {
                     None => self.store.exts.items.push(info.clone()),
                 }
                 self.store.save_exts();
-                if !self.ext_cache.iter().any(|s| s.id == id) {
-                    self.ext_cache.push(ExtState { id: id.clone(), name: info.name.clone(), enabled: true });
-                }
+                self.ext_cache = refresh(&self.store.exts.items, self.env.private);
                 if let Some((s, r)) = reply {
                     self.respond(s, r, json!({ "ok": true, "name": info.name, "id": id }));
                 }
@@ -948,151 +828,32 @@ impl App {
     }
 
     /// Find an extension object and run `f` on it.
-    #[cfg(windows)]
-    fn with_ext(&mut self, id: &str, f: impl FnOnce(&mut App, Option<ICoreWebView2BrowserExtension>) + 'static) {
-        let Some(p7) = self.ext_host().and_then(profile7) else {
-            f(self, None);
-            return;
-        };
-        // The callback runs on the UI thread; route back through the event loop.
-        let id = id.to_string();
-        let slot: std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce(&mut App, Option<ICoreWebView2BrowserExtension>)>>>> =
-            std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(f))));
-        EXT_JOBS.with(|j| j.borrow_mut().push(slot.clone()));
-        let proxy = self.proxy.clone();
-        let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, list| {
-            let mut found = None;
-            if let Some(list) = list {
-                unsafe {
-                    let mut n = 0u32;
-                    let _ = list.Count(&mut n);
-                    for i in 0..n {
-                        if let Ok(e) = list.GetValueAtIndex(i) {
-                            if pwstr_get(|p| e.Id(p)) == id {
-                                found = Some(e);
-                            }
-                        }
-                    }
-                }
-            }
-            PENDING_EXT.with(|p| p.borrow_mut().push_back(found));
-            run(&proxy, |app| {
-                let ext = PENDING_EXT.with(|p| p.borrow_mut().pop_front()).flatten();
-                let job = EXT_JOBS.with(|j| {
-                    let mut v = j.borrow_mut();
-                    if v.is_empty() { None } else { Some(v.remove(0)) }
-                });
-                if let Some(job) = job {
-                    if let Some(f) = job.borrow_mut().take() {
-                        f(app, ext);
-                    }
-                }
-            });
-            Ok(())
-        }));
-        unsafe {
-            let _ = p7.GetBrowserExtensions(&handler);
-        }
-    }
-
-    #[cfg(windows)]
     pub fn ext_toggle(&mut self, id: &str, on: bool, reply: Option<(Src, u64)>) {
-        let idc = id.to_string();
-        self.with_ext(id, move |app, ext| {
-            let Some(ext) = ext else {
-                if let Some((s, r)) = reply {
-                    app.respond(s, r, json!({ "ok": false }));
-                }
-                return;
-            };
-            let proxy = app.proxy.clone();
-            let h = BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| {
-                run(&proxy, move |app| {
-                    if let Some(s) = app.ext_cache.iter_mut().find(|s| s.id == idc) {
-                        s.enabled = on;
-                    }
-                    if let Some(e) = app.store.exts.items.iter_mut().find(|e| e.id == idc) {
-                        e.enabled = on;
-                    }
-                    app.store.save_exts();
-                    if let Some((s, r)) = reply {
-                        app.respond(s, r, json!({ "ok": true }));
-                    }
-                    app.push_extensions();
-                });
-                Ok(())
-            }));
-            unsafe {
-                let _ = ext.Enable(on, &h);
+        let mut ok = false;
+        if let Some(item) = self.store.exts.items.iter_mut().find(|item| item.id == id) {
+            if !on || runtime::approve(item, &self.store.settings.language, self.env.private) {
+                item.enabled = on;
+                item.servo_approved = on;
+                ok = true;
             }
-        });
-    }
-
-    #[cfg(windows)]
-    pub fn ext_remove(&mut self, id: &str, reply: Option<(Src, u64)>) {
-        let idc = id.to_string();
-        self.with_ext(id, move |app, ext| {
-            let finish = move |app: &mut App| {
-                let dir = app.store.exts.items.iter().find(|e| e.id == idc).map(|e| e.dir.clone()).unwrap_or_default();
-                app.store.exts.items.retain(|e| e.id != idc);
-                app.ext_cache.retain(|s| s.id != idc);
-                app.store.settings.pinned_extensions.retain(|p| p != &idc);
-                app.store.save_settings();
-                app.store.save_exts();
-                if !dir.is_empty() {
-                    let _ = std::fs::remove_dir_all(ext_root().join(dir));
-                }
-                if let Some((s, r)) = reply {
-                    app.respond(s, r, json!({ "ok": true }));
-                }
-                app.push_extensions();
-            };
-            match ext {
-                Some(ext) => {
-                    let proxy = app.proxy.clone();
-                    let h = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |_| {
-                        run(&proxy, finish);
-                        Ok(())
-                    }));
-                    unsafe {
-                        let _ = ext.Remove(&h);
-                    }
-                }
-                None => finish(app),
-            }
-        });
-    }
-
-    /// Linux: no extension host.
-    #[cfg(not(windows))]
-    pub fn refresh_extensions(&mut self, reply: Option<(Src, u64)>) {
-        if let Some((s, r)) = reply {
-            let l = self.ext_list_json();
-            self.respond(s, r, l);
         }
+        self.store.save_exts();
+        if let Some((src, rid)) = reply { self.respond(src, rid, json!({"ok": ok})); }
+        self.refresh_extensions(None);
     }
 
-    #[cfg(not(windows))]
-    fn ext_unsupported(&mut self, reply: Option<(Src, u64)>) {
-        if let Some((s, r)) = reply {
-            self.respond(s, r, json!({ "ok": false, "error": "linux_unsupported" }));
-        }
-        self.toast("info", json!({ "text": "linux_unsupported" }));
+    pub fn open_extension_action(&mut self, id: &str) {
+        let Some(e) = self.store.exts.items.iter().find(|item| item.id == id && item.enabled) else { return };
+        let path = if e.popup.is_empty() { &e.options } else { &e.popup };
+        let Some(address) = runtime::page(e, path) else { self.open_page("extensions"); return };
+        self.new_tab(Some(&address), true, Some(self.active()));
     }
 
-    #[cfg(not(windows))]
-    pub fn ext_install(&mut self, _source: &str, _value: &str, reply: Option<(Src, u64)>) {
-        self.ext_unsupported(reply);
-    }
-
-    #[cfg(not(windows))]
-    pub fn ext_toggle(&mut self, _id: &str, _on: bool, reply: Option<(Src, u64)>) {
-        self.ext_unsupported(reply);
-    }
-
-    #[cfg(not(windows))]
     pub fn ext_remove(&mut self, id: &str, reply: Option<(Src, u64)>) {
         self.store.exts.items.retain(|e| e.id != id);
+        self.store.settings.pinned_extensions.retain(|e| e != id);
+        self.store.save_settings();
+        self.ext_cache = refresh(&self.store.exts.items, self.env.private);
         self.store.save_exts();
         if let Some((s, r)) = reply {
             self.respond(s, r, json!({ "ok": true }));
@@ -1117,12 +878,6 @@ impl App {
     }
 }
 
-#[cfg(windows)]
-thread_local! {
-    static PENDING_EXT: std::cell::RefCell<std::collections::VecDeque<Option<ICoreWebView2BrowserExtension>>> = std::cell::RefCell::new(std::collections::VecDeque::new());
-    #[allow(clippy::type_complexity)]
-    static EXT_JOBS: std::cell::RefCell<Vec<std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce(&mut App, Option<ICoreWebView2BrowserExtension>)>>>>>> = std::cell::RefCell::new(Vec::new());
-}
 
 // ------------------------------------------------------------------ Chrome Web Store themes
 
@@ -1137,7 +892,10 @@ fn prepare_theme(value: &str, lang: &str) -> Result<Value, String> {
     let url = format!("https://clients2.google.com/service/update2/crx?response=redirect&os=win&arch=x64&prod=chromecrx&prodchannel=stable&prodversion=135.0.0.0&acceptformat=crx2,crx3&x=id%3D{id}%26uc");
     let b = fetch_bytes(&ext_agent(), &url)?;
     let (_, zip, _) = parse_crx(&b)?;
-    let dir = util::data_dir().join("themes").join(&id);
+    let parent = util::data_dir().join("themes");
+    std::fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
+    let id = format!("{id}-{:016x}", getrandom::u64().map_err(|e| e.to_string())?);
+    let dir = parent.join(&id);
     extract_zip(zip, &dir)?;
     let m = read_manifest(&dir)?;
     let theme = m.get("theme").ok_or("테마가 아닌 확장앱입니다")?;
@@ -1194,7 +952,6 @@ impl App {
 mod tests {
     use super::{chrome_id_from, store_kind};
 
-    #[cfg(windows)]
     #[test]
     fn new_tabs_use_the_latest_enabled_override_inside_its_installed_package() {
         use super::{ExtInfo, ExtState, newtab_page, profile_newtab};
@@ -1210,9 +967,9 @@ mod tests {
             fs::create_dir_all(dir.join("pages")).unwrap();
             fs::write(dir.join("pages/new tab.html"), "").unwrap();
             fs::write(dir.join("manifest.json"), r#"{"chrome_url_overrides":{"newtab":"pages/new%20tab.html#home"}}"#).unwrap();
-            entries.push(ExtInfo { id: id.clone(), dir: id.clone(), enabled: true, installed: 123, ..Default::default() });
+            entries.push(ExtInfo { id: id.clone(), dir: id.clone(), enabled: true, servo_approved: true, installed: 123, ..Default::default() });
         }
-        let current = |id: &str| Some(format!("chrome-extension://{id}/pages/new%20tab.html#home"));
+        let current = |id: &str| Some(format!("https://{id}.rub-extension.invalid/pages/new%20tab.html#home"));
         assert_eq!(profile_newtab(&root, &mut entries, &[]), current(&newer));
         let disabled = ExtState { id: newer.clone(), enabled: false, ..Default::default() };
         assert_eq!(profile_newtab(&root, &mut entries, &[disabled]), current(&older));
@@ -1231,18 +988,6 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn separate_extension_windows_do_not_capture_web_links_or_ordinary_extension_tabs() {
-        use super::native_extension_popout;
-
-        let page = "chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html";
-        assert!(native_extension_popout(&format!("{page}?uilocation=popout#/fido2"), false));
-        assert!(native_extension_popout(page, true));
-        assert!(!native_extension_popout(page, false));
-        assert!(!native_extension_popout(&format!("{page}#?uilocation=popout"), false));
-        assert!(!native_extension_popout("https://example.org/?uilocation=popout", true));
-    }
 
     #[test]
     fn extracts_chrome_id_from_store_crx_and_encoded_urls() {

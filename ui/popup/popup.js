@@ -1,6 +1,6 @@
 (function () {
   const { ic, t, esc } = BRRR;
-  // Linux (WebKitGTK): no password manager, extensions or engine task manager yet.
+  // The password vault uses Windows DPAPI.
   const LINUX = new URLSearchParams(location.search).get("os") === "linux";
   const root = document.getElementById("root");
   let toastTimer = null;
@@ -20,6 +20,7 @@
     hidden() {
       clearTimeout(toastTimer);
       P.kind = "";
+      P.data = null;
       root.innerHTML = "";
     },
     settings(s) { BRRR.applySettings(s); },
@@ -121,6 +122,227 @@
 
   const R = {};
 
+  // All labels and values from the document are text. The browser verifies
+  // the originating view and selection again before resolving the request.
+  function controlText(ko, en, ja) {
+    return BRRR.lang === "en" ? en : BRRR.lang === "ja" ? ja : ko;
+  }
+
+  function controlFocus(element) {
+    if (!element) return;
+    element.focus();
+    element.scrollIntoView?.({ block: "nearest" });
+  }
+
+  function menuKeys(panel) {
+    let typed = "", last = 0;
+    const rows = [...panel.querySelectorAll("button:not(:disabled)")];
+    controlFocus(panel.querySelector('[aria-selected="true"]:not(:disabled)') || rows[0]);
+    panel.onkeydown = (e) => {
+      if (!rows.length || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+      const i = rows.indexOf(document.activeElement), n = rows.length;
+      let next;
+      if (e.key === "ArrowDown") next = rows[(i + 1) % n];
+      else if (e.key === "ArrowUp") next = rows[(i + n - 1) % n];
+      else if (e.key === "Home") next = rows[0];
+      else if (e.key === "End") next = rows[n - 1];
+      else if (e.key.length === 1 && e.key !== " ") {
+        const now = Date.now();
+        typed = (now - last > 800 ? "" : typed) + e.key.toLowerCase();
+        last = now;
+        for (let offset = 1; offset <= n; offset++) {
+          const row = rows[(i + offset) % n];
+          if (row.querySelector(".lbl").textContent.trimStart().toLowerCase().startsWith(typed)) {
+            next = row;
+            break;
+          }
+        }
+      } else return;
+      e.preventDefault();
+      controlFocus(next);
+    };
+  }
+
+  function optionList(parent, d, selected, submit) {
+    const list = el('<div class="control-list pad" role="listbox"></div>');
+    list.setAttribute("aria-multiselectable", String(!!d.multiple));
+    function add(o) {
+      const button = mi("check", o.label, {
+        disabled: o.is_disabled,
+        click() {
+          if (!d.multiple) return submit(o.id);
+          if (selected.has(o.id)) selected.delete(o.id);
+          else selected.add(o.id);
+          button.setAttribute("aria-selected", String(selected.has(o.id)));
+        },
+      });
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", String(selected.has(o.id)));
+      list.append(button);
+    }
+    for (const group of d.options) {
+      if (group.Option) add(group.Option);
+      else if (group.Optgroup) {
+        const heading = el('<div class="control-group"></div>');
+        heading.textContent = group.Optgroup.label;
+        list.append(heading);
+        group.Optgroup.options.forEach(add);
+      }
+    }
+    parent.append(list);
+    menuKeys(list);
+  }
+
+  function pageMenu(items, submit) {
+    const list = el('<div class="control-list pad" role="menu"></div>');
+    const labels = {
+      OpenLinkInNewWebView: ["external", controlText("새 탭에서 링크 열기", "Open link in new tab", "リンクを新しいタブで開く")],
+      CopyLink: ["link", controlText("링크 주소 복사", "Copy link address", "リンクのアドレスをコピー")],
+      OpenImageInNewView: ["image", controlText("새 탭에서 이미지 열기", "Open image in new tab", "画像を新しいタブで開く")],
+      CopyImageLink: ["copy", controlText("이미지 주소 복사", "Copy image address", "画像のアドレスをコピー")],
+      Cut: ["edit", t("ctx_cut"), "Ctrl+X"],
+      Copy: ["copy", t("ctx_copy"), "Ctrl+C"],
+      Paste: ["doc", t("ctx_paste"), "Ctrl+V"],
+      SelectAll: ["check", t("ctx_select_all"), "Ctrl+A"],
+      GoBack: ["back", t("back"), "Alt+←"],
+      GoForward: ["forward", t("forward"), "Alt+→"],
+      Reload: ["reload", t("reload"), "Ctrl+R"],
+    };
+    items.forEach((item, i) => {
+      if (!item) return list.append(sep());
+      const [icon, label, sc] = labels[item.action];
+      const button = mi(icon, label, { sc, disabled: !item.enabled, click: () => submit({ item: i }) });
+      button.setAttribute("role", "menuitem");
+      list.append(button);
+    });
+    root.append(list);
+    menuKeys(list);
+  }
+
+  function colorPicker(d, ok) {
+    const head = el('<div class="head">' + ic("palette", 16) + '<span></span></div>');
+    head.lastElementChild.textContent = controlText("색상 선택", "Choose color", "色を選択");
+    const box = el('<div class="form"><div class="control-swatch"><span></span><input class="input" maxlength="7" aria-label="Hex"></div></div>');
+    const hex = box.querySelector("input"), swatch = box.querySelector("span");
+    hex.value = d.color || "#000000";
+    const sliders = ["R", "G", "B"].map((key) => {
+      const row = el('<label class="control-channel"><span></span><input type="range" min="0" max="255" step="1"><output></output></label>');
+      row.firstElementChild.textContent = key;
+      box.append(row);
+      const slider = row.querySelector("input");
+      slider.oninput = () => {
+        hex.value = "#" + sliders.map(s => Number(s.value).toString(16).padStart(2, "0")).join("");
+        sync();
+      };
+      return slider;
+    });
+    function sync() {
+      ok.disabled = !/^#[0-9a-f]{6}$/i.test(hex.value);
+      hex.setAttribute("aria-invalid", String(ok.disabled));
+      if (ok.disabled) return;
+      swatch.style.backgroundColor = hex.value;
+      sliders.forEach((slider, i) => {
+        slider.value = parseInt(hex.value.slice(1 + i * 2, 3 + i * 2), 16);
+        slider.nextElementSibling.textContent = slider.value;
+      });
+    }
+    hex.oninput = sync;
+    sync();
+    root.append(head, box);
+    return hex;
+  }
+
+  R.engine_control = (d) => {
+    const seq = P.seq;
+    const submit = (data) => BRRR.send("engine_control", { seq, accept: true, ...data });
+    const btns = el('<div class="btns"><button class="btn"></button><button class="btn primary"></button></div>');
+    const [cancel, ok] = btns.children;
+    cancel.textContent = t("cancel");
+    cancel.onclick = () => BRRR.send("engine_control", { seq, accept: false });
+    ok.textContent = t("ok");
+    if (d.type === "menu") {
+      root.style.width = "268px";
+      return pageMenu(d.items, submit);
+    }
+    if (d.type === "select") {
+      root.style.width = Math.max(236, Math.min(480, d.width)) + "px";
+      const selected = new Set(d.selected);
+      optionList(root, d, selected, id => submit({ selected: [id] }));
+      if (d.multiple) {
+        ok.onclick = () => submit({ selected: [...selected] });
+        root.append(btns);
+      }
+      return;
+    }
+    let input;
+    if (d.type === "color") {
+      root.style.width = "296px";
+      input = colorPicker(d, ok);
+      ok.onclick = () => submit({ color: input.value });
+    } else {
+      root.style.width = "390px";
+      const head = el('<div class="head">' + ic("globe", 16) + '<span></span><bdi></bdi></div>');
+      head.querySelector("span").textContent = controlText("웹페이지 메시지", "Page message", "ウェブページからのメッセージ");
+      head.querySelector("bdi").textContent = d.site || "";
+      const box = el('<div class="form"><div class="control-message" dir="auto"></div></div>');
+      box.firstElementChild.textContent = d.message;
+      if (d.type === "prompt") {
+        input = el('<input class="input" type="text">');
+        input.value = d.value;
+        box.append(input);
+      }
+      if (d.type === "alert") cancel.remove();
+      ok.onclick = () => submit({ value: input ? input.value : "" });
+      root.append(head, box);
+    }
+    root.append(btns);
+    if (input) {
+      input.onkeydown = (e) => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          ok.click();
+        }
+      };
+      input.focus();
+      input.select();
+    } else ok.focus();
+  };
+
+  // A translation, media or bookmark popup already occupies the overlay.
+  // Reuse its existing select model and show its options in the same panel.
+  function inlineSelect(select) {
+    const trigger = el('<button type="button" class="input inline-picker" aria-haspopup="listbox"><span></span>' + ic("chevD", 14) + '</button>');
+    const sync = () => { trigger.firstElementChild.textContent = select.options[select.selectedIndex]?.text || ""; };
+    sync();
+    select.style.display = "none";
+    select.after(trigger);
+    trigger.onclick = () => {
+      const box = el('<div class="inline-options"></div>');
+      const back = mi("back", t("back"), { click: () => finish() });
+      box.append(back);
+      const scroll = root.scrollTop;
+      root.classList.add("choosing");
+      root.append(box);
+      const options = Array.from(select.options, (o, id) =>
+        ({ Option: { id, label: o.text, is_disabled: o.disabled } }));
+      optionList(box, { options }, new Set([select.selectedIndex]), finish);
+      resize();
+      function finish(id) {
+        box.remove();
+        root.classList.remove("choosing");
+        if (id != null && id !== select.selectedIndex) {
+          select.selectedIndex = id;
+          sync();
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        root.scrollTop = scroll;
+        trigger.focus();
+        resize();
+      }
+    };
+  }
+
+
   function menuMemoryText(bytes) {
     if (!bytes) return t("m_mem_loading");
     const amount = bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(2) + " GB" : Math.round(bytes / 1024 ** 2) + " MB";
@@ -177,7 +399,7 @@
       !LINUX && mi("key", t("m_passwords"), { click: () => act("passwords") }),
       mi("history", t("m_history"), { sc: "Ctrl+H", click: () => act("history") }),
       mi("download", t("m_downloads"), { sc: "Ctrl+J", click: () => act("downloads") }),
-      !LINUX && mi("puzzle", t("m_extensions"), { click: () => act("extensions") }),
+      mi("puzzle", t("m_extensions"), { click: () => act("extensions") }),
       d.webApp && !d.webApp.installed && mi("window", t("m_webapp_install"), { click: () => act("install_web_app") }),
       d.webApp?.installed && mi("window", t("m_webapp_open"), { click: () => act("open_web_app") }),
       d.webApp?.installed && mi("copy", t("m_webapp_shortcuts"), { click: () => act("install_web_app") }),
@@ -293,7 +515,7 @@
     root.append(head);
 
     const box = el('<div class="pad" style="padding-top:0"></div>');
-    if (d.web && d.host && d.os === "windows") {
+    if (d.web && d.host) {
       box.append(sep());
       const ad = el(`<div class="mrow">${ic("shield", 16)}<div class="lbl" style="line-height:1.25"><div></div><small style="color:var(--text-3);font-size:11px"></small></div><label class="switch"><input type="checkbox"><span></span></label></div>`);
       ad.querySelector(".lbl div").textContent = t("site_adblock");
@@ -1158,6 +1380,7 @@
     root.className = "k-" + P.kind;
     const fn = R[P.kind];
     if (fn) fn(P.data || {});
+    root.querySelectorAll("select").forEach(inlineSelect);
     if (root.childElementCount) resize();
   }
 

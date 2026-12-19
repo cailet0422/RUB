@@ -197,4 +197,4 @@ body.omni-outline .omnibox:hover { background: var(--chrome-hover); }
 @keyframes pop { from { opacity: 0; transform: scale(.94); } }
 
 /* Linux: the desktop draws the title bar and window buttons; no extension host. */
-.os-linux .winctl, .os-linux [id^="edge-"], .os-linux #ext { display: none !important; }
+.os-linux .winctl, .os-linux [id^="edge-"] { display: none !important; }

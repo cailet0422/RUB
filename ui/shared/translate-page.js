@@ -25,8 +25,6 @@
     const payload = JSON.stringify(Object.assign({ token: cfg.token }, obj));
     if (typeof __rubInput === "function") {
       __rubInput(payload);
-    } else if (window.ipc && typeof window.ipc.postMessage === "function") {
-      window.ipc.postMessage(payload);
     }
   }
 

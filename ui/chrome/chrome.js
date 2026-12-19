@@ -246,7 +246,11 @@
     rl.innerHTML = ic(tab.loading ? "x" : "reload", 18);
     rl.dataset.tip = tab.loading ? "stop" : "reload";
     rl.title = t(rl.dataset.tip);
-    if (!S.editing) addr.value = tab.url || "";
+    if (!S.editing || document.activeElement !== addr || S.editingTab !== tab.id) {
+      S.editing = false;
+      const display = tab.url || "";
+      if (addr.value !== display) addr.value = display;
+    }
     const si = $("siteicon");
     const canDragUrl = !!(tab.raw && !tab.newtab && !tab.raw.startsWith("about:"));
     si.className = "siteicon" + (tab.secure ? " secure" : "") + (canDragUrl ? " draggable" : "");
@@ -475,6 +479,9 @@
     BRRR.send("addr_menu", { x: e.clientX, y: e.clientY, value, sel });
   });
   addr.addEventListener("input", () => {
+    // Servo may deliver an edit event after Enter has already moved focus.
+    if (document.activeElement !== addr) return;
+    S.editingTab = S.active;
     S.editing = true;
     S.omniTabId = 0;
     BRRR.send("omni_input", { text: addr.value, rect: rectOf(omni) });
@@ -498,6 +505,7 @@
       if (e.ctrlKey && !e.altKey && !/[\s.:/]/.test(v)) v = `https://www.${v}.com/`;
       BRRR.send("omni_close");
       BRRR.send("navigate", { text: v, newtab: e.altKey });
+      S.editingTab = null;
       S.editing = false;
       addr.blur();
     } else if (e.key === "Escape") {
@@ -715,13 +723,18 @@
   BRRR.on("downloads", renderDl);
   BRRR.on("pinned_ext", (p) => { S.state.pinnedExt = p; renderPinned(); });
   BRRR.on("win", (w) => setMax(w.maximized));
-  BRRR.on("focus_address", () => { addr.focus(); addr.select(); });
+  BRRR.on("focus_address", () => {
+    if (!S.editing) addr.value = activeTab()?.url || "";
+    addr.focus();
+    addr.select();
+  });
   BRRR.on("open_menu", () => popup("menu", $(S.state.webApp ? "appmenu" : "menu"), "right"));
   BRRR.on("open_translate", () => { const b = $("trbtn"); if (!b.classList.contains("hidden")) popup("translate", b, "right"); });
   BRRR.on("open_star", (d) => popup("star", $("star"), "right", d && d.id ? { id: d.id } : {}));
   BRRR.on("pw_prompt", () => setTimeout(() => { const k = $("keybtn"); if (!k.classList.contains("hidden")) popup("pw_save", k, "right"); }, 60));
   BRRR.on("settings", () => {});
   BRRR.on("omni_sel", (d) => {
+    if (document.activeElement !== addr || !S.editing) return;
     if (typeof d === "string") { addr.value = d; S.omniTabId = 0; }
     else { addr.value = d.value || ""; S.omniTabId = d.tabId || 0; }
   });

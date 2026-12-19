@@ -1,0 +1,4 @@
+[env]
+# Stylo's default 512 KiB is too small for complex style recalculations in
+# debug builds. Reserve address space per worker, pages are committed on use.
+SERVO_STYLE_THREAD_STACK_SIZE_KB = "4096"

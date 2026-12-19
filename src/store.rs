@@ -139,75 +139,38 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Sanitized Chromium/WebView2 command-line arguments for the configured proxy mode.
-    pub fn proxy_browser_args(&self) -> Vec<String> {
-        let clean = |s: &str| -> String {
-            s.trim()
-                .chars()
-                .filter(|c| !c.is_control() && !c.is_whitespace() && !matches!(c, '"' | '\'' | '\\'))
-                .collect()
+    /// Construct a proxy authority without accepting paths or credentials
+    /// from a previously imported profile.
+    pub fn proxy_url(&self) -> Option<String> {
+        if self.proxy_mode != "manual" { return None; }
+        let scheme = match self.proxy_scheme.as_str() {
+            "http" | "https" | "socks5" | "socks4" => self.proxy_scheme.as_str(),
+            _ => return None,
         };
-        let build_bypass = |raw: &str| -> String {
-            let mut items: Vec<String> = vec![
-                "rub.app".into(),
-                "localhost".into(),
-                "127.0.0.1".into(),
-                "<local>".into(),
-            ];
-            for part in raw.split([';', ',', '\n']) {
-                let p = clean(part);
-                if !p.is_empty() && !items.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
-                    items.push(p);
-                }
-            }
-            items.join(";")
+        let host = self.proxy_host.trim();
+        let host = host.strip_prefix(&format!("{scheme}://")).unwrap_or(host);
+        let host = host.trim_end_matches('/');
+        let port: u16 = self.proxy_port.trim().parse().ok()?;
+        if port == 0 || host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()
+            || matches!(c, '/' | '\\' | ';' | '@' | '#' | '?' | '"' | '\'')) { return None; }
+        let host = if host.contains(':') {
+            let ip: std::net::Ipv6Addr = host.trim_start_matches('[').trim_end_matches(']').parse().ok()?;
+            format!("[{ip}]")
+        } else {
+            url::Host::parse(host).ok()?.to_string()
         };
-        match self.proxy_mode.trim().to_ascii_lowercase().as_str() {
-            "direct" => vec!["--no-proxy-server".into()],
-            "manual" => {
-                let scheme = match self.proxy_scheme.trim().to_ascii_lowercase().as_str() {
-                    "https" => "https",
-                    "socks5" => "socks5",
-                    "socks4" => "socks4",
-                    _ => "http",
-                };
-                let raw_host = clean(&self.proxy_host);
-                let host = raw_host
-                    .strip_prefix("http://")
-                    .or_else(|| raw_host.strip_prefix("https://"))
-                    .or_else(|| raw_host.strip_prefix("socks5://"))
-                    .or_else(|| raw_host.strip_prefix("socks4://"))
-                    .unwrap_or(&raw_host)
-                    .trim_end_matches('/');
-                let port: u16 = match self.proxy_port.trim().parse::<u16>() {
-                    Ok(p) if p > 0 => p,
-                    _ => return vec![],
-                };
-                if host.is_empty() || host.contains('/') || host.contains(';') {
-                    return vec![];
-                }
-                let formatted_host = if host.contains(':') && !host.starts_with('[') {
-                    format!("[{host}]")
-                } else {
-                    host.to_string()
-                };
-                vec![
-                    format!("--proxy-server={scheme}://{formatted_host}:{port}"),
-                    format!("--proxy-bypass-list={}", build_bypass(&self.proxy_bypass)),
-                ]
+        Some(format!("{scheme}://{host}:{port}"))
+    }
+
+    pub fn proxy_exceptions(&self) -> String {
+        let mut items = vec!["rub.invalid", "localhost", "127.0.0.1", "::1"];
+        for item in self.proxy_bypass.split([';', ',', '\n']).map(str::trim) {
+            if !item.is_empty() && !item.chars().any(|c| c.is_control() || c.is_whitespace())
+                && !items.iter().any(|s| s.eq_ignore_ascii_case(item)) {
+                items.push(item);
             }
-            "pac" => {
-                let pac = clean(&self.proxy_pac_url);
-                if !(pac.starts_with("http://") || pac.starts_with("https://")) {
-                    return vec![];
-                }
-                vec![
-                    format!("--proxy-pac-url={pac}"),
-                    format!("--proxy-bypass-list={}", build_bypass(&self.proxy_bypass)),
-                ]
-            }
-            _ => vec![],
         }
+        items.join(",")
     }
 
     /// (tab strip, toolbar, bookmark bar) heights for the chosen density.
@@ -739,7 +702,8 @@ impl Session {
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct ExtInfo {
-    /// WebView2 extension id
+    /// Packages from older profiles require approval before running in Servo.
+    pub servo_approved: bool,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -901,35 +865,27 @@ mod bookmark_import_tests {
     }
 
     #[test]
-    fn proxy_browser_args_validates_and_protects_internal_origin() {
+    fn validates_proxy_authority_and_bypass_list() {
         let mut s = super::Settings::default();
-        assert!(s.proxy_browser_args().is_empty());
-
-        s.proxy_mode = "direct".into();
-        assert_eq!(s.proxy_browser_args(), vec!["--no-proxy-server"]);
-
+        assert!(s.proxy_url().is_none());
         s.proxy_mode = "manual".into();
         s.proxy_scheme = "socks5".into();
         s.proxy_host = "127.0.0.1".into();
         s.proxy_port = "1080".into();
         s.proxy_bypass = "example.local, *.corp".into();
-        let args = s.proxy_browser_args();
-        assert_eq!(args[0], "--proxy-server=socks5://127.0.0.1:1080");
-        assert!(args[1].contains("rub.app"));
-        assert!(args[1].contains("example.local"));
-        assert!(args[1].contains("*.corp"));
-
-        // Invalid port or empty host produces no unsafe flags.
-        s.proxy_port = "99999".into();
-        assert!(s.proxy_browser_args().is_empty());
-
-        s.proxy_mode = "pac".into();
-        s.proxy_pac_url = "https://proxy.example.com/auto.pac".into();
-        let pac_args = s.proxy_browser_args();
-        assert_eq!(pac_args[0], "--proxy-pac-url=https://proxy.example.com/auto.pac");
-        assert!(pac_args[1].contains("rub.app"));
-
-        s.proxy_pac_url = "file:///etc/passwd".into();
-        assert!(s.proxy_browser_args().is_empty());
+        assert_eq!(s.proxy_url().as_deref(), Some("socks5://127.0.0.1:1080"));
+        assert!(s.proxy_exceptions().contains("rub.invalid"));
+        assert!(s.proxy_exceptions().contains("example.local,*.corp"));
+        s.proxy_host = "::1".into();
+        assert_eq!(s.proxy_url().as_deref(), Some("socks5://[::1]:1080"));
+        for invalid in ["", "bad/path", "user@host", "example.org:80", "host;unsafe"] {
+            s.proxy_host = invalid.into();
+            assert!(s.proxy_url().is_none());
+        }
+        s.proxy_host = "localhost".into();
+        for invalid in ["0", "x", "99999"] {
+            s.proxy_port = invalid.into();
+            assert!(s.proxy_url().is_none());
+        }
     }
 }

@@ -1,10 +1,10 @@
 //! IPC between the HTML UI (chrome, popup, internal pages) and the Rust core.
-//! Only pages served from `http://rub.app/` may call these commands.
+//! Privileged commands come from bundled pages with a host-assigned role.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use wry::WebView;
+use crate::engine::WebView;
 
 use crate::app::{App, NEWTAB, is_web};
 use crate::hooks::{Src, WinKind, run};
@@ -29,7 +29,7 @@ fn rect4(m: &Value) -> [f64; 4] {
 }
 
 impl App {
-    fn src_wv(&self, src: Src) -> Option<&WebView> {
+    pub(crate) fn src_wv(&self, src: Src) -> Option<&WebView> {
         match src {
             Src::Ui(w) => self.win(w).map(|w| &w.ui),
             Src::Popup => self.popup.wv.as_ref(),
@@ -39,58 +39,97 @@ impl App {
     }
 
     pub fn respond(&self, src: Src, rid: u64, v: Value) {
-        if let Some(wv) = self.src_wv(src) {
+        if let Some(wv) = self.src_wv(src).filter(|wv| wv.privileged()) {
             let _ = wv.evaluate_script(&format!("window.BRRR&&BRRR._resolve({rid},{v})"));
         }
     }
 
-    pub fn on_ipc(&mut self, src: Src, url: &str, body: &str) {
-        #[cfg(windows)]
-        if let Src::Tab(tab_id) = src {
-            if let Some(action) = crate::hooks::take_gesture_ipc(tab_id, body) {
-                crate::hooks::content_input(self, tab_id, &action);
-                return;
-            }
-        }
-        if !protocol::is_internal(url) {
-            if let Src::Tab(tab_id) = src {
-                if let Ok(m) = serde_json::from_str::<Value>(body) {
-                    let kind = extensions::store_kind(url);
-                    if !kind.is_empty() && s(&m, "cmd") == "store_install" {
-                        let tab_url = self.tab(tab_id).map(|t| t.url.clone()).unwrap_or_default();
-                        if extensions::store_kind(&tab_url) == kind {
-                            self.ext_install(kind, &tab_url, None);
-                        }
-                        return;
-                    }
-                    // Linux fallback channel for page translation (token-verified).
-                    let tok = s(&m, "token");
-                    let expected = self.tab(tab_id).map(|t| t.tr_token.clone()).unwrap_or_default();
-                    if !tok.is_empty() && tok == expected {
-                        match s(&m, "type").as_str() {
-                            "tr_req" => {
-                                let req_id = u(&m, "reqId");
-                                let texts: Vec<String> = m
-                                    .get("texts")
-                                    .and_then(Value::as_array)
-                                    .map(|a| a.iter().filter_map(|i| i.as_str().map(String::from)).collect())
-                                    .unwrap_or_default();
-                                let eng = m.get("engine").and_then(Value::as_str).map(String::from);
-                                let tgt = m.get("target").and_then(Value::as_str).map(String::from);
-                                if req_id > 0 && !texts.is_empty() && texts.len() <= 50 {
-                                    self.on_translate_request(tab_id, req_id, texts, eng, tgt);
-                                }
-                            }
-                            "tr_state" => {
-                                self.on_translate_state(tab_id, &s(&m, "state"), &s(&m, "error"));
-                            }
-                            _ => {}
-                        }
-                    }
+    /// Converted files only receive appearance preferences, and can only
+    /// operate on the file bound to their own viewer URL by the Rust host.
+    pub fn on_viewer_message(&mut self, src: Src, url: &url::Url, body: &str) {
+        let Src::Tab(tab) = src else { return };
+        if self.active() != tab || body.len() > 32 * 1024 { return }
+        let Ok(m) = serde_json::from_str::<Value>(body) else { return };
+        let Some(path) = util::query_param(url.query().unwrap_or(""), "path") else { return };
+        match s(&m, "cmd").as_str() {
+            "get_state" => {
+                let cfg = &self.store.settings;
+                let state = json!({"settings": {"language": cfg.language, "theme": cfg.theme}});
+                if let Some(wv) = self.src_wv(src) {
+                    wv.evaluate_script(&format!("window.BRRR?._resolve({},{state})", u(&m, "rid")));
                 }
             }
-            return;
+            "open_external" if s(&m, "path") == path => util::open_path(Path::new(&path)),
+            "show_in_folder" if s(&m, "path") == path => util::show_in_folder(Path::new(&path)),
+            "print" => self.print_tab(),
+            _ => {}
         }
+    }
+
+    /// Never pass web content on to dispatch(), even when the payload has a
+    /// cmd or rid. Check the current origin and native input independently.
+    pub fn on_content_message(&mut self, tab: u64, url: &url::Url, body: &str) {
+        use winit::event::MouseButton;
+        if !is_web(url.as_str()) || body.len() > 160 * 1024 { return }
+        let Some(t) = self.tab(tab).filter(|t| t.url == url.as_str()) else { return };
+        let Some(wv) = &t.wv else { return };
+        let Ok(m) = serde_json::from_str::<Value>(body) else { return };
+        let tab_active = tab == self.active();
+        match s(&m, "type").as_str() {
+            "tr_req" | "tr_state" if !t.tr_token.is_empty() && s(&m, "token") == t.tr_token => {
+                if s(&m, "type") == "tr_state" {
+                    self.on_translate_state(tab, &s(&m, "state"), &s(&m, "error"));
+                    return;
+                }
+                let id = u(&m, "reqId");
+                let texts: Vec<String> = m.get("texts").and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|i| i.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                if id > 0 && !texts.is_empty() && texts.len() <= 50 {
+                    self.on_translate_request(tab, id, texts, Some(t.tr_engine.clone()), Some(t.tr_target.clone()));
+                }
+            }
+            "cosmetic" if self.store.settings.ad_blocking && !self.is_site_adblock_allowed(url.as_str()) => {
+                if let (Ok(classes), Ok(ids)) = (serde_json::from_value(m["classes"].clone()), serde_json::from_value(m["ids"].clone())) {
+                    crate::adblock::apply_generic_css(wv, url.as_str(), classes, ids);
+                }
+            }
+            "password" if tab_active && crate::passwords::SUPPORTED && !self.env.private && url.scheme() == "https" => {
+                if let Some(payload) = m.get("payload").and_then(Value::as_str) {
+                    self.on_pw_msg(tab, wv.document_epoch(), payload);
+                }
+            }
+            "gesture" if tab_active && self.store.settings.mouse_gestures && wv.take_activation() == Some(MouseButton::Right) => {
+                let action = s(&m, "action");
+                if matches!(action.as_str(), "back" | "forward" | "reload" | "close_tab" | "new_tab" | "reopen_tab" | "prev_tab" | "next_tab") {
+                    self.on_action(&action, Src::Tab(tab));
+                }
+            }
+            "adblock_add_rule" if tab_active && self.store.settings.ad_blocking && wv.take_activation() == Some(MouseButton::Left) => {
+                let selector = s(&m, "selector");
+                if !selector.contains(['{', '}', ';', '@']) { self.add_custom_adblock_rule(tab, &selector); }
+            }
+            "store_install" if tab_active && !self.env.private && url.scheme() == "https"
+                && wv.take_activation() == Some(MouseButton::Left) => {
+                let store = extensions::store_kind(url.as_str());
+                if !store.is_empty() { self.ext_install(store, url.as_str(), None); }
+            }
+            "background" | "download" if tab_active => {
+                let Ok(target) = url::Url::parse(&s(&m, "url")) else { return };
+                if !is_web(target.as_str()) || protocol::is_reserved(&target) || target.as_str().len() > 16384 { return }
+                if s(&m, "type") == "download" && wv.take_activation() == Some(MouseButton::Left) {
+                    let name = if target.origin() == url.origin() { s(&m, "name") } else { String::new() };
+                    self.download_url(target.as_str(), &name);
+                } else if s(&m, "type") == "background" && matches!(wv.take_activation(), Some(MouseButton::Middle | MouseButton::Left)) {
+                    self.new_tab(Some(target.as_str()), false, Some(tab));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn on_ipc(&mut self, src: Src, url: &str, body: &str) {
+        if !protocol::is_internal(url) || !self.src_wv(src).is_some_and(WebView::privileged) { return }
         let Ok(m) = serde_json::from_str::<Value>(body) else { return };
         let cmd = s(&m, "cmd");
         if !matches!(cmd.as_str(), "popup_size" | "popup_ready" | "ui_ready") {
@@ -127,7 +166,18 @@ impl App {
                 None
             }
             "task_tab" => Some(self.task_tab(u(m, "id"), &s(m, "action"))),
-            "task_sleep_all" => Some(self.task_sleep_all()),
+            "task_sleep_all" => { self.task_sleep_all(reply); None }
+            "engine_control" if matches!(src, Src::Popup) && self.popup.kind == "engine_control" => {
+                self.engine_control(m);
+                ok
+            }
+            "inspect_read" => { self.inspect_read(reply); None }
+            "engine_info" => Some(json!({
+                "servo": crate::engine::VERSION,
+                "renderer": self.cw().compositor.backend(),
+                "accelerated": self.env.accelerated,
+                "media": crate::engine::media::diagnostics(),
+            })),
             "update_check" => {
                 self.update_check(true);
                 Some(self.update_json())
@@ -188,7 +238,6 @@ impl App {
                         self.focus_address(w);
                     }
                 }
-                self.ensure_popup_wv();
                 let p = self.proxy.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -207,12 +256,13 @@ impl App {
                 "dataDir": self.store.dir.to_string_lossy(),
                 "downloadDir": self.store.settings.download_dir().to_string_lossy(),
                 "captureDir": self.store.settings.capture_dir().to_string_lossy(),
-                "webview": wry::webview_version().unwrap_or_default(),
-                "engine": if cfg!(windows) { "WebView2" } else { "WebKitGTK" },
+                "webview": crate::engine::VERSION,
+                "engine": "Servo",
+                "renderer": self.cw().compositor.backend(),
                 "os": std::env::consts::OS,
                 "portable": crate::util::is_portable(),
                 "passwords": crate::passwords::SUPPORTED,
-                "extensions": cfg!(windows),
+                "extensions": !self.env.private,
             })),
 
             // ---------------------------------------------------- tabs & navigation
@@ -417,7 +467,7 @@ impl App {
                     "move_to_window" => {
                         let target = u(m, "target");
                         if self.move_tab_to_window(id, target, usize::MAX) {
-                            self.cw().window.set_focus();
+                            self.cw().window.focus_window();
                         }
                     }
                     "close_others" => {
@@ -596,7 +646,6 @@ impl App {
                 self.hide_popup();
                 ok
             }
-            #[cfg(windows)]
             "adblock_lists_update" | "adblock_lists_rollback" if matches!(src, Src::Popup) && self.popup.kind == "site_info" => {
                 if cmd == "adblock_lists_update" {
                     self.filter_updates.update();
@@ -662,9 +711,7 @@ impl App {
                     self.jump_dirty = true;
                 }
                 if b(m, "cookies") {
-                    if let Some(wv) = self.active_wv() {
-                        crate::hooks::clear_browsing_data(wv);
-                    }
+                    crate::hooks::clear_browsing_data();
                 }
                 if b(m, "zoom") {
                     self.store.site_zoom.clear();
@@ -715,7 +762,6 @@ impl App {
                     "zoom_reset" => "zoom_reset",
                     "toggle_dark" => "toggle_dark",
                     "toggle_bm_bar" => "toggle_bm_bar",
-                    #[cfg(windows)]
                     "toggle_site_adblock" => "toggle_site_adblock",
                     #[cfg(windows)]
                     "install_web_app" => "install_web_app",
@@ -1186,7 +1232,7 @@ impl App {
                 if let Some(e) = self.store.exts.items.iter().find(|e| e.id == id).cloned() {
                     self.hide_popup();
                     if !e.options.is_empty() {
-                        let u = format!("chrome-extension://{}/{}", e.id, e.options.trim_start_matches('/'));
+                        let u = format!("https://{}.rub-extension.invalid/{}", e.id, e.options.trim_start_matches('/'));
                         self.new_tab(Some(&u), true, Some(self.active()));
                     }
                 }
@@ -1306,10 +1352,7 @@ impl App {
     }
 
     fn site_info_data(&self) -> Value {
-        #[cfg(windows)]
         let lists = self.filter_updates.status();
-        #[cfg(not(windows))]
-        let lists = Value::Null;
         let Some(t) = self.tab(self.active()) else { return json!({}) };
         let web = is_web(&t.url);
         let host = crate::app::zoom_site(&t.url).unwrap_or_default();

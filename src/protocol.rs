@@ -1,5 +1,4 @@
-//! `rub://` custom protocol: served as `http://rub.app/...` inside WebView2 (Windows)
-//! and as `rub://app/...` in WebKitGTK (Linux), which uses custom schemes directly.
+//! The UI lives on a reserved, intercepted origin. No local server or DNS lookup.
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
@@ -7,16 +6,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use include_dir::{Dir, include_dir};
-use wry::RequestAsyncResponder;
-use wry::http::{Request, Response, header};
+use crate::engine::bridge::Responder;
+use http::{Request, Response, header};
 
 use crate::{docview, util};
 
 static UI: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui");
 
-pub const ORIGIN: &str = if cfg!(windows) { "http://rub.app" } else { "rub://app" };
+pub const ORIGIN: &str = "https://rub.invalid";
 
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'none'; object-src 'none'";
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 pub struct ProtoCtx {
     pub data_dir: PathBuf,
@@ -25,26 +24,41 @@ pub struct ProtoCtx {
     pub lang: Mutex<String>,
 }
 
+/// Only the canonical origin is eligible to load trusted assets. Reject
+/// credentials, ports, trailing dots, and lookalike hosts.
 pub fn is_internal(url: &str) -> bool {
-    match url.strip_prefix(ORIGIN) {
-        Some(rest) => rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'),
-        // Linux: links like `rub://settings` load through the scheme directly.
-        None => !cfg!(windows) && url.starts_with("rub://"),
-    }
+    url.strip_prefix(ORIGIN).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// `rub://settings` -> `http://rub.app/settings` (old `brrr://` links still work)
+pub fn is_reserved(url: &url::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        let host = host.trim_end_matches('.');
+        host == "rub.invalid" || host.ends_with(".rub-extension.invalid")
+    })
+}
+
+pub fn is_page(path: &str) -> bool {
+    matches!(path, "/" | "/newtab" | "/settings" | "/bookmarks" | "/downloads" |
+        "/extensions" | "/history" | "/about" | "/task" | "/passwords" | "/inspect")
+}
+
+/// Convert typed addresses and local session records from both old platforms.
 pub fn to_internal(url: &str) -> String {
-    if !cfg!(windows) && is_internal(url) && url.starts_with(ORIGIN) {
-        return url.to_string();
+    for prefix in ["rub://app/", "rub://", "brrr://"] {
+        if let Some(rest) = url.strip_prefix(prefix) {
+            return format!("{ORIGIN}/{}", rest.trim_start_matches('/'));
+        }
     }
-    match url.strip_prefix("rub://").or_else(|| url.strip_prefix("brrr://")) {
-        Some(rest) => format!("{ORIGIN}/{}", rest.trim_start_matches('/')),
-        None => url.to_string(),
-    }
+    url.to_string()
 }
 
-/// `http://rub.app/settings` -> `rub://settings`
+pub fn from_saved(url: &str) -> String {
+    if let Some(path) = url.strip_prefix("http://rub.app/") {
+        return format!("{ORIGIN}/{path}");
+    }
+    to_internal(url)
+}
+
 pub fn to_display(url: &str) -> String {
     let prefix = format!("{ORIGIN}/");
     match url.strip_prefix(prefix.as_str()) {
@@ -54,11 +68,14 @@ pub fn to_display(url: &str) -> String {
     }
 }
 
-fn respond(responder: RequestAsyncResponder, status: u16, mime: &str, body: Cow<'static, [u8]>) {
+fn respond(responder: Responder, status: u16, mime: &str, body: Cow<'static, [u8]>) {
     let mut b = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
-        .header(header::CACHE_CONTROL, "no-cache");
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Referrer-Policy", "same-origin")
+        .header("Cross-Origin-Resource-Policy", "same-origin");
     if mime.starts_with("text/html") {
         b = b.header("Content-Security-Policy", CSP);
     }
@@ -68,7 +85,7 @@ fn respond(responder: RequestAsyncResponder, status: u16, mime: &str, body: Cow<
     }
 }
 
-fn not_found(responder: RequestAsyncResponder) {
+fn not_found(responder: Responder) {
     respond(responder, 404, "text/plain", Cow::Borrowed(b"not found"));
 }
 
@@ -78,6 +95,19 @@ fn internal_referer(req: &Request<Vec<u8>>) -> bool {
         .and_then(|v| v.to_str().ok())
         .map(is_internal)
         .unwrap_or(false)
+}
+
+/// Keep an accidental large background or download preview from consuming the
+/// document decoder's memory budget. Follow a regular file through a single handle.
+fn read_image(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    const MAX: u64 = 16 * 1024 * 1024;
+    let file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX { return None; }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX).then_some(bytes)
 }
 
 fn sniff_mime(b: &[u8]) -> &'static str {
@@ -99,7 +129,7 @@ fn sniff_mime(b: &[u8]) -> &'static str {
 }
 
 fn static_file(ctx: &ProtoCtx, rel: &str) -> Option<Cow<'static, [u8]>> {
-    if rel.contains("..") {
+    if rel.contains("..") || rel.contains('\\') || rel.contains(':') {
         return None;
     }
     if let Some(dev) = &ctx.dev_dir {
@@ -118,13 +148,8 @@ fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
     Some(base.join(p))
 }
 
-pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsyncResponder) {
-    let mut path = req.uri().path().to_string();
-    // `rub://settings` (Linux, typed or linked) means the page `settings`.
-    let host = req.uri().host().unwrap_or("");
-    if !host.is_empty() && host != "app" && host != "rub.app" {
-        path = format!("/{host}{}", if path == "/" { "" } else { path.as_str() });
-    }
+pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: Responder) {
+    let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
 
     let page = match path.as_str() {
@@ -134,6 +159,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
         "/downloads" => Some("pages/downloads.html"),
         "/extensions" => Some("pages/extensions.html"),
         "/history" => Some("pages/history.html"),
+        "/inspect" => Some("pages/inspect.html"),
         "/about" => Some("pages/about.html"),
         "/task" => Some("pages/task.html"),
         "/passwords" => Some("pages/passwords.html"),
@@ -153,8 +179,9 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
         "/viewer" => {
             let Some(p) = util::query_param(&query, "path") else { return not_found(responder) };
             let lang = ctx.lang.lock().map(|l| l.clone()).unwrap_or_else(|_| "ko".into());
-            std::thread::spawn(move || {
-                let html = docview::render_page(Path::new(&p), &lang);
+            crate::engine::bridge::schedule(move || {
+                let page = util::query_param(&query, "page").and_then(|p| p.parse().ok()).unwrap_or(1);
+                let html = docview::render_page_at(Path::new(&p), &lang, page);
                 respond(responder, 200, "text/html; charset=utf-8", Cow::Owned(html.into_bytes()));
             });
         }
@@ -163,7 +190,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
                 return not_found(responder);
             }
             let domain = util::query_param(&query, "domain").unwrap_or_default();
-            std::thread::spawn(move || match favicon(&ctx, &domain) {
+            crate::engine::bridge::schedule(move || match favicon(&ctx, &domain) {
                 Some(b) => {
                     let m = sniff_mime(&b);
                     respond(responder, 200, m, Cow::Owned(b))
@@ -176,10 +203,10 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
                 return not_found(responder);
             }
             let Some(p) = util::query_param(&query, "path") else { return not_found(responder) };
-            std::thread::spawn(move || {
+            crate::engine::bridge::schedule(move || {
                 let ext = util::ext_of(&p);
                 let ok = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "avif" | "ico");
-                match ok.then(|| std::fs::read(&p).ok()).flatten() {
+                match ok.then(|| read_image(Path::new(&p))).flatten() {
                     Some(b) => respond(responder, 200, util::mime_for(&ext), Cow::Owned(b)),
                     None => not_found(responder),
                 }
@@ -190,7 +217,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
             let file = util::query_param(&query, "file").unwrap_or_default();
             let base = ctx.data_dir.join("extensions");
             let p = safe_join(&base, &dir).and_then(|d| safe_join(&d, &file));
-            match p.and_then(|p| std::fs::read(p).ok()) {
+            match p.as_deref().and_then(read_image) {
                 Some(b) => {
                     let m = sniff_mime(&b);
                     respond(responder, 200, m, Cow::Owned(b))
@@ -209,7 +236,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
             let id = util::query_param(&query, "id").unwrap_or_default();
             let file = util::query_param(&query, "file").unwrap_or_default();
             let p = safe_join(&ctx.data_dir.join("themes"), &id).and_then(|d| safe_join(&d, &file));
-            match p.and_then(|p| std::fs::read(p).ok()) {
+            match p.as_deref().and_then(read_image) {
                 Some(b) => {
                     let m = sniff_mime(&b);
                     respond(responder, 200, m, Cow::Owned(b))
@@ -220,7 +247,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
         "/api/bg" => {
             let name = util::query_param(&query, "name").unwrap_or_default();
             let p = safe_join(&ctx.data_dir.join("backgrounds"), &name);
-            match p.and_then(|p| std::fs::read(p).ok()) {
+            match p.as_deref().and_then(read_image) {
                 Some(b) => {
                     let m = sniff_mime(&b);
                     respond(responder, 200, m, Cow::Owned(b))
@@ -241,6 +268,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: RequestAsync
     }
 }
 
+#[cfg(windows)]
 pub fn favicon_bytes(ctx: &ProtoCtx, domain: &str) -> Option<Vec<u8>> {
     favicon(ctx, domain)
 }
@@ -258,7 +286,7 @@ fn favicon(ctx: &ProtoCtx, domain: &str) -> Option<Vec<u8>> {
     let dir = ctx.data_dir.join("favicons");
     let _ = std::fs::create_dir_all(&dir);
     let cache = dir.join(format!("{d}.img"));
-    if let Ok(b) = std::fs::read(&cache) {
+    if let Some(b) = read_image(&cache) {
         return Some(b);
     }
     let miss = dir.join(format!("{d}.miss"));

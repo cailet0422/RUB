@@ -194,3 +194,18 @@ mark.hl { background: var(--accent-soft); color: inherit; border-radius: 3px; pa
 .tm-row .tm-act { width: 96px; flex: none; display: flex; justify-content: flex-end; gap: 2px; }
 .tm-row .tm-act button:disabled { opacity: .3; }
 .tm-note { margin-top: 4px; }
+
+.about-system { margin-bottom: 28px; }
+.about-system h2 { font-size: 16px; margin: 0; }
+.about-system p { margin: 6px 0 12px; line-height: 1.6; }
+.engine-panel { border-radius: 13px; border: 1px solid var(--border); background: var(--surface); }
+.engine-row, .engine-property { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.engine-row, .engine-panel details { padding: 14px 18px; }
+.engine-panel > * + * { border-top: 1px solid var(--border); }
+.engine-panel summary { cursor: pointer; font-weight: 600; }
+.engine-panel .muted { font-size: 12px; }
+#gpu-status { margin-top: 4px; overflow-wrap: anywhere; }
+.engine-property { padding: 6px 0; }
+.engine-property > span + span { text-align: right; max-width: 65%; overflow-wrap: anywhere; }
+.engine-property .available { color: var(--accent); font-weight: 600; }
+@media (max-width:520px) { .engine-row { align-items: flex-start; flex-direction: column; } }

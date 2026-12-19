@@ -1,5 +1,5 @@
 :root {
-  --font: "Pretendard", "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --font: "Pretendard", "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", "Yu Gothic UI", "Meiryo", "Noto Sans CJK KR", "Noto Sans", "DejaVu Sans", system-ui, sans-serif;
   --bg: #f3f5f7;
   --surface: #ffffff;
   --surface-2: #f6f7f9;

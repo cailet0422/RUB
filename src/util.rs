@@ -9,7 +9,7 @@ pub static USER_AGENT: OnceLock<String> = OnceLock::new();
 
 pub fn user_agent() -> String {
     USER_AGENT.get().cloned().unwrap_or_else(|| {
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0".into()
+        servo::UserAgentPlatform::default().to_user_agent_string()
     })
 }
 
@@ -52,8 +52,44 @@ pub fn default_data_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("RUB")
 }
 
-/// The profile folder (resolved once; created on first use).
+static ACTIVE_PROFILE: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn select_profile(kind: crate::hooks::WinKind) -> std::io::Result<Option<tempfile::TempDir>> {
+    use crate::hooks::WinKind;
+    if !matches!(kind, WinKind::Incognito | WinKind::Mobile) { return Ok(None); }
+    let original = data_dir();
+    let temp = if kind == WinKind::Incognito {
+        Some(tempfile::Builder::new().prefix("rub-private-").tempdir()?)
+    } else { None };
+    let dir = temp.as_ref().map(|d| d.path().to_owned()).unwrap_or_else(|| original.join("mobile"));
+    std::fs::create_dir_all(&dir)?;
+    // Never copy cookies, vault, credentials, or browsing history to the new profile.
+    if !dir.join("settings.json").exists() {
+        let mut settings = std::fs::read(original.join("settings.json")).ok()
+            .and_then(|data| serde_json::from_slice::<crate::store::Settings>(&data).ok())
+            .unwrap_or_default();
+        settings.papago_client_id.clear();
+        settings.papago_client_secret.clear();
+        settings.deepl_api_key.clear();
+        settings.startup = "newtab".into();
+        settings.default_asked = true;
+        settings.auto_update = false;
+        if temp.is_some() {
+            settings.pw_autofill = false;
+            settings.pw_offer_save = false;
+        }
+        write_atomic(&dir.join("settings.json"), &serde_json::to_vec(&settings)?)?;
+        if original.join("bookmarks.json").is_file() {
+            std::fs::copy(original.join("bookmarks.json"), dir.join("bookmarks.json"))?;
+        }
+    }
+    ACTIVE_PROFILE.set(dir).map_err(|_| std::io::Error::other("Profile already in use"))?;
+    Ok(temp)
+}
+
+/// The profile folder (resolved once, created on first use).
 pub fn data_dir() -> PathBuf {
+    if let Some(dir) = ACTIVE_PROFILE.get() { return dir.clone(); }
     static D: OnceLock<PathBuf> = OnceLock::new();
     D.get_or_init(|| {
         let d = match std::env::var_os("RUB_DATA_DIR") {

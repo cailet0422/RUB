@@ -73,7 +73,7 @@
       walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     }
     if (classes.size || ids.size) {
-      window.chrome.webview.postMessage("rub-cosmetic:" + JSON.stringify([take(classes), take(ids)]));
+      window.__rubInput?.(JSON.stringify({type: "cosmetic", classes: take(classes), ids: take(ids)}));
     }
     if (walker || roots.size || classes.size || ids.size) schedule();
   }

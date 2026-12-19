@@ -12,6 +12,29 @@ use crate::util;
 
 const MAX_CACHE_ENTRIES: usize = 4000;
 
+// Single documents normally submit two translation batches at a time. Keep
+// network work off Servo and bound both queued text and the number of threads.
+// Page scripts can see their own token, so a token alone is not a rate limit.
+type TranslationJob = Box<dyn FnOnce() + Send + 'static>;
+
+fn enqueue_translation(job: TranslationJob) -> bool {
+    use std::sync::{Arc, mpsc};
+    static QUEUE: OnceLock<mpsc::SyncSender<TranslationJob>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (sender, receiver) = mpsc::sync_channel::<TranslationJob>(16);
+        let receiver = Arc::new(Mutex::new(receiver));
+        for _ in 0..3 {
+            let worker = receiver.clone();
+            let _ = std::thread::Builder::new().name("rub-translate".into()).spawn(move || loop {
+                let request = worker.lock().unwrap().recv();
+                let Ok(request) = request else { break };
+                request();
+            });
+        }
+        sender
+    }).try_send(job).is_ok()
+}
+
 fn cache() -> &'static Mutex<HashMap<(String, String, String), String>> {
     static CACHE: OnceLock<Mutex<HashMap<(String, String, String), String>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -519,9 +542,12 @@ impl App {
             t.tr_error.clear();
             t.tr_engine = cfg.engine.clone();
             t.tr_target = cfg.target.clone();
-            if t.tr_token.is_empty() {
-                t.tr_token = format!("{:x}{:x}", util::now_ms(), tab.wrapping_mul(2654435761));
-            }
+            let Ok(value) = getrandom::u64() else {
+                t.tr_state = "error".into();
+                t.tr_error = "Could not start translation".into();
+                return;
+            };
+            t.tr_token = format!("{value:016x}");
             t.tr_token.clone()
         };
         self.push_tab(tab);
@@ -541,6 +567,7 @@ impl App {
 
     pub fn restore_tab_translate(&mut self, tab: u64) {
         if let Some(t) = self.tab_mut(tab) {
+            t.tr_token.clear();
             t.tr_state.clear();
             t.tr_error.clear();
         }
@@ -553,11 +580,29 @@ impl App {
 
     pub fn on_translate_request(&mut self, tab: u64, req_id: u64, texts: Vec<String>, engine: Option<String>, target: Option<String>) {
         let cfg = self.translate_config(engine.as_deref(), target.as_deref());
+        let Some(t) = self.tab(tab) else { return };
+        let Some(wv) = &t.wv else { return };
+        let token = t.tr_token.clone();
+        let view = wv.inner().id();
+        let epoch = wv.document_epoch();
+        if token.is_empty() { return; }
+        if texts.iter().map(String::len).sum::<usize>() > 16 * 1024 {
+            self.on_translate_reply(tab, req_id, Err("Translation batch too large".into()));
+            return;
+        }
         let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
+        if !enqueue_translation(Box::new(move || {
             let res = translate_batch(&cfg, &texts);
-            run(&proxy, move |app| app.on_translate_reply(tab, req_id, res));
-        });
+            run(&proxy, move |app| {
+                if let Some(t) = app.tab(tab)
+                    && t.tr_token == token
+                    && t.wv.as_ref().is_some_and(|wv| wv.matches_document(view, epoch)) {
+                    app.on_translate_reply(tab, req_id, res);
+                }
+            });
+        })) {
+            self.on_translate_reply(tab, req_id, Err("Translation queue full".into()));
+        }
     }
 
     fn on_translate_reply(&mut self, tab: u64, req_id: u64, res: Result<Vec<String>, String>) {

@@ -70,12 +70,12 @@
     const txt = (btn.textContent || "").replace(/\s+/g, " ").trim();
     const re = isCws ? CWS_RE : AMO_RE;
     if (!re.test(txt)) return;
-    if (!window.chrome || !window.chrome.webview || typeof window.chrome.webview.postMessage !== "function") return;
+    if (typeof window.__rubInput !== "function") return;
     e.preventDefault();
     e.stopImmediatePropagation();
     activeBtn = btn;
     origLabel = txt;
     setBtnLabel(btn, labels.installing, true);
-    window.chrome.webview.postMessage(JSON.stringify({ cmd: "store_install" }));
+    window.__rubInput(JSON.stringify({type: "store_install"}));
   }, true);
 })();

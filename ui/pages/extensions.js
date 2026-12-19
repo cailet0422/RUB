@@ -80,7 +80,7 @@
     BRRR.applySettings(st.settings);
     document.title = t("e_title");
     if (st.extensions === false) {
-      // WebKitGTK (Linux) has no extension host.
+      // Extensions are disabled in private profiles.
       const n = document.createElement("div");
       n.className = "muted";
       n.style.cssText = "margin:12px 0 4px;padding:12px 14px;border-radius:10px;background:var(--surface-2,rgba(127,127,127,.12))";

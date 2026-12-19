@@ -1,11 +1,7 @@
-//! Password manager (Windows; on Linux the vault format is shared but saving is off
-//! until there is an OS-backed key store and an isolated script world to watch forms).
-//!
-//! - Passwords are encrypted with Windows DPAPI (tied to the Windows account).
-//! - Login forms are watched by a script running in an isolated JavaScript world
-//!   (page scripts cannot see it or talk to its channel), wired up through the
-//!   DevTools protocol: `Runtime.addBinding` + `Page.addScriptToEvaluateOnNewDocument`.
-//! - Revealing, copying or exporting passwords asks for Windows Hello when available.
+//! Windows DPAPI vault and Hello prompts. Servo user scripts run in page
+//! context. Observe only HTTPS top-level forms and never release a saved
+//! password on a page request. Filling requires a trusted RUB popup action
+//! and checks origin and document identity again at the point of use.
 
 use std::time::{Duration, Instant};
 
@@ -13,16 +9,12 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use wry::WebView;
+use crate::engine::WebView;
 #[cfg(windows)]
 use {
-    crate::hooks::{Proxy, pwstr_get},
-    webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
-    webview2_com::{CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler},
     windows::Win32::Foundation::{HLOCAL, LocalFree},
     windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData},
     windows::core::HSTRING,
-    wry::WebViewExtWindows,
 };
 
 use crate::app::App;
@@ -174,8 +166,9 @@ const STEP_USER_SECS: u64 = 15 * 60;
 // ------------------------------------------------------------------ page wiring
 
 const PW_JS: &str = r#"(() => {
-  if (window.__brrrPwInit) return; window.__brrrPwInit = true;
-  const post = (o) => { try { __brrrPw(JSON.stringify(o)); } catch (e) {} };
+  if (window !== top || location.protocol !== 'https:' || window.__brrrPwInit) return;
+  window.__brrrPwInit = true;
+  const post = (o) => window.__rubInput?.(JSON.stringify({type:'password', payload:JSON.stringify(o)}));
   const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   const pwFields = () => [...document.querySelectorAll('input[type=password]')].filter(vis);
   const typeOf = (i) => (i.getAttribute('type') || '').toLowerCase();
@@ -234,10 +227,11 @@ const PW_JS: &str = r#"(() => {
   let hasLoginCandidate = false;
   const quickHasLogin = () => !!document.querySelector('input[type=password],input[autocomplete*=username],input[type=email]');
   const onSubmitLike = () => { if (!hasLoginCandidate && !quickHasLogin()) return; capture(); rememberUser(); };
-  document.addEventListener('submit', onSubmitLike, true);
+  document.addEventListener('submit', e => { if (e.isTrusted) onSubmitLike(); }, true);
   // Read the fields right away (this capture-phase listener runs before the page's own
   // handler, which may swap the form out) and once more after it (values it set).
   document.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
     if (!hasLoginCandidate && !document.querySelector('input[type=password],input[autocomplete*=username]')) return;
     const b = e.target && e.target.closest && e.target.closest('button,input[type=submit],input[type=button],input[type=image],[role=button],a');
     if (!b) return;
@@ -251,8 +245,7 @@ const PW_JS: &str = r#"(() => {
       if (queries < 4) schedule();
     }
   }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') { onSubmitLike(); setTimeout(onSubmitLike, 0); } }, true);
-  window.addEventListener('pagehide', onSubmitLike, true);
+  document.addEventListener('keydown', (e) => { if (e.isTrusted && e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') { onSubmitLike(); setTimeout(onSubmitLike, 0); } }, true);
   const setVal = (el, v) => {
     const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
     el.focus();
@@ -304,156 +297,16 @@ const PW_JS: &str = r#"(() => {
   } catch (e) {}
 })();"#;
 
-#[cfg(windows)]
-fn cdp_fire(core: &ICoreWebView2, method: &str, params: &Value) {
-    let m = method.to_string();
-    unsafe {
-        let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json| {
-            if cfg!(debug_assertions) && m != "Runtime.evaluate" {
-                eprintln!("[cdp] {m} -> {:?} {}", hr.err().map(|e| e.message().to_string()), json.chars().take(200).collect::<String>());
-            }
-            Ok(())
-        }));
-        if let Err(e) = core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &h) {
-            if cfg!(debug_assertions) {
-                eprintln!("[cdp] {method} call failed: {}", e.message());
-            }
-        }
-    }
+pub fn eval_in_tab(wv: &WebView, expression: &str) {
+    if !wv.privileged() { wv.evaluate_script(expression); }
 }
 
-#[cfg(windows)]
-/// Install the login-form watcher in a tab.
-pub fn attach(wv: &WebView, tab: u64, proxy: &Proxy) {
-    let core = wv.webview();
-    unsafe {
-        if let Ok(recv) = core.GetDevToolsProtocolEventReceiver(&HSTRING::from("Runtime.bindingCalled")) {
-            let p = proxy.clone();
-            let mut tok = 0i64;
-            let _ = recv.add_DevToolsProtocolEventReceived(
-                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
-                    let Some(a) = args else { return Ok(()) };
-                    let json = pwstr_get(|x| a.ParameterObjectAsJson(x));
-                    if cfg!(debug_assertions) {
-                        eprintln!("[pw] event {}", json.chars().take(120).collect::<String>());
-                    }
-                    let Ok(v) = serde_json::from_str::<Value>(&json) else { return Ok(()) };
-                    let payload = v.get("payload").and_then(Value::as_str).unwrap_or("").to_string();
-                    match v.get("name").and_then(Value::as_str) {
-                        Some("__brrrPw") => {
-                            let ctx = v.get("executionContextId").and_then(Value::as_u64).unwrap_or(0);
-                            run(&p, move |app| app.on_pw_msg(tab, ctx, &payload));
-                        }
-                        Some("__rubInput") => run(&p, move |app| crate::hooks::content_input(app, tab, &payload)),
-                        _ => {}
-                    }
-                    Ok(())
-                })),
-                &mut tok,
-            );
-            RECEIVERS.with(|m| m.borrow_mut().insert(tab, recv));
-        }
-    }
-    // WebView2 forwards protocol events only for enabled domains.
-    cdp_fire(&core, "Runtime.enable", &json!({}));
-    inject(&core, tab);
-}
-
-#[cfg(windows)]
-thread_local! {
-    static RECEIVERS: std::cell::RefCell<std::collections::HashMap<u64, webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DevToolsProtocolEventReceiver>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    static SCRIPT_IDS: std::cell::RefCell<std::collections::HashMap<u64, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    static LAST_ORIGINS: std::cell::RefCell<std::collections::HashMap<u64, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-#[cfg(windows)]
-/// (Re)register the isolated-world script. Chromium drops it when a tab moves to
-/// another renderer process (cross-site navigation / redirect / target=_blank).
-/// Registers the new script BEFORE removing the old one to avoid any commit race.
-pub fn inject(core: &ICoreWebView2, tab: u64) {
-    let old_id = SCRIPT_IDS.with(|m| m.borrow().get(&tab).cloned());
-    cdp_fire(core, "Runtime.addBinding", &json!({ "name": "__brrrPw", "executionContextName": "brrr" }));
-    cdp_fire(core, "Runtime.addBinding", &json!({ "name": "__rubInput", "executionContextName": "brrr" }));
-    let params = json!({ "source": PW_JS, "worldName": "brrr", "runImmediately": true });
-    let core_after = core.clone();
-    unsafe {
-        let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json| {
-            if hr.is_ok() {
-                if let Some(id) = serde_json::from_str::<Value>(&json).ok().and_then(|v| v.get("identifier").and_then(Value::as_str).map(String::from)) {
-                    SCRIPT_IDS.with(|m| m.borrow_mut().insert(tab, id));
-                    if let Some(old) = old_id.as_ref() {
-                        cdp_fire(&core_after, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": old }));
-                    }
-                }
-            }
-            Ok(())
-        }));
-        let _ = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.addScriptToEvaluateOnNewDocument"), &HSTRING::from(params.to_string()), &h);
-    }
-}
-
-#[cfg(windows)]
-pub fn forget(tab: u64) {
-    SCRIPT_IDS.with(|m| m.borrow_mut().remove(&tab));
-    RECEIVERS.with(|m| m.borrow_mut().remove(&tab));
-    LAST_ORIGINS.with(|m| m.borrow_mut().remove(&tab));
-}
-
-#[cfg(windows)]
-pub fn eval_in_tab(wv: &WebView, expr: &str) {
-    let core = wv.webview();
-    let expr = expr.to_string();
-    cdp_fire(&core, "Runtime.addBinding", &json!({ "name": "__rubInput", "executionContextName": "brrr" }));
-    let core2 = core.clone();
-    unsafe {
-        let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, tree_json| {
-            if !hr.is_ok() {
-                return Ok(());
-            }
-            let frame_id = serde_json::from_str::<Value>(&tree_json)
-                .ok()
-                .and_then(|v| v.pointer("/frameTree/frame/id").and_then(Value::as_str).map(String::from));
-            let Some(frame_id) = frame_id else { return Ok(()) };
-            let core3 = core2.clone();
-            let expr2 = expr.clone();
-            let params = json!({ "frameId": frame_id, "worldName": "brrr" });
-            let h2 = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr2, world_json| {
-                if !hr2.is_ok() {
-                    return Ok(());
-                }
-                let ctx_id = serde_json::from_str::<Value>(&world_json)
-                    .ok()
-                    .and_then(|v| v.get("executionContextId").and_then(Value::as_u64));
-                if let Some(ctx_id) = ctx_id {
-                    cdp_fire(&core3, "Runtime.evaluate", &json!({ "expression": expr2, "contextId": ctx_id }));
-                }
-                Ok(())
-            }));
-            let _ = core2.CallDevToolsProtocolMethod(&HSTRING::from("Page.createIsolatedWorld"), &HSTRING::from(params.to_string()), &h2);
-            Ok(())
-        }));
-        let _ = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.getFrameTree"), &HSTRING::from("{}"), &h);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn eval_in_tab(wv: &WebView, expr: &str) {
-    let _ = wv.evaluate_script(expr);
-}
-
-#[cfg(windows)]
 pub fn start_ad_picker(wv: &WebView, lang: &str) {
     const PICKER_JS: &str = include_str!("../ui/shared/adblock-picker.js");
     let lang_js = serde_json::to_string(lang).unwrap_or_else(|_| "\"ko\"".into());
     let expr = format!("window.__rubPickerLang = {lang_js};\n{PICKER_JS}");
     eval_in_tab(wv, &expr);
 }
-
-#[cfg(not(windows))]
-pub fn start_ad_picker(_wv: &WebView, _lang: &str) {}
-
-#[cfg(not(windows))]
-pub fn forget(_tab: u64) {}
 
 #[cfg(not(windows))]
 pub fn hello_available() -> bool {
@@ -465,43 +318,10 @@ fn hello_verify(_hwnd: isize, _message: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Re-arm early on cross-origin navigation so password autofill works before load finishes.
-pub fn inject_tab_for(wv: &WebView, tab: u64, url: &str) {
-    #[cfg(windows)]
-    {
-        let origin = origin_of(url).unwrap_or_default();
-        if !origin.is_empty() {
-            let same = LAST_ORIGINS.with(|m| m.borrow().get(&tab).is_some_and(|prev| prev == &origin));
-            if same {
-                return;
-            }
-            LAST_ORIGINS.with(|m| {
-                m.borrow_mut().insert(tab, origin);
-            });
-        }
-        inject(&wv.webview(), tab);
+pub fn ensure_tab_committed(wv: &WebView, address: &str) {
+    if SUPPORTED && address.starts_with("https://") && !wv.privileged() {
+        wv.evaluate_script(PW_JS);
     }
-    #[cfg(not(windows))]
-    let _ = (wv, tab, url);
-}
-
-/// Ensure isolated-world gestures & bindings are active in the final committed renderer process
-/// (handles redirects, cross-site process swaps, target=_blank adoption, and BFCache restores).
-pub fn ensure_tab_committed(wv: &WebView, tab: u64, url: &str) {
-    #[cfg(windows)]
-    {
-        if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:")) {
-            return;
-        }
-        if let Some(origin) = origin_of(url) {
-            LAST_ORIGINS.with(|m| {
-                m.borrow_mut().insert(tab, origin);
-            });
-        }
-        inject(&wv.webview(), tab);
-    }
-    #[cfg(not(windows))]
-    let _ = (wv, tab, url);
 }
 
 #[cfg(windows)]
@@ -599,24 +419,13 @@ fn csv_field(s: &str) -> String {
 // ------------------------------------------------------------------ App integration
 
 impl App {
-    fn eval_in(&self, tab: u64, ctx: u64, expr: String) {
-        if let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) {
-            #[cfg(windows)]
-            cdp_fire(&wv.webview(), "Runtime.evaluate", &json!({ "expression": expr, "contextId": ctx }));
-            #[cfg(not(windows))]
-            let _ = (wv, ctx, expr);
-        }
-    }
-
     pub fn on_pw_msg(&mut self, tab: u64, ctx: u64, payload: &str) {
-        if cfg!(debug_assertions) {
-            eprintln!("[pw] msg tab={tab} ctx={ctx} {}", payload.chars().take(60).collect::<String>());
-        }
+        if !SUPPORTED || self.env.private { return }
         let Ok(v) = serde_json::from_str::<Value>(payload) else { return };
-        let origin = v.get("origin").and_then(Value::as_str).unwrap_or("").to_string();
-        if !origin.starts_with("http") {
-            return;
-        }
+        let Some(origin) = v.get("origin").and_then(Value::as_str).map(str::to_owned) else { return };
+        let Some(view) = self.tab(tab).and_then(|t| t.wv.as_ref()) else { return };
+        if view.privileged() || view.document_epoch() != ctx || !origin.starts_with("https://")
+            || !view.inner().url().is_some_and(|u| u.origin().ascii_serialization() == origin) { return }
         match v.get("t").and_then(Value::as_str) {
             Some("query") => {
                 let creds: Vec<Cred> = self.store.vault.for_origin(&origin).into_iter().cloned().collect();
@@ -624,13 +433,6 @@ impl App {
                     t.pw = Some((ctx, origin.clone(), creds.len()));
                 }
                 self.push_tab(tab);
-                if self.store.settings.pw_autofill {
-                    if let Some(c) = creds.first() {
-                        if let Some(p) = unprotect(&c.pw) {
-                            self.eval_in(tab, ctx, format!("window.__brrrPwFill&&__brrrPwFill({},{},false)", js_str(&c.username), js_str(&p)));
-                        }
-                    }
-                }
             }
             Some("user") => {
                 // First step of a two-step login: keep the ID for the password step.
@@ -688,7 +490,7 @@ impl App {
     pub fn pw_popup_data(&self, kind: &str) -> Value {
         let a = self.active();
         if kind == "pw_save" {
-            if let Some(p) = self.pw.pending.as_ref().filter(|p| p.tab == a || self.tab(p.tab).is_some()) {
+            if let Some(p) = self.pw.pending.as_ref().filter(|p| p.tab == a) {
                 return json!({ "origin": p.origin, "host": util::host_of(&p.origin), "user": p.user, "pass": p.pass, "update": p.update_id.is_some() });
             }
         }
@@ -749,8 +551,12 @@ impl App {
         let a = self.active();
         let Some((ctx, origin, _)) = self.tab(a).and_then(|t| t.pw.clone()) else { return };
         let Some(c) = self.store.vault.creds.iter().find(|c| c.id == id && c.origin == origin).cloned() else { return };
+        let Some(view) = self.active_wv() else { return };
+        if self.env.private || view.privileged() || !origin.starts_with("https://") || view.document_epoch() != ctx
+            || !view.inner().url().is_some_and(|u| u.origin().ascii_serialization() == origin) { return }
         if let Some(p) = unprotect(&c.pw) {
-            self.eval_in(a, ctx, format!("window.__brrrPwFill&&__brrrPwFill({},{},true)", js_str(&c.username), js_str(&p)));
+            view.evaluate_script(&format!("if (window === top && location.origin === {} && location.protocol === 'https:') window.__brrrPwFill?.({},{},true)",
+                js_str(&origin), js_str(&c.username), js_str(&p)));
             if let Some(m) = self.store.vault.get_mut(id) {
                 m.used = now_ms();
                 m.times += 1;
@@ -783,7 +589,7 @@ impl App {
             .collect();
         static HELLO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let hello = *HELLO.get_or_init(hello_available);
-        json!({ "items": items, "never": self.store.vault.never, "offer": self.store.settings.pw_offer_save, "autofill": self.store.settings.pw_autofill, "hello": hello })
+        json!({ "items": items, "never": self.store.vault.never, "offer": self.store.settings.pw_offer_save, "autofill": false, "hello": hello })
     }
 
     /// Run `f` after the user confirmed with Windows Hello (cached for a minute).

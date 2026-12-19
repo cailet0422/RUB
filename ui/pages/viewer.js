@@ -8,12 +8,35 @@
     if (zoomer) zoomer.style.setProperty("--z", z);
     if (label) label.textContent = Math.round(z * 100) + "%";
   };
+  const number = document.getElementById("pdf-number");
+  if (number) {
+    const current = Number(number.value);
+    const go = v => {
+      if (!Number.isInteger(v) || v < 1 || v > Number(number.max) || v === current) {
+        number.value = current;
+        return;
+      }
+      const target = new URL(location.href);
+      target.searchParams.set("page", String(v));
+      location.assign(target.href);
+    };
+    for (const btn of document.querySelectorAll("[data-step]"))
+      btn.onclick = () => go(current + Number(btn.dataset.step));
+    number.onchange = () => go(Number(number.value));
+    document.addEventListener("keydown", e => {
+      if (e.target === number) {
+        if (e.key === "Enter") go(Number(number.value));
+      } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        go(current + (e.key === "ArrowRight" ? 1 : -1));
+      }
+    });
+  }
   document.querySelectorAll("[data-act]").forEach((b) => {
     b.addEventListener("click", () => {
       switch (b.dataset.act) {
         case "zoom-in": setZ(z + 0.1); break;
         case "zoom-out": setZ(z - 0.1); break;
-        case "print": window.print(); break;
+        case "print": BRRR.send("print"); break;
         case "external": BRRR.send("open_external", { path }); break;
         case "folder": BRRR.send("show_in_folder", { path }); break;
         case "paper": document.body.classList.toggle("dark-paper"); break;

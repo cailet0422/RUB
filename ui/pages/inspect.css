@@ -1,0 +1,21 @@
+main { display: flex; flex-direction: column; height: 100vh; padding: 22px; }
+#site { flex: 1; min-width: 100px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--text-2); }
+#status { color: var(--text-2); margin-bottom: 10px; }
+.panes { display: flex; flex: 1; min-height: 0; gap: 14px; }
+section { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: auto; min-width: 0; padding: 14px; font: 13px/1.55 monospace; }
+#tree { flex: 3; }
+#details { flex: 2; overflow-wrap: anywhere; }
+#tree button { display: block; width: 100%; text-align: left; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; border: 0; border-radius: 5px; padding: 3px 8px; background: transparent; }
+#tree button:hover { background: var(--hover); }
+#tree button[aria-pressed="true"] { background: var(--accent-soft); }
+b { color: var(--accent-2); }
+h2 { font: 650 14px var(--font); margin: 19px 0 8px; }
+h2:first-child { margin-top: 0; }
+dl { margin: 0; }
+dt { color: var(--text-2); }
+dd { margin: 0 0 5px 14px; }
+@media (max-width: 680px) {
+  main { padding: 10px; }
+  .panes { flex-direction: column; }
+  .searchbox { min-width: 150px; }
+}
