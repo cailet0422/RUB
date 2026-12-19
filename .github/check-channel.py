@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 import tempfile
 import time
@@ -17,7 +18,8 @@ import win32gui
 import win32process
 
 STABLE = "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa"
-BETA = "a0746d5565167cfced238021b41cd2d5ec98af12583544348d5789e27c81c888"
+BETA = "4344a335fa62ece284819a8895b9c3cd430ee06a6f87d3c3cb2eb9cb7e1e7e4e"
+BETA_ZIP = "7cadf91b5223ea15427adc307f93b2b70dd56768cca359ff5af106e9a4491414"
 LIVE = False
 screens = Path("screens").resolve()
 screens.mkdir()
@@ -39,6 +41,112 @@ def until(label, condition, timeout=60):
             pass
         time.sleep(0.35)
     raise RuntimeError("Timed out waiting for " + label)
+
+
+def installer_check(home):
+    """Only run on a fresh disposable Windows runner with the pinned setup."""
+    import winreg
+    from zipfile import ZipFile
+
+    assert os.environ["RUNNER_OS"] == "Windows"
+    version = "0.5.0-beta.1"
+    setup = Path(f"beta/RUB-Setup-v{version}-windows-x64.exe").resolve(strict=True)
+    portable = Path(f"beta/RUB-v{version}-portable-windows-x64.zip").resolve(strict=True)
+    assert digest(setup) == BETA and digest(portable) == BETA_ZIP
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\RUB"
+    shortcuts = [Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/RUB.lnk",
+                 Path(os.environ["USERPROFILE"]) / "Desktop/RUB.lnk"]
+    target = Path(os.environ["LOCALAPPDATA"]) / "Programs/RUB"
+    exe = target / "rub.exe"
+
+    def registered():
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as hive:
+                return {k: winreg.QueryValueEx(hive, k)[0] for k in
+                        ("DisplayVersion", "InstallLocation", "QuietUninstallString")}
+        except FileNotFoundError:
+            return None
+
+    assert not registered() and not target.exists() and not any(p.exists() for p in shortcuts)
+    local = home / "local"
+    local.mkdir()
+    profile = home / "test-profile"
+    profile.mkdir()
+    settings = profile / "settings.json"
+    marker = '{"language":"en","update_channel":"beta","auto_update":false}'
+    settings.write_text(marker)
+    env = dict(os.environ, RUB_DATA_DIR=str(profile), LOCALAPPDATA=str(local))
+    for name in ["GITHUB_TOKEN", "GH_TOKEN", "RUB_UPDATE_TEST", "RUB_UI_DIR", "RUB_FAKE_VERSION"]:
+        env.pop(name, None)
+    # dirs::data_local_dir uses the Windows Known Folder. The child engine
+    # unpacks into the separate LOCALAPPDATA in this test's temp directory.
+    def verify(path):
+        assert digest(path) == BETA
+        probe = subprocess.run([str(path), "--rub-update-probe", version], cwd=path.parent, env=env, timeout=90)
+        assert probe.returncode == 73, ("version probe", probe.returncode)
+
+    with ZipFile(portable) as archive:
+        sources = {p.replace("\\", "/"): p for p in archive.namelist()}
+        assert "RUB/RUB-portable.txt" in sources
+        source = archive.read(sources["RUB/SOURCE.txt"]).decode().strip()
+        assert source == "https://github.com/cailet0422/RUB/tree/" + os.environ["BETA_SHA"]
+        folder = home / "테스트 RUB portable"
+        folder.mkdir()
+        for name in ("rub.exe", "RUB-portable.txt"):
+            with archive.open(sources["RUB/" + name]) as stream, (folder / name).open("xb") as output:
+                shutil.copyfileobj(stream, output)
+        verify(folder / "rub.exe")
+    assert not registered() and not target.exists()
+    print("Verified portable marker, source revision, Unicode path and engine start")
+
+    setup_process = subprocess.Popen([str(setup)], env=env, cwd=home)
+    def dialog(fragment):
+        dialogs = []
+        def visit(hwnd, _):
+            if not win32gui.IsWindowVisible(hwnd) or win32gui.GetClassName(hwnd) != "#32770":
+                return True
+            pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+            try:
+                process = psutil.Process(pid)
+                if process.ppid() != setup_process.pid or process.name().lower() != "rub-engine.exe":
+                    return True
+            except psutil.Error:
+                return True
+            static = win32gui.FindWindowEx(hwnd, 0, "Static", None)
+            while static:
+                buffer = ctypes.create_unicode_buffer(4096)
+                ctypes.windll.user32.SendMessageW(ctypes.c_void_p(static), win32con.WM_GETTEXT,
+                                                len(buffer), buffer)
+                if fragment in buffer.value:
+                    dialogs.append((hwnd, buffer.value))
+                static = win32gui.FindWindowEx(hwnd, static, "Static", None)
+            return True
+        win32gui.EnumWindows(visit, None)
+        return dialogs[0] if dialogs else None
+
+    for prompt, answer in [("Install RUB in this folder", win32con.IDYES),
+                           ("Add a desktop shortcut", win32con.IDNO),
+                           ("RUB is installed", win32con.IDNO)]:
+        hwnd, explanation = until(prompt, lambda: dialog(prompt))
+        if answer == win32con.IDYES:
+            assert str(target).lower() in explanation.lower(), explanation
+        button = win32gui.GetDlgItem(hwnd, answer)
+        assert button and win32gui.IsWindowEnabled(button)
+        win32gui.PostMessage(button, win32con.BM_CLICK, 0, 0)
+        print("Verified native prompt", prompt)
+    assert setup_process.wait(35) == 0
+    verify(exe)
+    record = registered()
+    assert record["DisplayVersion"] == version and Path(record["InstallLocation"]) == target
+    assert record["QuietUninstallString"] == f'"{exe}" --uninstall --quiet'
+    assert shortcuts[0].is_file() and not shortcuts[1].exists()
+    assert not (target / "RUB-portable.txt").exists()
+    print("Verified per-user installation, version, shortcuts and bundled executable")
+    subprocess.run([str(exe), "--uninstall", "--quiet"], env=env, cwd=home, timeout=60, check=True)
+    until("program file removal", lambda: not exe.exists(), 25)
+    assert not registered() and not any(p.exists() for p in shortcuts)
+    assert settings.read_text() == marker
+    print("Verified uninstall kept the test profile and removed registration, shortcut and executable")
 
 
 def run(home):
@@ -218,4 +326,5 @@ def run(home):
 if __name__ == "__main__":
     assert os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], ignore_cleanup_errors=True) as root:
-        run(Path(root).resolve(strict=True))
+        check = installer_check if sys.argv[1:] == ["installer"] else run
+        check(Path(root).resolve(strict=True))
