@@ -71,9 +71,23 @@ pub type GapInset = crate::values::generics::column::GenericGapInset<super::Leng
 /// CSS Gap Decorations Level 1
 #[allow(missing_docs)]
 #[derive(
-    Clone, Copy, Debug, Deserialize, Eq, FromPrimitive, Hash, MallocSizeOf,
-    Parse, PartialEq, Serialize, SpecifiedValueInfo, ToComputedValue, ToCss,
-    ToResolvedValue, ToShmem, ToTyped,
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    Eq,
+    FromPrimitive,
+    Hash,
+    MallocSizeOf,
+    Parse,
+    PartialEq,
+    Serialize,
+    SpecifiedValueInfo,
+    ToComputedValue,
+    ToCss,
+    ToResolvedValue,
+    ToShmem,
+    ToTyped,
 )]
 #[repr(u8)]
 pub enum RuleBreak {
@@ -85,9 +99,23 @@ pub enum RuleBreak {
 /// CSS Gap Decorations Level 1
 #[allow(missing_docs)]
 #[derive(
-    Clone, Copy, Debug, Deserialize, Eq, FromPrimitive, Hash, MallocSizeOf,
-    Parse, PartialEq, Serialize, SpecifiedValueInfo, ToComputedValue, ToCss,
-    ToResolvedValue, ToShmem, ToTyped,
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    Eq,
+    FromPrimitive,
+    Hash,
+    MallocSizeOf,
+    Parse,
+    PartialEq,
+    Serialize,
+    SpecifiedValueInfo,
+    ToComputedValue,
+    ToCss,
+    ToResolvedValue,
+    ToShmem,
+    ToTyped,
 )]
 #[repr(u8)]
 pub enum RuleOverlap {
@@ -98,9 +126,23 @@ pub enum RuleOverlap {
 /// CSS Gap Decorations Level 1
 #[allow(missing_docs)]
 #[derive(
-    Clone, Copy, Debug, Deserialize, Eq, FromPrimitive, Hash, MallocSizeOf,
-    Parse, PartialEq, Serialize, SpecifiedValueInfo, ToComputedValue, ToCss,
-    ToResolvedValue, ToShmem, ToTyped,
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    Eq,
+    FromPrimitive,
+    Hash,
+    MallocSizeOf,
+    Parse,
+    PartialEq,
+    Serialize,
+    SpecifiedValueInfo,
+    ToComputedValue,
+    ToCss,
+    ToResolvedValue,
+    ToShmem,
+    ToTyped,
 )]
 #[repr(u8)]
 pub enum RuleVisibility {
@@ -109,3 +151,11 @@ pub enum RuleVisibility {
     Around,
     All,
 }
+
+use crate::values::generics::column::RuleList;
+/// Widths of successive gap rules.
+pub type RuleWidths = RuleList<super::BorderSideWidth, PositiveInteger>;
+/// Stroke styles of successive gap rules.
+pub type RuleStyles = RuleList<super::BorderStyle, PositiveInteger>;
+/// Colors of successive gap rules.
+pub type RuleColors = RuleList<super::Color, PositiveInteger>;

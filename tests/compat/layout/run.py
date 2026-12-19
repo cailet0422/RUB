@@ -162,6 +162,10 @@ def inspect(browser, steps, report):
                 ]):
                     groups["gaps-" + kind] = [(24 + 76 * index + x, 470 + y, color)
                                                for x, y, color in points]
+                auto = [RED, BLUE, RED, BLUE] if changed else [BLUE, GREEN, RED, ORANGE]
+                for index, colors in enumerate([auto, auto[::-1], [GREEN, ORANGE] * 2]):
+                    groups["gap-pattern-" + str(index)] = [
+                        (498 + index * 84 + i * 16, 484, color) for i, color in enumerate(colors)]
                 if name in ("initial", "zoom"):
                     groups["last-baseline"] = [(504, 408, ORANGE), (504, 436, RED)]
             for label, points in groups.items():

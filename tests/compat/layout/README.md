@@ -13,9 +13,12 @@ python3 -B tests/compat/layout/run.py target/release/rub --extended --json /tmp/
 ```
 
 The default suite has 130 checks. Pass `--extended` to either browser to
-include 232 more geometry, hit and mutation checks and 82 more screenshot checks.
+include 243 more geometry, hit and mutation checks and 97 more screenshot checks.
 Gap decorations cover grid intersections, overlap order, insets, visibility
-around spanning cells, right-to-left placement and wrapped flex lines.
+around spanning cells, right-to-left placement and wrapped flex lines. List
+checks compare fixed and automatic repeats, reversed placement and a billion
+logical repetitions painted in four gaps. A trailing comma is rejected under
+the CSS Values comma-separated list grammar.
 The local metrics.ttf fixture has distinct x and cap heights, Latin and
 ideographic advances. The font-size-adjust checks measure rendered advances
 and font-relative units as the metric, scale and inheritance change. Three

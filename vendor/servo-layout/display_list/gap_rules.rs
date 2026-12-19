@@ -15,6 +15,12 @@ const MAX_RULES: usize = 8192;
 const MAX_CELLS: usize = 65536;
 
 #[derive(Clone, Copy)]
+struct Pen {
+    side: wr::BorderSide,
+    width: Au,
+}
+
+#[derive(Clone, Copy)]
 struct End {
     position: Au,
     // None denotes the outer edge, Some(0) a zero-sized gap.
@@ -151,10 +157,10 @@ impl BuilderForBoxFragment<'_> {
                 join_end,
             ) = if column {
                 (
-                    c.column_rule_style,
+                    &c.column_rule_style,
                     &c.column_rule_color,
-                    c.column_rule_width.0,
-                    c.row_rule_width.0,
+                    &c.column_rule_width,
+                    &c.row_rule_width,
                     c.column_rule_break,
                     c.column_rule_visibility_items,
                     &c.column_rule_inset_cap_start,
@@ -164,10 +170,10 @@ impl BuilderForBoxFragment<'_> {
                 )
             } else {
                 (
-                    c.row_rule_style,
+                    &c.row_rule_style,
                     &c.row_rule_color,
-                    c.row_rule_width.0,
-                    c.column_rule_width.0,
+                    &c.row_rule_width,
+                    &c.column_rule_width,
                     c.row_rule_break,
                     c.row_rule_visibility_items,
                     &c.row_rule_inset_cap_start,
@@ -176,32 +182,38 @@ impl BuilderForBoxFragment<'_> {
                     &c.row_rule_inset_junction_end,
                 )
             };
-            if kind.none_or_hidden() || width <= Au(0) {
+            if kind.none_or_hidden() {
                 continue;
             }
-            let kind = match kind {
-                BorderStyle::Inset => BorderStyle::Ridge,
-                BorderStyle::Outset => BorderStyle::Groove,
-                v => v,
+            let pens = |count: usize| {
+                kind.for_gaps(count)
+                    .zip(color.for_gaps(count))
+                    .zip(width.for_gaps(count))
+                    .map(|((&kind, color), width)| {
+                        if kind.none_or_hidden() || width.0 <= Au(0) {
+                            return None;
+                        }
+                        let kind = match kind {
+                            BorderStyle::Inset => BorderStyle::Ridge,
+                            BorderStyle::Outset => BorderStyle::Groove,
+                            v => v,
+                        };
+                        let side = self.build_border_side(BorderStyleColor::new(
+                            kind,
+                            style.resolve_color(color),
+                        ));
+                        Some(Pen {
+                            side,
+                            width: width.0,
+                        })
+                    })
             };
-            let side =
-                self.build_border_side(BorderStyleColor::new(kind, style.resolve_color(color)));
-            let mut widths = PhysicalSides::new(Au(0), Au(0), Au(0), Au(0));
-            if mode.is_horizontal() == column {
-                widths.left = width
-            } else {
-                widths.top = width
-            }
-            let details = wr::BorderDetails::Normal(wr::NormalBorder {
-                top: side,
-                right: side,
-                bottom: side,
-                left: side,
-                radius: wr::BorderRadius::default(),
-                do_aa: true,
-            });
+            let other = other.for_gaps(1).next().map_or(Au(0), |v| v.0);
             let extent = if column { size.block } else { size.inline };
-            let mut stroke = |mid: Au, a: End, b: End| {
+            let mut stroke = |pen: Option<Pen>, mid: Au, a: End, b: End| {
+                let Some(Pen { side, width }) = pen else {
+                    return;
+                };
                 if remaining == 0 {
                     return;
                 }
@@ -211,6 +223,20 @@ impl BuilderForBoxFragment<'_> {
                 if end <= begin {
                     return;
                 }
+                let mut widths = PhysicalSides::new(Au(0), Au(0), Au(0), Au(0));
+                if mode.is_horizontal() == column {
+                    widths.left = width
+                } else {
+                    widths.top = width
+                }
+                let details = wr::BorderDetails::Normal(wr::NormalBorder {
+                    top: side,
+                    right: side,
+                    bottom: side,
+                    left: side,
+                    radius: wr::BorderRadius::default(),
+                    do_aa: true,
+                });
                 let corner = mid - width / 2;
                 let line = if column {
                     LogicalRect {
@@ -246,13 +272,18 @@ impl BuilderForBoxFragment<'_> {
             };
             match info {
                 SpecificLayoutInfo::Columns(rules) if column => {
-                    for rule in rules.iter() {
-                        let start = rule.start_corner;
-                        stroke(
-                            start.inline,
-                            End::cap(start.block),
-                            End::cap(start.block + rule.size.block),
-                        );
+                    // Each row separated by a column spanner restarts the pattern.
+                    for group in rules.chunk_by(|a, b| a.start_corner.block == b.start_corner.block)
+                    {
+                        for (rule, pen) in group.iter().zip(pens(group.len())) {
+                            let start = rule.start_corner;
+                            stroke(
+                                pen,
+                                start.inline,
+                                End::cap(start.block),
+                                End::cap(start.block + rule.size.block),
+                            );
+                        }
                     }
                 }
                 SpecificLayoutInfo::Grid(grid) => {
@@ -276,10 +307,19 @@ impl BuilderForBoxFragment<'_> {
                         && cells.entries.is_empty()
                         && !matches!(visibility, RuleVisibility::Between | RuleVisibility::Around);
                     let mut budget = MAX_CELLS * 2;
-                    for (n, pair) in tracks.windows(2).take(MAX_RULES).enumerate() {
+                    let count = tracks.len().saturating_sub(1);
+                    for (n, (pair, pen)) in tracks
+                        .windows(2)
+                        .zip(pens(count))
+                        .take(MAX_RULES)
+                        .enumerate()
+                    {
+                        if pen.is_none() {
+                            continue;
+                        }
                         let mid = Au::from_f32_px((pair[0].end + pair[1].start) * 0.5) - offset;
                         if continuous || cross.is_empty() {
-                            stroke(mid, End::cap(Au(0)), End::cap(extent));
+                            stroke(pen, mid, End::cap(Au(0)), End::cap(extent));
                             continue;
                         }
                         if budget < cross.len() {
@@ -303,20 +343,36 @@ impl BuilderForBoxFragment<'_> {
                                 begin.get_or_insert(i);
                                 if split || i + 1 == cross.len() {
                                     if let Some(s) = begin.take() {
-                                        stroke(mid, edge(s, true), edge(i + 1, false))
+                                        stroke(pen, mid, edge(s, true), edge(i + 1, false))
                                     }
                                 }
                             } else if let Some(s) = begin.take() {
-                                stroke(mid, edge(s, true), edge(i, false))
+                                stroke(pen, mid, edge(s, true), edge(i, false))
                             }
                         }
                     }
                 }
                 SpecificLayoutInfo::FlexRules(lines) => {
-                    for (i, line) in lines.iter().enumerate() {
+                    use style::properties::longhands::flex_direction::computed_value::T as FlexDirection;
+                    use style::properties::longhands::flex_wrap::computed_value::T as FlexWrap;
+                    let wrap_reverse = style.get_position().flex_wrap == FlexWrap::WRAP_REVERSE;
+                    let reverse = matches!(
+                        style.get_position().flex_direction,
+                        FlexDirection::RowReverse | FlexDirection::ColumnReverse
+                    );
+                    let mut cross_pens = pens(lines.len().saturating_sub(1));
+                    let mut budget = MAX_RULES;
+                    for index in 0..lines.len() {
+                        let i = if wrap_reverse {
+                            lines.len() - 1 - index
+                        } else {
+                            index
+                        };
+                        let line = &lines[i];
                         if column != line.column_gaps {
                             if let Some(next) = lines.get(i + 1) {
                                 stroke(
+                                    cross_pens.next().flatten(),
                                     (line.cross_end + next.cross_start) / 2,
                                     End::cap(Au(0)),
                                     End::cap(extent),
@@ -337,9 +393,19 @@ impl BuilderForBoxFragment<'_> {
                         } else {
                             End::cap(extent)
                         };
-                        for &(a, b) in &line.gaps {
-                            stroke((a + b) / 2, first, last)
+                        if budget == 0 {
+                            break;
                         }
+                        for (index, pen) in pens(line.gaps.len()).take(budget).enumerate() {
+                            let index = if reverse {
+                                line.gaps.len() - 1 - index
+                            } else {
+                                index
+                            };
+                            let (a, b) = line.gaps[index];
+                            stroke(pen, (a + b) / 2, first, last)
+                        }
+                        budget = budget.saturating_sub(line.gaps.len());
                     }
                 }
                 _ => {}

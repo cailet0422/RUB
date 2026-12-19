@@ -784,37 +784,64 @@ pub mod columns {
     }
 }
 
+fn serialize_rule<W: Write>(
+    dest: &mut CssWriter<W>,
+    widths: &specified::column::RuleWidths,
+    styles: &specified::column::RuleStyles,
+    colors: &specified::column::RuleColors,
+) -> fmt::Result {
+    // Reject unmatched groups before writing anything to the destination.
+    let groups = widths.parts().zip(styles.parts()).zip(colors.parts());
+    if widths.parts().count() != styles.parts().count() ||
+        widths.parts().count() != colors.parts().count() ||
+        groups.clone().any(|(((w, ws), (s, ss)), (c, cs))|
+            w != s || s != c || ws.len() != ss.len() || ss.len() != cs.len())
+    {
+        return Ok(());
+    }
+    for (index, (((count, widths), (_, styles)), (_, colors))) in groups.enumerate() {
+        if index != 0 {
+            dest.write_str(", ")?;
+        }
+        if let Some(n) = count {
+            dest.write_str("repeat(")?;
+            n.to_css(dest)?;
+            dest.write_str(", ")?;
+        }
+        for (i, ((width, style), color)) in widths.iter().zip(styles).zip(colors).enumerate() {
+            if i != 0 {
+                dest.write_str(", ")?;
+            }
+            serialize_directional_border(dest, width, style, color)?;
+        }
+        if count.is_some() {
+            dest.write_char(')')?;
+        }
+    }
+    Ok(())
+}
+
 pub mod column_rule {
     pub use crate::properties::generated::shorthands::column_rule::*;
-
     use super::*;
-    use crate::properties::longhands::column_rule_color;
-    use crate::properties::longhands::{column_rule_style, column_rule_width};
+    use crate::values::generics::column::RuleList;
 
     pub fn parse_value(
         context: &ParserContext,
         input: &mut Parser,
     ) -> Result<Longhands, ParseError> {
-        let mut column_rule_width = None;
-        let mut column_rule_style = None;
-        let mut column_rule_color = None;
-        let mut parsed = 0;
-        loop {
-            parsed += 1;
-            try_parse_one!(context, input, column_rule_width, column_rule_width::parse);
-            try_parse_one!(context, input, column_rule_style, column_rule_style::parse);
-            try_parse_one!(context, input, column_rule_color, column_rule_color::parse);
-            parsed -= 1;
-            break;
-        }
-        if parsed == 0 {
-            return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
-        }
+        let rules = RuleList::parse_with(context, input, parse_border)?;
         Ok(expanded! {
-            column_rule_width: unwrap_or_initial!(column_rule_width),
-            column_rule_style: unwrap_or_initial!(column_rule_style),
-            column_rule_color: unwrap_or_initial!(column_rule_color),
+            column_rule_width: rules.project(|v| v.0.clone()),
+            column_rule_style: rules.project(|v| v.1),
+            column_rule_color: rules.project(|v| v.2.clone()),
         })
+    }
+
+    impl ToCss for LonghandsToSerialize<'_> {
+        fn to_css<W: Write>(&self, dest: &mut CssWriter<W>) -> fmt::Result {
+            serialize_rule(dest, self.column_rule_width, self.column_rule_style, self.column_rule_color)
+        }
     }
 }
 
@@ -832,6 +859,12 @@ pub mod row_rule {
             row_rule_style: v.column_rule_style,
             row_rule_color: v.column_rule_color,
         })
+    }
+
+    impl ToCss for LonghandsToSerialize<'_> {
+        fn to_css<W: Write>(&self, dest: &mut CssWriter<W>) -> fmt::Result {
+            serialize_rule(dest, self.row_rule_width, self.row_rule_style, self.row_rule_color)
+        }
     }
 }
 
@@ -860,11 +893,7 @@ pub mod rule {
             {
                 return Ok(());
             }
-            self.column_rule_width.to_css(dest)?;
-            dest.write_char(' ')?;
-            self.column_rule_style.to_css(dest)?;
-            dest.write_char(' ')?;
-            self.column_rule_color.to_css(dest)
+            serialize_rule(dest, self.column_rule_width, self.column_rule_style, self.column_rule_color)
         }
     }
 }

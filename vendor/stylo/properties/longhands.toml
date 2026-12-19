@@ -592,8 +592,8 @@ servo_restyle_damage = "rebuild_box"
 affects = "layout"
 
 [column-rule-color]
-type = "Color"
-initial = "computed_value::T::currentcolor()"
+type = "column::RuleColors"
+initial = "computed_value::T::Single(computed::Color::currentcolor())"
 struct = "column"
 servo_pref = "layout.css.columns.enabled"
 servo_restyle_damage = "rebuild_box"
@@ -602,8 +602,8 @@ spec = "https://drafts.csswg.org/css-multicol/#propdef-column-rule-color"
 affects = "paint"
 
 [column-rule-style]
-type = "BorderStyle"
-initial = "computed::BorderStyle::None"
+type = "column::RuleStyles"
+initial = "computed_value::T::Single(computed::BorderStyle::None)"
 struct = "column"
 servo_pref = "layout.css.columns.enabled"
 servo_restyle_damage = "rebuild_box"
@@ -612,12 +612,12 @@ spec = "https://drafts.csswg.org/css-multicol/#propdef-column-rule-style"
 affects = "paint"
 
 [column-rule-width]
-type = "BorderSideWidth"
-initial = "computed::BorderSideWidth::medium()"
+type = "column::RuleWidths"
+initial = "computed_value::T::Single(computed::BorderSideWidth::medium())"
 struct = "column"
 servo_pref = "layout.css.columns.enabled"
 servo_restyle_damage = "rebuild_box"
-initial_specified_value = "specified::BorderSideWidth::medium()"
+initial_specified_value = "specified::column::RuleWidths::Single(specified::BorderSideWidth::medium())"
 spec = "https://drafts.csswg.org/css-multicol/#propdef-column-rule-width"
 affects = "layout"
 
@@ -745,18 +745,18 @@ affects = "paint"
 
 [row-rule-width]
 engine = "servo"
-type = "BorderSideWidth"
-initial = "computed::BorderSideWidth::medium()"
+type = "column::RuleWidths"
+initial = "computed_value::T::Single(computed::BorderSideWidth::medium())"
 struct = "column"
 servo_restyle_damage = "repaint"
-initial_specified_value = "specified::BorderSideWidth::medium()"
+initial_specified_value = "specified::column::RuleWidths::Single(specified::BorderSideWidth::medium())"
 spec = "https://drafts.csswg.org/css-gaps-1/#propdef-row-rule-width"
 affects = "paint"
 
 [row-rule-color]
 engine = "servo"
-type = "Color"
-initial = "computed_value::T::currentcolor()"
+type = "column::RuleColors"
+initial = "computed_value::T::Single(computed::Color::currentcolor())"
 struct = "column"
 servo_restyle_damage = "repaint"
 ignored_when_colors_disabled = true
@@ -765,8 +765,8 @@ affects = "paint"
 
 [row-rule-style]
 engine = "servo"
-type = "BorderStyle"
-initial = "computed::BorderStyle::None"
+type = "column::RuleStyles"
+initial = "computed_value::T::Single(computed::BorderStyle::None)"
 struct = "column"
 servo_restyle_damage = "rebuild_box"
 animation_type = "discrete"

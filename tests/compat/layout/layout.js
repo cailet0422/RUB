@@ -359,6 +359,50 @@ function gapRules(stage, changed) {
   }
 }
 
+function gapLists(stage, changed) {
+  const blue = "4px solid #1569d4", green = "4px solid #18b875";
+  const red = "4px solid #c42255", orange = "4px solid #fc8626";
+  const auto = blue + ", repeat(auto, " + green + ", " + red + "), " + orange;
+  const cycle = "repeat(2, " + red + ", " + blue + ")";
+  for (let i = 0; i < 3; i++) {
+    let el = byId("list" + i);
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "list" + i;
+      el.style.cssText = "top:470px;height:32px;left:" + (486 + 84*i) + "px;width:72px;gap:8px;" +
+        (i === 1 ? "display:flex;flex-direction:row-reverse;" : "display:grid;grid:32px / repeat(5,8px);");
+      el.innerHTML = '<b style="width:8px;height:32px"></b>'.repeat(5);
+      byId("board").appendChild(el);
+    }
+    el.style.columnRule = i === 2 ? "repeat(1000000000, " + green + ", " + orange + ")" :
+      changed ? cycle : auto;
+  }
+  if (stage === "initial") {
+    const el = byId("list0");
+    const lists = "3px solid red, repeat(auto, dotted, 5px blue), 6px green";
+    const s = document.createElement("i").style;
+    s.rule = lists;
+    sample("gap.shorthand-roundtrip", lists, () => s.rule);
+    sample("gap.shorthand-width", "3px, repeat(auto, medium, 5px), 6px", () => s.rowRuleWidth);
+    sample("gap.shorthand-style", "solid, repeat(auto, dotted, none), none", () => s.columnRuleStyle);
+    sample("gap.shorthand-color", "red, repeat(auto, currentcolor, blue), green", () => s.rowRuleColor);
+    s.columnRuleColor = "red, blue";
+    sample("gap.incompatible-groups", ["", ""], () => [s.columnRule, s.rule]);
+    sample("gap.calc-count", "repeat(3, 1px)", () => {
+      const node = document.createElement("div");
+      node.style.ruleWidth = "repeat(calc(8 - 5), 1px)";
+      el.append(node);
+      const result = getComputedStyle(node).rowRuleWidth;
+      node.remove();
+      return result;
+    });
+    for (const [i, bad] of ["repeat(auto, red), repeat(auto, green)", "repeat(0, red)",
+                           "repeat(3, repeat(4, 5px))", "green,", "red blue"].entries()) {
+      sample("gap.invalid-" + i, false, () => CSS.supports("row-rule", bad));
+    }
+  }
+}
+
 function extended() {
   motionPaths();
   const single = "display:grid;grid-template-columns:subgrid;grid-column:1/-1;";
@@ -944,6 +988,7 @@ async function stage(name) {
     if (name !== "done") {
       clipPaths(name, changed);
       gapRules(name, changed);
+      gapLists(name, changed);
     }
     byId("edgeGrid").firstChild.firstChild.style.gridColumn = changed ? "-15" : "17";
     byId("flow").style.writingMode = changed ? "vertical-lr" : "vertical-rl";

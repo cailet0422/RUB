@@ -20,6 +20,7 @@ use smallvec::SmallVec;
 use std::cmp;
 
 pub mod color;
+mod column;
 pub mod effects;
 mod font;
 mod grid;

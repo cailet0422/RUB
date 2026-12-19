@@ -508,6 +508,7 @@ class Longhand(Property):
         # TODO: Get this from SpecifiedValueInfo or so instead; see bug 1887627.
         return self.predefined_type in {
             "BorderSideWidth",
+            "column::RuleWidths",
             "BorderSpacing",
             "BoxShadow",
             "Filter",
