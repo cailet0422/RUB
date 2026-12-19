@@ -60,85 +60,66 @@ jobs:
           Copy-Item $ffmpeg (Join-Path $bin 'ffmpeg.exe')
           $env:PATH = "$bin;$env:PATH"
           (Get-Command ffmpeg).Source
-          $env:RUB_TEST_FFMPEG = Join-Path $bin 'ffmpeg.exe'
           @'
-          # Investigate clipping on a hosted Windows desktop using only our isolated RUB window.
-          import sys
-          from pathlib import Path
+          from contextlib import contextmanager
           import ctypes
+          import os
+          import subprocess
+          import sys
           import win32api
           import win32con
-          import subprocess
-          import os
-          import hashlib
 
-          ctypes.windll.user32.SetProcessDPIAware()
-          assert os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
-          assert os.environ.get("GITHUB_ACTIONS")=="true"
-          def measure():
-              return tuple(win32api.GetSystemMetrics(k) for k in (0,1))
-          print("Initial virtual test desktop",measure(),flush=True)
-          d=Path("source/tests/compat")
-          p=d/"windows_desktop.py"
-          s=p.read_text(encoding="utf-8")
-          line='    return ImageGrab.grab(window=browser.handle()).convert("RGB")'
-          assert s.count(line)==1
-          s=s.replace(line,'''    image = ImageGrab.grab(window=browser.handle()).convert("RGB")
-              report = os.environ.get("RUB_CAPTURE_TEST")
-              if report and not Path(report).exists():
-                  print("RUB window",win32gui.GetWindowRect(browser.handle()),image.size,flush=True)
-                  image.save(report)
-              return image''')
-          p.write_text(s,encoding="utf-8")
-          reports=Path("reports")
-          reports.mkdir(exist_ok=True)
-          bin=Path("beta/rub-beta.exe").resolve()
-          def focused(mode):
-              rc=0
-              for key,args in [("marker",["wpt/run.py",bin,"--root",d/"legacy_dom","--suite",d/"legacy_dom/links.txt"]),
-                               ("samples",["images/run.py",bin,"--svg-coordinates","--svg-sprites","--svg-bbox","--svg-lengths","--svg-geometry","--svg-dom","--css-masks","--mask-gradients","--canvas-shadows","--extended-avif",Path(os.environ["RUB_TEST_FFMPEG"])])]:
-                  name=mode+"-"+key
-                  p=reports/(name+".json")
-                  r=subprocess.run([sys.executable,"-B",d/args[0],*args[1:],"--json",p],
-                    env=dict(os.environ,RUB_CAPTURE_TEST=str((reports/(name+".png")).resolve())))
-                  import json
-                  res=json.loads(p.read_text(encoding="utf-8"))
-                  print(name,r.returncode,res.get("summary",res.get("failed")),flush=True)
-                  if r.returncode or res.get("summary",{}).get("driver_error"):rc=1
-              return rc
-          focused("before")
-          modes=[]
-          for i in range(400):
+
+          @contextmanager
+          def fit_hosted_desktop():
+              if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+                  raise RuntimeError("Desktop configuration requires a disposable hosted test runner")
+              ctypes.windll.user32.SetProcessDPIAware()
+
+              def size():
+                  return tuple(win32api.GetSystemMetrics(k) for k in (0, 1))
+
+              # PrintWindow returns white pixels for the part of a GPU-backed window
+              # falling outside the 1024x768 desktop. Leave the RUB window and all
+              # fixture and reference coordinates unchanged. Do not persist the mode.
+              initial = size()
+              print("Test desktop before capture", initial, flush=True)
+              if initial[0] >= 1344 and initial[1] >= 900:
+                  yield
+                  return
+              modes = []
+              for i in range(512):
+                  try:
+                      m = win32api.EnumDisplaySettings(None, i)
+                  except win32api.error:
+                      break
+                  if m.BitsPerPel == 32 and m.PelsWidth >= 1344 and m.PelsHeight >= 900:
+                      modes.append(m)
+              for mode in sorted(modes, key=lambda m: m.PelsWidth * m.PelsHeight):
+                  if win32api.ChangeDisplaySettings(mode, win32con.CDS_FULLSCREEN) == win32con.DISP_CHANGE_SUCCESSFUL:
+                      break
+              else:
+                  raise RuntimeError("No display mode fits the complete test window")
               try:
-                  m=win32api.EnumDisplaySettings(None,i)
-              except Exception:break
-              if m.BitsPerPel==32 and m.PelsWidth>=1344 and m.PelsHeight>=900:
-                  modes.append(m)
-          if modes:
-              mode=min(modes,key=lambda v: v.PelsWidth*v.PelsHeight)
-              print("Mode status",win32api.ChangeDisplaySettings(mode,4),flush=True)
-          print("Test desktop",measure(),flush=True)
-          try:
-              if measure()[0]<1344 or measure()[1]<900:
-                  # Align the requested pair region with the visible test desktop.
-                  code='''            if os.environ.get("RUB_CAPTURE_TEST"):
-                          hwnd=browser.handle()
-                          x0,y0,x1,y1=win32gui.GetWindowRect(hwnd)
-                          left=-24 if "marker" in os.environ["RUB_CAPTURE_TEST"] else 0
-                          win32gui.SetWindowPos(hwnd,win32con.HWND_TOP,left,-96,1280,820,win32con.SWP_SHOWWINDOW)
-                          time.sleep(.25)
-                      active = browser'''
-                  p.write_text(s.replace("            active = browser",code),encoding="utf-8")
-              sys.exit(focused("after"))
-          finally:
-              if modes:
-                  win32api.ChangeDisplaySettings(None,0)
+                  print("Unclipped test desktop", size(), flush=True)
+                  if size()[0] < 1344 or size()[1] < 900:
+                      raise RuntimeError("Display was not resized")
+                  yield
+              finally:
+                  if win32api.ChangeDisplaySettings(None, 0) != win32con.DISP_CHANGE_SUCCESSFUL:
+                      raise RuntimeError("Unable to restore the default test desktop")
+                  print("Test desktop restored", size(), flush=True)
+
+
+          with fit_hosted_desktop():
+              sys.exit(subprocess.call([sys.executable, "-B", "source/tests/compat/check.py",
+                                        "beta/rub-beta.exe", "--full", "--out", "reports"]))
           '@ | python -B
           if ($LASTEXITCODE -ne 0) { throw 'See individual reports for failed checks' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rub-windows-rendering
-          path: reports/
+          path: reports/*.json
           retention-days: 7
           if-no-files-found: warn
