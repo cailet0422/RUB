@@ -1,47 +1,69 @@
-name: Linux build
+name: Linux Servo build
 
 on:
   push:
-    branches: [main, linux-port]
-    tags: ["v*"]
+    branches: [rust-webview]
+    paths:
+      - '.github/workflows/linux.yml'
+      - 'packaging/linux/**'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rub-servo-linux-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux:
-    # 22.04 = older glibc, so the binary also runs on older distributions.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    # Trixie includes GStreamer 1.26 and FFmpeg 7.1 for the VVC tests.
+    container: debian:trixie
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: 3
+      CARGO_INCREMENTAL: 0
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      GST_AUDIO_SINK: fakesink
+      RUB_MUTE_AUDIO: '1'
     steps:
+      - name: Bootstrap checkout
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git
       - uses: actions/checkout@v4
-
-      - name: System libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev xvfb imagemagick dbus-x11 at-spi2-core xdotool fonts-noto-cjk
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build
-        run: cargo build --release
-
-      - name: Package
-        run: bash packaging/linux/package.sh
-
-      - name: Smoke test (start, page, second launch, menu, new tab, suggestions, download)
-        run: |
-          export RUB_LOG=1 RUB_DATA_DIR="$RUNNER_TEMP/rub-profile" LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
-          mkdir -p shots
-          xvfb-run -a -s "-screen 0 1400x900x24" dbus-launch --exit-with-session bash packaging/linux/smoke.sh
-          cat shots/rub.log || true
-          test -f shots/alive.txt
-
-      - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: rub-linux
+          persist-credentials: false
+      - name: Install native libraries and test tools
+        run: bash packaging/linux/dependencies.sh --tests
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test
+        run: |
+          cargo build --locked --release --features webcodecs
+          cargo test --locked --release --features webcodecs
+      - name: Run renderer and media integration tests in separate processes
+        run: |
+          set -eu
+          gpu=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${gpu[0]}"
+          export VK_DRIVER_FILES="${gpu[0]}"
+          for test in shared_painter_never webgpu_and_webgl_render webcodecs_decodes \
+                      decode_media_fixtures inline_media_and_fragmented inline_hls_vod; do
+            xvfb-run -a -s '-screen 0 1400x900x24' cargo test --locked --release \
+              --features webcodecs "$test" -- --ignored --nocapture
+          done
+      - name: Run desktop tests and measure the process tree
+        run: bash packaging/linux/smoke.sh
+      - name: Build and check both package formats
+        run: bash packaging/linux/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rub-servo-linux
+          if-no-files-found: error
+          retention-days: 7
           path: |
-            dist/*
-            shots/*
+            dist/*.tar.gz
+            dist/*.deb
+            dist/SHA256SUMS-linux.txt

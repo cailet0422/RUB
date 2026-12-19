@@ -1,42 +1,53 @@
 #!/usr/bin/env bash
-# Builds the Linux release files from target/release/rub:
-#   dist/rub-linux-x64                          raw binary (used by the auto updater)
-#   dist/RUB-v<ver>-portable-linux-x64.tar.gz   portable folder (data stays inside)
-#   dist/rub_<ver>_amd64.deb                     installer: /opt/RUB + menu entry + icons
+# Package the exact local build. Do not delete unrelated dist/ files.
 set -euo pipefail
+umask 022
 cd "$(dirname "$0")/../.."
+version=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+binary="${CARGO_TARGET_DIR:-target}/release/rub"
+out="${RUB_DIST_DIR:-dist}"
+test -x "$binary"
+test "$(dpkg --print-architecture)" = amd64
+mkdir -p "$out"
+work=$(mktemp -d "$out/.packaging-XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+name="RUB-Servo-v$version-portable-linux-x64.tar.gz"
+deb="rub_${version}~servo1_amd64.deb"
 
-VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-BIN=target/release/rub
-OUT=dist
-rm -rf "$OUT" && mkdir -p "$OUT"
+# Keep the MPL source notice and the source revision with each distribution.
+install_docs() {
+  local dest=$1
+  mkdir -p "$dest"
+  install -m 644 README.md "$dest/"
+  mkdir -p "$dest/docs"
+  install -m 644 docs/*.md "$dest/docs/"
+  install -m 644 vendor/servo-paint/LICENSE "$dest/MPL-2.0.txt"
+  if git rev-parse --verify HEAD > /dev/null 2>&1; then
+    printf 'https://github.com/cailet0422/RUB/tree/%s\n' "$(git rev-parse HEAD)" > "$dest/SOURCE.txt"
+  fi
+}
+portable="$work/portable/RUB"
+mkdir -p "$portable"
+install -m 755 "$binary" "$portable/rub"
+install_docs "$portable"
+install -m 644 packaging/RUB-portable.txt "$portable/"
+install -m 644 assets/icon/linux/rub-256.png "$portable/rub.png"
+tar -C "$work/portable" --owner=0 --group=0 -czf "$work/$name" RUB
 
-cp "$BIN" "$OUT/rub-linux-x64"
-
-# ---- portable
-P="$OUT/portable/RUB"
-mkdir -p "$P"
-cp "$BIN" "$P/rub"
-cp packaging/RUB-portable.txt README.md "$P/"
-cp assets/icon/linux/rub-256.png "$P/rub.png"
-tar -C "$OUT/portable" -czf "$OUT/RUB-v$VER-portable-linux-x64.tar.gz" RUB
-
-# ---- .deb (installs into /opt/RUB)
-D="$OUT/deb"
-mkdir -p "$D/DEBIAN" "$D/opt/RUB" "$D/usr/bin" "$D/usr/share/applications"
-install -m 755 "$BIN" "$D/opt/RUB/rub"
-ln -s /opt/RUB/rub "$D/usr/bin/rub"
-install -m 644 packaging/linux/rub.desktop "$D/usr/share/applications/rub.desktop"
+root="$work/deb"
+mkdir -p "$root/DEBIAN" "$root/opt/RUB" "$root/usr/bin" "$root/usr/share/applications"
+install -m 755 "$binary" "$root/opt/RUB/rub"
+install_docs "$root/usr/share/doc/rub"
+ln -s /opt/RUB/rub "$root/usr/bin/rub"
+install -m 644 packaging/linux/rub.desktop "$root/usr/share/applications/rub.desktop"
 for s in 16 24 32 48 64 128 256 512; do
-  mkdir -p "$D/usr/share/icons/hicolor/${s}x${s}/apps"
-  install -m 644 "assets/icon/linux/rub-$s.png" "$D/usr/share/icons/hicolor/${s}x${s}/apps/rub.png"
+  install -Dm 644 "assets/icon/linux/rub-$s.png" "$root/usr/share/icons/hicolor/${s}x${s}/apps/rub.png"
 done
-SIZE=$(du -sk "$D/opt" "$D/usr" | awk '{s+=$1} END {print s}')
-sed -e "s/@VERSION@/$VER/" -e "s/@SIZE@/$SIZE/" packaging/linux/control > "$D/DEBIAN/control"
-install -m 755 packaging/linux/postinst "$D/DEBIAN/postinst"
-install -m 755 packaging/linux/postrm "$D/DEBIAN/postrm"
-dpkg-deb --root-owner-group --build "$D" "$OUT/rub_${VER}_amd64.deb"
-
-rm -rf "$OUT/portable" "$D"
-(cd "$OUT" && sha256sum * > SHA256SUMS.txt)
-ls -la "$OUT"
+size=$(du -sk "$root/opt" "$root/usr" | awk '{s+=$1} END {print s}')
+sed -e "s/@VERSION@/$version~servo1/" -e "s/@SIZE@/$size/" packaging/linux/control > "$root/DEBIAN/control"
+install -m 755 packaging/linux/postinst "$root/DEBIAN/postinst"
+install -m 755 packaging/linux/postrm "$root/DEBIAN/postrm"
+dpkg-deb -Zxz -z4 --root-owner-group --build "$root" "$work/$deb"
+(cd "$work" && sha256sum "$name" "$deb" > SHA256SUMS-linux.txt)
+mv -- "$work/$name" "$work/$deb" "$work/SHA256SUMS-linux.txt" "$out/"
+(cd "$out" && sha256sum -c SHA256SUMS-linux.txt)
