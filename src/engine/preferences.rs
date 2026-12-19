@@ -37,6 +37,10 @@ fn web_preferences(settings: &Settings, cpus: u64) -> Preferences {
     let mut prefs = Preferences {
         // Keep visible pages responsive while limiting per-painter allocations.
         layout_threads: cpus.clamp(1, 3),
+        // Neutral coverage avoids RGB fringes on Linux composited surfaces,
+        // particularly when text or its enclosing layer is transformed.
+        #[cfg(target_os = "linux")]
+        gfx_subpixel_text_antialiasing_enabled: false,
         // Container queries use the layout snapshot and bounded restyle passes
         // in the patched Servo and Stylo crates.
         layout_css_aspect_ratio_enabled: true,
