@@ -1,0 +1,92 @@
+name: Compare the packaged Windows browser on Web Platform Tests
+on:
+  push:
+    branches: [release/rub-stage]
+    paths:
+      - '.github/workflows/windows-wpt.yml'
+      - '.github/wpt-replay.py'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pages:
+    runs-on: windows-2022
+    timeout-minutes: 160
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [cases, script, visual]
+    env:
+      RUB_BINARY_SHA: "b63dcb241831971a88ad5fabc9e78fa07addfb66980f048518497fd4400704e9"
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: staging
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: "d0b75ec5b51b8019a0e91b2dd44a5cff8d25b7b4"
+          path: source
+          sparse-checkout: tests
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-beta-windows
+          run-id: 50547820554
+          path: beta
+          github-token: ${{ github.token }}
+      - name: Verify the executable and the pinned test suite
+        shell: pwsh
+        run: |
+          $expected = "b63dcb241831971a88ad5fabc9e78fa07addfb66980f048518497fd4400704e9"
+          if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong beta' }
+          if ((git -C source rev-parse HEAD) -ne "d0b75ec5b51b8019a0e91b2dd44a5cff8d25b7b4") { throw 'Wrong tests' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install pinned Windows UI test dependencies
+        shell: pwsh
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP 'wpt-requirements.txt'
+          @(
+            'Pillow==12.2.0 --hash=sha256:7f84204dee22a783350679a0333981df803dac21a0190d706a50475e361c93f5'
+            'psutil==7.2.2 --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988'
+            'pywin32==311 --hash=sha256:b8c095edad5c211ff31c05223658e71bf7116daa0ecf3ad85f3201ea3190d067'
+          ) | Set-Content -LiteralPath $requirements -Encoding ascii
+          python -m pip install --only-binary ':all:' --require-hashes --requirement $requirements
+      - name: Fetch the static test archive at the Linux revision
+        shell: pwsh
+        run: |
+          $wpt = "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d"
+          $dest = Join-Path $env:RUNNER_TEMP "wpt.tar.gz"
+          curl.exe -q --proto '=https' -fsSL --retry 3 --max-time 600 --max-filesize 1500000000 -o $dest "https://codeload.github.com/web-platform-tests/wpt/tar.gz/$wpt"
+          if ($LASTEXITCODE -ne 0) { throw "WPT archive download failed" }
+      - name: Verify the input fingerprint and capture the Windows results
+        shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          $suites = switch ($env:PART) {
+            "cases"  { "cases" }
+            "script" { "typed"; "extra-script" }
+            "visual" { "extra-ref" }
+            default  { throw "Unexpected suite" }
+          }
+          python -u -B staging/.github/wpt-replay.py @suites
+          if ($LASTEXITCODE -ne 0) { throw "WPT coverage was incomplete" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rub-wpt-${{ matrix.part }}
+          path: |
+            reports/*.json
+            reports/*.zip
+          retention-days: 7
+          if-no-files-found: warn

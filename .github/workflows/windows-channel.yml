@@ -12,8 +12,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 25
     env:
-      BETA_RUN: "50502196028"
-      BETA_SHA: "07349d12ce9d8b1655bb69042bdce6333338cf74"
+      BETA_RUN: "50547820554"
+      BETA_SHA: "d0b75ec5b51b8019a0e91b2dd44a5cff8d25b7b4"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,12 +23,12 @@ jobs:
         with:
           name: rub-beta-windows
           path: beta
-          run-id: 50502196028
+          run-id: 50547820554
           github-token: ${{ github.token }}
       - name: Validate the pinned beta executable
         shell: pwsh
         run: |
-          $expected = "5be679058b171b5ed1eaad2108892a5946429c784e465f1aba8796919d48db96"
+          $expected = "b63dcb241831971a88ad5fabc9e78fa07addfb66980f048518497fd4400704e9"
           if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) {
             throw "Unexpected beta binary"
           }
