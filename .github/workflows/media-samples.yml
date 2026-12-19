@@ -1,0 +1,50 @@
+name: Build shared AV1 HEVC and VVC 10-bit test clips
+on:
+  push:
+    branches: [release/rub-stage]
+    paths: ['.github/workflows/media-samples.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 25
+    steps:
+      - name: Install compilers and FFmpeg
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends ca-certificates curl cmake build-essential git ffmpeg
+      - uses: actions/checkout@v4
+        with:
+          ref: "df470ecfb7dd9c17a53cfce947abc431622d39b0"
+          sparse-checkout: tests/media/highres
+          persist-credentials: false
+      - name: Build only the VVenC example encoder
+        shell: bash
+        run: |
+          curl --proto '=https' -fsSL --retry 3 --max-time 90 https://codeload.github.com/fraunhoferhhi/vvenc/tar.gz/refs/tags/v1.14.0 -o vvenc.tar.gz
+          echo "dd43d061d59dbc0d9b9ae5b99cb40672877dd811646228938f065798939ee174  vvenc.tar.gz" | sha256sum -c -
+          tar xzf vvenc.tar.gz
+          cmake -S vvenc-1.14.0 -B build -DCMAKE_BUILD_TYPE=Release -DVVENC_ENABLE_WERROR=OFF
+          cmake --build build -j4 --target vvencapp
+      - name: Generate and check six 10-bit MP4 files
+        shell: bash
+        run: |
+          export VVENCAPP="$PWD/vvenc-1.14.0/bin/release-static/vvencapp"
+          bash tests/media/highres/generate.sh samples
+          cd samples
+          for clip in {1920x1080,3840x2160}-{av01,hvc1,vvc1}.mp4; do
+            ffprobe -v error -select_streams v:0 -show_entries stream=pix_fmt -of csv=p=0 "$clip" | grep -x 'yuv420p10le'
+          done
+          sha256sum *.mp4 | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rub-10bit-media
+          path: samples
+          if-no-files-found: error
+          retention-days: 7
