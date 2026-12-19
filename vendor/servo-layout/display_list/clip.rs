@@ -54,16 +54,18 @@ pub(super) struct StoredCorners(pub f32, pub f32, pub f32, pub f32);
 /// These are later turned into WebRender clips and clip chains during WebRender display
 /// list construction.
 #[derive(Clone, Default, MallocSizeOf)]
-pub(crate) struct StackingContextTreeClipStore(
-    pub Vec<Clip>,
-    // Sparse, in clip order. Normal rounded rectangles allocate nothing here.
-    pub(super) Vec<(ClipId, StoredCorners)>,
-    pub(super) usize, // Corner clip pieces reserved in this tree.
-);
+pub(crate) struct StackingContextTreeClipStore {
+    pub(super) clips: Vec<Clip>,
+    // Sparse, in clip order. Ordinary rectangles allocate nothing here.
+    pub(super) corners: Vec<(ClipId, StoredCorners)>,
+    pub(super) corner_pieces: usize,
+    pub(super) outlines: Vec<(ClipId, super::path_clip::Outline)>,
+    pub(super) path_elements: usize,
+}
 
 impl StackingContextTreeClipStore {
     pub(super) fn get(&self, clip_id: ClipId) -> &Clip {
-        &self.0[clip_id.0]
+        &self.clips[clip_id.0]
     }
 
     pub(crate) fn add(
@@ -73,8 +75,8 @@ impl StackingContextTreeClipStore {
         parent_scroll_node_id: ScrollTreeNodeId,
         parent_clip_id: ClipId,
     ) -> ClipId {
-        let id = ClipId(self.0.len());
-        self.0.push(Clip {
+        let id = ClipId(self.clips.len());
+        self.clips.push(Clip {
             id,
             radii,
             rect,
@@ -115,7 +117,16 @@ impl StackingContextTreeClipStore {
                         parent_scroll_node_id,
                         parent_clip_chain_id,
                     ),
-                BasicShape::Polygon(_) | BasicShape::PathOrShape(_) => None,
+                BasicShape::Polygon(_) | BasicShape::PathOrShape(_) => {
+                    let outline = self.resolve_path(shape, layout_rect);
+                    let rect = outline.as_ref().map_or_else(LayoutRect::zero,
+                        |path| path.mask_rect(layout_rect.min));
+                    let id = self.add(BorderRadius::zero(), rect, parent_scroll_node_id, parent_clip_chain_id);
+                    if let Some(path) = outline {
+                        self.remember_path(id, path);
+                    }
+                    Some(id)
+                },
             }
         } else {
             Some(self.add(

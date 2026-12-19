@@ -88,9 +88,9 @@ impl StackingContextTreeClipStore {
         // builder. Overflow creates at most one more. Reserve all four together
         // so an over-budget box uses round corners everywhere, even before paint.
         let reservation = 4 * cost(values).max(1);
-        if self.2 + reservation <= MAX_PIECES {
+        if self.corner_pieces + reservation <= MAX_PIECES {
             fragment.ensure_rare_data().custom_corners = true;
-            self.2 += reservation;
+            self.corner_pieces += reservation;
         }
     }
 
@@ -100,22 +100,22 @@ impl StackingContextTreeClipStore {
         fragment: &BoxFragment,
         style: &ComputedValues,
     ) {
-        if let Some(value) = shapes(fragment, style, &self.0[id.0].radii) {
+        if let Some(value) = shapes(fragment, style, &self.clips[id.0].radii) {
             let [a, b, c, d] = value;
-            self.1.push((id, StoredCorners(a, b, c, d)));
+            self.corners.push((id, StoredCorners(a, b, c, d)));
         }
     }
 
     #[inline]
     pub(super) fn shapes(&self, id: ClipId) -> Option<Shapes> {
-        if self.1.is_empty() {
+        if self.corners.is_empty() {
             return None;
         }
-        self.1
+        self.corners
             .binary_search_by_key(&id.0, |entry| entry.0.0)
             .ok()
             .map(|i| {
-                let StoredCorners(a, b, c, d) = self.1[i].1;
+                let StoredCorners(a, b, c, d) = self.corners[i].1;
                 [a, b, c, d]
             })
     }

@@ -7881,6 +7881,7 @@ dependencies = [
  "stylo_atoms",
  "stylo_traits",
  "taffy",
+ "tiny-skia 0.12.0",
  "unicode-bidi",
  "unicode-script",
  "unicode_categories",

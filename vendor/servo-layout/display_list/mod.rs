@@ -78,6 +78,9 @@ pub(crate) mod corners;
 mod gradient;
 mod hit_test;
 mod mask;
+mod path_clip;
+mod path_mask;
+pub(crate) use path_mask::PathMasks;
 mod paint_timing_handler;
 mod paint_traversal;
 mod painted_region;
@@ -209,6 +212,8 @@ impl DisplayListBuilder<'_> {
         paint_timing_handler: &mut PaintTimingHandler,
         reflow_statistics: &mut ReflowStatistics,
         frame_focused: bool,
+        path_masks: &mut PathMasks,
+        paint_api: &paint_api::CrossProcessPaintApi,
     ) -> BuiltDisplayList {
         // Build the rest of the display list which inclues all of the WebRender primitives.
         let paint_info = &mut stacking_context_tree.paint_info;
@@ -262,8 +267,23 @@ impl DisplayListBuilder<'_> {
 
         builder.add_all_spatial_nodes();
 
-        for clip in stacking_context_tree.clip_store.0.iter() {
-            builder.add_clip_to_display_list(clip, stacking_context_tree.clip_store.shapes(clip.id));
+        let store = &stacking_context_tree.clip_store;
+        for clip in &store.clips {
+            if let Some(path) = store.path(clip.id) {
+                let key = path_masks.resolve(
+                    path, device_pixel_ratio.get(), builder.image_resolver.image_cache.as_ref(), paint_api,
+                );
+                let spatial = builder.spatial_id(clip.parent_scroll_node_id);
+                let wr_clip = if let Some(image) = key {
+                    let mask = wr::ImageMask { image, rect: clip.rect };
+                    builder.wr().define_clip_image_mask(spatial, mask, &[], wr::FillRule::Nonzero)
+                } else {
+                    builder.wr().define_clip_rect(spatial, LayoutRect::zero())
+                };
+                builder.finish_clip(clip, wr_clip);
+            } else {
+                builder.add_clip_to_display_list(clip, store.shapes(clip.id));
+            }
         }
 
         // Add a single hit test that covers the entire viewport, so that WebRender knows
@@ -412,6 +432,11 @@ impl DisplayListBuilder<'_> {
             )
         };
 
+        self.finish_clip(clip, new_clip_id)
+    }
+
+    fn finish_clip(&mut self, clip: &Clip, new_clip_id: wr::ClipId) -> ClipChainId {
+        debug_assert_eq!(self.clip_map.len(), clip.id.0);
         // WebRender has two different ways of expressing "no clip." ClipChainId::INVALID should be
         // used for primitives, but `None` is used for stacking contexts and clip chains. We convert
         // to the `Option<ClipChainId>` representation here. Just passing Some(ClipChainId::INVALID)

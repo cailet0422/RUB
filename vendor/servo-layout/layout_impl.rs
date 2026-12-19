@@ -218,6 +218,7 @@ pub struct LayoutThread {
 
     /// Cross-process access to the `Paint` API.
     paint_api: CrossProcessPaintApi,
+    path_masks: RefCell<crate::display_list::PathMasks>,
 
     /// Debug options, copied from configuration to this `LayoutThread` in order
     /// to avoid having to constantly access the thread-safe global options.
@@ -273,6 +274,7 @@ impl LayoutFactory for LayoutFactoryImpl {
 
 impl Drop for LayoutThread {
     fn drop(&mut self) {
+        self.path_masks.get_mut().clear(&self.paint_api);
         let (keys, instance_keys) = self
             .font_context
             .collect_unused_webrender_resources(true /* all */);
@@ -941,6 +943,7 @@ impl LayoutThread {
             fragment_tree: Default::default(),
             stacking_context_tree: Default::default(),
             paint_api: config.paint_api,
+            path_masks: RefCell::default(),
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
             resolved_images_cache: Default::default(),
             debug: opts::get().debug.clone(),
@@ -1933,6 +1936,8 @@ impl LayoutThread {
             paint_timing_handler,
             reflow_statistics,
             reflow_request.frame_focused,
+            &mut self.path_masks.borrow_mut(),
+            &self.paint_api,
         );
 
         stacking_context_tree.paint_info.paint_timing_info = reflow_request.paint_timing_info;
@@ -1963,6 +1968,7 @@ impl LayoutThread {
             &stacking_context_tree.paint_info,
             built_display_list,
         );
+        self.path_masks.borrow_mut().finish(&self.paint_api);
 
         let (keys, instance_keys) = self
             .font_context
@@ -2066,6 +2072,7 @@ impl LayoutThread {
 
         self.paint_api
             .send_display_list(self.webview_id, &paint_info, empty_display_list);
+        self.path_masks.borrow_mut().clear(&self.paint_api);
         self.last_display_list_was_empty.set(true);
         self.have_ever_generated_display_list.set(true);
 

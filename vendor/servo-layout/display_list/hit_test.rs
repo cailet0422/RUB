@@ -144,8 +144,12 @@ impl<'a> HitTest<'a> {
         let result = self
             .location_in_spatial_node(clip.parent_scroll_node_id)
             .is_some_and(|(point, _)| {
-                rounded_rect_contains_point(clip.rect, &clip.radii, shapes, point) &&
-                    self.hit_test_individual_clip_id(clip.parent_clip_id)
+                let contains = if let Some(path) = self.stacking_context_tree.clip_store.path(clip_id) {
+                    path.contains(point, clip.rect)
+                } else {
+                    rounded_rect_contains_point(clip.rect, &clip.radii, shapes, point)
+                };
+                contains && self.hit_test_individual_clip_id(clip.parent_clip_id)
             });
         self.clip_hit_test_results.insert(clip_id, result);
         result

@@ -224,6 +224,11 @@ features = [
 ]
 default-features = false
 
+[dependencies.tiny-skia]
+version = "0.12"
+default-features = false
+features = ["std", "simd"]
+
 [dependencies.tracing]
 version = "0.1.44"
 optional = true

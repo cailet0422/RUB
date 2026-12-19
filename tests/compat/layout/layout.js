@@ -199,6 +199,40 @@ function motionPaths() {
   probe.replaceChildren();
 }
 
+function clipPaths(stage, changed) {
+  const samples = [[8,22],[56,22],[24,28],[28,55]];
+  const boxes = [
+    ["polygon",changed ? "polygon(0 0,100% 0,100% 100%)" : "polygon(0 0,100% 0,0 100%)",
+      changed ? "0100" : "1010"],
+    ["winding","path(" + (changed ? "nonzero" : "evenodd") +
+      ",'M0 0H64V64H0Z M16 16H48V48H16Z')",changed ? "1111" : "1101"],
+    ["shape","shape(from 0 0,curve to 64px 64px with 64px 0,hline to 0,close)", "1011"],
+    ["subpaths","path('M0 0H16V64H0 M48 0H64V64H48')","1100"],
+    ["nested",changed ? "none" : "polygon(0 0,100% 0,100% 50%,0 50%)",
+      changed ? "1011" : "1010"],
+    ["empty",changed ? "polygon(0 0,100% 0,100% 100%,0 100%)" : "polygon(0 0,0 0,0 0)",
+      changed ? "1111" : "0000"],
+  ];
+  boxes.forEach(([id, path, expected], index) => {
+    const left = 24 + index * 76;
+    let el = byId("clip-" + id);
+    if (!el) {
+      const wrapper = document.createElement("div");
+      wrapper.style.cssText = "left:" + left + "px;top:392px;width:64px;height:64px";
+      if (id === "nested") wrapper.style.clipPath = "inset(0 50% 0 0)";
+      el = document.createElement("div");
+      el.id = "clip-" + id;
+      el.style.cssText = "width:100%;height:100%";
+      el.innerHTML = '<div style="height:100%;background:#18b875"></div>';
+      wrapper.appendChild(el);
+      byId("board").appendChild(wrapper);
+    }
+    el.style.clipPath = path;
+    sample("clip.hit-" + stage + "-" + id, expected, () => samples.map(([u,v]) =>
+      el.contains(document.elementFromPoint(left + u,392 + v)) ? "1" : "0").join(""));
+  });
+}
+
 function extended() {
   motionPaths();
   const single = "display:grid;grid-template-columns:subgrid;grid-column:1/-1;";
@@ -781,6 +815,7 @@ async function stage(name) {
   byId("relation").firstChild.className = ["narrow","zoom"].includes(name) ? "hot" : "";
   if (location.hash === "#extended") {
     const changed = ["narrow","zoom"].includes(name);
+    if (name !== "done") clipPaths(name, changed);
     byId("edgeGrid").firstChild.firstChild.style.gridColumn = changed ? "-15" : "17";
     byId("flow").style.writingMode = changed ? "vertical-lr" : "vertical-rl";
   }
