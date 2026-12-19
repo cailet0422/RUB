@@ -12,9 +12,9 @@ use std::sync::{Arc, Weak};
 
 use app_units::Au;
 use malloc_size_of_derive::MallocSizeOf;
-use paint_api::display_list::{ScrollTree, ScrollType};
+use paint_api::display_list::{ScrollTree, ScrollType, SpatialTreeNodeInfo};
 use paint_api::scroll_snap::scroll_padding;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use servo_arc::Arc as ServoArc;
 use servo_base::id::ScrollTreeNodeId;
 use style::computed_values::overflow_x::T as Overflow;
@@ -38,6 +38,8 @@ const MAX_DEPTH: usize = 96;
 pub(crate) struct ScrollAnchors {
     frames: Vec<Frame>,
     pending: FxHashMap<ExternalScrollId, Anchor>,
+    out_of_flow: FxHashMap<ExternalScrollId, FxHashSet<u64>>,
+    position_visits: usize,
 }
 
 #[derive(MallocSizeOf)]
@@ -151,12 +153,15 @@ impl Target {
         for (index, child) in children.iter().enumerate() {
             *visits = visits.checked_sub(1)?;
             let (mut target, style) = if let Some(fragment) = child.retrieve_box_fragment() {
-                let style = fragment.style();
-                if fragment.position_hidden || excluded(&style) {
-                    continue;
-                }
                 let bounds = rect(fragment.border_rect(), origin);
                 let visible = view.intersects(&bounds) && !bounds.is_empty();
+                if fragment.position_hidden || (!visible && fragment.children.is_empty()) {
+                    continue;
+                }
+                let style = fragment.style();
+                if excluded(&style) {
+                    continue;
+                }
                 let overflow = style.effective_overflow(fragment.base.flags);
                 let clips = overflow.x != Overflow::Visible || overflow.y != Overflow::Visible;
                 // A clipped but unscrollable wrapper is transparent to
@@ -274,6 +279,32 @@ impl Target {
 }
 
 impl ScrollAnchors {
+    /// A switch between in-flow and out-of-flow positioning anywhere in a
+    /// scroller suppresses adjustments, including changes to siblings of
+    /// the selected anchor. A fixed-to-absolute change stays out of flow.
+    pub(crate) fn track_out_of_flow(
+        &mut self,
+        tree: &ScrollTree,
+        mut node: ScrollTreeNodeId,
+        tag: Tag,
+    ) {
+        while self.position_visits < MAX_VISITS {
+            self.position_visits += 1;
+            let frame = tree.get_node(node);
+            if let SpatialTreeNodeInfo::Scroll(info) = &frame.info {
+                let (min, max) = info.scroll_range();
+                if min != max && info.snap.is_none() {
+                    self.out_of_flow
+                        .entry(info.external_id)
+                        .or_default()
+                        .insert(tag.to_display_list_fragment_id());
+                }
+            }
+            let Some(parent) = frame.parent else { break };
+            node = parent;
+        }
+    }
+
     pub(crate) fn register(
         &mut self,
         tree: &ScrollTree,
@@ -283,12 +314,17 @@ impl ScrollAnchors {
         let Some(info) = tree.container_scroll_info(Some(node), false) else {
             return;
         };
-        if info.snap.is_some() || fragment.style().get_box().overflow_anchor == OverflowAnchor::None
-        {
+        let (min, max) = info.scroll_range();
+        if min == max || info.snap.is_some() {
             return;
         }
-        let (min, max) = info.scroll_range();
-        if min != max {
+        let style = fragment.style();
+        let has_block_range = if style.writing_mode.is_vertical() {
+            min.x != max.x
+        } else {
+            min.y != max.y
+        };
+        if has_block_range && style.get_box().overflow_anchor != OverflowAnchor::None {
             self.frames.push(Frame {
                 node,
                 fragment: Arc::downgrade(fragment),
@@ -355,7 +391,10 @@ impl ScrollAnchors {
         changes: &mut FxHashMap<ExternalScrollId, LayoutVector2D>,
         scale: f32,
     ) {
-        if old.pending.is_empty() {
+        if old.pending.is_empty()
+            || self.position_visits == MAX_VISITS
+            || old.position_visits == MAX_VISITS
+        {
             return;
         }
         let mut visits = MAX_VISITS;
@@ -367,6 +406,9 @@ impl ScrollAnchors {
             let Some(anchor) = old.pending.get(&id) else {
                 continue;
             };
+            if self.out_of_flow.get(&id) != old.out_of_flow.get(&id) {
+                continue;
+            }
             let Some(fragment) = frame.fragment.upgrade() else {
                 continue;
             };

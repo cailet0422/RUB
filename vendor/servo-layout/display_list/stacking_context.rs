@@ -315,6 +315,11 @@ impl StackingContextTree {
                 info.snap = SnapContainer::new(&style, info.clip_rect);
                 info.overscroll = OverscrollPolicy::new(&style, info.scroll_sensitivity);
             }
+            stacking_context_tree.anchors.register(
+                &stacking_context_tree.paint_info.scroll_tree,
+                root_scroll_node_id,
+                &root_box_fragment,
+            );
             root_box_fragment.build_stacking_context_tree(
                 &mut stacking_context_tree,
                 &containing_block_info,
@@ -671,6 +676,16 @@ impl Fragment {
                     return;
                 }
 
+                // The placeholder still has the original containing block.
+                // An absolute or fixed box itself can be hoisted outside it.
+                if let Some(tag) = box_fragment.base.tag {
+                    stacking_context_tree.anchors.track_out_of_flow(
+                        &stacking_context_tree.paint_info.scroll_tree,
+                        containing_block_info.for_non_absolute_descendants.scroll_node_id,
+                        tag,
+                    );
+                }
+
                 box_fragment.build_stacking_context_tree(
                     stacking_context_tree,
                     containing_block_info,
@@ -747,19 +762,6 @@ impl BoxFragment {
             parent_stacking_context,
             parent_info,
         );
-
-        let frame = if self.is_root_element() {
-            Some(stacking_context_tree.paint_info.root_scroll_node_id)
-        } else {
-            self.generated_scroll_tree_node_id()
-        };
-        if let Some(frame) = frame {
-            stacking_context_tree.anchors.register(
-                &stacking_context_tree.paint_info.scroll_tree,
-                frame,
-                self,
-            );
-        }
     }
 
     fn build_stacking_context_tree_maybe_creating_reference_frames(
@@ -1030,6 +1032,11 @@ impl BoxFragmentWithStyle<'_> {
                 new_scroll_node_id = scroll_frame_data.scroll_tree_node_id;
                 new_scroll_frame_size = Some(scroll_frame_data.scroll_frame_rect.size());
                 established_scroll_frame = true;
+                stacking_context_tree.anchors.register(
+                    &stacking_context_tree.paint_info.scroll_tree,
+                    new_scroll_node_id,
+                    self.box_fragment,
+                );
                 self.set_generated_scroll_tree_node_id(new_scroll_node_id);
             }
         }

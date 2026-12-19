@@ -76,6 +76,15 @@ async function run() {
   before.style.height = "120px";
   check("preserve.opacity", box.scrollTop, 165);
 
+  [before, item] = setup();
+  before.style.position = "absolute";
+  check("suppress.outOfFlow", box.scrollTop, 145);
+  before.style.position = "static";
+  check("suppress.backInFlow", box.scrollTop, 145);
+  before.style.position = "relative";
+  before.style.height = "125px";
+  check("preserve.inFlow", box.scrollTop, 170);
+
   box.innerHTML = '<div style="height:70px"></div>' +
     '<div style="overflow:auto;height:150px">' +
       '<div style="height:80px"></div><div style="height:800px"></div></div>' +
