@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/linux.yml'
       - 'packaging/linux/**'
+      - 'packaging/windows/launcher/**'
       - 'src/**'
       - 'vendor/**'
       - 'ui/**'
@@ -49,6 +50,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build and test
         run: |
+          cargo test --locked --manifest-path packaging/windows/launcher/Cargo.toml --lib
           cargo build --locked --release --features webcodecs
           cargo test --locked --release --features webcodecs
           cargo test --locked --release -p servo-media-gstreamer --lib

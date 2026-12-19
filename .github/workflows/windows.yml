@@ -37,6 +37,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check launcher cache publication on NTFS before building the engine
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          cargo test --release --locked --target x86_64-pc-windows-msvc --target-dir target/rub-launcher --manifest-path packaging/windows/launcher/Cargo.toml --lib -- --test-threads=4
       - name: Install pinned GStreamer MSVC packages
         shell: pwsh
         run: ./packaging/windows/ci-gstreamer.ps1

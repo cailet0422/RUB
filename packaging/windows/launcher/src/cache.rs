@@ -156,11 +156,40 @@ fn extract(executable: &Path, dir: &Path, manifest: &Manifest<'_>) -> io::Result
 }
 
 fn unique(root: &Path, label: &str) -> PathBuf {
-    let stamp = SystemTime::now()
+    unique_at(root, label, SystemTime::now())
+}
+
+fn unique_at(root: &Path, label: &str, now: SystemTime) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    // Windows can give multiple callers the same wall-clock timestamp.
+    // The sequence only distinguishes names, it does not publish state.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let stamp = now
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    root.join(format!(".{label}-{}-{stamp}", std::process::id()))
+    root.join(format!(".{label}-{}-{stamp}-{seq}", std::process::id()))
+}
+
+#[test]
+fn concurrent_paths_are_distinct_even_at_the_same_instant() {
+    let all = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    (0..128)
+                        .map(|_| unique_at(Path::new("."), "staging", UNIX_EPOCH))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .flat_map(|job| job.join().unwrap())
+            .collect::<std::collections::HashSet<_>>()
+    });
+    assert_eq!(all.len(), 4 * 128);
 }
 
 /// Hold the shared cache's publication lock until the engine is mapped.
