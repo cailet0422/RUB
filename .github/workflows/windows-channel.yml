@@ -1,0 +1,84 @@
+name: Check RUB Windows channel buttons on a temporary profile
+on:
+  push:
+    branches: [release/rub-stage]
+    paths: ['.github/workflows/windows-channel.yml', '.github/check-channel.py']
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  recheck:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      BETA_RUN: "50493875965"
+      BETA_SHA: "ceae9b968f216691d297be5c901fc9b55a0e8afa"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      # A previous test left a DB handle open in a temporary profile.
+      # Test the very same binary, pinned to the packer's digest. No release.
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-windows-test-only
+          path: beta
+          run-id: 50493875965
+          github-token: ${{ github.token }}
+      - name: Validate the previously tested executable
+        shell: pwsh
+        run: |
+          $expected = "a0746d5565167cfced238021b41cd2d5ec98af12583544348d5789e27c81c888"
+          if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) {
+            throw "Unexpected beta binary"
+          }
+      - name: Locate WebView2 or install Microsoft's signed Evergreen runtime on this runner
+        shell: pwsh
+        run: |
+          function Get-RubWebViewRuntime {
+            $base = [Environment]::GetFolderPath('ProgramFilesX86')
+            Get-ChildItem -Path "$base\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -File -ErrorAction SilentlyContinue |
+              Sort-Object -Property { [version]$_.Directory.Name } -Descending | Select-Object -First 1
+          }
+          $runtime = Get-RubWebViewRuntime
+          if (-not $runtime) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature -FilePath $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation(,|$)') {
+              throw "Invalid WebView2 bootstrapper signature"
+            }
+            $process = Start-Process -FilePath $installer -ArgumentList @('/silent','/install') -PassThru -Wait
+            $runtime = Get-RubWebViewRuntime
+            if (-not $runtime) { throw "WebView2 unavailable after setup exit $($process.ExitCode)" }
+          }
+          "WEBVIEW2_VERSION=$($runtime.Directory.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install pinned Windows UI test dependencies
+        shell: pwsh
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP 'memory-requirements.txt'
+          @(
+            'Pillow==12.2.0 --hash=sha256:7f84204dee22a783350679a0333981df803dac21a0190d706a50475e361c93f5'
+            'psutil==7.2.2 --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988'
+            'pywin32==311 --hash=sha256:b8c095edad5c211ff31c05223658e71bf7116daa0ecf3ad85f3201ea3190d067'
+          ) | Set-Content -LiteralPath $requirements -Encoding ascii
+          python -m pip install --only-binary ':all:' --require-hashes --requirement $requirements
+
+      - name: Download stable and exercise the visible selector, download and restart controls
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/cailet0422/RUB/releases/download/v0.4.7/rub.exe" -OutFile stable.exe
+          python -u -B .github/check-channel.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: channel-ui
+          path: screens/*.png
+          if-no-files-found: ignore
+          retention-days: 2
