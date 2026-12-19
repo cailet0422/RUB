@@ -1,0 +1,43 @@
+name: Windows Servo build
+
+on:
+  push:
+    branches: [rust-webview]
+    paths:
+      - '.github/workflows/windows.yml'
+      - 'packaging/windows/**'
+      - 'src/*win*.rs'
+      - 'src/setup.rs'
+      - 'Cargo.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rub-servo-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: 3
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned GStreamer MSVC packages
+        shell: pwsh
+        run: ./packaging/windows/ci-gstreamer.ps1
+      - name: Build, check dynamic libraries and test
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $root = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$root\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          rustup default stable-x86_64-pc-windows-msvc
+          rustc --version
+          ./packaging/windows/build.ps1 -DebugBuild -RunTests
