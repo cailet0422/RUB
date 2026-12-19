@@ -3,18 +3,16 @@
 import argparse
 import http.server
 import json
-import os
 from pathlib import Path
 import sys
 import threading
 import time
 
-from PIL import ImageGrab
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from harness import isolated_display, launch, wait_until
+from harness import isolated_display, launch, capture_window, wait_until
 
 
 ACCENTS = {5: (183, 17, 77), 6: (10, 90, 30), 7: (104, 22, 166)}
@@ -22,7 +20,7 @@ ACCENTS = {5: (183, 17, 77), 6: (10, 90, 30), 7: (104, 22, 166)}
 
 def rendered_position(phase, components):
     """Find the colored track origin and the painted block, independent of window chrome."""
-    image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+    image = capture_window().convert("RGB")
     marker, paint = (21 + phase, 37, 199), (197, 41, 23)
     for y in range(0, image.height, 8):
         row = image.crop((0, y, image.width, y + 1))

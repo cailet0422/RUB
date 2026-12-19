@@ -5,6 +5,7 @@ on:
     branches: [rust-webview]
     paths:
       - '.github/workflows/windows.yml'
+      - '.github/workflows/windows-memory.yml'
       - 'packaging/windows/**'
       - 'src/**'
       - 'vendor/**'

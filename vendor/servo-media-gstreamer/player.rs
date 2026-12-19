@@ -613,6 +613,78 @@ pub fn observe_video_output(observer: VideoOutputObserver) {
     let _ = VIDEO_OUTPUT_OBSERVER.set(observer);
 }
 
+// GStreamer 1.26 decodebin3 can unblock the inputs of one stream collection
+// concurrently from the first audio and video buffers. If one of those inputs
+// has already seen EOS when its sibling finishes unblocking, decodebin3 drops
+// the first stream's slot. That output never receives another flush on seek.
+// Only defer that early EOS, never the buffers used for preroll.
+#[derive(Default)]
+struct InitialBuffers {
+    in_flight: Mutex<usize>,
+    delivered: std::sync::Condvar,
+}
+
+impl InitialBuffers {
+    fn watch(self: &Arc<Self>, sink: &gstreamer::Pad) {
+        use gstreamer::{EventType, PadProbeReturn, PadProbeType};
+
+        let pending = self.clone();
+        sink.add_probe(PadProbeType::BUFFER | PadProbeType::BUFFER_LIST, move |pad, _| {
+            // The upstream pad is in push() now. Its IDLE probe fires when
+            // the first buffer has cleared decodebin3, even on flow errors.
+            if let Some(upstream) = pad.peer() {
+                *pending.in_flight.lock().unwrap() += 1;
+                let pending = pending.clone();
+                upstream.add_probe(PadProbeType::IDLE, move |_, _| {
+                    *pending.in_flight.lock().unwrap() -= 1;
+                    pending.delivered.notify_all();
+                    PadProbeReturn::Remove
+                });
+            }
+            PadProbeReturn::Remove
+        });
+
+        let pending = self.clone();
+        sink.add_probe(PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+            if !info.event().is_some_and(|event| event.type_() == EventType::Eos) {
+                return PadProbeReturn::Ok;
+            }
+            // Keep unusual decoders or teardown from stalling a streaming
+            // thread indefinitely. No player state is accessed here.
+            let _result = pending.delivered.wait_timeout_while(
+                pending.in_flight.lock().unwrap(),
+                time::Duration::from_millis(250),
+                |count| *count != 0,
+            );
+            PadProbeReturn::Remove
+        });
+    }
+}
+
+fn preserve_seekable_inputs(pipeline: &gstreamer::Element) {
+    let Some(bin) = pipeline.downcast_ref::<gstreamer::Bin>() else {
+        return;
+    };
+    bin.connect_deep_element_added(|_, _, element| {
+        if !element.factory().is_some_and(|f| f.name() == "urisourcebin") {
+            return;
+        }
+        let pending = Arc::new(InitialBuffers::default());
+        element.connect_pad_added(move |_, src| {
+            if src.direction() == gstreamer::PadDirection::Src {
+                // uridecodebin3 can link this pad in its own pad-added
+                // handler before ours runs.
+                if let Some(sink) = src.peer() {
+                    pending.watch(&sink);
+                } else {
+                    let pending = pending.clone();
+                    src.connect_linked(move |_, sink| pending.watch(sink));
+                }
+            }
+        });
+    });
+}
+
 // Report the decoder which actually emitted a frame. A factory added by
 // decodebin may fail negotiation, so logging the element alone is misleading.
 // The probe drops itself after one buffer and never logs media URLs or bytes.
@@ -724,7 +796,9 @@ impl GStreamerPlayer {
             StreamType::Seekable => "media",
         };
         trace_video_decoder(&pipeline, source_kind);
-
+        if matches!(self.stream_type, StreamType::Seekable) {
+            preserve_seekable_inputs(&pipeline);
+        }
 
         // FIXME(#43421): The progressive downloading breaks playback on Android.
         if !cfg!(target_os = "android") &&
@@ -1211,8 +1285,8 @@ impl GStreamerPlayer {
                                         (true, None)
                                     };
 
-                                    servosrc_.set_seek_done();
                                     if let Some(ack_channel) = ack_channel {
+                                        servosrc_.set_seek_done();
                                         ack_channel.send(()).unwrap();
                                     }
                                     ret
@@ -1481,6 +1555,39 @@ impl Drop for GStreamerPlayer {
 mod quality_tests {
     use super::*;
     use gstreamer::{ClockTime, MessageType, State};
+
+    #[test]
+    fn first_buffer_is_in_flight_until_the_downstream_chain_returns() {
+        use gstreamer::{Buffer, FlowSuccess, Pad, PadDirection};
+
+        gstreamer::init().unwrap();
+        let pending = Arc::new(InitialBuffers::default());
+        let counts = Arc::new(Mutex::new(Vec::new()));
+        let seen = counts.clone();
+        let probe = pending.clone();
+        let sink = Pad::builder(PadDirection::Sink)
+            .chain_function(move |_, _, _| {
+                seen.lock().unwrap().push(*probe.in_flight.lock().unwrap());
+                Ok(FlowSuccess::Ok)
+            })
+            .build();
+        let src = Pad::builder(PadDirection::Src).build();
+        src.set_active(true).unwrap();
+        sink.set_active(true).unwrap();
+        src.link(&sink).unwrap();
+        pending.watch(&sink);
+        src.push_event(gstreamer::event::StreamStart::new("test"));
+        let segment = gstreamer::FormattedSegment::<ClockTime>::new();
+        src.push_event(gstreamer::event::Segment::new(&segment));
+        for _ in 0..2 {
+            src.push(Buffer::new()).unwrap();
+            assert_eq!(*pending.in_flight.lock().unwrap(), 0);
+        }
+        src.push_event(gstreamer::event::Eos::new());
+        assert_eq!(*counts.lock().unwrap(), vec![1, 0]);
+        src.set_active(false).unwrap();
+        sink.set_active(false).unwrap();
+    }
 
     #[test]
     fn counts_real_sink_drops_once_and_survives_pause() {

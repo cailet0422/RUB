@@ -3,16 +3,14 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import queue
-import subprocess
 import sys
 import threading
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from harness import isolated_display, launch, wait_until
+from harness import isolated_display, launch, capture_window, pointer, wait_until
 
 
 class Site(BaseHTTPRequestHandler):
@@ -46,11 +44,10 @@ class Site(BaseHTTPRequestHandler):
 
 
 def inspect(browser, messages):
-    from PIL import ImageGrab
 
     def capture():
         browser.alive()
-        return ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+        return capture_window()
 
     def marker():
         image = capture()
@@ -64,8 +61,7 @@ def inspect(browser, messages):
     if path != "/ready":
         raise RuntimeError(data)
     x, y = wait_until(marker, "the wheel scroller")
-    subprocess.run(["xdotool", "windowfocus", "--sync", browser.window, "mousemove",
-                    "--sync", str(x + 70), str(y + 60), "click", "1", "click", "5"], check=True, timeout=5)
+    pointer(browser, x + 70, y + 60, wheel=True)
     path, cases = messages.get(timeout=30)
     if path != "/results" or not isinstance(cases, list) or not cases:
         raise RuntimeError(cases)

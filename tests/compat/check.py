@@ -1,4 +1,4 @@
-"""Run RUB's offline Linux regression pages against the given executable."""
+"""Run RUB's offline desktop regression pages against the given executable."""
 import argparse
 import hashlib
 import json

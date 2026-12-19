@@ -7,7 +7,6 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
-import os
 from pathlib import Path, PurePosixPath
 import queue
 import re
@@ -19,7 +18,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from harness import isolated_display, launch
+from harness import isolated_display, launch, capture_window
 
 REVISION = "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d"
 TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".woff": "font/woff",
@@ -73,8 +72,7 @@ def cases(path, files, match, limit):
 
 
 def frame_pixels(marker):
-    from PIL import ImageGrab
-    im = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+    im = capture_window().convert("RGB")
     target = bytes((23, 171, 203)) * 1024
     offset = im.tobytes().find(target)
     if offset < 0 or offset % 3:
@@ -270,9 +268,8 @@ def run_batch(args, server, events, report):
             else:
                 raise RuntimeError(f"Unexpected driver event {key} {str(msg)[:240]}")
         if args.save:
-            from PIL import ImageGrab
             args.save.mkdir(parents=True, exist_ok=True)
-            ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(args.save / f"stall-{len(events)}.png")
+            capture_window().save(args.save / f"stall-{len(events)}.png")
         raise TimeoutError(f"No reply after {len(events)} cases")
 
 

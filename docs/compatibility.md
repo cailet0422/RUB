@@ -24,6 +24,8 @@ python3 -B tests/compat/check.py target/release/rub --full --out /tmp/rub-all
 
 첫 명령은 Linux 빌드에서 사용하는 기본 회귀 검사입니다. 두 번째는 도형, 스크롤, 이미지, 애니메이션과 미디어 검사를 추가합니다. FFmpeg에 AV1 인코더와 AVIF 출력 지원이 필요합니다. 결과 폴더의 `summary.json`에서 실행 파일 SHA-256과 모음별 통과·실패 수를 확인하세요. 구형 DOM 페이지에서는 스크립트 단언과 픽셀 비교 쌍을 각각 한 건으로 셉니다. 실행기 중단은 별도로 보고합니다.
 
+Windows에서는 별도 프로필과 Windows 작업 개체로 포터블을 실행합니다. 키보드와 마우스 입력은 GitHub Actions의 일회용 Windows 호스팅 실행기에서만 허용합니다. Python 3.12에 Pillow, psutil, pywin32를 설치하고 FFmpeg가 있는 경로에서 `python -B tests/compat/check.py rub-beta.exe --full --out reports`를 실행합니다. X11이나 Chromium 전용 옵션은 사용하지 않습니다.
+
 ## 공개된 표준 테스트와 비교하기
 
 [Web Platform Tests 실행 방법](../tests/compat/wpt/README.md)에 고정 리비전, 대상 파일, 화면 크기와 판정 기준을 정리했습니다. 두 브라우저가 등록한 검사의 수가 다르면 공통으로 실행된 검사와 한쪽에만 등록된 검사를 따로 봅니다. 흰 화면, 시간 초과, 실행 오류도 구분합니다. 글꼴과 스크롤바에 따른 픽셀 오차가 있으므로 화면 일치와 스크립트 결과를 구분해서 해석하세요.

@@ -4,18 +4,16 @@ import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import sys
 import threading
 import time
 
-from PIL import ImageGrab
 from fixtures import BLUE, GREEN, RED, YELLOW, extra_avif, images
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from harness import isolated_display, launch, wait_until
+from harness import isolated_display, launch, capture_window, wait_until
 
 
 class FixtureServer(ThreadingHTTPServer):
@@ -74,7 +72,7 @@ def origin(image):
 
 
 def screen():
-    return ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+    return capture_window().convert("RGB")
 
 
 def near(a, b):

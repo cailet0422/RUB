@@ -79,6 +79,23 @@ async function run() {
   await video.play();
   await replay;
   check(read("replay").totalVideoFrames === 24, "cumulative after replay");
+  // GstPlay rewinds internally when pausing after EOS. A second seek to
+  // the same byte range must keep the requested offset and finish paused.
+  for (const seconds of [0.75, 0, 0.25]) {
+    const before = read("before range " + seconds).totalVideoFrames;
+    const moved = event("seeked");
+    video.currentTime = seconds;
+    await moved;
+    await sleep(90);
+    check(!video.ended && video.paused && !video.seeking, "paused seek " + seconds);
+    check(Math.abs(video.currentTime - seconds) <= 0.05, "seek position " + seconds);
+    check(read("after range " + seconds).totalVideoFrames === before, "preroll " + seconds);
+    const done = event("ended");
+    await video.play();
+    await done;
+    check(video.paused && video.ended, "range ended " + seconds);
+    check(read("range played " + seconds).totalVideoFrames > before, "new frames " + seconds);
+  }
   video.load();
   reset("load");
   video.src = "/other.mp4";

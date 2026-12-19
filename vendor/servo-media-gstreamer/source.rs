@@ -35,10 +35,78 @@ mod imp {
         };
     }
 
+    // Ogg in push mode measures duration by reading the tail, then seeks
+    // back to the beginning. GStreamer 1.26 counts bytes per buffer but
+    // processes pages individually. When the final buffer completes two
+    // pages, it can finish that seek on the penultimate page and leave
+    // the EOS packet queued as the first sample of playback.
+    const BLOCK_SIZE: usize = 4096;
+
+    fn ogg_tail_boundary(data: &[u8]) -> Option<usize> {
+        let start = data.len().saturating_sub(1) / BLOCK_SIZE * BLOCK_SIZE;
+        let tail = &data[start..];
+        let index = tail.windows(6).rposition(|header| {
+            &header[..5] == b"OggS\0" && header[5] & 0x04 != 0
+        })?;
+        let page = &tail[index..];
+        let header_size = 27 + usize::from(*page.get(26)?);
+        let body_size = page.get(27..header_size)?.iter().map(|v| *v as usize).sum::<usize>();
+        (header_size + body_size == page.len()).then_some(start + index)
+    }
+
+    #[test]
+    fn ogg_duration_probe_finishes_on_the_final_page() {
+        let mut data = vec![0u8; BLOCK_SIZE + 63];
+        let offset = data.len();
+        data.extend_from_slice(b"OggS\0\x04");
+        data.resize(offset + 26, 0);
+        data.extend_from_slice(&[1, 3, 22, 30, 12]);
+        assert_eq!(ogg_tail_boundary(&data), Some(offset));
+        assert_eq!(ogg_tail_boundary(&data[..data.len() - 1]), None);
+        data[offset + 5] = 0;
+        assert_eq!(ogg_tail_boundary(&data), None);
+        assert_eq!(ogg_tail_boundary(&[]), None);
+        assert_eq!(ogg_tail_boundary(b"OggS\0\x04"), None);
+    }
+
     #[derive(Debug, Default)]
     struct Position {
         offset: u64,
-        requested_offset: u64,
+        requested_offset: Option<u64>,
+    }
+
+    impl Position {
+        fn begin_seek(&mut self, offset: u64) -> bool {
+            if self.offset == offset || self.requested_offset.is_some() {
+                return false;
+            }
+            self.requested_offset = Some(offset);
+            true
+        }
+
+        fn finish_seek(&mut self) {
+            if let Some(offset) = self.requested_offset.take() {
+                self.offset = offset;
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_seek_preserves_the_in_flight_range_and_zero_is_a_real_offset() {
+        let mut position = Position::default();
+        assert!(!position.begin_seek(0));
+        position.offset = 16_466;
+        assert!(position.begin_seek(2_009));
+        position.finish_seek();
+        // GstPlay may issue an EOS rewind followed by a seek to the
+        // same sample before the first HTTP response has arrived.
+        assert!(!position.begin_seek(2_009));
+        position.finish_seek();
+        assert_eq!(position.offset, 2_009);
+        assert!(position.begin_seek(0));
+        assert!(!position.begin_seek(123));
+        position.finish_seek();
+        assert_eq!(position.offset, 0);
     }
 
     // The actual data structure that stores our values. This is not accessible
@@ -55,7 +123,7 @@ mod imp {
 
     impl ServoSrc {
         pub fn set_size(&self, size: i64) {
-            if self.seeking.load(Ordering::Relaxed) {
+            if self.seeking.load(Ordering::Acquire) {
                 // We ignore set_size requests if we are seeking.
                 // The size value is temporarily stored so it
                 // is properly set once we are done seeking.
@@ -75,16 +143,15 @@ mod imp {
         pub fn set_seek_offset<O: IsA<gstreamer::Object>>(&self, parent: &O, offset: u64) -> bool {
             let mut pos = self.position.lock().unwrap();
 
-            if pos.offset == offset || pos.requested_offset != 0 {
+            if !pos.begin_seek(offset) {
                 false
             } else {
-                self.seeking.store(true, Ordering::Relaxed);
-                pos.requested_offset = offset;
+                self.seeking.store(true, Ordering::Release);
                 gstreamer::debug!(
                     self.cat,
                     obj = parent,
                     "seeking to offset: {}",
-                    pos.requested_offset
+                    offset
                 );
 
                 true
@@ -92,17 +159,14 @@ mod imp {
         }
 
         pub fn set_seek_done(&self) {
-            self.seeking.store(false, Ordering::Relaxed);
+            self.position.lock().unwrap().finish_seek();
+            self.seeking.store(false, Ordering::Release);
 
             if let Some(size) = self.size.lock().unwrap().take() &&
                 self.appsrc.size() == -1
             {
                 self.appsrc.set_size(size);
             }
-
-            let mut pos = self.position.lock().unwrap();
-            pos.offset = pos.requested_offset;
-            pos.requested_offset = 0;
         }
 
         pub fn push_buffer<O: IsA<gstreamer::Object>>(
@@ -110,7 +174,7 @@ mod imp {
             parent: &O,
             data: Vec<u8>,
         ) -> Result<gstreamer::FlowSuccess, gstreamer::FlowError> {
-            if self.seeking.load(Ordering::Relaxed) {
+            if self.seeking.load(Ordering::Acquire) {
                 gstreamer::debug!(self.cat, obj = parent, "seek in progress, ignored data");
                 return Ok(gstreamer::FlowSuccess::Ok);
             }
@@ -118,12 +182,7 @@ mod imp {
             let mut pos = self.position.lock().unwrap(); // will block seeking
 
             let length = u64::try_from(data.len()).unwrap();
-            let mut data_offset = 0;
-
             let buffer_starting_offset = pos.offset;
-
-            // @TODO: optimization: update the element's blocksize by
-            // X factor given current length
 
             pos.offset += length;
 
@@ -145,40 +204,27 @@ mod imp {
                 self.appsrc.set_size(new_size);
             }
 
-            // Split the received vec<> into buffers that are of a
-            // size basesrc suggest. It is important not to push
-            // buffers that are too large, otherwise incorrect
-            // buffering messages can be sent from the pipeline
-            let block_size = 4096;
-            let num_blocks = ((length - data_offset) as f64 / block_size as f64).ceil() as u64;
-
-            gstreamer::log!(
-                self.cat,
-                obj = parent,
-                "Splitting the received vec into {} blocks",
-                num_blocks
-            );
-
-            let mut ret: Result<gstreamer::FlowSuccess, gstreamer::FlowError> =
-                Ok(gstreamer::FlowSuccess::Ok);
-            for i in 0..num_blocks {
-                let start = usize::try_from(i * block_size + data_offset).unwrap();
-                data_offset = 0;
-                let size = usize::try_from(block_size.min(length - start as u64)).unwrap();
-                let end = start + size;
-
-                let buffer_offset = buffer_starting_offset + start as u64;
-                let buffer_offset_end = buffer_offset + size as u64;
-
-                let subdata = Vec::from(&data[start..end]);
-                let mut buffer = gstreamer::Buffer::from_slice(subdata);
+            // Keep buffers at or below basesrc's suggested block size.
+            // Splitting at a page boundary changes neither bytes nor offsets.
+            let boundary = if u64::try_from(self.appsrc.size()) == Ok(pos.offset) {
+                ogg_tail_boundary(&data).unwrap_or(data.len())
+            } else {
+                data.len()
+            };
+            let (payload, tail) = data.split_at(boundary);
+            let mut buffer_offset = buffer_starting_offset;
+            let mut ret = Ok(gstreamer::FlowSuccess::Ok);
+            for chunk in payload.chunks(BLOCK_SIZE).chain(tail.chunks(BLOCK_SIZE)) {
+                let buffer_offset_end = buffer_offset + chunk.len() as u64;
+                let mut buffer = gstreamer::Buffer::from_slice(chunk.to_vec());
                 {
                     let buffer = buffer.get_mut().unwrap();
                     buffer.set_offset(buffer_offset);
                     buffer.set_offset_end(buffer_offset_end);
                 }
+                buffer_offset = buffer_offset_end;
 
-                if self.seeking.load(Ordering::Relaxed) {
+                if self.seeking.load(Ordering::Acquire) {
                     gstreamer::trace!(
                         self.cat,
                         obj = parent,

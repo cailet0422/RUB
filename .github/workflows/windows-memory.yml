@@ -26,11 +26,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.4.6 --repo cailet0422/RUB --pattern rub.exe --dir baseline
+          gh release download v0.4.7 --repo cailet0422/RUB --pattern rub.exe --dir baseline
           if ($LASTEXITCODE -ne 0) { throw "Missing original RUB release" }
-          $original = '4c6e1404c086f2909589c4878e75cc4be610102548d0c30e8edbb0710c9b9a13'
+          $original = '69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa'
           if ((Get-FileHash baseline/rub.exe -Algorithm SHA256).Hash -ne $original) {
-            throw "Unexpected v0.4.6 rub.exe"
+            throw "Unexpected v0.4.7 rub.exe"
           }
           $checks = @(Select-String -LiteralPath beta/SHA256SUMS-windows.txt -Pattern '^([a-fA-F0-9]{64})  rub-beta\.exe$')
           if ($checks.Count -ne 1 -or (Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $checks[0].Matches[0].Groups[1].Value) {
@@ -72,10 +72,17 @@ jobs:
           python -m pip install --only-binary ':all:' --require-hashes --requirement $requirements
       - name: Compare 1, 5 and 20 tabs, idle timers and restored sessions
         shell: pwsh
-        run: python -B tests/tools/windows_memory.py baseline/rub.exe beta/rub-beta.exe
+        run: |
+          python -B tests/tools/windows_memory.py baseline/rub.exe beta/rub-beta.exe
+          if ($LASTEXITCODE -ne 0) { throw "Full memory comparison failed" }
+          # Repeat the foreground workload with clean profiles on the same host.
+          foreach ($trial in 2..3) {
+            python -B tests/tools/windows_memory.py baseline/rub.exe beta/rub-beta.exe --quick --output "windows-memory-$trial.json"
+            if ($LASTEXITCODE -ne 0) { throw "Memory trial $trial failed" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: rub-windows-memory
-          path: windows-memory.json
+          path: windows-memory*.json
           if-no-files-found: error
           retention-days: 14

@@ -242,6 +242,9 @@ def main():
     }
     if args.media:
         background = reports.get("hidden", first)
+        # The final Opus packet is much shorter than a regular Ogg page.
+        # A duration probe must not leak it into the first playback segment.
+        checks["audio-start"] = 0 <= first["sound"] <= first["clock"] / 1000 + .5
         checks["media"] = (first["playing"] and background["playing"] and last["playing"]
                            and last["pauses"] == 0 and last["media"] - background["media"] > 2)
         checks["audio"] = (first["audioPlaying"] and background["audioPlaying"] and last["audioPlaying"]

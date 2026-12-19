@@ -3,17 +3,15 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import queue
-import subprocess
 import sys
 import threading
 import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from harness import isolated_display, launch
+from harness import isolated_display, launch, capture_window, check_capture, pointer, resize_window
 
 FILES = {"/": ("text/html", "index.html"), "/layout.js": ("text/javascript", "layout.js"),
          "/vertical.html": ("text/html", "vertical.html")}
@@ -71,17 +69,16 @@ class Site(BaseHTTPRequestHandler):
 
 
 def capture(browser, paint):
-    from PIL import ImageGrab
 
     # The page waits for this capture (up to 15 s). Let software renderers
     # finish a slow first frame without accepting an earlier stage's pixels.
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
         browser.alive()
-        image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+        image = capture_window()
         data = image.tobytes()
         if image.mode != "RGB":
-            raise RuntimeError("Expected an RGB Xvfb screen")
+            raise RuntimeError("Expected an RGB capture")
         if bytes.fromhex(paint) * 9 not in data:
             time.sleep(0.08)
             continue
@@ -151,11 +148,9 @@ def inspect(browser, steps, report):
                 check(f"pixel.{name}.{label}", [bytes(pixel).hex() for pixel in actual], expected, ok)
             if name in ("initial", "narrow"):
                 size = ["760", "660"] if name == "initial" else ["1260", "800"]
-                subprocess.run(["xdotool", "windowsize", "--sync", browser.window, *size],
-                               timeout=5, check=True)
+                resize_window(browser, *size)
             elif name == "wide":
-                subprocess.run(["xdotool", "windowfocus", "--sync", browser.window,
-                                "mousemove", str(left + 550), str(top + 100), "click", "1"], check=True, timeout=5)
+                pointer(browser, left + 550, top + 100)
                 browser.key("ctrl+equal")
             elif name == "zoom":
                 browser.key("ctrl+0")
@@ -171,12 +166,7 @@ def main():
                         help="also check grid limits, baseline fallbacks and live writing modes")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
-    try:
-        from PIL import features
-    except ImportError:
-        parser.error("Pillow with XCB support is required")
-    if not features.check_feature("xcb"):
-        parser.error("Pillow with XCB support is required")
+    check_capture(parser)
     isolated_display(parser)
     report = {"binary": str(args.binary), "engine": "chromium" if args.chromium else "rub",
               "extended": args.extended,

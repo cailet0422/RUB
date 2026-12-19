@@ -88,12 +88,16 @@ cargo test decode_media_fixtures -- --ignored --nocapture
 cargo test inline_media_and_fragmented_mp4 -- --ignored --nocapture
 cargo test inline_hls_vod_and_request_policy -- --ignored --nocapture
 cargo test convert_downloaded_video_surfaces -- --ignored --nocapture
+cargo test inline_video_playback_quality -- --ignored --nocapture
 ```
 
 1. 파일별 동영상 디코딩 결과에서 160×96 크기의 BGRA 프레임 12개가 나오고 화상이 바뀌는지 확인합니다. 음성 트랙과 오디오 전용 파일은 PCM 데이터에 실제 신호가 있는지 검사합니다.
 2. Python 3과 FFmpeg 7.1 이상으로 루프백 서버를 열어 Servo 웹뷰에서 영상 8개와 오디오 5개를 재생하고 분할 MP4 3종의 화면 픽셀 변화를 확인합니다.
 3. HLS VOD 재생과 다른 출처·리디렉션·암호화·페이지 보안 정책에 따른 차단을 확인합니다. Python 실행 파일을 지정하려면 `PYTHON` 환경 변수를 사용하세요.
 4. 합성한 8비트 NV12 및 10비트 P010 흑백 영상을 BGRA와 RGBA로 변환하고 픽셀을 확인합니다. 이 검사는 GPU가 없는 환경에서도 실행할 수 있습니다.
+5. 12프레임 영상의 일시 정지, 재생 완료, 처음으로 이동, 다시 재생을 확인합니다. 재생이 끝난 뒤 0.75초, 0초, 0.25초로 각각 이동할 때 일시 정지 상태와 프레임 통계를 유지하고 다시 재생하면 새 프레임이 나와야 합니다.
+
+배경 탭의 오디오와 비디오 진행은 [타임라인 검사](../tests/compat/animations/README.md)에서 확인합니다. 16초짜리 Ogg/Opus 파일을 HTTP 구간 요청으로 가져올 때 마지막 패킷이 재생 시작 위치로 잘못 쓰이는 경우도 검사합니다.
 
 직접 RUB 창에서 확인하려면 다음 중 하나를 사용하세요.
 
