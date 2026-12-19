@@ -67,6 +67,7 @@ use crate::dom::html::htmlformelement::{FormControl, HTMLFormElement};
 use crate::dom::html::htmlframesetelement::HTMLFrameSetElement;
 use crate::dom::html::htmlhtmlelement::HTMLHtmlElement;
 use crate::dom::html::htmllabelelement::HTMLLabelElement;
+use crate::dom::html::htmlobjectelement::HTMLObjectElement;
 use crate::dom::html::htmltextareaelement::HTMLTextAreaElement;
 use crate::dom::html::interactive::htmldialogelement::HTMLDialogElement;
 use crate::dom::html::internals::elementinternals::ElementInternals;
@@ -181,6 +182,17 @@ impl HTMLElement {
     fn is_body_or_frameset(&self) -> bool {
         let eventtarget = self.upcast::<EventTarget>();
         eventtarget.is::<HTMLBodyElement>() || eventtarget.is::<HTMLFrameSetElement>()
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#category-autocapitalize>
+    fn editing_hint_form(&self) -> Option<DomRoot<HTMLFormElement>> {
+        match self.element.local_name() {
+            &local_name!("button") | &local_name!("fieldset") | &local_name!("input") |
+            &local_name!("output") | &local_name!("select") | &local_name!("textarea") => {
+                self.element.as_maybe_form_control()?.form_owner()
+            },
+            _ => None,
+        }
     }
 
     /// Calls into the layout engine to generate a plain text representation
@@ -1726,6 +1738,87 @@ impl HTMLElementMethods<crate::DomTypeHolder> for HTMLElement {
                 true => DOMString::from_static("yes"),
                 false => DOMString::from_static("no"),
             },
+        );
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-draggable>
+    fn Draggable(&self) -> bool {
+        if let Some(attr) = self.element.get_attribute_string_ref(&local_name!("draggable")) {
+            if attr.eq_ignore_ascii_case("true") {
+                return true;
+            }
+            if attr.eq_ignore_ascii_case("false") {
+                return false;
+            }
+        }
+
+        // Auto depends on the current element state, including an empty href.
+        match self.element.local_name() {
+            &local_name!("img") => true,
+            &local_name!("a") => self.element.has_attribute(&local_name!("href")),
+            &local_name!("object") => self
+                .downcast::<HTMLObjectElement>()
+                .is_some_and(HTMLObjectElement::represents_image),
+            _ => false,
+        }
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-draggable>
+    fn SetDraggable(&self, cx: &mut JSContext, value: bool) {
+        self.element.set_string_attribute(
+            cx,
+            &local_name!("draggable"),
+            DOMString::from_static(if value { "true" } else { "false" }),
+        );
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-autocapitalize>
+    fn Autocapitalize(&self) -> DOMString {
+        if let Some(attr) = self.element.get_attribute_string_ref(&LocalName::from("autocapitalize")) &&
+            !attr.is_empty()
+        {
+            let keyword = if attr.eq_ignore_ascii_case("none") || attr.eq_ignore_ascii_case("off") {
+                "none"
+            } else if attr.eq_ignore_ascii_case("words") {
+                "words"
+            } else if attr.eq_ignore_ascii_case("characters") {
+                "characters"
+            } else {
+                "sentences"
+            };
+            return DOMString::from_static(keyword);
+        }
+        self.editing_hint_form()
+            .map_or_else(DOMString::new, |form| form.upcast::<HTMLElement>().Autocapitalize())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-autocapitalize>
+    fn SetAutocapitalize(&self, cx: &mut JSContext, value: DOMString) {
+        self.element
+            .set_string_attribute(cx, &LocalName::from("autocapitalize"), value);
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-autocorrect>
+    fn Autocorrect(&self) -> bool {
+        if let Some(input) = self.downcast::<HTMLInputElement>() &&
+            matches!(*input.input_type(), InputType::Email(_) | InputType::Url(_) | InputType::Password(_))
+        {
+            return false;
+        }
+        // Unlike autocapitalize, a present empty attribute overrides the form.
+        if let Some(attr) = self.element.get_attribute_string_ref(&LocalName::from("autocorrect")) {
+            return !attr.eq_ignore_ascii_case("off");
+        }
+        self.editing_hint_form()
+            .is_none_or(|form| form.upcast::<HTMLElement>().Autocorrect())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-autocorrect>
+    fn SetAutocorrect(&self, cx: &mut JSContext, value: bool) {
+        self.element.set_string_attribute(
+            cx,
+            &LocalName::from("autocorrect"),
+            DOMString::from_static(if value { "on" } else { "off" }),
         );
     }
 

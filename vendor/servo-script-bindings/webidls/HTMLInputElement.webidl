@@ -12,8 +12,8 @@ interface HTMLInputElement : HTMLElement {
   [CEReactions] attribute boolean alpha;
   [CEReactions]
            attribute DOMString alt;
-  // [CEReactions]
-  //         attribute DOMString autocomplete;
+  [CEReactions]
+           attribute DOMString autocomplete;
   [CEReactions]
            attribute boolean defaultChecked;
            attribute boolean checked;

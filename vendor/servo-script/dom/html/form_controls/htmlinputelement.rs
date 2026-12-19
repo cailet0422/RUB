@@ -1266,6 +1266,14 @@ impl TextControlElement for HTMLInputElement {
 }
 
 impl HTMLInputElementMethods<crate::DomTypeHolder> for HTMLInputElement {
+    /// <https://html.spec.whatwg.org/multipage/#dom-fe-autocomplete>
+    fn Autocomplete(&self) -> DOMString {
+        super::autocomplete::idl_value(self.upcast::<Element>(), matches!(*self.input_type(), InputType::Hidden(_)))
+    }
+
+    // https://html.spec.whatwg.org/multipage/#dom-fe-autocomplete
+    make_setter!(SetAutocomplete, "autocomplete");
+
     // https://html.spec.whatwg.org/multipage/#dom-input-accept
     make_getter!(Accept, "accept");
 

@@ -376,6 +376,14 @@ impl TextControlElement for HTMLTextAreaElement {
 }
 
 impl HTMLTextAreaElementMethods<crate::DomTypeHolder> for HTMLTextAreaElement {
+    /// <https://html.spec.whatwg.org/multipage/#dom-fe-autocomplete>
+    fn Autocomplete(&self) -> DOMString {
+        super::autocomplete::idl_value(self.upcast::<Element>(), false)
+    }
+
+    // https://html.spec.whatwg.org/multipage/#dom-fe-autocomplete
+    make_setter!(SetAutocomplete, "autocomplete");
+
     // TODO A few of these attributes have default values and additional
     // constraints
 

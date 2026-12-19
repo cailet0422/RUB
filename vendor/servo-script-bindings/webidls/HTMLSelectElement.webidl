@@ -8,6 +8,8 @@ interface HTMLSelectElement : HTMLElement {
   [HTMLConstructor] constructor();
 
   [CEReactions]
+           attribute DOMString autocomplete;
+  [CEReactions]
            attribute boolean disabled;
   readonly attribute HTMLFormElement? form;
   [CEReactions]

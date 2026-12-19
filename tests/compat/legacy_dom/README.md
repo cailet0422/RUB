@@ -16,6 +16,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/overrides.txt \
   --json /tmp/legacy-overrides.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/editing.txt \
+  --json /tmp/legacy-editing.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -30,6 +33,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `enumeration.html` | 한글 ID와 이름을 가진 입력 요소 100∼2,000개의 열거 순서와 개수 확인. `medianMs`는 세 번 측정한 시간의 중앙값으로 합격 기준에 포함하지 않습니다. |
 | `link-color.html`, `link-color-render.html` | `document.linkColor`와 `body.link`의 속성 반영과 본문 교체, CSS 우선순위를 검사하고 한글 링크의 실제 색상을 정적 화면과 비교합니다. 방문 기록은 조회하지 않습니다. |
 | `named-overrides.html`, `form-groups.html` | 폼과 데이터 속성이 내장 메서드와 같은 이름을 쓸 때의 우선순위, 폼 소유권 이동, 이전 이름, 읽기 전용 속성, 128회 이름 변경 후 그룹 동일성, iframe의 프로토타입과 별도 수신 객체 |
+| `editing.html` | 폼 소유자가 바뀔 때 자동 대문자화와 자동 교정 설정, 숨김 입력란의 autocomplete 토큰, 한글 섹션 이름, 링크와 이미지의 draggable 기본값, 속성 변경 콜백 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -37,10 +41,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `wpt.txt`는 [HTMLAllCollection](https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#the-htmlallcollection-interface)과 `document.all` 검사입니다. `collections.txt`는 HTMLCollection, 폼, 이름 기반 문서 접근과 데이터 속성 등 인접 기능을 확인합니다. `dataset.txt`는 속성 이름의 유효성과 HTML, SVG, MathML 요소의 지원 여부를 추가로 확인합니다. `named-access.txt`는 iframe, 폼 소유권과 문서 프로토타입 관련 이름 조회를 검사합니다. `reactions.txt`는 데이터 속성을 바꿀 때 사용자 정의 요소의 콜백 순서를 검사합니다. [Web IDL의 레거시 플랫폼 객체 규칙](https://webidl.spec.whatwg.org/#legacy-platform-objects)도 참고하세요.
 
+`editing-wpt.txt`는 [자동 완성 속성](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-autocomplete), `autocapitalize`, `autocorrect`, `draggable`의 DOM 동작을 확인합니다. 운영체제의 키보드나 자동 완성 데이터 저장은 검사하지 않습니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions; do
+for suite in wpt collections dataset named-access reactions editing-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

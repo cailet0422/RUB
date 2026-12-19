@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Editable control hints and dynamic draggable defaults</title>
+<body>
+<form id="first" autocapitalize="WORDS" autocorrect="off">
+  <input name="autocapitalize">
+  <input name="autocorrect">
+</form>
+<form id="other" autocapitalize="characters"></form>
+<textarea form="first"></textarea>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    const result = fn();
+    rows.push([label, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+const text = document.querySelector("textarea");
+check("form owner hints ignore same-named controls", () =>
+  text.autocapitalize === "words" && text.autocorrect === false);
+check("empty hints have different inheritance rules", () => {
+  text.autocapitalize = "";
+  text.setAttribute("autocorrect", "");
+  return text.autocapitalize === "words" && text.autocorrect === true;
+});
+check("reassociation changes both hints", () => {
+  text.removeAttribute("autocorrect");
+  text.setAttribute("form", "other");
+  return text.autocapitalize === "characters" && text.autocorrect === true;
+});
+check("removing a form owner resets inherited hints", () => {
+  document.querySelector("#other").remove();
+  return text.autocapitalize === "" && text.autocorrect === true;
+});
+check("invalid hint uses sentences and retains raw attribute", () => {
+  text.autocapitalize = " 한글 ";
+  return text.autocapitalize === "sentences" && text.getAttribute("autocapitalize") === " 한글 ";
+});
+check("autocorrection follows a live input type without changing the attribute", () => {
+  const input = document.createElement("input");
+  input.autocorrect = true;
+  for (const type of ["password", "url", "email"]) {
+    input.type = type;
+    if (input.autocorrect !== false || input.getAttribute("autocorrect") !== "on") return false;
+  }
+  input.type = "text";
+  return input.autocorrect === true;
+});
+check("hidden inputs preserve the raw on token through type changes", () => {
+  const input = document.createElement("input");
+  input.autocomplete = " On ";
+  input.type = "hidden";
+  if (input.autocomplete !== "" || input.getAttribute("autocomplete") !== " On ") return false;
+  input.type = "search";
+  return input.autocomplete === "on";
+});
+const values = [
+  [" Section-한글A\fBILLING\rWORK\tEMAIL\nWebAuthn ", "section-한글a billing work email webauthn"],
+  ["section-ÉTÉ SHIPPING NAME", "section-ÉtÉ shipping name"],
+  ["FaX TEL-EXTENSION", "fax tel-extension"],
+  ["webauthn", "webauthn"],
+  ["work username", ""],
+  ["billing shipping name", ""],
+  ["username webauthn webauthn", ""],
+  ["section-a home billing tel", ""],
+  ["section-a billing mobile work tel webauthn", ""],
+  ["billing\u000bname", ""],
+  ["\u00a0name", ""],
+  ["off webauthn", ""],
+];
+for (const [raw, expected] of values) {
+  check("autocomplete token order and casing " + JSON.stringify(raw), () =>
+    ["input", "select", "textarea"].every(tag => {
+      const control = document.createElement(tag);
+      control.autocomplete = raw;
+      return control.autocomplete === expected && control.getAttribute("autocomplete") === raw;
+    }));
+}
+check("draggable auto tracks live href and rejects whitespace around keywords", () => {
+  const link = document.createElement("a");
+  link.setAttribute("draggable", " true ");
+  if (link.draggable !== false) return false;
+  link.setAttribute("href", "");
+  if (link.draggable !== true) return false;
+  link.removeAttribute("href");
+  return link.draggable === false;
+});
+check("draggable false is an explicit override until removed", () => {
+  const image = document.createElement("img");
+  image.draggable = false;
+  if (image.getAttribute("draggable") !== "false" || image.draggable !== false) return false;
+  image.removeAttribute("draggable");
+  return image.draggable === true;
+});
+check("reflecting setters synchronously run custom element reactions", () => {
+  const seen = [];
+  customElements.define("editable-hints", class extends HTMLElement {
+    static get observedAttributes() { return ["autocapitalize", "autocorrect", "draggable"]; }
+    attributeChangedCallback(name, oldValue, value) { seen.push([name, oldValue, value]); }
+  });
+  const node = document.createElement("editable-hints");
+  node.autocapitalize = "OFF";
+  node.autocorrect = 0;
+  node.draggable = "false";
+  return node.autocapitalize === "none" && node.autocorrect === false && node.draggable === true &&
+    JSON.stringify(seen) === JSON.stringify([
+      ["autocapitalize", null, "OFF"], ["autocorrect", null, "off"], ["draggable", null, "true"]
+    ]);
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

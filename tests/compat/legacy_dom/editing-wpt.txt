@@ -1,0 +1,6 @@
+html/editing/dnd/dom/draggable.html
+html/editing/dnd/the-draggable-attribute/draggable_attribute.html
+html/editing/dnd/the-draggable-attribute/draggable-enumerated-ascii-case-insensitive.html
+html/editing/editing-0/autocapitalization/autocapitalize.html
+html/editing/editing-0/autocorrection/autocorrection.html
+html/semantics/forms/the-form-element/form-autocomplete.html
