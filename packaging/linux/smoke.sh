@@ -20,7 +20,11 @@ node tests/youtube-adblock.cjs
 node tests/tools/sleep.cjs
 node --test tests/extensions/*.cjs
 python3 -B tests/tools/test_memory.py
-python3 -B tests/compat/check.py "$binary"
+compat_args=()
+if [[ -n ${RUB_COMPAT_REPORT_DIR:-} ]]; then
+  compat_args+=(--full --out "$RUB_COMPAT_REPORT_DIR")
+fi
+python3 -B tests/compat/check.py "$binary" "${compat_args[@]}"
 media_args=()
 if [[ ${RUB_EXPECT_VVDEC:-0} == 1 ]]; then media_args+=(--expect-vvdec); fi
 python3 -B packaging/media/verify_runtime.py "$binary" "${media_args[@]}"

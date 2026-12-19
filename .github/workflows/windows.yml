@@ -113,3 +113,60 @@ jobs:
   memory:
     needs: windows
     uses: ./.github/workflows/windows-memory.yml
+
+  compatibility:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 26
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-beta-windows
+          path: beta
+      - name: Check the checksum of the packaged executable
+        shell: pwsh
+        run: |
+          $checks = @(Select-String -LiteralPath beta/SHA256SUMS-windows.txt -Pattern '^([a-fA-F0-9]{64})  rub-beta\.exe$')
+          if ($checks.Count -ne 1 -or (Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $checks[0].Matches[0].Groups[1].Value) {
+            throw "Unexpected rub-beta.exe"
+          }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install pinned Windows UI test dependencies
+        shell: pwsh
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP 'compat-requirements.txt'
+          @(
+            'imageio-ffmpeg==0.6.0 --hash=sha256:02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a'
+            'Pillow==12.2.0 --hash=sha256:7f84204dee22a783350679a0333981df803dac21a0190d706a50475e361c93f5'
+            'psutil==7.2.2 --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988'
+            'pywin32==311 --hash=sha256:b8c095edad5c211ff31c05223658e71bf7116daa0ecf3ad85f3201ea3190d067'
+          ) | Set-Content -LiteralPath $requirements -Encoding ascii
+          python -m pip install --only-binary ':all:' --require-hashes --requirement $requirements
+      - name: Exercise the packaged browser on the same rendering tests as Linux
+        shell: pwsh
+        run: |
+          $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          if ($LASTEXITCODE -ne 0) { throw 'Missing FFmpeg' }
+          $bin = Join-Path $env:RUNNER_TEMP 'compat-commands'
+          New-Item -ItemType Directory -Path $bin | Out-Null
+          Copy-Item $ffmpeg (Join-Path $bin 'ffmpeg.exe')
+          $env:PATH = "$bin;$env:PATH"
+          (Get-Command ffmpeg).Source
+          python -B tests/compat/check.py beta/rub-beta.exe --full --out reports
+          if ($LASTEXITCODE -ne 0) { throw 'See individual reports for failed checks' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rub-windows-rendering
+          path: reports/*.json
+          retention-days: 7
+          if-no-files-found: warn

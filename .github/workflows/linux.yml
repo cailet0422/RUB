@@ -76,7 +76,17 @@ jobs:
           GST_PLUGIN_FEATURE_RANK=avdec_h266:300 xvfb-run -a -s '-screen 0 1400x900x24' \
             cargo test --locked --release --features webcodecs,fast-vvc decode_media_fixtures -- --ignored --nocapture
       - name: Run desktop tests and measure the process tree
-        run: RUB_EXPECT_VVDEC=1 bash packaging/linux/smoke.sh
+        env:
+          RUB_EXPECT_VVDEC: "1"
+          RUB_COMPAT_REPORT_DIR: reports
+        run: bash packaging/linux/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rub-linux-rendering
+          path: reports/*.json
+          retention-days: 7
+          if-no-files-found: warn
       - name: Verify updater swaps against the published v0.4.7 stable binary
         run: |
           # Install the legacy runtime only after the beta's standalone tests.

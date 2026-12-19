@@ -98,4 +98,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        from windows_desktop import fit_hosted_desktop
+        with fit_hosted_desktop():
+            sys.exit(main())
     sys.exit(main())
