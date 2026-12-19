@@ -25,6 +25,39 @@ pub struct ProtoCtx {
     pub lang: Mutex<String>,
 }
 
+/// Only migrate known pages from a Servo session. Never translate an
+/// arbitrary reserved URL into a privileged file, popup or chrome request.
+pub fn from_saved(saved: &str) -> String {
+    if let Some(rest) = saved.strip_prefix("https://rub.invalid/") {
+        let page = rest.split(['?', '#']).next().unwrap_or_default();
+        return match page {
+            "" | "newtab" | "settings" | "bookmarks" | "downloads" | "extensions"
+            | "history" | "about" | "task" | "passwords" => format!("{ORIGIN}/{rest}"),
+            _ => format!("{ORIGIN}/newtab"),
+        };
+    }
+    if saved.starts_with("https://") && url::Url::parse(saved).is_ok_and(|u|
+        u.host_str().is_some_and(|h| h.ends_with(".rub-extension.invalid")))
+    {
+        return format!("{ORIGIN}/extensions");
+    }
+    saved.to_string()
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    #[test]
+    fn only_rewrites_known_beta_pages() {
+        assert_eq!(from_saved("https://rub.invalid/settings#system"), format!("{ORIGIN}/settings#system"));
+        assert_eq!(from_saved("https://rub.invalid/viewer?path=secret"), format!("{ORIGIN}/newtab"));
+        assert_eq!(from_saved("https://id.rub-extension.invalid/popup"), format!("{ORIGIN}/extensions"));
+        for url in ["https://rub.invalid.example/settings","https://rub.invalid@other.invalid/settings","https://example.com"] {
+            assert_eq!(from_saved(url),url);
+        }
+    }
+}
+
 pub fn is_internal(url: &str) -> bool {
     match url.strip_prefix(ORIGIN) {
         Some(rest) => rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'),

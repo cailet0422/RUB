@@ -28,6 +28,10 @@ pub fn log(msg: impl FnOnce() -> String) {
     }
 }
 
+pub fn app_exe() -> std::io::Result<PathBuf> {
+    std::env::current_exe()
+}
+
 /// A file with this name next to the executable makes RUB portable:
 /// everything is kept in a `Data` folder beside it.
 pub const PORTABLE_MARKER: &str = "RUB-portable.txt";

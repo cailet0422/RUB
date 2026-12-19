@@ -1,0 +1,48 @@
+name: Windows stable package
+
+on:
+  push:
+    branches: [release/rub-0.4.7-channel]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: 3
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test channel selection, staging and rollback
+        shell: pwsh
+        run: |
+          node tests/update-ui.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Update UI tests failed" }
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+      - name: Build stable executable and check runtime
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $target = ".\target\release\rub.exe"
+          $child = Start-Process -FilePath $target -ArgumentList @("--rub-update-probe", $version) -PassThru -Wait
+          if ($child.ExitCode -ne 73) { throw "Stable update probe failed with $($child.ExitCode)" }
+          .\packaging\windows\package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rub-stable-windows
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/SHA256SUMS-windows.txt

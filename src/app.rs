@@ -625,7 +625,7 @@ impl App {
         let mut active_id = 0;
         for (i, st) in sw.tabs.iter().enumerate() {
             let id = next_tab_id();
-            let mut t = Tab::new(id, st.url.clone(), st.title.clone(), None);
+            let mut t = Tab::new(id, protocol::from_saved(&st.url), st.title.clone(), None);
             t.loading = false;
             t.pinned = st.pinned;
             t.hidden_since = Some(Instant::now());
@@ -1024,11 +1024,7 @@ impl App {
         }
         crate::jumplist::update_now(self);
         crate::instance::cleanup();
-        if self.update.restart {
-            let _ = updater::apply_and_restart();
-        } else if self.relaunch {
-            updater::relaunch();
-        }
+        self.update.finish(self.store.settings.auto_update, self.relaunch);
     }
 
     pub fn save_session(&mut self) {
@@ -1937,7 +1933,7 @@ impl App {
                     let win = w.id;
                     let opener = w.active;
                     self.cur = win;
-                    let id = self.new_tab_in(win, Some(&tab.url), true, Some(opener));
+                    let id = self.new_tab_in(win, Some(&protocol::from_saved(&tab.url)), true, Some(opener));
                     if id != 0 {
                         if tab.pinned {
                             if let Some(t) = self.tab_mut(id) {
@@ -2611,7 +2607,7 @@ impl App {
                 }
             }
             "about" => self.open_page("about"),
-            "update_restart" => self.update_restart(),
+            "update_restart" if !self.private_request(src) => self.update_restart(),
             "restart_browser" => {
                 self.relaunch = true;
                 self.exiting = true;
@@ -2756,8 +2752,15 @@ impl App {
         if self.store.settings.tab_keep_awake_sites != old.tab_keep_awake_sites {
             self.resume_keep_awake_sites();
         }
+        if !matches!(self.store.settings.update_channel.as_str(), "stable" | "beta") {
+            self.store.settings.update_channel = old.update_channel.clone();
+        }
         self.store.save_settings();
         let s = self.store.settings.clone();
+        let changed_channel = s.update_channel != old.update_channel;
+        if changed_channel || s.auto_update != old.auto_update {
+            self.update_preferences_changed(changed_channel);
+        }
         if s.language != old.language {
             if let Ok(mut l) = self.proto.lang.lock() {
                 *l = s.language.clone();

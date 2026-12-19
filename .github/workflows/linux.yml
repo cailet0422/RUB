@@ -2,14 +2,18 @@ name: Linux build
 
 on:
   push:
-    branches: [main, linux-port]
-    tags: ["v*"]
+    branches: [main, linux-port, release/rub-0.4.7-channel]
+    tags: ["v*", "!v*-beta.*"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   linux:
     # 22.04 = older glibc, so the binary also runs on older distributions.
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -24,8 +28,17 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Test update channels
+        run: |
+          node tests/update-ui.cjs
+          cargo test --locked
       - name: Build
-        run: cargo build --release
+        run: |
+          cargo build --release --locked
+          version=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+          result=0
+          ./target/release/rub --rub-update-probe "$version" || result=$?
+          test "$result" -eq 73
 
       - name: Package
         run: bash packaging/linux/package.sh

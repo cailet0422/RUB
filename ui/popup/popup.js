@@ -141,6 +141,21 @@
   }
 
   // ------------------------------------------------------------ main menu
+  // The settings page may change channels while a toast or menu is open.
+  // Only authorize an action for the exact release shown to the user.
+  async function updateAction(button, command, version, channel) {
+    if (button.disabled) return;
+    button.disabled = true;
+    const seq = P.seq;
+    const u = await BRRR.call("update_status");
+    if (seq !== P.seq || !button.isConnected) return;
+    const required = { update_page: "manual", update_restart: "ready", update_download: "available" }[command];
+    if (u && !u.installing && u.state === required && u.latest === version && (!channel || u.channel === channel)) {
+      BRRR.send(command);
+    }
+    close();
+  }
+
   R.menu = (d) => {
     const box = el('<div class="pad"></div>');
     if (d.kind === "webapp") {
@@ -158,8 +173,10 @@
       root.append(box);
       return;
     }
-    if (d.update) {
-      const up = mi("download", t("up_restart_menu").replace("{v}", d.update), { click: () => act("update_restart") });
+    if (d.update && d.kind !== "incognito") {
+      const up = mi("download", t("up_restart_menu", { v: d.update }), {
+        click: () => updateAction(up, "update_restart", d.update),
+      });
       up.style.color = "var(--accent-2)";
       box.append(up, sep());
     }
@@ -1044,9 +1061,12 @@
     else if (k === "dl_failed") { icon = "x"; bad = true; title = t("dl_failed"); desc = (d.name || "") + (d.error ? " · " + d.error : ""); actions = [["dl_all", "downloads"]]; }
     else if (k === "update") {
       icon = "download";
-      title = t(d.ready ? "up_ready" : "up_available");
-      desc = "RUB v" + d.version;
-      actions = d.manual ? [["up_page", "cmd:update_page"]] : d.ready ? [["up_restart_long", "cmd:update_restart"]] : [["up_download", "cmd:update_download"]];
+      const switching = d.channel && d.buildChannel && d.channel !== d.buildChannel;
+      title = t(d.ready ? "up_ready" : switching ? "up_target" : "up_available");
+      desc = "RUB v" + d.version + (d.channel ? " · " + t("up_" + d.channel) : "");
+      const restart = switching ? "up_restart_" + d.channel : "up_restart_long";
+      const download = switching ? "up_download_" + d.channel : "up_download";
+      actions = d.manual ? [["up_page", "cmd:update_page"]] : d.ready ? [[restart, "cmd:update_restart"]] : [[download, "cmd:update_download"]];
     }
     else if (k === "default_browser") { icon = "globe"; title = t("db_ask"); desc = t("db_ask_d"); actions = [["db_set", "cmd:default_set"], ["db_never", "cmd:default_dismiss"]]; }
     else if (k === "capture") { icon = "camera"; title = t(d.path ? "cap_saved" : "cap_copied"); desc = d.path ? (d.copied ? t("cap_copied") : d.path) : ""; if (d.path) actions = [["dl_open", "open"], ["dl_folder", "folder"]]; }
@@ -1068,7 +1088,11 @@
     actions.forEach(([lbl, a]) => {
       const b = el('<button class="btn sm"></button>');
       b.textContent = t(lbl);
-      b.onclick = () => (a.startsWith("cmd:") ? BRRR.send(a.slice(4)) : BRRR.send("toast_action", { action: a, path: d.path || "", id: d.id || 0 }));
+      b.onclick = () => {
+        if (k === "update") updateAction(b, a.slice(4), d.version, d.channel);
+        else if (a.startsWith("cmd:")) BRRR.send(a.slice(4));
+        else BRRR.send("toast_action", { action: a, path: d.path || "", id: d.id || 0 });
+      };
       if (a === actions[0][1] && a.startsWith("cmd:")) b.classList.add("primary");
       acts.append(b);
     });

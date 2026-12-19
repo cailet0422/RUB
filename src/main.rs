@@ -66,6 +66,7 @@ fn main() {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(jumplist::aumid()));
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if updater::handle_helper(&args, || true) { return; }
     #[cfg(windows)]
     if backup_win::run_helper(&args) {
         return;
