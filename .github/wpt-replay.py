@@ -175,5 +175,8 @@ def run(suites):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--pack"]:
         pack()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--group":
+        groups = {"cases": ["cases"], "visual": ["extra-ref"], "script": ["typed", "extra-script"]}
+        run(groups[sys.argv[2]])
     else:
-        run(sys.argv[1:])
+        raise SystemExit("Expected --pack or --group cases|visual|script")

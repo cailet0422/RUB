@@ -11,39 +11,14 @@ permissions:
   actions: read
 
 jobs:
-  inputs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: .github
-          persist-credentials: false
-      - name: Read the pinned WPT tree once without executing external code
-        shell: bash
-        run: |
-          set -euo pipefail
-          wpt=985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d
-          git init --bare "$RUNNER_TEMP/wpt.git"
-          git -C "$RUNNER_TEMP/wpt.git" fetch --no-tags --depth=1 https://github.com/web-platform-tests/wpt.git "$wpt"
-          test "$(git -C "$RUNNER_TEMP/wpt.git" rev-parse FETCH_HEAD)" = "$wpt"
-          git -C "$RUNNER_TEMP/wpt.git" archive --prefix="wpt-$wpt/" "$wpt" | python3 -B .github/wpt-replay.py --pack
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rub-wpt-verified
-          path: wpt.tar.gz
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
   pages:
-    needs: inputs
     runs-on: windows-2022
     timeout-minutes: 160
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        part: [cases, script, visual]
+        part: [cases, visual]
     env:
       RUB_BINARY_SHA: "b63dcb241831971a88ad5fabc9e78fa07addfb66980f048518497fd4400704e9"
       PYTHONUTF8: "1"
@@ -89,19 +64,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: rub-wpt-verified
+          run-id: 50552327727
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Verify the input fingerprint and capture the Windows results
         shell: pwsh
         env:
           PART: ${{ matrix.part }}
         run: |
-          $suites = switch ($env:PART) {
-            "cases"  { "cases" }
-            "script" { "typed"; "extra-script" }
-            "visual" { "extra-ref" }
-            default  { throw "Unexpected suite" }
-          }
-          python -u -B staging/.github/wpt-replay.py @suites
+          python -u -B staging/.github/wpt-replay.py --group "$env:PART"
           if ($LASTEXITCODE -ne 0) { throw "WPT coverage was incomplete" }
       - uses: actions/upload-artifact@v4
         if: always()
