@@ -54,6 +54,7 @@ def main():
     parser.add_argument("--writes", action="store_true", help="exercise full canvas replacements")
     parser.add_argument("--incremental", action="store_true", help="draw between pixel readbacks")
     parser.add_argument("--crop", action="store_true", help="clip out-of-bounds drawImage sources")
+    parser.add_argument("--shadows", action="store_true", help="check shadow alpha and compositing")
     parser.add_argument("--bench", action="store_true")
     parser.add_argument("--chromium", action="store_true")
     parser.add_argument("--limits", action="store_true", help="also check RUB's readback limits")
@@ -71,7 +72,8 @@ def main():
         try:
             flags = (("bench", args.bench), ("limits", args.limits), ("fonts", args.fonts),
                      ("transfer", args.transfer), ("writes", args.writes),
-                     ("incremental", args.incremental), ("crop", args.crop))
+                     ("incremental", args.incremental), ("crop", args.crop),
+                     ("shadows", args.shadows))
             url = server.origin + "/#" + "&".join(key for key, enabled in flags if enabled)
             with launch(args.binary, url, chromium=args.chromium) as browser:
                 result = wait_until(lambda: browser.alive() and server.result, "canvas pixel results")
@@ -86,7 +88,7 @@ def main():
     for name in failed:
         print("FAIL", name)
     if args.bench:
-        for field in ("timings", "writes", "updates"):
+        for field in ("timings", "writes", "updates", "shadows"):
             if field not in result:
                 continue
             timings = result[field]

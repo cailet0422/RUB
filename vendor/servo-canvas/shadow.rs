@@ -9,7 +9,8 @@ use euclid::default::{Point2D, Rect, Size2D, Transform2D};
 use image::GrayImage;
 use pixels::{Snapshot, SnapshotAlphaMode, SnapshotPixelFormat};
 use servo_canvas_traits::canvas::{
-    CompositionOptions, CompositionOrBlending, FillOrStrokeStyle, LineOptions, ShadowOptions,
+    CompositionOptions, CompositionOrBlending, CompositionStyle, FillOrStrokeStyle, LineOptions,
+    ShadowOptions,
 };
 
 use crate::backend::GenericDrawTarget;
@@ -54,6 +55,20 @@ pub(crate) fn copy_line(line: &LineOptions) -> LineOptions {
     }
 }
 
+// Only these operations clear the destination outside the source's
+// coverage. The other modes leave it unchanged when source alpha is zero.
+fn transparent_source_clears(operation: CompositionOrBlending) -> bool {
+    matches!(
+        operation,
+        CompositionOrBlending::Composition(
+            CompositionStyle::SourceIn |
+                CompositionStyle::SourceOut |
+                CompositionStyle::DestinationIn |
+                CompositionStyle::DestinationAtop
+        )
+    )
+}
+
 pub(crate) fn paint<D: GenericDrawTarget>(
     target: &mut D,
     source: Rect<f64>,
@@ -67,7 +82,11 @@ pub(crate) fn paint<D: GenericDrawTarget>(
         || !(0.0..=MAX_BLUR).contains(&shadow.blur)
         || !shadow.offset_x.is_finite()
         || !shadow.offset_y.is_finite()
-        || options.composition_operation != CompositionOrBlending::default()
+        // A subsequent copy or clear discards the shadow entirely.
+        || matches!(
+            options.composition_operation,
+            CompositionOrBlending::Composition(CompositionStyle::Copy | CompositionStyle::Clear)
+        )
     {
         return;
     }
@@ -85,14 +104,20 @@ pub(crate) fn paint<D: GenericDrawTarget>(
     if ![x, y, w, h, dx, dy].iter().all(|n| n.is_finite())
         || x.abs() > f64::from(i32::MAX)
         || y.abs() > f64::from(i32::MAX)
-        || !(1.0..=MAX_DIMENSION).contains(&w)
-        || !(1.0..=MAX_DIMENSION).contains(&h)
-        || w * h > f64::from(MAX_PIXELS)
-        || dx >= f64::from(canvas.width)
+        || !(1.0..=f64::from(u16::MAX)).contains(&w)
+        || !(1.0..=f64::from(u16::MAX)).contains(&h)
+    {
+        return;
+    }
+
+    if dx >= f64::from(canvas.width)
         || dy >= f64::from(canvas.height)
         || dx + w <= 0.0
         || dy + h <= 0.0
     {
+        if transparent_source_clears(options.composition_operation) {
+            target.clear_rect(&Rect::from_size(canvas.cast()), Transform2D::identity());
+        }
         return;
     }
 
@@ -113,6 +138,11 @@ pub(crate) fn paint<D: GenericDrawTarget>(
         return;
     }
 
+    // The mask limits apply only when we need a temporary surface. A wide
+    // miter's conservative bounds can exceed them without allocating a mask.
+    if w > MAX_DIMENSION || h > MAX_DIMENSION || w * h > f64::from(MAX_PIXELS) {
+        return;
+    }
     let mut layer = target.create_similar_draw_target(&Size2D::new(w as i32, h as i32));
     let neutral = CompositionOptions {
         alpha: 1.0,
@@ -124,9 +154,7 @@ pub(crate) fn paint<D: GenericDrawTarget>(
         neutral,
         None,
     );
-    let source = layer.snapshot();
-    drop(layer);
-    let Some(mask) = tint_mask(source, shadow, sigma as f32) else {
+    let Some(mask) = tint_mask(layer.into_snapshot(), shadow, sigma as f32) else {
         return;
     };
     let Some(surface) = target.create_source_surface_from_data(mask) else {
@@ -145,16 +173,6 @@ pub(crate) fn paint<D: GenericDrawTarget>(
 
 fn tint_mask(source: Snapshot, shadow: &ShadowOptions, sigma: f32) -> Option<Snapshot> {
     let size = source.size();
-    let alpha = source
-        .as_raw_bytes()
-        .chunks_exact(4)
-        .map(|pixel| pixel[3])
-        .collect();
-    drop(source);
-    let mut mask = GrayImage::from_raw(size.width, size.height, alpha)?;
-    if sigma > 0.0 {
-        mask = image::imageops::fast_blur(&mask, sigma);
-    }
     let tint = shadow.color.into_srgb_legacy();
     let byte = |component: f32| (component * 255.0).round() as u8;
     let (red, green, blue) = (
@@ -162,12 +180,32 @@ fn tint_mask(source: Snapshot, shadow: &ShadowOptions, sigma: f32) -> Option<Sna
         byte(tint.components.1),
         byte(tint.components.2),
     );
-    let mut rgba = Vec::new();
-    rgba.try_reserve_exact(mask.len() * 4).ok()?;
-    for alpha in mask.into_raw() {
-        let alpha = (f32::from(alpha) * tint.alpha).round() as u8;
-        rgba.extend_from_slice(&[red, green, blue, alpha]);
-    }
+    let colored = |alpha: u8| [red, green, blue, (f32::from(alpha) * tint.alpha).round() as u8];
+    let rgba = if sigma == 0.0 {
+        // For images, gradients and patterns, the unblurred layer already has
+        // the right dimensions and alpha. Replace its RGB channels in place.
+        let mut rgba: Vec<u8> = source.into();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&colored(pixel[3]));
+        }
+        rgba
+    } else {
+        // Release the large RGBA allocation before the blur's scratch buffers.
+        let alpha = source
+            .as_raw_bytes()
+            .chunks_exact(4)
+            .map(|pixel| pixel[3])
+            .collect();
+        drop(source);
+        let mask = GrayImage::from_raw(size.width, size.height, alpha)?;
+        let mask = image::imageops::fast_blur(&mask, sigma);
+        let mut rgba = Vec::new();
+        rgba.try_reserve_exact(mask.len() * 4).ok()?;
+        for alpha in mask.into_raw() {
+            rgba.extend_from_slice(&colored(alpha));
+        }
+        rgba
+    };
     Some(Snapshot::from_vec(
         size,
         SnapshotPixelFormat::RGBA,
@@ -176,4 +214,33 @@ fn tint_mask(source: Snapshot, shadow: &ShadowOptions, sigma: f32) -> Option<Sna
         },
         rgba,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use style::color::AbsoluteColor;
+
+    #[test]
+    fn unblurred_tint_reuses_pixels_and_scales_alpha() {
+        let source = Snapshot::from_vec(
+            Size2D::new(3, 1),
+            SnapshotPixelFormat::RGBA,
+            SnapshotAlphaMode::Transparent { premultiplied: true },
+            vec![0, 0, 0, 0, 63, 11, 8, 127, 0, 255, 0, 255],
+        );
+        let buffer = source.as_raw_bytes().as_ptr();
+        let shadow = ShadowOptions {
+            offset_x: 7.0,
+            offset_y: 0.0,
+            blur: 0.0,
+            color: AbsoluteColor::srgb_legacy(10, 20, 30, 0.5),
+        };
+        let mask = tint_mask(source, &shadow, 0.0).unwrap();
+        assert_eq!(mask.as_raw_bytes().as_ptr(), buffer);
+        assert_eq!(
+            mask.as_raw_bytes(),
+            &[10, 20, 30, 0, 10, 20, 30, 64, 10, 20, 30, 128]
+        );
+    }
 }

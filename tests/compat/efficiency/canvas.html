@@ -494,6 +494,132 @@ function writeBench(whole) {
     return {timesMs: times, checksum};
 }
 
+function shadowCases(canvas, name) {
+    const red = [255, 0, 0, 255], blue = [0, 0, 255, 255], green = [0, 255, 0, 255];
+    const blank = [0, 0, 0, 0];
+    const cases = [
+        ["xor", blank],
+        ["destination-out", blank],
+        ["source-atop", blue],
+        ["destination-over", red],
+        ["lighter", [255, 0, 255, 255]],
+        ["multiply", [0, 0, 0, 255]],
+    ];
+    for (const [mode, expected] of cases) {
+        canvas.width = 128;
+        canvas.height = 64;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "red";
+        ctx.fillRect(0, 0, 128, 64);
+        ctx.globalCompositeOperation = mode;
+        ctx.shadowColor = "blue";
+        ctx.shadowOffsetX = 48;
+        ctx.fillStyle = "lime";
+        ctx.fillRect(0, 0, 40, 64);
+        const at = x => Array.from(ctx.getImageData(x, 30, 1, 1).data);
+        check(name + " shadow mode " + mode, [at(64), at(111)], [expected, red]);
+    }
+    canvas.width = 128;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 128, 64);
+    ctx.globalCompositeOperation = "xor";
+    ctx.shadowColor = "red";
+    ctx.shadowBlur = 1;
+    ctx.fillStyle = "lime";
+    ctx.fillRect(-10, -10, 148, 84);
+    check(name + " xor after blurred shadow", Array.from(ctx.getImageData(64, 32, 1, 1).data), green);
+
+    // The unblurred gradient's alpha channel is the shadow mask. Partial
+    // source alpha and partial shadow opacity multiply independently.
+    canvas.width = 128;
+    const gradient = ctx.createLinearGradient(0, 0, 0, 64);
+    gradient.addColorStop(0, "rgba(0,255,0,.5)");
+    gradient.addColorStop(1, "rgba(0,255,0,.5)");
+    ctx.fillStyle = gradient;
+    ctx.shadowOffsetX = 48;
+    ctx.shadowColor = "rgba(0,0,255,.5)";
+    ctx.fillRect(0, 0, 40, 64);
+    const pixel = Array.from(ctx.getImageData(64, 32, 1, 1).data);
+    check(name + " gradient tint", [pixel.slice(0, 3), Math.abs(pixel[3] - 64) <= 1],
+          [[0, 0, 255], true]);
+    // With destination-atop the opaque source preserves the shadow wherever
+    // both overlap, including a shadow generated using an intermediate blur.
+    for (const blur of [0, 1]) {
+        canvas.width = 128;
+        ctx.globalCompositeOperation = "destination-atop";
+        ctx.shadowColor = "blue";
+        ctx.shadowOffsetX = 8;
+        ctx.shadowBlur = blur;
+        ctx.fillStyle = "lime";
+        ctx.fillRect(0, 0, 96, 64);
+        check(name + " destination-atop " + blur, Array.from(ctx.getImageData(64, 32, 1, 1).data), blue);
+    }
+
+    // A shadow completely outside the canvas is still a transparent source
+    // for unbounded Porter-Duff operations.
+    for (const [mode, expected] of [["source-in", blank], ["source-out", green],
+                                    ["destination-in", blank], ["destination-atop", green]]) {
+        canvas.width = 128;
+        ctx.fillStyle = "red";
+        ctx.fillRect(0, 0, 128, 64);
+        ctx.globalCompositeOperation = mode;
+        ctx.shadowColor = "blue";
+        ctx.shadowOffsetX = 256;
+        ctx.fillStyle = "lime";
+        ctx.fillRect(0, 0, 96, 64);
+        check(name + " offscreen shadow " + mode, Array.from(ctx.getImageData(64, 32, 1, 1).data), expected);
+    }
+    // Shadow generation and the final draw can share the image conversion.
+    // Reducing global alpha must leave the source and its shadow independent.
+    const source = document.createElement("canvas");
+    source.width = source.height = 32;
+    const src = source.getContext("2d");
+    src.fillStyle = "red";
+    src.fillRect(0, 0, 32, 32);
+    for (const blur of [0, 2]) {
+        canvas.width = 128;
+        ctx.globalAlpha = 0.5;
+        ctx.shadowColor = "rgba(0,0,255,.5)";
+        ctx.shadowOffsetX = 48;
+        ctx.shadowBlur = blur;
+        ctx.drawImage(source, 0, 0);
+        const at = x => Array.from(ctx.getImageData(x, 16, 1, 1).data);
+        const image = at(16), shadow = at(64);
+        check(name + " image shadow " + blur, [image.slice(0, 3), Math.abs(image[3] - 128) <= 1,
+              shadow.slice(0, 3), Math.abs(shadow[3] - 64) <= 1, at(110)],
+              [[255, 0, 0], true, [0, 0, 255], true, blank]);
+    }
+    check(name + " original shadow source", Array.from(src.getImageData(16, 16, 1, 1).data), red);
+}
+
+// A gradient shadow cannot reuse solid vector geometry. Sample outside the
+// source rectangle so the readback also verifies shadow rasterization.
+function shadowBench() {
+    const canvas = new OffscreenCanvas(576, 512);
+    const ctx = canvas.getContext("2d");
+    const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    gradient.addColorStop(0, "red");
+    gradient.addColorStop(1, "lime");
+    ctx.fillStyle = gradient;
+    ctx.shadowColor = "blue";
+    ctx.shadowOffsetX = 64;
+    function draw() {
+        ctx.fillRect(0, 0, 512, 512);
+        return ctx.getImageData(544, 192, 1, 1).data[2];
+    }
+    draw();
+    const times = [];
+    let checksum = 0;
+    for (let run = 0; run < 3; ++run) {
+        const start = performance.now();
+        for (let i = 0; i < 3; ++i) checksum += draw();
+        times.push(performance.now() - start);
+    }
+    check("gradient shadow checksum", checksum, 9 * 255);
+    return {timesMs: times, checksum};
+}
+
 async function fontCases() {
     // axis.ttf defines a rectangular A, with advance 600 / 1000 em.
     const bytes = await (await fetch("/axis.ttf")).arrayBuffer();
@@ -601,7 +727,12 @@ addEventListener("load", async () => {
             drawEmpty(new OffscreenCanvas(512, 512), "OffscreenCanvas");
         }
         const timings = options.has("bench") ? bench() : {};
-        let writes, updates;
+        let writes, updates, shadows;
+        if (options.has("shadows")) {
+            shadowCases(canvas, "HTMLCanvasElement");
+            shadowCases(new OffscreenCanvas(128, 64), "OffscreenCanvas");
+            if (options.has("bench")) shadows = shadowBench();
+        }
         if (options.has("writes")) {
             replacement(canvas, "HTMLCanvasElement", 512);
             replacement(new OffscreenCanvas(64, 64), "OffscreenCanvas", 64);
@@ -615,7 +746,7 @@ addEventListener("load", async () => {
             backgrounds(new OffscreenCanvas(1, 1), "OffscreenCanvas");
             if (options.has("bench")) updates = writeBench(false);
         }
-        fetch("/results", {method: "POST", body: JSON.stringify({cases, timings, writes, updates})});
+        fetch("/results", {method: "POST", body: JSON.stringify({cases, timings, writes, updates, shadows})});
     } catch (error) {
         fetch("/results", {method: "POST", body: JSON.stringify({error: String(error)})});
     }

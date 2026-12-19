@@ -6,15 +6,23 @@ with RUB patches under [MPL 2.0](LICENSE). The original crate archive's SHA-256
 is `be975c7ab3c4ffa64e5209bdf1689e91eb3b5e1c92c8136b3eb25b889fd7c2f4`.
 
 The original Vello backends discarded shadowed rectangle and image draws.
-RUB sends the source through the regular drawing code in every case. For
-source-over, it first paints a shadow at a device-space offset through the
-destination clip. Solid unblurred shapes reuse the vector geometry.
-Blur and image draws use a temporary alpha mask and the `image` crate's
-three-pass Gaussian approximation. Global alpha is applied once on output.
-The DOM's canvas origin checks remain in place.
+RUB sends the source through the regular drawing code in every case.
+When a shadow is visible, it paints the shadow with the same composition
+operation at a device-space offset before painting the source. A shadow
+outside the canvas still acts as a transparent source for Porter-Duff
+operations that clear the destination beyond source coverage.
 
-Shadow work is limited to 2048 pixels on either axis, 1,048,576 padded
-pixels, blur up to 64, up to 4096 gradient stops or dash values and image
+Solid unblurred shapes reuse the original geometry. Other unblurred
+shadows recolor the temporary pixels in place. Blur uses a one-channel
+alpha mask and the `image` crate's three-pass Gaussian approximation.
+The CPU backend shares image pixels between the shadow and source
+passes. Global alpha is applied once on output. The DOM's canvas
+origin checks remain in place.
+
+Temporary shadow layers are limited to 2048 pixels on either axis,
+1,048,576 padded pixels and blur up to 64. The solid vector path
+needs no layer and supports bounds up to 65,535 on either axis.
+Limits also include 4096 gradient stops or dash values and image
 inputs of up to 4 MiB. Unsupported and over-budget cases still draw the
 source. Filled and undashed stroked paths support up to 4096 elements.
 Image patterns must repeat along both axes and fit the image limits.

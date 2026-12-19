@@ -97,7 +97,22 @@ impl<DrawTarget: GenericDrawTarget> CanvasData<DrawTarget> {
             snapshot
         };
 
-        if shadow_options.need_to_draw_shadow() && shadow::bounded_image(&snapshot) {
+        if snapshot.size().is_empty() {
+            return;
+        }
+        let draw_shadow = shadow_options.need_to_draw_shadow() && shadow::bounded_image(&snapshot);
+        let image_rect = Rect::from_size(snapshot.size().cast());
+        let filter = if smoothing_enabled {
+            Filter::Bilinear
+        } else {
+            Filter::Nearest
+        };
+        let Some(surface) = self.draw_target.create_source_surface_from_data(snapshot) else {
+            return;
+        };
+        if draw_shadow {
+            // Convert pixels once. On the CPU backend the shadow takes a
+            // temporary reference to the same immutable premultiplied image.
             shadow::paint(
                 &mut self.draw_target,
                 dest_rect,
@@ -106,17 +121,17 @@ impl<DrawTarget: GenericDrawTarget> CanvasData<DrawTarget> {
                 transform,
                 None,
                 |target, matrix, options, _| {
-                    write_image::<DrawTarget>(
-                        target, snapshot.clone(), dest_rect, smoothing_enabled, options, matrix,
+                    target.draw_surface(
+                        surface.clone(), dest_rect, image_rect, filter, options, matrix,
                     );
                 },
             );
         }
-        write_image::<DrawTarget>(
-            &mut self.draw_target,
-            snapshot,
+        self.draw_target.draw_surface(
+            surface,
             dest_rect,
-            smoothing_enabled,
+            image_rect,
+            filter,
             composition_options,
             transform,
         );
@@ -479,51 +494,6 @@ impl<D: GenericDrawTarget> Drop for CanvasData<D> {
             self.paint_api.delete_image(image_key);
         }
     }
-}
-
-/// It writes an image to the destination target
-/// draw_target: the destination target where the image_data will be copied
-/// image_data: Pixel information of the image to be written. It takes RGBA8
-/// image_size: The size of the image to be written
-/// dest_rect: Area of the destination target where the pixels will be copied
-/// smoothing_enabled: It determines if smoothing is applied to the image result
-/// premultiply: Determines whenever the image data should be premultiplied or not
-fn write_image<DrawTarget: GenericDrawTarget>(
-    draw_target: &mut DrawTarget,
-    snapshot: Snapshot,
-    dest_rect: Rect<f64>,
-    smoothing_enabled: bool,
-    composition_options: CompositionOptions,
-    transform: Transform2D<f64>,
-) {
-    if snapshot.size().is_empty() {
-        return;
-    }
-
-    let image_rect = Rect::new(Point2D::zero(), snapshot.size().cast());
-
-    // From spec https://html.spec.whatwg.org/multipage/#dom-context-2d-drawimage
-    // When scaling up, if the imageSmoothingEnabled attribute is set to true, the user agent should attempt
-    // to apply a smoothing algorithm to the image data when it is scaled.
-    // Otherwise, the image must be rendered using nearest-neighbor interpolation.
-    let filter = if smoothing_enabled {
-        Filter::Bilinear
-    } else {
-        Filter::Nearest
-    };
-
-    let source_surface = draw_target
-        .create_source_surface_from_data(snapshot)
-        .unwrap();
-
-    draw_target.draw_surface(
-        source_surface,
-        dest_rect,
-        image_rect,
-        filter,
-        composition_options,
-        transform,
-    );
 }
 
 pub(crate) trait RectToi32 {

@@ -382,9 +382,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         let (rasterizer, _) = self.ensure_drawing();
         let scale_up = dest.size.width > source.size.width || dest.size.height > source.size.height;
         if composition_options.alpha != 1.0 {
-            Arc::get_mut(&mut surface)
-                .expect("surface should be owned")
-                .multiply_alpha((composition_options.alpha * 255.0) as u8);
+            // The temporary shadow may have shared the original pixels.
+            Arc::make_mut(&mut surface).multiply_alpha((composition_options.alpha * 255.0) as u8);
         }
         rasterizer.with_composition(composition_options.composition_operation, move |self_| {
             self_.ctx.set_transform(transform.cast().into());
@@ -618,6 +617,22 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
 
     fn snapshot(&mut self) -> Snapshot {
         self.snapshot_rect(Rect::from_size(self.size()))
+    }
+
+    fn into_snapshot(mut self) -> Snapshot {
+        if self.state == State::Blank {
+            return Snapshot::cleared(self.size());
+        }
+        self.pixmap();
+        let pixels = self.pixmap.take().expect("rendered canvas");
+        Snapshot::from_vec(
+            self.size(),
+            SnapshotPixelFormat::RGBA,
+            SnapshotAlphaMode::Transparent {
+                premultiplied: true,
+            },
+            bytemuck::cast_vec(pixels.take()),
+        )
     }
 
     fn snapshot_rect(&mut self, rect: Rect<u32>) -> Snapshot {

@@ -36,9 +36,9 @@ idle machine with identical build settings and workload arguments.
 
 ```sh
 python3 -B tests/compat/efficiency/canvas.py target/release/rub \
-  --bench --fonts --writes --transfer --incremental --crop --limits --json results.json
+  --bench --fonts --writes --transfer --incremental --shadows --crop --limits --json results.json
 python3 -B tests/compat/efficiency/canvas.py /usr/bin/chromium \
-  --chromium --bench --fonts --writes --transfer --incremental --crop
+  --chromium --bench --fonts --writes --transfer --incremental --shadows --crop
 ```
 
 The tests compare exact pixel values and exceptions for HTML canvases and
@@ -63,6 +63,11 @@ and small clears. The `--crop` checks compare every
 pixel of clipped drawImage calls, including negative source and destination
 dimensions. They also draw an uninitialized canvas using six composition modes.
 
+The `--shadows` cases check global alpha on images and gradients, XOR,
+destination-atop, other blend modes and shadows outside the canvas.
+With `--bench`, they also time three groups of three unblurred 512 × 512
+gradient shadows and sample a pixel outside the source on every draw.
+
 Use `--limits` only with RUB builds enforcing the canvas dimension and padded
 readback limits. This option includes extreme signed coordinates and checks
 that oversized requests fail before allocation.
@@ -86,6 +91,12 @@ Inspect the missing paths in the JSON separately from script assertions.
 
 ```sh
 python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas.txt --json wpt-canvas.json
+```
+
+A separate manifest covers the 59 scripted Canvas 2D shadow pages.
+
+```sh
+python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas-shadows.txt --json wpt-shadows.json
 ```
 
 ## Canvas backing stores

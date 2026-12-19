@@ -22,7 +22,7 @@ pub(crate) struct CanvasStoreSizesPerType {
 // This defines required methods for a DrawTarget. The prototypes are derived from the now-removed
 // Azure backend's methods.
 pub(crate) trait GenericDrawTarget {
-    type SourceSurface;
+    type SourceSurface: Clone;
 
     fn new(size: Size2D<u32>) -> Self;
     fn create_similar_draw_target(&self, size: &Size2D<i32>) -> Self;
@@ -102,6 +102,14 @@ pub(crate) trait GenericDrawTarget {
         &mut self,
     ) -> (ImageDescriptor, SerializableImageData);
     fn snapshot(&mut self) -> Snapshot;
+
+    /// A temporary layer can surrender its pixel buffer after its last draw.
+    fn into_snapshot(mut self) -> Snapshot
+    where
+        Self: Sized,
+    {
+        self.snapshot()
+    }
 
     /// Read a nonempty rectangle already clipped to this target.
     fn snapshot_rect(&mut self, rect: Rect<u32>) -> Snapshot {
