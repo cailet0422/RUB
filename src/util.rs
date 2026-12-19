@@ -171,20 +171,69 @@ pub fn unique_path(p: PathBuf) -> PathBuf {
     p
 }
 
+/// Normalize names received from document titles, URLs and Content-Disposition.
+/// Leave room for an atomic-write suffix, counters and a real file extension on
+/// both UTF-8 (NAME_MAX) and UTF-16 file systems. Do not truncate ".exe" off a
+/// long double extension, or turn an ordinary download into a device path.
 pub fn sanitize_filename(s: &str) -> String {
-    let mut o: String = s
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            c if (c as u32) < 32 => '_',
-            c => c,
-        })
-        .collect();
-    o = o.trim().trim_end_matches('.').to_string();
-    if o.chars().count() > 120 {
-        o = o.chars().take(120).collect();
+    let cleaned: String = s.chars().map(|c| match c {
+        '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}' => '_',
+        c if c.is_control() => '_',
+        c => c,
+    }).collect();
+    let cleaned = cleaned.trim().trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    let (base, suffix) = match cleaned.rfind('.') {
+        Some(dot) if dot > 0 && cleaned.len() - dot <= 32 => cleaned.split_at(dot),
+        Some(dot) if dot > 0 && (cleaned.len() > 220 || cleaned.chars().count() > 120) =>
+            (&cleaned[..dot], ".download"),
+        _ => (cleaned, ""),
+    };
+    let mut name = String::new();
+    for c in base.chars().take(120 - suffix.chars().count()) {
+        if name.len() + c.len_utf8() + suffix.len() > 220 {
+            break;
+        }
+        name.push(c);
     }
-    if o.is_empty() { "download".into() } else { o }
+    name.truncate(name.trim_end_matches(|c: char| c == '.' || c.is_whitespace()).len());
+    if name.is_empty() {
+        name.push_str("download");
+    }
+    let device = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    if matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || device.strip_prefix("COM").or_else(|| device.strip_prefix("LPT"))
+            .is_some_and(|s| matches!(s, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+    {
+        name.insert(0, '_');
+    }
+    name.push_str(suffix);
+    name
+}
+
+#[cfg(test)]
+mod filename_tests {
+    use super::sanitize_filename;
+
+    #[test]
+    fn avoids_device_and_special_names_even_before_extensions() {
+        assert_eq!(sanitize_filename("nul .pdf"), "_nul.pdf");
+        assert_eq!(sanitize_filename("cOm1.user.txt"), "_cOm1.user.txt");
+        assert_eq!(sanitize_filename("Lpt²"), "_Lpt²");
+        assert_eq!(sanitize_filename("COM10.png"), "COM10.png");
+        assert_eq!(sanitize_filename("…/a:b\u{202e}txt.exe"), "…_a_b_txt.exe");
+        assert_eq!(sanitize_filename(" .. ."), "download");
+        assert_eq!(sanitize_filename("보고서.pdf"), "보고서.pdf");
+    }
+
+    #[test]
+    fn long_names_keep_actual_extension_and_fit_filesystem() {
+        let name = sanitize_filename(&format!("{}.txt.exe", "가".repeat(150)));
+        assert!(name.ends_with(".exe") && name.len() <= 220);
+        assert_eq!(name, sanitize_filename(&name));
+        assert!(sanitize_filename(&format!("a.{}", "b".repeat(500))).ends_with(".download"));
+    }
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

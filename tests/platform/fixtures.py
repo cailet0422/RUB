@@ -4,6 +4,7 @@ from html import escape
 from pathlib import Path
 import argparse
 import collections
+import json
 
 BINARY = bytes(range(256)) * 8192
 
@@ -32,6 +33,10 @@ def pdf():
 
 class Site(BaseHTTPRequestHandler):
     hits = collections.Counter()
+    reports = {}
+
+    def log_message(self, *_):
+        pass
 
     def reply(self, content, mime, *, attachment=False, short=False, cookie=False):
         self.send_response(200)
@@ -50,7 +55,11 @@ class Site(BaseHTTPRequestHandler):
     def do_POST(self):
         self.hits["POST", self.path] += 1
         data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        if self.path == "/form" and data == b"field=42" and "sid=demo" in self.headers.get("Cookie", ""):
+        if self.path in ("/report/web", "/report/rtc"):
+            self.reports[self.path] = json.loads(data)
+            self.send_response(204)
+            self.end_headers()
+        elif self.path == "/form" and data == b"field=42" and "sid=demo" in self.headers.get("Cookie", ""):
             self.reply(BINARY, "application/octet-stream", attachment=True)
         else:
             self.send_error(400)
@@ -80,6 +89,8 @@ box-sizing:border-box;background:white;color:navy;text-align:center;line-height:
             self.reply(b"<title>Auto</title><script>onload=()=>location.href='/attachment'</script>", "text/html")
         elif self.path in ("/webrtc.html", "/platform.html"):
             self.reply(Path(__file__).with_name(self.path[1:]).read_bytes(), "text/html")
+        elif self.path == "/worker.js":
+            self.reply(b"onmessage=e=>postMessage(e.data * 6)", "text/javascript")
         elif self.path == "/web-platform.js":
             self.reply((Path(__file__).resolve().parents[2] / "ui/shared/web-platform.js").read_bytes(), "text/javascript")
         else:

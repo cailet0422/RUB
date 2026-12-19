@@ -12,10 +12,9 @@ use servo_media_webrtc::{
     WebRtcController as WebRtcThread, WebRtcError,
 };
 
+#[derive(Clone)]
 pub struct GStreamerWebRtcDataChannel {
     channel: WebRTCDataChannel,
-    id: DataChannelId,
-    thread: WebRtcThread,
 }
 
 impl GStreamerWebRtcDataChannel {
@@ -145,11 +144,7 @@ impl GStreamerWebRtcDataChannel {
                 ));
         });
 
-        Ok(Self {
-            id: *id,
-            thread: thread.to_owned(),
-            channel,
-        })
+        Ok(Self { channel })
     }
 
     pub fn send(&self, message: &DataChannelMessage) {
@@ -163,15 +158,5 @@ impl GStreamerWebRtcDataChannel {
 
     pub fn close(&self) {
         self.channel.close()
-    }
-}
-
-impl Drop for GStreamerWebRtcDataChannel {
-    fn drop(&mut self) {
-        self.thread
-            .internal_event(InternalEvent::OnDataChannelEvent(
-                self.id,
-                DataChannelEvent::Close,
-            ));
     }
 }

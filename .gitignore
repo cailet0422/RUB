@@ -3,3 +3,6 @@
 # a downloaded copy of the browser kept next to the sources
 /rub.exe
 /rub.exe.*
+
+# Local Python test runs
+__pycache__/

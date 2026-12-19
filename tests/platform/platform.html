@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RUB • Web platform</title>
+<pre id="out"></pre>
+<script src="/web-platform.js"></script>
+<script>
+const result = {};
+async function probe(name, run) {
+  let timer;
+  try {
+    result[name] = await Promise.race([
+      Promise.resolve().then(run),
+      new Promise(resolve => { timer = setTimeout(() => resolve("timeout"), 20000); })
+    ]);
+  } catch (e) { result[name] = String(e); }
+  finally { clearTimeout(timer); }
+  document.getElementById("out").textContent = JSON.stringify(result, null, 2);
+}
+Promise.all([
+  probe("platform", () => RubPlatform.features()),
+  probe("wgsl", () => RubPlatform.gpu()),
+  probe("storage", () => {
+    localStorage.setItem("roundtrip", "RUB");
+    const ok = localStorage.getItem("roundtrip") === "RUB";
+    localStorage.removeItem("roundtrip");
+    return ok;
+  }),
+  probe("idb", () => new Promise((resolve, reject) => {
+    const open = indexedDB.open("roundtrip", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("tables");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const write = db.transaction("tables", "readwrite");
+      write.objectStore("tables").put({value: "RUB"}, 1);
+      write.onabort = () => reject(write.error);
+      write.oncomplete = () => {
+        const read = db.transaction("tables").objectStore("tables").get(1);
+        read.onsuccess = () => {
+          db.close();
+          resolve(read.result.value === "RUB");
+        };
+        read.onerror = () => reject(read.error);
+      };
+    };
+  })),
+  probe("wasm", async () => {
+    // (module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))
+    const bytes = Uint8Array.of(0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,
+      3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11);
+    const {instance} = await WebAssembly.instantiate(bytes);
+    return instance.exports.add(12, 30) === 42;
+  }),
+  probe("webcrypto", async () => {
+    const data = new TextEncoder().encode("abc");
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    return Array.from(digest, x => x.toString(16).padStart(2, "0")).join("") ===
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  }),
+  probe("worker", () => new Promise((resolve, reject) => {
+    const worker = new Worker("/worker.js");
+    worker.onmessage = e => { worker.terminate(); resolve(e.data === 42); };
+    worker.onerror = e => reject(e.message);
+    worker.postMessage(7);
+  })),
+  probe("offscreen", () => {
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+    ctx.fillStyle = "#00ff00";
+    ctx.fillRect(0, 0, 1, 1);
+    return ctx.getImageData(0, 0, 1, 1).data.join(",") === "0,255,0,255";
+  }),
+  probe("audio", async () => {
+    const audio = new OfflineAudioContext(1, 1024, 48000);
+    const osc = audio.createOscillator();
+    osc.connect(audio.destination);
+    osc.start(0);
+    const buf = await audio.startRendering();
+    return buf.getChannelData(0).some(x => Math.abs(x) > 0.1);
+  })
+]).then(() => fetch("/report/web", {method:"POST", body: JSON.stringify(result)}));
+</script>

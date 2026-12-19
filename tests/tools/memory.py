@@ -166,7 +166,7 @@ class Browser:
                 yield
                 self.key("ctrl+shift+w")
                 if self.process.wait(timeout=30):
-                    raise RuntimeError("RUB exited with an error")
+                    raise RuntimeError(f"RUB exited with status {self.process.returncode}")
             except BaseException:
                 if self.process.poll() is None:
                     self.process.terminate()

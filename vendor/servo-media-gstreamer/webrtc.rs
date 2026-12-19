@@ -37,11 +37,6 @@ pub struct MLineInfo {
     payload: i32,
 }
 
-enum DataChannelEventTarget {
-    Buffered(Vec<DataChannelEvent>),
-    Created(GStreamerWebRtcDataChannel),
-}
-
 pub struct GStreamerWebRtcController {
     webrtc: gstreamer::Element,
     pipeline: gstreamer::Pipeline,
@@ -85,7 +80,7 @@ pub struct GStreamerWebRtcController {
     /// In case we get multiple remote offers, this lets us keep track of which is the newest
     remote_offer_generation: u32,
     _main_loop: glib::MainLoop,
-    data_channels: Arc<Mutex<HashMap<DataChannelId, DataChannelEventTarget>>>,
+    data_channels: Arc<Mutex<HashMap<DataChannelId, GStreamerWebRtcDataChannel>>>,
     next_data_channel_id: Arc<AtomicUsize>,
 }
 
@@ -163,7 +158,12 @@ impl WebRtcControllerBackend for GStreamerWebRtcController {
     fn create_data_channel(&mut self, init: &DataChannelInit) -> WebRtcDataChannelResult {
         let id = self.next_data_channel_id.fetch_add(1, Ordering::Relaxed);
         match GStreamerWebRtcDataChannel::new(&id, &self.webrtc, &self.thread, init) {
-            Ok(channel) => register_data_channel(self.data_channels.clone(), id, channel),
+            Ok(channel) => {
+                // Local creation already runs on the RTC thread. No signal
+                // posted by new() can be delivered until this call returns.
+                self.data_channels.lock().unwrap().insert(id, channel);
+                Ok(id)
+            },
             Err(error) => Err(WebRtcError::Backend(error)),
         }
     }
@@ -171,20 +171,9 @@ impl WebRtcControllerBackend for GStreamerWebRtcController {
     fn close_data_channel(&mut self, id: &DataChannelId) -> WebRtcResult {
         // There is no need to unregister the channel here. It will be unregistered
         // when the data channel backend triggers the on closed event.
-        let mut data_channels = self.data_channels.lock().unwrap();
-        match data_channels.get(id) {
-            Some(ref channel) => match channel {
-                DataChannelEventTarget::Created(channel) => {
-                    channel.close();
-                    Ok(())
-                },
-                DataChannelEventTarget::Buffered(_) => data_channels
-                    .remove(id)
-                    .ok_or(WebRtcError::Backend("Unknown data channel".to_owned()))
-                    .map(|_| ()),
-            },
-            None => Err(WebRtcError::Backend("Unknown data channel".to_owned())),
-        }
+        let channel = self.channel(id)?;
+        channel.close();
+        Ok(())
     }
 
     fn send_data_channel_message(
@@ -192,16 +181,8 @@ impl WebRtcControllerBackend for GStreamerWebRtcController {
         id: &DataChannelId,
         message: &DataChannelMessage,
     ) -> WebRtcResult {
-        match self.data_channels.lock().unwrap().get(id) {
-            Some(ref channel) => match channel {
-                DataChannelEventTarget::Created(channel) => {
-                    channel.send(message);
-                    Ok(())
-                },
-                _ => Ok(()),
-            },
-            None => Err(WebRtcError::Backend("Unknown data channel".to_owned())),
-        }
+        self.channel(id)?.send(message);
+        Ok(())
     }
 
     fn configure(&mut self, stun_server: &str, policy: BundlePolicy) -> WebRtcResult {
@@ -233,26 +214,17 @@ impl WebRtcControllerBackend for GStreamerWebRtcController {
                 self.signaller.on_add_stream(&stream, ty);
             },
             InternalEvent::OnDataChannelEvent(channel_id, event) => {
-                let mut data_channels = self.data_channels.lock().unwrap();
-                match data_channels.get_mut(&channel_id) {
-                    None => {
-                        data_channels
-                            .insert(channel_id, DataChannelEventTarget::Buffered(vec![event]));
-                    },
-                    Some(ref mut channel) => match channel {
-                        &mut &mut DataChannelEventTarget::Buffered(ref mut events) => {
-                            events.push(event);
-                            return Ok(());
-                        },
-                        DataChannelEventTarget::Created(_) => {
-                            if let DataChannelEvent::Close = event {
-                                data_channels.remove(&channel_id);
-                            }
-                            self.signaller
-                                .on_data_channel_event(channel_id, event, &self.thread);
-                        },
-                    },
+                let mut registry = self.data_channels.lock().unwrap();
+                if !registry.contains_key(&channel_id) {
+                    // A state notification can arrive after the close signal.
+                    // IDs are never reused. Do not buffer orphan notifications.
+                    return Ok(());
                 }
+                if matches!(event, DataChannelEvent::Close) {
+                    registry.remove(&channel_id);
+                }
+                drop(registry);
+                self.signaller.on_data_channel_event(channel_id, event, &self.thread);
             },
             InternalEvent::DescriptionAdded(cb, description_type, ty, remote_offer_generation) => {
                 if description_type == DescriptionType::Remote &&
@@ -609,46 +581,18 @@ impl GStreamerWebRtcController {
                     max_packet_life_time: channel.max_packet_lifetime().try_into().ok(),
                     max_retransmits: channel.max_retransmits().try_into().ok(),
                 };
+                // Announce before connecting message callbacks. A peer can
+                // send immediately upon opening. Keep the registry locked
+                // until insertion so the RTC thread can never see a missing
+                // entry or replay the announcement behind the first message.
+                let mut registry = data_channels.lock().unwrap();
+                thread_.internal_event(InternalEvent::OnDataChannelEvent(
+                    id,
+                    DataChannelEvent::NewChannel(properties),
+                ));
                 match GStreamerWebRtcDataChannel::from(&id, channel, &thread_) {
-                    Ok(channel) => {
-                        let mut closed_channel = false;
-                        {
-                            thread_.internal_event(InternalEvent::OnDataChannelEvent(
-                                id,
-                                DataChannelEvent::NewChannel(properties),
-                            ));
-
-                            let mut data_channels = data_channels.lock().unwrap();
-                            if let Some(ref mut channel) = data_channels.get_mut(&id) {
-                                match channel {
-                                    &mut &mut DataChannelEventTarget::Buffered(ref mut events) => {
-                                        for event in events.drain(0..) {
-                                            if let DataChannelEvent::Close = event {
-                                                closed_channel = true
-                                            }
-                                            thread_.internal_event(
-                                                InternalEvent::OnDataChannelEvent(id, event),
-                                            );
-                                        }
-                                    },
-                                    _ => debug_assert!(
-                                        false,
-                                        "Trying to register a data channel with an existing ID"
-                                    ),
-                                }
-                            }
-                            data_channels.remove(&id);
-                        }
-                        if !closed_channel &&
-                            register_data_channel(data_channels.clone(), id, channel).is_err()
-                        {
-                            warn!("Could not register data channel {:?}", id);
-                            return None;
-                        }
-                    },
-                    Err(error) => {
-                        warn!("Could not create data channel {:?}", error);
-                    },
+                    Ok(channel) => { registry.insert(id, channel); },
+                    Err(error) => warn!("Could not create data channel {:?}", error),
                 }
                 None
             });
@@ -813,19 +757,10 @@ fn candidate(values: &[glib::Value]) -> IceCandidate {
     }
 }
 
-fn register_data_channel(
-    registry: Arc<Mutex<HashMap<DataChannelId, DataChannelEventTarget>>>,
-    id: DataChannelId,
-    channel: GStreamerWebRtcDataChannel,
-) -> WebRtcDataChannelResult {
-    if registry.lock().unwrap().contains_key(&id) {
-        return Err(WebRtcError::Backend(
-            "Could not register data channel. ID collision".to_owned(),
-        ));
+impl GStreamerWebRtcController {
+    fn channel(&self, id: &DataChannelId) -> Result<GStreamerWebRtcDataChannel, WebRtcError> {
+        // Never call into GStreamer while holding the registry lock.
+        self.data_channels.lock().unwrap().get(id).cloned()
+            .ok_or_else(|| WebRtcError::Backend("Unknown data channel".to_owned()))
     }
-    registry
-        .lock()
-        .unwrap()
-        .insert(id, DataChannelEventTarget::Created(channel));
-    Ok(id)
 }
