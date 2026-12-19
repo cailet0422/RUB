@@ -668,7 +668,10 @@ impl<'a> BoxFragmentWithStyle<'a> {
         }
     }
 
-    pub(crate) fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
+    pub(crate) fn scrollable_overflow_for_parent(
+        &self,
+        reference: crate::motion::Reference<'_>,
+    ) -> PhysicalRect<Au> {
         let style = self.style();
         let mut overflow = self.border_rect();
         if !style.establishes_scroll_container(self.base.flags) {
@@ -703,7 +706,7 @@ impl<'a> BoxFragmentWithStyle<'a> {
         //
         // TODO(stevennovaryo): We are supposed to handle perspective transform and 3d
         // contexts, but it is yet to happen.
-        self.calculate_transform_matrix(&self.border_rect())
+        self.calculate_transform_matrix(&self.border_rect(), reference)
             .and_then(|transform| {
                 transform.outer_transformed_rect(&overflow.to_webrender().to_rect())
             })
@@ -771,7 +774,10 @@ impl<'a> BoxFragmentWithStyle<'a> {
                 .iter()
                 .fold(physical_padding_rect, |acc, child| {
                     let scrollable_overflow_from_child = child
-                        .scrollable_overflow_for_parent()
+                        .scrollable_overflow_for_parent_in(crate::motion::Reference {
+                            parent: Some(self.box_fragment),
+                            size: self.content_rect().size,
+                        })
                         .translate(content_origin);
 
                     // Note that this doesn't just exclude the wholly unreachable

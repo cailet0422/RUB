@@ -112,7 +112,10 @@ impl FragmentTree {
                         return overflow;
                     }
 
-                    overflow.union(&fragment.scrollable_overflow_for_parent())
+                    overflow.union(&fragment.scrollable_overflow_for_parent_in(crate::motion::Reference {
+                        parent: None,
+                        size: self.initial_containing_block.size,
+                    }))
                 });
 
         // Ensure that scrollable overflow that is unreachable is not included in the final

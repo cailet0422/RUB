@@ -56,7 +56,11 @@ use crate::geom::{
 use crate::style_ext::{ComputedValuesExt, TransformExt};
 
 #[derive(Clone)]
-pub(crate) struct ContainingBlock {
+pub(crate) struct ContainingBlock<'a> {
+    /// A borrowed reference for motion paths. No ownership or per-fragment
+    /// geometry is needed for the common case of offset-path: none.
+    reference: Option<&'a BoxFragment>,
+
     /// The SpatialId of the spatial node that contains the children
     /// of this containing block.
     scroll_node_id: ScrollTreeNodeId,
@@ -83,7 +87,7 @@ pub(crate) struct ContainingBlock {
     established_scroll_frame: bool,
 }
 
-impl ContainingBlock {
+impl ContainingBlock<'_> {
     pub(crate) fn new(
         rect: PhysicalRect<Au>,
         scroll_node_id: ScrollTreeNodeId,
@@ -93,6 +97,7 @@ impl ContainingBlock {
         established_scroll_frame: bool,
     ) -> Self {
         ContainingBlock {
+            reference: None,
             scroll_node_id,
             scroll_frame_size,
             clip_id,
@@ -110,7 +115,7 @@ impl ContainingBlock {
     }
 }
 
-pub(crate) type ContainingBlockInfo<'a> = ContainingBlockManager<'a, ContainingBlock>;
+pub(crate) type ContainingBlockInfo<'a> = ContainingBlockManager<'a, ContainingBlock<'a>>;
 
 /// Information that is passed down during stacking context tree construction
 /// that does not apply per-containing block, but per-box.
@@ -748,7 +753,7 @@ impl BoxFragment {
         parent_info: &StackingContextParentInfo,
     ) {
         let reference_frame_data =
-            match self.transform_reference_frame_data_if_necessary(&containing_block.rect) {
+            match self.transform_reference_frame_data_if_necessary(containing_block) {
                 Some(reference_frame_data) => reference_frame_data,
                 None => {
                     return self.build_stacking_context_tree_maybe_creating_stacking_context(
@@ -1022,7 +1027,7 @@ impl BoxFragmentWithStyle<'_> {
         let content_rect = self
             .content_rect()
             .translate(containing_block.rect.origin.to_vector());
-        let containing_block_for_descendants = ContainingBlock::new(
+        let mut containing_block_for_descendants = ContainingBlock::new(
             content_rect,
             new_scroll_node_id,
             new_scroll_frame_size,
@@ -1030,6 +1035,8 @@ impl BoxFragmentWithStyle<'_> {
             containing_block.accumulated_reference_frame_offset,
             established_scroll_frame,
         );
+
+        containing_block_for_descendants.reference = Some(self.box_fragment);
 
         // Create a new `ContainingBlockInfo` for descendants depending on
         // whether or not this fragment establishes a containing block for
@@ -1445,15 +1452,18 @@ impl BoxFragment {
     /// building it.
     fn transform_reference_frame_data_if_necessary(
         &self,
-        containing_block_rect: &PhysicalRect<Au>,
+        containing_block: &ContainingBlock<'_>,
     ) -> Option<ReferenceFrameData> {
         if !self.style().has_effective_transform(self.base.flags) {
             return None;
         }
 
         let relative_border_rect = self.border_rect();
-        let border_rect = relative_border_rect.translate(containing_block_rect.origin.to_vector());
-        let transform = self.calculate_transform_matrix(&border_rect)?;
+        let border_rect = relative_border_rect.translate(containing_block.rect.origin.to_vector());
+        let transform = self.calculate_transform_matrix(&border_rect, crate::motion::Reference {
+            parent: containing_block.reference,
+            size: containing_block.rect.size,
+        })?;
         Some(ReferenceFrameData {
             origin: border_rect.origin,
             transform,
@@ -1467,9 +1477,10 @@ impl BoxFragment {
     }
 
     /// Returns the 4D matrix representing this fragment's transform.
-    pub fn calculate_transform_matrix(
+    pub(crate) fn calculate_transform_matrix(
         &self,
         border_rect: &Rect<Au, CSSPixel>,
+        reference: crate::motion::Reference<'_>,
     ) -> Option<LayoutTransform> {
         let style = self.style();
         let list = &style.get_box().transform;
@@ -1501,10 +1512,7 @@ impl BoxFragment {
         let transform_base = list
             .to_transform_3d_matrix(Some(&length_rect.to_untyped()))
             .ok()?;
-        let transform = LayoutTransform::from_untyped(&transform_base.0)
-            .then_rotate(rotate.0, rotate.1, rotate.2, angle)
-            .then_scale(scale.0, scale.1, scale.2)
-            .then(&translation);
+        let mut transform = LayoutTransform::from_untyped(&transform_base.0);
 
         let transform_origin = &style.get_box().transform_origin;
         let transform_origin_x = transform_origin
@@ -1517,6 +1525,21 @@ impl BoxFragment {
             .to_f32_px();
         let transform_origin_z = transform_origin.depth.px();
 
+        // CSS Transforms 2 composes translate, rotate, scale, offset, transform.
+        // Euclid's then_* methods apply to a point in the reverse order.
+        if !matches!(style.get_box().offset_path, style::values::computed::OffsetPath::None) &&
+            let Some(offset) = crate::motion::transform(
+                self,
+                reference,
+                LayoutPoint::new(transform_origin_x, transform_origin_y),
+            )
+        {
+            transform = transform.then(&offset);
+        }
+        let transform = transform
+            .then_scale(scale.0, scale.1, scale.2)
+            .then_rotate(rotate.0, rotate.1, rotate.2, angle)
+            .then(&translation);
         Some(transform.change_basis(transform_origin_x, transform_origin_y, transform_origin_z))
     }
 

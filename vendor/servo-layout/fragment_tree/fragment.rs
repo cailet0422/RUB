@@ -251,12 +251,19 @@ impl Fragment {
     }
 
     pub(crate) fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
+        self.scrollable_overflow_for_parent_in(crate::motion::Reference::default())
+    }
+
+    pub(crate) fn scrollable_overflow_for_parent_in(
+        &self,
+        reference: crate::motion::Reference<'_>,
+    ) -> PhysicalRect<Au> {
         match self {
             Fragment::LayoutRoot(layout_root) => {
-                layout_root.inner().scrollable_overflow_for_parent()
+                layout_root.inner().scrollable_overflow_for_parent_in(reference)
             },
             Fragment::Box(fragment) | Fragment::Float(fragment) => {
-                fragment.with_style().scrollable_overflow_for_parent()
+                fragment.with_style().scrollable_overflow_for_parent(reference)
             },
             Fragment::Positioning(fragment) => fragment.scrollable_overflow_for_parent(),
             Fragment::Text(fragment) => fragment.scrollable_overflow_for_parent(),

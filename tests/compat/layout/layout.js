@@ -92,7 +92,105 @@ function subgrids() {
   });
 }
 
+function motionPaths() {
+  const path = "path('M10 20H110')";
+  const target = (style, parentStyle = "") => {
+    const container = box("position:relative;width:300px;height:160px;" + parentStyle, "<div></div>");
+    Object.assign(container.firstChild.style, {
+      position:"absolute", left:"30px", top:"40px", width:"20px", height:"10px",
+      offsetAnchor:"0 0", transformOrigin:"0 0",
+    });
+    container.firstChild.style.cssText += ";" + style;
+    return container.firstChild;
+  };
+  const measure = (value, distance, style = "", parent = "") =>
+    metrics(target("offset-path:" + value + ";offset-distance:" + distance + ";" + style, parent));
+  sample("motion.path", [90,60,20,10], () => measure(path, "50%"));
+  sample("motion.path-clamp", [[40,60,20,10],[140,60,20,10]], () =>
+    ["-5%","200%"].map(d => measure(path, d)));
+  sample("motion.path-moveto", [130,58,10,20], () =>
+    measure("path('M0 0h2M110 15v8')","50%"));
+  sample("motion.path-loop", [[30,30,10,20],[40,40,20,10]], () =>
+    ["-12.5%","112.5%"].map(d => measure("path('M0 0H20V20H0Z')",d)));
+  sample("motion.path-reverse", [70,50,20,10], () => measure(path,"50%","offset-rotate:reverse"));
+  sample("motion.path-center", [80,55,20,10], () =>
+    measure(path, "50%","offset-anchor:auto;transform-origin:center"));
+  sample("motion.anchor", [70,55,20,10], () =>
+    measure(path,"50%","offset-anchor:right center;transform-origin:4px 3px"));
+  sample("motion.path-cubic", [80,115,20,10], () =>
+    measure("path('M0 0 C0 100 100 100 100 0')","50%"));
+  sample("motion.path-quadratic", [80,90,20,10], () =>
+    measure("path('M0 0 Q50 100 100 0')","50%"));
+  sample("motion.path-arc", [80,40,20,10], () =>
+    measure("path('M0 50 A50 50 0 0 1 100 50')","50%"));
+  sample("motion.shape", [65,20,20,10], () =>
+    measure("shape(from 15px 20px,hline by 100px)","50%"));
+  sample("motion.shape-percent", [75,80,20,10], () =>
+    measure("shape(from 0 50%,hline to 50%)","50%"));
+  sample("motion.ray", [190,80,20,10], () => measure("ray(90deg)","50%"));
+  sample("motion.ray-auto", [60,40,20,10], () =>
+    measure("ray(90deg)","100%","offset-position:auto"));
+  sample("motion.ray-contain", [290,80,20,10], () =>
+    measure("ray(90deg sides contain)","100%"));
+  sample("motion.ray-at", [80,20,20,10], () =>
+    measure("ray(90deg sides at 20px 20px)","60px"));
+  sample("motion.ray-negative", [120,80,20,10], () => measure("ray(90deg)","-30px"));
+  sample("motion.circle", [110,60,10,20], () => measure("circle(40px)","50%"));
+  sample("motion.ellipse", [130,110,20,10], () => measure("ellipse(60px 40px)","25%"));
+  sample("motion.inset", [22,10,20,10], () => measure("inset(10px 12px)","10px"));
+  sample("motion.round-rect", [30,10,20,10], () => measure("inset(10px round 20px)","0%"));
+  sample("motion.polygon", [90,50,10,20], () =>
+    measure("polygon(0% 0%,100px 0,100px 100px,0 100px)","37.5%"));
+  for (const [name,expected] of [["border-box",310],["padding-box",306],["content-box",300]]) {
+    sample("motion." + name, [expected,expected - 130,10,20], () =>
+      measure(name,"50%","","border:4px solid;padding:6px"));
+  }
+  sample("motion.transform-order", [63,204,10,40], () =>
+    measure("path('M0 0H100')","50%","translate:43px 24px;rotate:90deg;scale:2 1;transform:translateX(20px)"));
+  sample("motion.dynamic-distance", [40,130,40], () => {
+    const el = target("offset-path:" + path);
+    return ["0%","90%","0%"].map(value => { el.style.offsetDistance = value; return x(el); });
+  });
+  sample("motion.remove-path", [40,30,40], () => {
+    const el = target("");
+    return [path,"none",path].map(value => { el.style.offsetPath = value; return x(el); });
+  });
+  sample("motion.overflow", [370,300], () => {
+    const el = target("offset-path:path('M0 0H320');offset-distance:100%","overflow:auto");
+    const a = el.parentElement.scrollWidth;
+    el.style.offsetPath = "none";
+    return [a,el.parentElement.scrollWidth];
+  });
+  for (const [property, original, changed] of [
+    ["width","340px","20px"],
+    ["transform","translateX(320px)","none"],
+    ["translate","320px","none"],
+  ]) {
+    sample("overflow.absolute-" + property, [370,300,370,300], () => {
+      const el = target("", "overflow:auto");
+      return [original,changed,original,changed].map(value => {
+        el.style[property] = value;
+        return el.parentElement.scrollWidth;
+      });
+    });
+  }
+  sample("motion.hit-testing", [true,false], () => {
+    const el = target("visibility:visible;background:green;z-index:100;offset-path:" + path + ";offset-distance:50%");
+    return [[99,65],[35,45]].map(([x,y]) => document.elementFromPoint(x,y) === el);
+  });
+  sample("motion.animation", [65,115], () => {
+    const el = target("offset-path:" + path);
+    const animation = el.animate([{offsetDistance:"0%"},{offsetDistance:"100%"}], {duration:100,fill:"both"});
+    animation.pause();
+    const positions = [25,75].map(t => { animation.currentTime = t; return x(el); });
+    animation.cancel();
+    return positions;
+  });
+  probe.replaceChildren();
+}
+
 function extended() {
+  motionPaths();
   const single = "display:grid;grid-template-columns:subgrid;grid-column:1/-1;";
   const tracks = "display:grid;width:96px;grid-template-columns:20px 40px 30px;gap:3px";
   const sub = (parent = tracks, style = "", content = "<i></i>") =>
