@@ -186,9 +186,11 @@ fn supports_flow_direction_change<E: TElement>(
             )))
         // Floats and atomic inlines use the same independent layout path.
         // A horizontal grid passes its resolved physical area to the item.
-        // Leave intrinsic item sizing and flex-parent sizing on the fallback.
+        // A positioned child is out of flow and contributes no intrinsic
+        // size to its flex or grid parent. Keep in-flow flex items gated.
         && (fixed || !style.get_float().is_floating())
         && (!parent.get_display().is_item_container()
+            || (fixed && style.get_box().get_position().is_absolutely_positioned())
             || (fixed && parent.writing_mode.is_horizontal()
                 && matches!(*parent.get_display(), Display::Grid | Display::InlineGrid)))
         && (fixed || supports_orthogonal_auto_size(element, style, parent))

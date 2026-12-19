@@ -299,6 +299,33 @@ function extended() {
     output.push(metrics(child));
     return output;
   });
+  // A positioned flex child uses its own writing direction for self-start.
+  for (const mode of ["vertical-lr","vertical-rl"]) {
+    for (const dir of ["ltr","rtl"]) {
+      const edge = dir === "ltr" ? 0 : 166;
+      sample(["logical.absolute-self",mode,dir].join("."),
+        ["horizontal-tb",edge,166-edge], () => {
+          const flex = box("position:relative;display:flex;width:200px;height:110px;writing-mode:" +
+            mode, '<div style="position:absolute;writing-mode:horizontal-tb;width:34px;' +
+            'height:24px;align-self:self-start;direction:' + dir + '"></div>');
+          const item = flex.firstChild;
+          const first = x(item);
+          item.style.alignSelf = "self-end";
+          return [getComputedStyle(item).writingMode,first,x(item)];
+        });
+    }
+  }
+  sample("logical.absolute-ratio-clamp", [[100,50],[80,50],[24,12]], () => {
+    const host = box("position:relative;width:180px;height:70px",
+      '<div style="position:absolute;inset:10px;aspect-ratio:2;place-self:stretch start"></div>');
+    const item = host.firstChild;
+    const measure = () => [w(item),h(item)];
+    const initial = measure();
+    item.style.maxWidth = "80px";
+    const clamped = measure();
+    host.style.height = "32px";
+    return [initial,clamped,measure()];
+  });
   // Inter-element spaces at font-size:0 must not add a glyph advance
   // or force an extra line when two atomic boxes fit exactly.
   for (const mode of ["vertical-lr", "vertical-rl"]) {

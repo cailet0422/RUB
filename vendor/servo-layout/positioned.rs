@@ -888,6 +888,8 @@ impl HoistedAbsolutelyPositionedBox {
             Box::new(LayoutRootLayoutInputs {
                 fully_adjusted_static_position_rect,
                 resolved_alignment: self.resolved_alignment,
+                align_self: original.get_align_self().0,
+                justify_self: original.get_justify_self().0,
                 containing_block_size: containing_block.size,
                 containing_block_style: containing_block.style.clone(),
                 containing_block_origin,
@@ -1041,9 +1043,25 @@ impl IndependentFormattingContext {
             self.inline_content_sizes(layout_context, &constraint_space)
                 .sizes
         };
+        // For a non-replaced auto-sized box, a definite block size can
+        // determine the inline size through its preferred aspect ratio.
+        // A stretched inline axis already has its own constraint. Preserve
+        // the ordinary min/max clamps, including border-box adjustments.
+        let mut inline_automatic_size = inline_axis_solver.automatic_size();
+        if !is_table_or_replaced &&
+            inline_axis_solver.computed_sizes.preferred.is_initial() &&
+            matches!(inline_automatic_size, Size::FitContent) &&
+            containing_block_writing_mode.is_vertical() == style.writing_mode.is_vertical() &&
+            let Some(ratio) = preferred_aspect_ratio &&
+            let Some(block) = tentative_block_size.to_definite()
+        {
+            inline_automatic_size = Size::Numeric(
+                ratio.compute_dependent_size(LogicalAxis::Inline, block).max(Au::zero()),
+            );
+        }
         let inline_size = inline_axis_solver.computed_sizes.resolve(
             LogicalAxis::Inline,
-            inline_axis_solver.automatic_size(),
+            inline_automatic_size,
             Au::zero,
             inline_stretch_size,
             get_inline_content_size,
@@ -1498,6 +1516,10 @@ pub(crate) struct LayoutRootLayoutInputs {
     /// The resolved alignment to use when laying out the absolute. This comes from the
     /// original box.
     resolved_alignment: Option<LogicalVec2<AlignFlags>>,
+    /// Alignment for a flex or grid child was resolved with the parent.
+    /// Remember its inputs without retaining another full style.
+    align_self: AlignFlags,
+    justify_self: AlignFlags,
     /// This is the containing block size of the absolute's containing block. This is
     /// stored here because it's easier to access than the parent box.
     containing_block_size: LogicalVec2<Au>,
@@ -1530,6 +1552,15 @@ impl LayoutRootLayoutInputs {
         context: &IndependentFormattingContext,
         shared_fragment: &ArcRefCell<HoistedSharedFragment>,
     ) -> Result<(), ()> {
+        // The cached static alignment is only valid until the child
+        // changes either property. Let the parent resolve the new value
+        // with the correct flex or grid axes. Flow blocks read live style.
+        if self.resolved_alignment.is_some() &&
+            (self.align_self != context.style().get_align_self().0 ||
+                self.justify_self != context.style().get_justify_self().0)
+        {
+            return Err(());
+        }
         let containing_block = DefiniteContainingBlock {
             size: self.containing_block_size,
             style: &self.containing_block_style,

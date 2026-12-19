@@ -13,7 +13,7 @@ python3 -B tests/compat/layout/run.py target/release/rub --extended --json /tmp/
 ```
 
 The default suite has 130 checks. Pass `--extended` to either browser to
-include 72 more geometry and mutation checks and 12 more screenshot checks.
+include 77 more geometry and mutation checks and 12 more screenshot checks.
 These cover subgrid line limits and alignment, large gaps, the last-baseline
 fallback for a single item, `:has()` with an ancestor outside the subject,
 writing-mode changes and percentage sizing inside an orthogonal block.
