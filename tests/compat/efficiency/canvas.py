@@ -89,7 +89,7 @@ def main():
     for name in failed:
         print("FAIL", name)
     if args.bench:
-        for field in ("timings", "writes", "updates", "shadows"):
+        for field in ("timings", "writes", "updates", "sparse", "shadows"):
             if field not in result:
                 continue
             timings = result[field]

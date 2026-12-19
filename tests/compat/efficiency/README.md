@@ -84,7 +84,11 @@ Combining `--bench` and `--writes` also times three batches of three full
 512 × 512 replacements. Each replacement follows a fill and ends with
 a single-pixel readback to wait for rendering.
 The `--incremental` benchmark uses the same 512 × 512 canvas and reads
-one pixel after each 12 × 12 update.
+one pixel after each 12 × 12 update. A second measurement moves a 32 × 20
+highlight around a 1024 × 640 canvas, then clears its interior. Each of
+three batches does four fills and four clears, reading one pixel after
+each operation. The checks also cover clipped and transformed updates,
+edges, fractional coverage, transparency and non-default compositing.
 
 The optional WPT suite uses the same pinned checkout or fixture database
 as the shared WPT runner. It contains 99 scripted pages for clearRect,

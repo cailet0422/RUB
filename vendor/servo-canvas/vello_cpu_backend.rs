@@ -280,10 +280,49 @@ impl VelloCPUDrawTarget {
         bytemuck::cast_vec(vec![color.premultiply().to_rgba8(); size.to_usize().area()])
     }
 
+    fn has_clip(&self) -> bool {
+        self.rasterizer.active.as_ref().is_some_and(|r| !r.clips.is_empty())
+    }
+
+    // A small pixel-aligned update after a read or present need not schedule
+    // a full raster pass. Keep queued draws and larger fills together in
+    // Vello so it can still batch them and cull obscured geometry.
+    fn try_write_rect(
+        &mut self,
+        rect: &Rect<f32>,
+        transform: Transform2D<f64>,
+        color: impl FnOnce() -> peniko::color::PremulRgba8,
+    ) -> bool {
+        const MAX_PIXELS: f64 = 64.0 * 64.0;
+        if self.state != State::Rendered || self.has_clip() || transform != Transform2D::identity() {
+            return false;
+        }
+        let rect: Rect<f64> = rect.cast();
+        if !rect.is_finite() || rect.is_empty() || rect.round() != rect {
+            return false;
+        }
+        let viewport = Rect::from_size(self.size.cast());
+        let Some(rect) = rect.intersection(&viewport) else {
+            return true;
+        };
+        if rect.area() > MAX_PIXELS {
+            return false;
+        }
+        let rect = rect.to_usize();
+        let color = color();
+        let stride = usize::from(self.size.width);
+        let pixels = self.backing.writable(self.size).data_mut();
+        for y in rect.min_y()..rect.max_y() {
+            let start = y * stride + rect.min_x();
+            pixels[start..start + rect.size.width].fill(color);
+        }
+        true
+    }
+
     fn covers_viewport(&self, rect: &Rect<f32>, transform: Transform2D<f64>) -> bool {
         // A clip can have holes, and a rotated or skewed rectangle can miss
         // corners even if its bounding box covers the entire viewport.
-        if self.rasterizer.active.as_ref().is_some_and(|r| !r.clips.is_empty()) ||
+        if self.has_clip() ||
             transform.m12 != 0.0 ||
             transform.m21 != 0.0
         {
@@ -343,6 +382,9 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         }
         if self.covers_viewport(rect, transform) {
             self.replace_contents(State::Blank);
+            return;
+        }
+        if self.try_write_rect(rect, transform, || peniko::color::PremulRgba8::from_u32(0)) {
             return;
         }
         let (rasterizer, _) = self.ensure_drawing();
@@ -519,11 +561,18 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         if composition_options.alpha == 1.0 &&
             composition_options.composition_operation == CompositionOrBlending::default() &&
             let FillOrStrokeStyle::Color(color) = &style &&
-            color.alpha == 1.0 &&
-            self.covers_viewport(rect, transform)
+            color.alpha == 1.0
         {
-            self.replace_contents(State::Solid((*color).convert()));
-            return;
+            if self.covers_viewport(rect, transform) {
+                self.replace_contents(State::Solid((*color).convert()));
+                return;
+            }
+            if self.try_write_rect(rect, transform, || {
+                let solid: peniko::Color = (*color).convert();
+                solid.premultiply().to_rgba8()
+            }) {
+                return;
+            }
         }
         let (rasterizer, _) = self.ensure_drawing();
         rasterizer.with_composition(composition_options.composition_operation, |self_| {
