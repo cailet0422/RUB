@@ -6,6 +6,7 @@ use std::cell::Cell;
 
 use dom_struct::dom_struct;
 use html5ever::{LocalName, QualName, local_name, namespace_url, ns};
+use indexmap::IndexSet;
 use js::context::{JSContext, NoGC};
 use malloc_size_of::MallocSizeOf;
 use script_bindings::dom::UnrootedDom;
@@ -511,30 +512,20 @@ impl HTMLCollectionMethods<crate::DomTypeHolder> for HTMLCollection {
 
     /// <https://dom.spec.whatwg.org/#interface-htmlcollection>
     fn SupportedPropertyNames(&self, no_gc: &NoGC) -> Vec<DOMString> {
-        // Step 1
-        let mut result = vec![];
-
-        // Step 2
+        // Deduplicate atoms in insertion order without rescanning all earlier
+        // names for every form control in the document.
+        let mut names = IndexSet::new();
         for elem in self.elements_iter(no_gc) {
-            // Step 2.1
-            if let Some(id_atom) = elem.get_id() {
-                let id_str = TracedDOMString::from(id_atom).root();
-                if !result.contains(&id_str) {
-                    result.push(id_str);
-                }
+            if let Some(id) = elem.get_id() {
+                names.insert(id);
             }
-            // Step 2.2
-            if *elem.namespace() == ns!(html) &&
-                let Some(name_atom) = elem.get_name()
-            {
-                let name_str = TracedDOMString::from(name_atom).root();
-                if !result.contains(&name_str) {
-                    result.push(name_str)
-                }
+            if *elem.namespace() == ns!(html) && let Some(name) = elem.get_name() {
+                names.insert(name);
             }
         }
-
-        // Step 3
-        result
+        names
+            .into_iter()
+            .map(|name| TracedDOMString::from(name).root())
+            .collect()
     }
 }

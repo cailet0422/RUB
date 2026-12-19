@@ -168,9 +168,8 @@ partial interface Document {
   [CEReactions]
   attribute [LegacyNullToEmptyString] DOMString fgColor;
 
-  // https://github.com/servo/servo/issues/8715
-  // [CEReactions, LegacyNullToEmptyString]
-  // attribute DOMString linkColor;
+  [CEReactions]
+  attribute [LegacyNullToEmptyString] DOMString linkColor;
 
   // https://github.com/servo/servo/issues/8716
   // [CEReactions, LegacyNullToEmptyString]
@@ -193,8 +192,8 @@ partial interface Document {
   undefined captureEvents();
   undefined releaseEvents();
 
-  // Tracking issue for document.all: https://github.com/servo/servo/issues/7396
-  // readonly attribute HTMLAllCollection all;
+  [SameObject]
+  readonly attribute HTMLAllCollection all;
 };
 
 // https://fullscreen.spec.whatwg.org/#api

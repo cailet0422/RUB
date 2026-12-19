@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Vertical root flow</title>
+<style>
+  html { writing-mode:vertical-rl }
+  html,body { margin:0; background:#f0f2f6; overflow:hidden }
+  section { inline-size:92px; block-size:52px }
+  div { width:22px; height:92px; background:#1569d4 }
+  div + div { width:30px; background:#18b875 }
+</style>
+<section><div></div><div></div></section>

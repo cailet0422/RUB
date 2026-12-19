@@ -26,6 +26,7 @@ use servo_media_player::metadata::Metadata;
 use servo_media_player::video::VideoFrameRenderer;
 use servo_media_player::{
     PlaybackState, Player, PlayerError, PlayerEvent, SeekLock, SeekLockMsg, StreamType,
+    VideoPlaybackCounters,
 };
 use servo_media_streams::registry::{MediaStreamId, get_stream};
 use servo_media_traits::{BackendMsg, ClientContextId, MediaInstance};
@@ -33,6 +34,7 @@ use servo_media_traits::{BackendMsg, ClientContextId, MediaInstance};
 use super::BACKEND_BASE_TIME;
 use crate::media_stream::GStreamerMediaStream;
 use crate::media_stream_source::{ServoMediaStreamSrc, register_servo_media_stream_src};
+use crate::frame_cache::FrameCache;
 use crate::render::GStreamerRender;
 use crate::source::{ServoSrc, register_servo_src};
 
@@ -136,6 +138,65 @@ impl MallocSizeOf for PlayerSource {
     }
 }
 
+/// GstBaseSink resets its cumulative stats on e.g. PLAYING -> PAUSED,
+/// FLUSH_START and SEGMENT. Instead of polling a resettable counter, observe
+/// the individual drop notifications at the point the stats are updated.
+/// GstPlay keeps its own bus handler. The signal never consumes messages.
+struct VideoDropObserver {
+    bus: gstreamer::Bus,
+    handler: Option<glib::SignalHandlerId>,
+}
+
+impl VideoDropObserver {
+    fn new(
+        pipeline: &gstreamer::Element,
+        sink: &gstreamer_app::AppSink,
+        counters: Arc<VideoPlaybackCounters>,
+    ) -> Option<Self> {
+        let bus = pipeline.bus()?;
+        let sink = sink.downgrade();
+        let handler = bus.connect_sync_message(Some("qos"), move |_, message| {
+            let gstreamer::MessageView::Qos(qos) = message.view() else {
+                return;
+            };
+            let Some(source) = message.src() else {
+                return;
+            };
+            // The decoder, raw video conversion filters and sink each post
+            // one message when dropping a buffer. Discarded frames cannot
+            // reach later stages. Do not count audio, upstream QoS
+            // events propagated upstream, or the cumulative "dropped" value.
+            if !source.is::<gstreamer_video::VideoDecoder>()
+                && !source.is::<gstreamer_video::VideoFilter>()
+                && !sink
+                    .upgrade()
+                    .is_some_and(|sink| sink.upcast_ref::<gstreamer::Object>() == source)
+            {
+                return;
+            }
+            if matches!(qos.dropped(), gstreamer::GenericFormattedValue::Buffers(Some(n))
+                if n != gstreamer::format::Buffers::default())
+            {
+                counters.record_dropped();
+            }
+        });
+        bus.enable_sync_message_emission();
+        Some(Self {
+            bus,
+            handler: Some(handler),
+        })
+    }
+}
+
+impl Drop for VideoDropObserver {
+    fn drop(&mut self) {
+        if let Some(handler) = self.handler.take() {
+            self.bus.disconnect(handler);
+            self.bus.disable_sync_message_emission();
+        }
+    }
+}
+
 #[derive(MallocSizeOf)]
 struct PlayerInner {
     #[ignore_malloc_size_of = "External Type"]
@@ -150,11 +211,17 @@ struct PlayerInner {
     source: Option<PlayerSource>,
     #[ignore_malloc_size_of = "External Type"]
     video_sink: gstreamer_app::AppSink,
+    #[ignore_malloc_size_of = "GStreamer bus signal registration"]
+    _video_drops: Option<VideoDropObserver>,
+    #[ignore_malloc_size_of = "Shared raw frames subject to a global byte budget"]
+    frame_cache: Arc<Mutex<FrameCache>>,
     input_size: u64,
     seekable: bool,
     #[ignore_malloc_size_of = "External Type"]
     play_state: gstreamer_play::PlayState,
     paused: Cell<bool>,
+    #[conditional_malloc_size_of]
+    at_eos: Arc<AtomicBool>,
     can_resume: Cell<bool>,
     playback_rate: Cell<f64>,
     muted: Cell<bool>,
@@ -242,13 +309,16 @@ impl PlayerInner {
         }
 
         self.paused.set(false);
+        self.at_eos.store(false, Ordering::Release);
         self.can_resume.set(false);
         self.player.play();
         Ok(())
     }
 
     pub fn stop(&mut self) -> Result<(), PlayerError> {
+        self.frame_cache.lock().unwrap().set_playing(false);
         self.player.stop();
+        self.at_eos.store(false, Ordering::Release);
         self.paused.set(true);
         self.can_resume.set(false);
         self.last_metadata = None;
@@ -262,8 +332,15 @@ impl PlayerInner {
         }
 
         self.paused.set(true);
-        self.can_resume.set(true);
-        self.player.pause();
+        self.frame_cache.lock().unwrap().set_playing(false);
+        // GstPlay is already stopped at EOS. gst_play_pause_internal()
+        // seeks an ended pipeline back to zero, replacing the final frame
+        // and starting a new fetch without a playback request.
+        let ended = self.at_eos.load(Ordering::Acquire);
+        self.can_resume.set(!ended);
+        if !ended {
+            self.player.pause();
+        }
         Ok(())
     }
 
@@ -303,6 +380,11 @@ impl PlayerInner {
             return Err(PlayerError::SeekOutOfRange);
         }
 
+        // When the page explicitly seeks away from EOS, restore the
+        // paused target before seeking so that a seek alone does not play.
+        if self.at_eos.swap(false, Ordering::AcqRel) && self.paused.get() {
+            self.player.pause();
+        }
         let time = time * 1_000_000_000.;
         self.player
             .seek(gstreamer::ClockTime::from_nseconds(time as u64));
@@ -488,6 +570,8 @@ pub struct GStreamerPlayer {
     audio_renderer: Option<Arc<Mutex<dyn AudioRenderer>>>,
     #[ignore_malloc_size_of = "External Type"]
     video_renderer: Option<Arc<Mutex<dyn VideoFrameRenderer>>>,
+    #[ignore_malloc_size_of = "Shared media element playback counters"]
+    video_counters: Option<Arc<VideoPlaybackCounters>>,
     /// Indicates whether the setup was succesfully performed and
     /// we are ready to consume a/v data.
     #[conditional_malloc_size_of]
@@ -595,6 +679,7 @@ impl GStreamerPlayer {
             inner: RefCell::new(None),
             observer: Arc::new(Mutex::new(observer)),
             audio_renderer,
+            video_counters: video_renderer.as_ref().map(|_| Arc::default()),
             video_renderer,
             is_ready: Arc::new(Once::new()),
             stream_type,
@@ -762,6 +847,9 @@ impl GStreamerPlayer {
         }
 
         let video_sink = self.render.lock().unwrap().setup_video_sink(&pipeline)?;
+        let video_drops = self.video_counters.as_ref().and_then(|counters| {
+            VideoDropObserver::new(&pipeline, &video_sink, counters.clone())
+        });
 
         // There's a known bug in gstreamer that may cause a wrong transition
         // to the ready state while setting the uri property:
@@ -795,6 +883,8 @@ impl GStreamerPlayer {
             player.set_video_track_enabled(false);
         }
 
+        let frame_cache = Arc::new(Mutex::new(FrameCache::default()));
+        let at_eos = Arc::new(AtomicBool::new(false));
         *self.inner.borrow_mut() = Some(Arc::new(Mutex::new(PlayerInner {
             player,
             signal_adapter: signal_adapter.clone(),
@@ -803,10 +893,13 @@ impl GStreamerPlayer {
             mse_volume,
             source: None,
             video_sink,
+            _video_drops: video_drops,
+            frame_cache: frame_cache.clone(),
             input_size: 0,
             seekable: true,
             play_state: gstreamer_play::PlayState::Stopped,
             paused: Cell::new(DEFAULT_PAUSED),
+            at_eos: at_eos.clone(),
             can_resume: Cell::new(DEFAULT_CAN_RESUME),
             playback_rate: Cell::new(DEFAULT_PLAYBACK_RATE),
             muted: Cell::new(DEFAULT_MUTED),
@@ -822,13 +915,18 @@ impl GStreamerPlayer {
         let inner = inner.as_ref().unwrap();
         let observer = self.observer.clone();
         // Handle `end-of-stream` signal.
+        let cache = frame_cache.clone();
         signal_adapter.connect_end_of_stream(move |_| {
+            cache.lock().unwrap().set_playing(false);
+            at_eos.store(true, Ordering::Release);
             let _ = notify!(observer, PlayerEvent::EndOfStream);
         });
 
         let observer = self.observer.clone();
         // Handle `error` signal
+        let cache = frame_cache.clone();
         signal_adapter.connect_error(move |_self, error, _details| {
+            cache.lock().unwrap().set_playing(false);
             let _ = notify!(observer, PlayerEvent::Error(error.to_string()));
         });
 
@@ -839,7 +937,12 @@ impl GStreamerPlayer {
             let Some(inner_clone) = weak_inner.upgrade() else {
                 return;
             };
-            inner_clone.lock().unwrap().play_state = play_state;
+            {
+                let mut player = inner_clone.lock().unwrap();
+                player.play_state = play_state;
+                let playing = play_state == gstreamer_play::PlayState::Playing && !player.paused.get();
+                player.frame_cache.lock().unwrap().set_playing(playing);
+            }
 
             let state = match play_state {
                 gstreamer_play::PlayState::Buffering => Some(PlaybackState::Buffering),
@@ -964,7 +1067,9 @@ impl GStreamerPlayer {
             }
         });
 
-        if let Some(video_renderer) = self.video_renderer.clone() {
+        if let (Some(video_renderer), Some(counters)) =
+            (self.video_renderer.clone(), self.video_counters.clone())
+        {
             // Creates a closure that renders a frame using the video_renderer
             // Used in the preroll and sample callbacks
             let render_sample = {
@@ -973,7 +1078,7 @@ impl GStreamerPlayer {
                 let weak_video_renderer = Arc::downgrade(&video_renderer);
 
                 move |sample: gstreamer::Sample| {
-                    let Some(frame) = render.lock().unwrap().get_frame_from_sample(sample) else {
+                    let Some(frame) = render.lock().unwrap().get_frame_from_sample(sample, &frame_cache) else {
                         return Err(gstreamer::FlowError::Error);
                     };
 
@@ -1005,11 +1110,15 @@ impl GStreamerPlayer {
                         }
                     })
                     .new_sample(move |video_sink| {
-                        render_sample(
+                        let result = render_sample(
                             video_sink
                                 .pull_sample()
                                 .map_err(|_| gstreamer::FlowError::Eos)?,
-                        )
+                        )?;
+                        // Preroll is also delivered as the first playing sample.
+                        // Count only a successful sample delivered to Servo.
+                        counters.record_rendered();
+                        Ok(result)
                     })
                     .build(),
             );
@@ -1194,6 +1303,10 @@ macro_rules! inner_player_proxy {
 }
 
 impl Player for GStreamerPlayer {
+    fn video_playback_counters(&self) -> Option<Arc<VideoPlaybackCounters>> {
+        self.video_counters.clone()
+    }
+
     inner_player_proxy!(play, ());
     inner_player_proxy!(pause, ());
     inner_player_proxy_getter!(paused, bool, DEFAULT_PAUSED);
@@ -1361,5 +1474,73 @@ impl Drop for GStreamerPlayer {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+    use gstreamer::{ClockTime, MessageType, State};
+
+    #[test]
+    fn counts_real_sink_drops_once_and_survives_pause() {
+        gstreamer::init().unwrap();
+        let pipeline = gstreamer::parse::launch(
+            "appsrc name=input format=time caps=video/x-raw,format=GRAY8,width=16,height=16,framerate=100/1 \
+             ! appsink name=output sync=true qos=true max-lateness=1000000",
+        )
+        .unwrap()
+        .downcast::<gstreamer::Pipeline>()
+        .unwrap();
+        let source = pipeline
+            .by_name("input")
+            .unwrap()
+            .downcast::<gstreamer_app::AppSrc>()
+            .unwrap();
+        let sink = pipeline
+            .by_name("output")
+            .unwrap()
+            .downcast::<gstreamer_app::AppSink>()
+            .unwrap();
+        let counters = Arc::new(VideoPlaybackCounters::default());
+        let _subscription =
+            VideoDropObserver::new(pipeline.upcast_ref(), &sink, counters.clone()).unwrap();
+        let rendered = counters.clone();
+        sink.set_callbacks(
+            gstreamer_app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    sink.pull_sample().map_err(|_| gstreamer::FlowError::Eos)?;
+                    // A slow consumer causes the following buffers to miss
+                    // real display deadlines without simulating QoS messages.
+                    std::thread::sleep(time::Duration::from_millis(80));
+                    rendered.record_rendered();
+                    Ok(gstreamer::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+        pipeline.set_state(State::Playing).unwrap();
+        for i in 0..16 {
+            let mut buffer = gstreamer::Buffer::with_size(256).unwrap();
+            let frame = buffer.get_mut().unwrap();
+            frame.set_pts(ClockTime::from_mseconds(10 * i));
+            frame.set_duration(ClockTime::from_mseconds(10));
+            source.push_buffer(buffer).unwrap();
+        }
+        source.end_of_stream().unwrap();
+        let message = pipeline.bus().unwrap().timed_pop_filtered(
+            ClockTime::from_seconds(5),
+            &[MessageType::Eos, MessageType::Error],
+        );
+        let stats = sink.property::<gstreamer::Structure>("stats");
+        let playing = counters.snapshot();
+        let _ = pipeline.set_state(State::Paused);
+        let _ = pipeline.set_state(State::Null);
+        assert_eq!(message.map(|msg| msg.type_()), Some(MessageType::Eos));
+        let rendered = stats.get::<u64>("rendered").unwrap();
+        let dropped = stats.get::<u64>("dropped").unwrap();
+        assert!(rendered > 0 && dropped > 0, "{stats}");
+        assert_eq!(rendered + dropped, 16);
+        assert_eq!(playing, (16, dropped as u32));
+        assert_eq!(counters.snapshot(), playing);
     }
 }

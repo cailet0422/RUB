@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+use crate::frame_cache::FrameCache;
 
 use glib::prelude::*;
 use gstreamer_video::prelude::*;
@@ -84,23 +86,39 @@ mod platform {
 
 #[derive(MallocSizeOf)]
 struct GStreamerBuffer {
+    #[ignore_malloc_size_of = "Shared with the player"]
+    cache: Arc<Mutex<FrameCache>>,
     #[ignore_malloc_size_of = "External Type"]
     frame: gstreamer_video::VideoFrame<gstreamer_video::video_frame::Readable>,
-    stride: usize,
-    row_bytes: usize,
 }
 
 impl Buffer for GStreamerBuffer {
     fn to_vec(&self) -> Option<VideoFrameData> {
-        let data = self.frame.plane_data(0).ok()?;
-        if self.stride == self.row_bytes {
+        use gstreamer_video::VideoFormat;
+        match self.frame.format() {
+            VideoFormat::I420 | VideoFormat::Nv12 | VideoFormat::I42010le | VideoFormat::P01010le => {
+                let recycled = self.cache.lock().unwrap().take();
+                let bytes = Arc::new(crate::color::to_bgra(&self.frame, recycled)?);
+                self.cache.lock().unwrap().remember(&bytes);
+                return Some(VideoFrameData::Raw(bytes));
+            },
+            VideoFormat::Bgra => self.cache.lock().unwrap().clear(),
+            _ => return None,
+        }
+        // Mapped VideoMeta may align rows more than the caps (e.g. VideoToolbox).
+        let row_bytes = (self.frame.width() as usize).checked_mul(4)?;
+        let height = self.frame.height() as usize;
+        let stride = usize::try_from(*self.frame.plane_stride().first()?).ok()?;
+        if row_bytes == 0 || stride < row_bytes {
+            return None;
+        }
+        let data = self.frame.plane_data(0).ok()?.get(..stride.checked_mul(height)?)?;
+        if stride == row_bytes {
             return Some(VideoFrameData::Raw(Arc::new(data.to_vec())));
         }
-        // Whatever consumes VideoFrame expects packed lines, so we discard the
-        // padding at the end of each line.
-        let mut packed = Vec::with_capacity(self.row_bytes * self.frame.height() as usize);
-        for row in data.chunks_exact(self.stride) {
-            packed.extend_from_slice(&row[..self.row_bytes]);
+        let mut packed = Vec::with_capacity(row_bytes * height);
+        for row in data.chunks_exact(stride) {
+            packed.extend_from_slice(&row[..row_bytes]);
         }
         Some(VideoFrameData::Raw(Arc::new(packed)))
     }
@@ -127,7 +145,11 @@ impl GStreamerRender {
         }
     }
 
-    pub fn get_frame_from_sample(&self, sample: gstreamer::Sample) -> Option<VideoFrame> {
+    pub(super) fn get_frame_from_sample(
+        &self,
+        sample: gstreamer::Sample,
+        cache: &Arc<Mutex<FrameCache>>,
+    ) -> Option<VideoFrame> {
         if let Some(render) = self.render.as_ref() {
             render.build_frame(sample)
         } else {
@@ -135,22 +157,10 @@ impl GStreamerRender {
             let caps = sample.caps()?;
             let info = gstreamer_video::VideoInfo::from_caps(caps).ok()?;
             let frame = gstreamer_video::VideoFrame::from_buffer_readable(buffer, &info).ok()?;
-            let row_bytes = info.width() as usize * 4; // BGRA => 4
-            // This comes from the mapped frame, that respects GstVideoMeta.
-            // Caps understate it when the decoder aligns rows, as VideoToolbox
-            // does on macOS.
-            let stride = usize::try_from(*frame.plane_stride().first()?)
-                .ok()
-                .filter(|stride| *stride >= row_bytes)?;
-
             VideoFrame::new(
                 info.width() as i32,
                 info.height() as i32,
-                Arc::new(GStreamerBuffer {
-                    frame,
-                    stride,
-                    row_bytes,
-                }),
+                Arc::new(GStreamerBuffer { frame, cache: cache.clone() }),
             )
         }
     }
@@ -165,11 +175,20 @@ impl GStreamerRender {
             .downcast::<gstreamer_app::AppSink>()
             .unwrap();
 
+        // The consumer pulls synchronously in each sample callback. Frame
+        // readback and redraw use Servo's current frame, never BaseSink's
+        // last-sample property. Bound the sink and let GStreamer discard
+        // outdated frames before a full BGRA copy and WebRender upload.
+        appsink.set_enable_last_sample(false);
+        appsink.set_max_buffers(2);
+        appsink.set_qos(true);
+        appsink.set_max_lateness(50_000_000); // nanoseconds
+
         if let Some(render) = self.render.as_ref() {
             render.build_video_sink(appsink.upcast_ref::<gstreamer::Element>(), pipeline)?
         } else {
             let caps = gstreamer::Caps::builder("video/x-raw")
-                .field("format", gstreamer_video::VideoFormat::Bgra.to_str())
+                .field("format", gstreamer::List::new(["BGRA", "I420", "NV12", "I420_10LE", "P010_10LE"]))
                 .field("pixel-aspect-ratio", gstreamer::Fraction::from((1, 1)))
                 .build();
 
@@ -218,9 +237,22 @@ mod tests {
         gstreamer::init().unwrap();
         let render = GStreamerRender { render: None };
         render
-            .get_frame_from_sample(sample(width, height, stride))
+            .get_frame_from_sample(sample(width, height, stride), &Default::default())
             .unwrap()
             .get_data()
+    }
+
+    #[test]
+    fn video_sink_bounds_late_work_and_preserves_the_playback_clock() {
+        gstreamer::init().unwrap();
+        let pipeline = gstreamer::ElementFactory::make("playbin3").build().unwrap();
+        let render = GStreamerRender { render: None };
+        let sink = render.setup_video_sink(&pipeline).unwrap();
+        assert!(!sink.enables_last_sample());
+        assert!(sink.is_qos());
+        assert!(sink.is_sync());
+        assert_eq!(sink.max_buffers(), 2);
+        assert_eq!(sink.max_lateness(), 50_000_000);
     }
 
     // VideoToolbox aligns rows to 32 bytes, so 854 BGRA pixels end up as 3424 bytes instead of 3416.

@@ -31,6 +31,7 @@ use crate::dom::{Document, Element, Node};
 /// <https://mimesniff.spec.whatwg.org/#image-mime-type>.
 /// Keep this in sync with 'detect_image_format' from components/pixels/lib.rs
 const SUPPORTED_IMAGE_MIME_TYPES: &[&str] = &[
+    "image/avif",
     "image/bmp",
     "image/gif",
     "image/jpeg",
@@ -729,5 +730,7 @@ fn is_supported_image_mime_type(input: &str) -> bool {
         return true;
     }
 
-    SUPPORTED_IMAGE_MIME_TYPES.contains(&mime_type_essence)
+    SUPPORTED_IMAGE_MIME_TYPES
+        .iter()
+        .any(|mime| mime.eq_ignore_ascii_case(mime_type_essence.trim_end()))
 }

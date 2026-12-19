@@ -53,6 +53,11 @@ pub fn to_internal(url: &str) -> String {
 }
 
 pub fn from_saved(url: &str) -> String {
+    // A WebView2 extension tab may be the active tab at a channel switch.
+    // Never transfer its path, arguments or old authority to a Servo package.
+    if url.starts_with("chrome-extension://") {
+        return format!("{ORIGIN}/extensions");
+    }
     if let Some(path) = url.strip_prefix("http://rub.app/") {
         return format!("{ORIGIN}/{path}");
     }
@@ -176,6 +181,23 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: Responder) {
     }
 
     match path.as_str() {
+        "/pages/engine-notices.txt" => {
+            const ENGINE: &str = concat!(
+                "RUB ", env!("CARGO_PKG_VERSION"), " · Servo 0.9 and local changes\n",
+                "https://github.com/cailet0422/RUB/tree/v", env!("CARGO_PKG_VERSION"), "\n\n",
+                include_str!("../vendor/servo-paint/LICENSE"), "\n\n",
+                include_str!("../docs/yuv-license.md"), "\n",
+                include_str!("../docs/render-licenses.md"), "\n",
+            );
+            #[cfg(windows)]
+            const EXTRA: &str = include_str!("../packaging/windows/launcher/NOTICE.txt");
+            #[cfg(target_os = "linux")]
+            const EXTRA: &str = include_str!("../docs/dav1d-licenses.md");
+            #[cfg(not(any(windows, target_os = "linux")))]
+            const EXTRA: &str = "";
+            respond(responder, 200, "text/plain; charset=utf-8",
+                Cow::Owned([ENGINE, EXTRA].concat().into_bytes()));
+        }
         "/viewer" => {
             let Some(p) = util::query_param(&query, "path") else { return not_found(responder) };
             let lang = ctx.lang.lock().map(|l| l.clone()).unwrap_or_else(|_| "ko".into());
@@ -215,8 +237,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: Responder) {
         "/api/ext-icon" => {
             let dir = util::query_param(&query, "dir").unwrap_or_default();
             let file = util::query_param(&query, "file").unwrap_or_default();
-            let base = ctx.data_dir.join("extensions");
-            let p = safe_join(&base, &dir).and_then(|d| safe_join(&d, &file));
+            let p = crate::extensions::profile::icon(&ctx.data_dir, &dir, &file);
             match p.as_deref().and_then(read_image) {
                 Some(b) => {
                     let m = sniff_mime(&b);

@@ -1103,52 +1103,34 @@ impl CanvasState {
         dw: f64,
         dh: f64,
     ) -> (Rect<f64>, Rect<f64>) {
-        let image_rect = Rect::new(
-            Point2D::zero(),
-            Size2D::new(image_size.width, image_size.height),
-        );
-
-        // The source rectangle is the rectangle whose corners are the four points (sx, sy),
-        // (sx+sw, sy), (sx+sw, sy+sh), (sx, sy+sh).
-        let source_rect = Rect::new(
+        // Negative spans extend towards smaller coordinates, without
+        // reversing either the source or the destination pixels.
+        let source = Rect::new(
             Point2D::new(sx.min(sx + sw), sy.min(sy + sh)),
             Size2D::new(sw.abs(), sh.abs()),
         );
-
-        // When the source rectangle is outside the source image,
-        // the source rectangle must be clipped to the source image
-        let source_rect_clipped = source_rect
-            .intersection(&image_rect.to_f64())
-            .unwrap_or(Rect::zero());
-
-        // Width and height ratios between the non clipped and clipped source rectangles
-        let width_ratio: f64 = source_rect_clipped.size.width / source_rect.size.width;
-        let height_ratio: f64 = source_rect_clipped.size.height / source_rect.size.height;
-
-        // When the source rectangle is outside the source image,
-        // the destination rectangle must be clipped in the same proportion.
-        let dest_rect_width_scaled: f64 = dw * width_ratio;
-        let dest_rect_height_scaled: f64 = dh * height_ratio;
-
-        // The destination rectangle is the rectangle whose corners are the four points (dx, dy),
-        // (dx+dw, dy), (dx+dw, dy+dh), (dx, dy+dh).
-        let dest_rect = Rect::new(
-            Point2D::new(
-                dx.min(dx + dest_rect_width_scaled),
-                dy.min(dy + dest_rect_height_scaled),
-            ),
-            Size2D::new(dest_rect_width_scaled.abs(), dest_rect_height_scaled.abs()),
+        let mut dest = Rect::new(
+            Point2D::new(dx.min(dx + dw), dy.min(dy + dh)),
+            Size2D::new(dw.abs(), dh.abs()),
         );
-
-        let source_rect = Rect::new(
-            Point2D::new(source_rect_clipped.origin.x, source_rect_clipped.origin.y),
-            Size2D::new(
-                source_rect_clipped.size.width,
-                source_rect_clipped.size.height,
-            ),
-        );
-
-        (source_rect, dest_rect)
+        if !source.is_finite() || !dest.is_finite() || source.is_empty() {
+            return (Rect::zero(), Rect::zero());
+        }
+        let bounds = Rect::from_size(image_size.to_f64());
+        if bounds.contains_rect(&source) {
+            return (source, dest);
+        }
+        let Some(clipped) = source.intersection(&bounds) else {
+            return (Rect::zero(), Rect::zero());
+        };
+        // Move the destination origin by the same fraction that was clipped
+        // from the left/top of the source, before shrinking the destination.
+        let removed = clipped.origin - source.origin;
+        dest.origin.x += dest.size.width * (removed.x / source.size.width);
+        dest.origin.y += dest.size.height * (removed.y / source.size.height);
+        dest.size.width *= clipped.size.width / source.size.width;
+        dest.size.height *= clipped.size.height / source.size.height;
+        (clipped, dest)
     }
 
     fn update_transform(&self, transform: Transform2D<f64>) {
@@ -1960,9 +1942,6 @@ impl CanvasState {
         sw: i32,
         sh: i32,
     ) -> Fallible<DomRoot<ImageData>> {
-        // FIXME(nox): There are many arithmetic operations here that can
-        // overflow or underflow, this should probably be audited.
-
         if sw == 0 || sh == 0 {
             return Err(Error::IndexSize(None));
         }
@@ -1971,29 +1950,50 @@ impl CanvasState {
             return Err(Error::Security(None));
         }
 
-        let (origin, size) = adjust_size_sign(Point2D::new(sx, sy), Size2D::new(sw, sh));
-        let read_rect = match pixels::clip(origin, size.to_u32(), canvas_size) {
-            Some(rect) => rect,
-            None => {
-                // All the pixels are outside the canvas surface.
-                return ImageData::new(cx, global, size.width, size.height, None);
-            },
+        let requested = image_data_rect(sx, sy, sw, sh);
+        let size = requested.size.to_u32();
+        let canvas = Rect::from_size(canvas_size.to_i64());
+        // Keep padded readbacks within the 2D canvas dimension limits and
+        // a 256 MiB output budget. A tiny source can request an enormous
+        // transparent border. In-bounds reads do not allocate a padded copy.
+        const MAX_PADDED_PIXELS: u64 = 8192 * 8192;
+        let padded = !self.is_paintable() || !canvas.contains_rect(&requested);
+        if adjust_canvas_size(size.to_u64()).is_empty() ||
+            (padded && size.to_u64().area() > MAX_PADDED_PIXELS)
+        {
+            return Err(Error::Range(
+                c"The requested image size exceeds the supported range".to_owned(),
+            ));
+        }
+
+        let Some(read_rect) = requested.intersection(&canvas) else {
+            return ImageData::new(cx, global, size.width, size.height, None);
         };
+        let read_rect = read_rect.to_u32();
 
         let data = if self.is_paintable() {
-            let (sender, receiver) = generic_channel::channel().unwrap();
-            self.send_canvas_command_immediate(CanvasCommand::GetImageData(
-                Some(read_rect),
-                sender,
-            ));
-
-            let mut snapshot = receiver.recv().unwrap().to_owned();
+            let (sender, receiver) = generic_channel::channel().ok_or(Error::InvalidState(None))?;
+            self.buffered_sender
+                .send_immediate(CanvasCommand::GetImageData(Some(read_rect), sender))
+                .map_err(|_| Error::InvalidState(None))?;
+            let mut snapshot = receiver
+                .recv()
+                .map_err(|_| Error::InvalidState(None))?
+                .into_mutable_snapshot();
+            if snapshot.size() != read_rect.size {
+                return Err(Error::InvalidState(None));
+            }
             snapshot.transform(
                 SnapshotAlphaMode::Transparent {
                     premultiplied: false,
                 },
                 SnapshotPixelFormat::RGBA,
             );
+            if read_rect.size != size {
+                let offset = read_rect.origin.to_i64() - requested.origin;
+                let destination = Rect::new(offset.to_point().to_u32(), read_rect.size);
+                return ImageData::from_canvas_crop(cx, global, size, destination, &snapshot);
+            }
             Some(snapshot.into())
         } else {
             None
@@ -2010,7 +2010,7 @@ impl CanvasState {
         imagedata: &ImageData,
         dx: i32,
         dy: i32,
-    ) {
+    ) -> Fallible<bool> {
         self.put_image_data_(
             no_gc,
             canvas_size,
@@ -2037,53 +2037,41 @@ impl CanvasState {
         dirty_y: i32,
         dirty_width: i32,
         dirty_height: i32,
-    ) {
+    ) -> Fallible<bool> {
+        // A transferred ImageData buffer is invalid even when clipping would
+        // discard the entire write. The NoGC borrow keeps it stable through
+        // validation and the subsequent crop.
+        let size = imagedata.get_size();
+        let bytes = imagedata.checked_pixels(no_gc)?;
         if !self.is_paintable() {
-            return;
+            return Ok(false);
         }
 
-        // FIXME(nox): There are many arithmetic operations here that can
-        // overflow or underflow, this should probably be audited.
-
-        let imagedata_size = Size2D::new(imagedata.Width(), imagedata.Height());
-        if imagedata_size.area() == 0 {
-            return;
-        }
-
-        // Step 1.
-        // Done later.
-
-        // Step 2.
-        // TODO: throw InvalidState if buffer is detached.
-
-        // Steps 3-6.
-        let (src_origin, src_size) = adjust_size_sign(
-            Point2D::new(dirty_x, dirty_y),
-            Size2D::new(dirty_width, dirty_height),
-        );
-        let src_rect = match pixels::clip(src_origin, src_size.to_u32(), imagedata_size.to_u32()) {
-            Some(rect) => rect,
-            None => return,
+        // Intersect both constraints in the source coordinate system.
+        // Clipping the destination must advance the source by the same amount.
+        let dirty = image_data_rect(dirty_x, dirty_y, dirty_width, dirty_height);
+        let offset = vec2(i64::from(dx), i64::from(dy));
+        let canvas = Rect::from_size(canvas_size.to_i64()).translate(-offset);
+        let Some(source) = dirty
+            .intersection(&Rect::from_size(size.to_i64()))
+            .and_then(|rect| rect.intersection(&canvas))
+        else {
+            return Ok(false);
         };
-        let (dst_origin, _) = adjust_size_sign(
-            Point2D::new(dirty_x.saturating_add(dx), dirty_y.saturating_add(dy)),
-            Size2D::new(dirty_width, dirty_height),
+        let dst_rect = source.translate(offset).to_u32();
+        let source = source.to_u32();
+        let snapshot = Snapshot::from_vec(
+            source.size,
+            SnapshotPixelFormat::RGBA,
+            SnapshotAlphaMode::Transparent {
+                premultiplied: false,
+            },
+            pixels::rgba8_get_rect(bytes, size, source).into_owned(),
         );
-        // By clipping to the canvas surface, we avoid sending any pixel
-        // that would fall outside it.
-        let dst_rect = match pixels::clip(dst_origin, src_rect.size, canvas_size) {
-            Some(rect) => rect,
-            None => return,
-        };
-
-        // Step 7.
-        let snapshot =
-            imagedata.get_snapshot_rect(no_gc, Rect::new(src_rect.origin, dst_rect.size));
-        // Flushing is not required for correctness, but optimization heuristics for heavy command.
-        self.send_canvas_command_immediate(CanvasCommand::PutImageData(
-            dst_rect,
-            snapshot.into_shared(),
-        ));
+        self.buffered_sender
+            .send_immediate(CanvasCommand::PutImageData(dst_rect, snapshot.into_shared()))
+            .map_err(|_| Error::InvalidState(None))?;
+        Ok(true)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-drawimage>
@@ -2846,19 +2834,14 @@ where
     }
 }
 
-pub(super) fn adjust_size_sign(
-    mut origin: Point2D<i32>,
-    mut size: Size2D<i32>,
-) -> (Point2D<i32>, Size2D<u32>) {
-    if size.width < 0 {
-        size.width = -size.width;
-        origin.x = origin.x.saturating_sub(size.width);
-    }
-    if size.height < 0 {
-        size.height = -size.height;
-        origin.y = origin.y.saturating_sub(size.height);
-    }
-    (origin, size.to_u32())
+/// Negative extents grow towards smaller coordinates without flipping the
+/// image. Widen before adding endpoints or negating an i32::MIN extent.
+fn image_data_rect(x: i32, y: i32, width: i32, height: i32) -> Rect<i64> {
+    let (w, h) = (i64::from(width), i64::from(height));
+    Rect::new(
+        Point2D::new(i64::from(x) + w.min(0), i64::from(y) + h.min(0)),
+        Size2D::new(w.abs(), h.abs()),
+    )
 }
 
 fn serialize_font<W>(style: &Font, dest: &mut W) -> fmt::Result

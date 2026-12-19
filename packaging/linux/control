@@ -4,7 +4,7 @@ Section: web
 Priority: optional
 Architecture: amd64
 Installed-Size: @SIZE@
-Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, zlib1g, libglib2.0-0t64, libfontconfig1, libx11-6, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libwayland-client0, libegl1, libgl1, libgstreamer1.0-0 (>= 1.24), libgstreamer-plugins-base1.0-0, libgstreamer-plugins-bad1.0-0, libgstreamer-gl1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+Depends: libc6 (>= 2.38), libgcc-s1, libdav1d7 (>= 1.3.0), libstdc++6, zlib1g, libglib2.0-0t64, libfontconfig1, libx11-6, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libwayland-client0, libegl1, libgl1, libgstreamer1.0-0 (>= 1.24), libgstreamer-plugins-base1.0-0, libgstreamer-plugins-bad1.0-0, libgstreamer-gl1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
 Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-gl, gstreamer1.0-nice, libvulkan1, libgl1-mesa-dri, xdg-utils, xdg-desktop-portal, fonts-noto-cjk
 Suggests: mesa-vulkan-drivers, gstreamer1.0-vaapi, ffmpeg, yt-dlp
 Provides: www-browser

@@ -15,8 +15,7 @@ HTMLBodyElement includes WindowEventHandlers;
 partial interface HTMLBodyElement {
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString text;
 
-  // https://github.com/servo/servo/issues/8715
-  //[CEReactions, LegacyNullToEmptyString] attribute DOMString link;
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString link;
 
   // https://github.com/servo/servo/issues/8716
   //[CEReactions, LegacyNullToEmptyString] attribute DOMString vLink;

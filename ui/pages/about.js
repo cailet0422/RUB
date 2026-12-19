@@ -106,7 +106,20 @@
   }
   byId("codec-list").addEventListener("toggle", refreshMedia);
   document.addEventListener("visibilitychange", refreshMedia);
+  byId("engine-notices").addEventListener("toggle", async () => {
+    const out = byId("notice-text");
+    if (!byId("engine-notices").open || out.dataset.loaded) return;
+    try {
+      const response = await fetch("/pages/engine-notices.txt");
+      if (!response.ok) throw new Error();
+      out.textContent = await response.text();
+      out.dataset.loaded = "true";
+    } catch {
+      out.textContent = text("고지문을 불러오지 못했습니다.", "Could not load the notices.", "ライセンス情報を読み込めませんでした。");
+    }
+  });
   function render() {
+    byId("notice-label").textContent = text("엔진과 미디어 라이선스", "Engine and media licenses", "エンジンとメディアのライセンス");
     showEngine();
     const box = document.getElementById("features");
     box.innerHTML = "";

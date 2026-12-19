@@ -37,10 +37,13 @@ fn web_preferences(settings: &Settings, cpus: u64) -> Preferences {
     let mut prefs = Preferences {
         // Keep visible pages responsive while limiting per-painter allocations.
         layout_threads: cpus.clamp(1, 3),
-        // Enable individually exercised CSS paths. Container size queries in
-        // Servo 0.9 are still unimplemented and must remain disabled.
+        // Container queries use the layout snapshot and bounded restyle passes
+        // in the patched Servo and Stylo crates.
         layout_css_aspect_ratio_enabled: true,
         layout_css_font_variations_enabled: true,
+        layout_css_writing_mode_enabled: true,
+        layout_css_container_queries_enabled: true,
+        layout_css_columns_enabled: true,
         layout_css_backdrop_filter_enabled: true,
         thread_pool_workers_max: cpus.clamp(1, 4),
         thread_pool_webrender_workers_max: (cpus / 2).clamp(1, 2),

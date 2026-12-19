@@ -55,6 +55,10 @@ impl HTMLEmbedElement {
 }
 
 impl HTMLEmbedElementMethods<crate::DomTypeHolder> for HTMLEmbedElement {
+    // <https://html.spec.whatwg.org/multipage/#dom-embed-name>
+    make_getter!(Name, "name");
+    make_atomic_setter!(SetName, "name");
+
     // <https://html.spec.whatwg.org/multipage/#dom-embed-width>
     make_getter!(Width, "width");
     // <https://html.spec.whatwg.org/multipage/#dom-embed-width>

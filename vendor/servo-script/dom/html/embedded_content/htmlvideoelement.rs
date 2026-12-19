@@ -32,6 +32,7 @@ use style::attr::{AttrValue, LengthOrPercentageOrAuto};
 
 use crate::dom::bindings::cell::AtomicSafeBorrowMut;
 use crate::dom::bindings::codegen::Bindings::HTMLVideoElementBinding::HTMLVideoElementMethods;
+use crate::dom::bindings::codegen::Bindings::PerformanceBinding::PerformanceMethods;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::reflector::DomGlobal;
@@ -46,6 +47,7 @@ use crate::dom::html::htmlmediaelement::{HTMLMediaElement, NetworkState, ReadySt
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{Node, NodeDamage, NodeTraits};
 use crate::dom::performance::performanceresourcetiming::InitiatorType;
+use crate::dom::videoplaybackquality::VideoPlaybackQuality;
 use crate::event_loop::document_loader::{LoadBlocker, LoadType};
 use crate::fetch::fetch::RequestWithGlobalScope;
 use crate::fetch::network_listener::{self, FetchResponseListener, ResourceTimingListener};
@@ -125,6 +127,11 @@ impl HTMLVideoElement {
         width: Option<u32>,
         height: Option<u32>,
     ) -> bool {
+        // A source reset must release the image cached for canvas readers.
+        // Ordinary seeks and buffering keep the previous image available.
+        if width.is_none() && height.is_none() {
+            self.last_frame.borrow_mut().take();
+        }
         if self.video_width.get() == width && self.video_height.get() == height {
             return false;
         }
@@ -153,11 +160,14 @@ impl HTMLVideoElement {
                         premultiplied: false,
                     };
 
-                    Some(Snapshot::from_vec(
+                    // A paused frame can be read by several canvases. Share
+                    // its immutable pixels until a conversion needs to write.
+                    Some(Snapshot::from_arc_vec(
                         size.cast(),
                         SnapshotPixelFormat::BGRA,
                         alpha_mode,
-                        frame.get_data().to_vec(),
+                        frame.get_data(),
+                        ..,
                     ))
                 } else {
                     // XXX(victor): here we only have the GL texture ID.
@@ -417,6 +427,13 @@ impl HTMLVideoElementMethods<crate::DomTypeHolder> for HTMLVideoElement {
 
     // https://html.spec.whatwg.org/multipage/#dom-video-poster
     make_url_setter!(SetPoster, "poster");
+
+    /// <https://w3c.github.io/media-playback-quality/#dom-htmlvideoelement-getvideoplaybackquality>
+    fn GetVideoPlaybackQuality(&self, cx: &mut JSContext) -> DomRoot<VideoPlaybackQuality> {
+        let creation_time = self.global().performance(cx).Now();
+        let (total, dropped) = self.htmlmediaelement.video_playback_quality();
+        VideoPlaybackQuality::new(cx, &self.owner_window(), creation_time, total, dropped)
+    }
 
     // For testing purposes only. This is not an event from
     // https://html.spec.whatwg.org/multipage/#dom-video-poster

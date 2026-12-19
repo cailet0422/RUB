@@ -501,7 +501,9 @@ impl ScriptThreadFactory for ScriptThread {
         let script_thread_id = state.id;
         thread::Builder::new()
             .name(format!("Script#{script_thread_id}"))
-            .stack_size(8 * 1024 * 1024) // 8 MiB stack to be consistent with other browsers.
+            // Script also runs the sequential phases of layout. Unoptimized
+            // frames for deep trees are much larger than those in release.
+            .stack_size(if cfg!(debug_assertions) { 32 } else { 8 } * 1024 * 1024)
             .spawn(move || {
                 profile_traits::debug_event!(
                     "ScriptThread::spawned",
@@ -1821,7 +1823,7 @@ impl ScriptThread {
                 self.handle_set_document_activity_msg(cx, pipeline_id, activity)
             },
             ScriptThreadMessage::SetThrottled(pipeline_id, throttled) => {
-                self.handle_set_throttled_msg(pipeline_id, throttled)
+                self.handle_set_throttled_msg(cx, pipeline_id, throttled)
             },
             ScriptThreadMessage::PostMessage {
                 target: target_pipeline_id,
@@ -2887,11 +2889,15 @@ impl ScriptThread {
         reports_chan.send(ProcessReports::new(reports));
     }
 
-    fn handle_set_throttled_msg(&self, pipeline_id: PipelineId, throttled: bool) {
+    fn handle_set_throttled_msg(&self, cx: &mut JSContext, pipeline_id: PipelineId, throttled: bool) {
         let window = self.documents.borrow().find_window(pipeline_id);
         match window {
             Some(window) => {
                 window.set_throttled(throttled);
+                // The document map is no longer borrowed. Visibility listeners
+                // may navigate, close the page or start new animations.
+                let mut realm = enter_auto_realm(cx, &*window);
+                window.Document().sync_view_visibility(&mut realm);
                 return;
             },
             None => {
@@ -3913,6 +3919,7 @@ impl ScriptThread {
 
         if incomplete.throttled {
             window.set_throttled(true);
+            document.sync_view_visibility(cx);
         }
 
         document

@@ -193,6 +193,11 @@ impl TreeOrderedIndexMap {
         }
     }
 
+    /// Test for a key without resolving the order of its matches.
+    pub(crate) fn contains_key(&self, key: &Atom) -> bool {
+        self.map.borrow().contains_key(key)
+    }
+
     /// Get the first element that has this `key` from the DOM, possibly resolving the ordering
     /// of unresolved entries.
     ///

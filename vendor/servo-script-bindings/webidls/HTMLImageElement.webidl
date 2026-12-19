@@ -31,6 +31,7 @@ interface HTMLImageElement : HTMLElement {
   [CEReactions]
            attribute DOMString referrerPolicy;
 
+  [CEReactions] attribute DOMString decoding;
   Promise<undefined> decode();
 
   // also has obsolete members

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::runtime::{local_file, valid_id};
+use super::profile;
 
 const MAX_INDEX: u64 = 4 * 1024 * 1024;
 const MAX_FILE: u64 = 48 * 1024 * 1024;
@@ -30,8 +31,11 @@ fn bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-fn filename(id: &str) -> Option<PathBuf> {
-    valid_id(id).then(|| crate::util::data_dir().join("extension-permissions").join(format!("{id}.json")))
+fn filename(id: &str, create: bool) -> Option<PathBuf> {
+    if !valid_id(id) {
+        return None;
+    }
+    Some(profile::permissions(&crate::util::data_dir(), create)?.join(format!("{id}.json")))
 }
 
 impl Inventory {
@@ -50,10 +54,7 @@ impl Inventory {
                 }
                 let entry = entry.ok()?;
                 let path = entry.path();
-                let kind = entry.file_type().ok()?;
-                if kind.is_symlink() || path.canonicalize().ok()? != path {
-                    return None;
-                }
+                let kind = profile::checked(&path).ok()?;
                 if kind.is_dir() {
                     queue.push(path);
                     continue;
@@ -79,13 +80,14 @@ impl Inventory {
     }
 
     pub(super) fn load(id: &str) -> Option<Self> {
-        serde_json::from_slice(&bounded(&filename(id)?, MAX_INDEX)?).ok()
+        let path = filename(id, false)?;
+        profile::checked(&path).ok()?;
+        serde_json::from_slice(&bounded(&path, MAX_INDEX)?).ok()
     }
 
     pub(super) fn save(&self, id: &str) -> Option<()> {
-        let path = filename(id)?;
+        let path = filename(id, true)?;
         let dir = path.parent()?;
-        fs::create_dir_all(dir).ok()?;
         let mut temp = tempfile::NamedTempFile::new_in(dir).ok()?;
         let bytes = serde_json::to_vec(self).ok()?;
         if bytes.len() as u64 > MAX_INDEX {
@@ -97,7 +99,7 @@ impl Inventory {
     }
 
     pub(super) fn forget(id: &str) {
-        if let Some(path) = filename(id) {
+        if let Some(path) = filename(id, false) {
             let _ = fs::remove_file(path);
         }
     }
@@ -119,7 +121,7 @@ mod tests {
         fs::write(root.join("b.js"), "123").unwrap();
         assert!(approved.read(root, "a.js", 3).is_none());
         assert!(approved.read(root, "b.js", 3).is_none());
-        assert!(filename("../escape").is_none());
+        assert!(filename("../escape", false).is_none());
     }
 
     #[test]

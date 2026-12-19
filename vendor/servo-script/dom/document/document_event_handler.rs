@@ -2380,11 +2380,20 @@ impl DocumentEventHandler {
     }
 
     /// <https://drafts.csswg.org/cssom-view/#scrolling-events>
-    #[expect(unsafe_code)]
     pub(crate) fn handle_embedder_scroll_event(&self, scrolled_node: ExternalScrollId) {
+        self.queue_scroll_event(scrolled_node, true);
+    }
+
+    /// A layout-induced adjustment queues the same events as user input,
+    /// but does not set a new relative scrolling direction.
+    #[expect(unsafe_code)]
+    pub(crate) fn queue_scroll_event(&self, scrolled_node: ExternalScrollId, relative: bool) {
         // If it is a viewport scroll.
         let document = self.window.Document();
         if scrolled_node.is_root() {
+            if relative {
+                document.mark_relative_scroll(None);
+            }
             document.handle_viewport_scroll_event();
         } else {
             // Otherwise, check whether it is for a relevant element within the document. For a `::before` or `::after`
@@ -2401,6 +2410,9 @@ impl DocumentEventHandler {
                 return;
             };
 
+            if relative {
+                document.mark_relative_scroll(Some(&element));
+            }
             element.handle_scroll_event();
         }
     }
@@ -2438,8 +2450,10 @@ impl DocumentEventHandler {
             return;
         }
 
-        node.fire_synthetic_pointer_event_not_trusted(cx, atom!("click"));
-        event.upcast::<Event>().mark_as_handled();
+        if event.upcast::<Event>().IsTrusted() {
+            node.fire_keyboard_click(cx, event);
+            event.upcast::<Event>().mark_as_handled();
+        }
     }
 
     pub(crate) fn run_default_keydown_handler(
@@ -2602,7 +2616,12 @@ impl DocumentEventHandler {
         }
 
         let (current_scroll_offset, delta) = calculate_current_scroll_offset_and_delta(cx);
-        scrolling_box.scroll_to(cx, delta + current_scroll_offset, ScrollBehavior::Auto);
+        use paint_api::scroll_snap::ScrollIntent;
+        let intent = match scroll {
+            KeyboardScroll::Home | KeyboardScroll::End => ScrollIntent::Absolute,
+            _ => ScrollIntent::Relative,
+        };
+        scrolling_box.scroll_to(cx, delta + current_scroll_offset, ScrollBehavior::Auto, intent);
     }
 
     /// Get or create a pointer ID for the given touch identifier.

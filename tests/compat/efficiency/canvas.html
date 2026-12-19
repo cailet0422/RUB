@@ -1,0 +1,492 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas 2D pixel reads</title>
+<script>
+"use strict";
+const cases = [];
+const options = new URLSearchParams(location.hash.slice(1));
+function exceptionName(operation) {
+    try {
+        operation();
+        return "no exception";
+    } catch (error) {
+        return error.name;
+    }
+}
+function check(id, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    cases.push(ok ? {id, ok} : {id, ok, actual, expected});
+}
+
+function exercise(canvas, name) {
+    const ctx = canvas.getContext("2d");
+    const width = canvas.width, height = canvas.height;
+    const pixels = ctx.createImageData(width, height);
+    const pattern = (x, y) => [x * 37 + 10, y * 55 + 11, (x + y) * 33 + 12, 255];
+    const transparent = [0, 0, 0, 0];
+    for (let y = 0; y < height; ++y)
+        for (let x = 0; x < width; ++x)
+            pixels.data.set(pattern(x, y), 4 * (width * y + x));
+    ctx.putImageData(pixels, 0, 0);
+    for (const rect of [[0, 0, 4, 3], [1, 2, 2, 1], [1, 0, 2, 3], [-1, -1, 3, 3],
+                        [2, 0, 4, 3], [-1, 0, 6, 3], [0, -1, 4, 4], [1, 1, -2, -2],
+                        [3, 3, -2, -2], [4, 0, 1, 1], [0, 2, 4, 2]]) {
+        const [sx, sy, sw, sh] = rect;
+        const img = ctx.getImageData(...rect);
+        const expected = [];
+        for (let y = Math.min(sy, sy + sh); y < Math.max(sy, sy + sh); ++y)
+            for (let x = Math.min(sx, sx + sw); x < Math.max(sx, sx + sw); ++x)
+                expected.push(...(x < 0 || y < 0 || x >= width || y >= height ? transparent : pattern(x, y)));
+        check(name + " get " + rect, [img.width, img.height, Array.from(img.data)],
+              [Math.abs(sw), Math.abs(sh), expected]);
+    }
+
+    for (const args of [[0, 0, 0, 0, 4, 3], [-1, -1, 0, 0, 4, 3], [1, 1, -1, -1, 4, 3],
+                        [-2, 0, 1, 0, 3, 3], [0, -2, 4, 3, -3, -2], [0, 1, 4, 0, 4, 3]]) {
+        const [dx, dy, sx, sy, sw, sh] = args;
+        ctx.clearRect(0, 0, width, height);
+        ctx.putImageData(pixels, ...args);
+        const expected = [];
+        for (let y = 0; y < height; ++y) {
+            for (let x = 0; x < width; ++x) {
+                const a = x - dx, b = y - dy;
+                const inside = a >= 0 && b >= 0 && a < width && b < height &&
+                    a >= Math.min(sx, sx + sw) && a < Math.max(sx, sx + sw) &&
+                    b >= Math.min(sy, sy + sh) && b < Math.max(sy, sy + sh);
+                expected.push(...(inside ? pattern(a, b) : transparent));
+            }
+        }
+        check(name + " put " + args, Array.from(ctx.getImageData(0, 0, width, height).data), expected);
+    }
+    ctx.clearRect(0, 0, width, height);
+    ctx.putImageData(pixels, 0, 0);
+    const target = document.createElement("canvas");
+    target.width = 2;
+    target.height = 2;
+    const dest = target.getContext("2d");
+    dest.drawImage(canvas, 1, 1, 2, 2, 0, 0, 2, 2);
+    const crop = Array.from(dest.getImageData(0, 0, 2, 2).data);
+    check(name + " drawImage crop", crop, [pattern(1,1), pattern(2,1), pattern(1,2), pattern(2,2)].flat());
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = "rgba(255,0,0,0.5)";
+    ctx.fillRect(0, 0, 2, 2);
+    const sample = ctx.getImageData(1, 1, 1, 1);
+    const [r, g, b, a] = sample.data;
+    check(name + " unpremultiplied", [r, g, b, Math.abs(a - 127.5) <= 0.5], [255, 0, 0, true]);
+    ctx.clearRect(0, 0, width, height);
+    check(name + " independent result", [sample.data[0], ctx.getImageData(1, 1, 1, 1).data[0]], [255, 0]);
+    check(name + " zero width", exceptionName(() => ctx.getImageData(0, 0, 0, 3)), "IndexSizeError");
+    if (options.has("limits")) {
+        // RUB-specific budget checks. Skip the large and extreme requests
+        // on older builds that do not enforce the dimension limit.
+        const sizeError = exceptionName(() => ctx.getImageData(0, 0, 65536, 1));
+        check(name + " axis limit", sizeError, "RangeError");
+        if (sizeError !== "RangeError") return;
+        check(name + " padded pixel limit",
+              exceptionName(() => ctx.getImageData(-1, 0, 8193, 8192)), "RangeError");
+        check(name + " INT_MIN origin",
+              Array.from(ctx.getImageData(-2147483648, 0, 1, 1).data), transparent);
+        check(name + " INT_MIN extent",
+              exceptionName(() => ctx.getImageData(1, 0, -2147483648, 1)), "RangeError");
+        ctx.putImageData(pixels, 0, 0, 2, 1, -2147483648, 1);
+        check(name + " INT_MIN dirty extent", Array.from(ctx.getImageData(1, 1, 1, 1).data), pattern(1, 1));
+    }
+}
+
+function clips(canvas, name) {
+    canvas.width = 40;
+    canvas.height = 40;
+    const ctx = canvas.getContext("2d");
+    function red() {
+        ctx.fillStyle = "red";
+        ctx.fillRect(0, 0, 40, 40);
+    }
+    function surface() {
+        return [3, 11, 20, 29, 36].map(x => Array.from(ctx.getImageData(x, 20, 1, 1).data));
+    }
+    const r = [255,0,0,255], b = [0,0,255,255], t = [0,0,0,0];
+    check(name + " transparent on creation", surface(), [t,t,t,t,t]);
+    red();
+    ctx.save();
+    ctx.translate(8, 0);
+    ctx.fillRect(0, 0, 32, 40);
+    ctx.clearRect(0, 0, 8, 40);
+    check(name + " translated clear", surface(), [r,t,r,r,r]);
+    ctx.restore();
+
+    red();
+    ctx.save();
+    ctx.translate(20,20);
+    ctx.rotate(Math.PI / 4);
+    ctx.clearRect(-20,-20,40,40);
+    const pixel = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data);
+    check(name + " rotated clear", [pixel(2,2), pixel(20,20), pixel(37,2)], [r,t,r]);
+    ctx.restore();
+
+    red();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0,0,40,40);
+    ctx.rect(15,15,10,10);
+    ctx.clip("evenodd");
+    ctx.clearRect(0,0,40,40);
+    check(name + " clipped clear", surface(), [t,t,r,t,t]);
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0,0,40,40);
+    check(name + " clip after clear", surface(), [b,b,r,b,b]);
+    ctx.restore();
+
+    red();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0,0,40,40);
+    ctx.rect(15,15,10,10);
+    ctx.clip("evenodd");
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0,0,40,40);
+    check(name + " evenodd before readback", surface(), [b,b,r,b,b]);
+    ctx.fillStyle = "red";
+    ctx.fillRect(0,0,40,40);
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0,0,40,40);
+    check(name + " evenodd after readback", surface(), [b,b,r,b,b]);
+    ctx.restore();
+
+    red();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(8,0,16,40);
+    ctx.clip();
+    ctx.clearRect(0,0,40,40);
+    check(name + " simple clipped clear", surface(), [r,t,t,r,r]);
+    ctx.restore();
+    red();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(20,20,20,0,6.3);
+    ctx.clip();
+    ctx.clearRect(0,0,40,40);
+    check(name + " curved clip", [pixel(2,2), pixel(20,20), pixel(37,2)], [r,t,r]);
+    ctx.restore();
+
+    // Exercise a worker-backed canvas and an offset mask with a hole.
+    canvas.width = 512;
+    canvas.height = 512;
+    red();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0,0,40,40);
+    ctx.rect(15,15,10,10);
+    ctx.clip("evenodd");
+    ctx.translate(8,0);
+    ctx.beginPath();
+    ctx.rect(0,0,24,40);
+    ctx.clip();
+    ctx.resetTransform();
+    ctx.clearRect(0,0,512,512);
+    ctx.fillStyle = "blue";
+    ctx.fillRect(25,0,5,40);
+    check(name + " nested clip", surface(), [r,t,r,b,r]);
+    ctx.restore();
+    ctx.clearRect(0,0,512,512);
+    check(name + " restored full clear", surface(), [t,t,t,t,t]);
+
+    canvas.width = 40;
+    canvas.height = 40;
+    const pixelData = ctx.createImageData(1,1);
+    pixelData.data.set(r);
+    ctx.putImageData(pixelData,20,20);
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0,0,10,40);
+    check(name + " draw after initial putImageData", surface(), [b,t,r,t,t]);
+}
+
+function transfers(canvas, name) {
+    const ctx = canvas.getContext("2d");
+    const pixels = ctx.createImageData(2, 2);
+    pixels.data.fill(255);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.putImageData(pixels, -2, 1);
+    ctx.putImageData(pixels, 0, 0, 0, 0, 0, 2);
+    ctx.putImageData(pixels, 0, 0, 2, 2, 1, 1);
+    check(name + " clipped puts leave pixels untouched",
+          ctx.getImageData(0, 0, 2, 2).data.every(v => v === 0), true);
+    const buffer = pixels.data.buffer;
+    const moved = structuredClone(buffer, {transfer: [buffer]});
+    check(name + " transfer", [buffer.byteLength, moved.byteLength], [0, 16]);
+    const clipped = exceptionName(() => ctx.putImageData(pixels, -5, 0));
+    check(name + " detached clipped write", clipped, "InvalidStateError");
+    // Old builds without the detached-buffer check cannot safely draw this image.
+    if (clipped !== "InvalidStateError") return;
+    check(name + " detached write",
+          exceptionName(() => ctx.putImageData(pixels, 0, 0)), "InvalidStateError");
+    check(name + " detached dirty write",
+          exceptionName(() => ctx.putImageData(pixels, 0, 0, 1, 1, 1, 1)), "InvalidStateError");
+    const valid = new ImageData(new Uint8ClampedArray(moved), 2);
+    ctx.putImageData(valid, 0, 0);
+    check(name + " write after transfer",
+          ctx.getImageData(0, 0, 2, 2).data.every(v => v === 255), true);
+}
+
+function replacement(canvas, name, size) {
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    const image = ctx.createImageData(size, size);
+    image.data.fill(255);
+    image.data.set([255, 0, 0, 128], 0);
+    const at = x => Array.from(ctx.getImageData(x, 0, 1, 1).data);
+    const w = [255, 255, 255, 255], b = [0, 0, 255, 255], t = [0, 0, 0, 0];
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, size, size);
+    ctx.save();
+    ctx.translate(10, 0);
+    ctx.beginPath();
+    ctx.rect(0, 0, 8, size);
+    ctx.clip();
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0, 0, size, size);
+    ctx.putImageData(image, 0, 0);
+    image.data.fill(0);
+    check(name + " replacement ignores clip and transform", [at(0), at(13), at(size - 1)],
+          [[255, 0, 0, 128], w, w]);
+    ctx.fillRect(0, 0, size, size);
+    check(name + " clip survives replacement", [at(4), at(13), at(24)], [w, b, w]);
+    ctx.restore();
+    ctx.putImageData(image, 0, 0);
+    check(name + " transparent replacement", [at(0), at(13), at(size - 1)], [t, t, t]);
+    ctx.putImageData(image, 0, 0);
+    ctx.fillRect(0, 0, 4, 4);
+    check(name + " draw after replacement", [at(0), at(13)], [[255, 0, 0, 255], t]);
+}
+
+function drawClipped(source, name) {
+    source.width = 4;
+    source.height = 3;
+    const src = source.getContext("2d");
+    const image = src.createImageData(4, 3);
+    const value = (x, y) => 30 + 10 * x + 40 * y;
+    for (let y = 0; y < 3; ++y)
+        for (let x = 0; x < 4; ++x) image.data.set([value(x, y), 0, 0, 255], 4 * (y * 4 + x));
+    src.putImageData(image, 0, 0);
+    const target = document.createElement("canvas");
+    target.width = 16;
+    target.height = 12;
+    const ctx = target.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    for (const rect of [[-2, -1, 6, 4, 0, 0, 12, 8], [4, 3, -6, -4, 12, 8, -12, -8],
+                        [1, 1, 6, 4, 14, 10, -12, -8], [3, 3, -2, -2, 11, 8, -4, -4],
+                        [-0.5, 0, 4.5, 3, 0, 0, 9, 6], [4, 0, 2, 3, 0, 0, 4, 6]]) {
+        const [sx, sy, sw, sh, dx, dy, dw, dh] = rect;
+        ctx.clearRect(0, 0, 16, 12);
+        ctx.drawImage(source, ...rect);
+        const pixels = ctx.getImageData(0, 0, 16, 12).data;
+        let mismatch = null;
+        for (let y = 0; y < 12; ++y) {
+            const v = (y + 0.5 - Math.min(dy, dy + dh)) / Math.abs(dh);
+            const row = Math.floor(Math.min(sy, sy + sh) + v * Math.abs(sh));
+            for (let x = 0; x < 16; ++x) {
+                const u = (x + 0.5 - Math.min(dx, dx + dw)) / Math.abs(dw);
+                const col = Math.floor(Math.min(sx, sx + sw) + u * Math.abs(sw));
+                const inside = u >= 0 && u < 1 && v >= 0 && v < 1 &&
+                    col >= 0 && col < 4 && row >= 0 && row < 3;
+                const want = inside ? value(col, row) : 0;
+                const index = 4 * (16 * y + x);
+                if (pixels[index] !== want || pixels[index + 3] !== (inside ? 255 : 0))
+                    mismatch ??= {x, y, want, got: pixels[index], alpha: pixels[index + 3]};
+            }
+        }
+        check(name + " drawImage " + rect, mismatch, null);
+    }
+}
+
+function drawEmpty(source, name) {
+    // Leave the source uninitialized. A transparent source still changes
+    // the destination with some composition operations.
+    source.width = source.height = 512;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    const modes = ["source-over", "copy", "destination-in", "destination-out", "source-in", "destination-over"];
+    for (const mode of modes) {
+        ctx.globalCompositeOperation = "source-over";
+        ctx.fillStyle = "red";
+        ctx.fillRect(0, 0, 64, 64);
+        ctx.globalCompositeOperation = mode;
+        ctx.drawImage(source, 8, 8, 496, 496, 10, 10, 44, 44);
+        const clear = ["copy", "destination-in", "source-in"].includes(mode);
+        check(name + " blank drawImage " + mode, Array.from(ctx.getImageData(25, 25, 1, 1).data),
+              clear ? [0, 0, 0, 0] : [255, 0, 0, 255]);
+    }
+}
+
+function incremental(canvas, name, size) {
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    const at = x => Array.from(ctx.getImageData(x, 12, 1, 1).data);
+    const blue = [0, 0, 255, 255], red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const clear = [0, 0, 0, 0];
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0, 0, size, size);
+    check(name + " base layer", at(size - 1), blue);
+    ctx.fillStyle = "red";
+    ctx.globalAlpha = 0.5;
+    ctx.fillRect(10, 0, 20, size);
+    const [r, g, b, a] = at(18);
+    check(name + " alpha over existing pixels",
+          [Math.abs(r - 127.5) <= 1, g, Math.abs(b - 127.5) <= 1, a, at(35)], [true, 0, true, 255, blue]);
+    ctx.globalAlpha = 1;
+    ctx.clearRect(10, 0, 20, size);
+    check(name + " partial clear over readback", [at(2), at(13), at(39)], [blue, clear, blue]);
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillRect(0, 0, 8, size);
+    check(name + " destination-out", [at(2), at(9), at(13)], [clear, blue, clear]);
+    ctx.globalCompositeOperation = "destination-over";
+    ctx.fillRect(0, 0, size, size);
+    check(name + " destination-over", [at(2), at(9), at(13), at(size - 1)], [red, blue, red, blue]);
+    ctx.globalCompositeOperation = "copy";
+    ctx.fillRect(10, 0, 20, size);
+    check(name + " copy replaces coverage", [at(2), at(13), at(39)], [clear, red, clear]);
+    ctx.fillStyle = "lime";
+    ctx.globalCompositeOperation = "source-in";
+    ctx.fillRect(20, 0, 20, size);
+    check(name + " source-in", [at(13), at(25), at(35)], [clear, green, clear]);
+}
+
+function writeBench(whole) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+    const image = whole ? ctx.createImageData(512, 512) : null;
+    if (image) image.data.fill(255);
+    let frame = 0;
+    function draw() {
+        if (whole) {
+            ctx.fillRect(0, 0, 512, 512);
+            ctx.putImageData(image, 0, 0);
+        } else {
+            ctx.fillStyle = (++frame % 2) ? "#ff7700" : "#ff2266";
+            ctx.fillRect(0, 0, 12, 12);
+        }
+        return ctx.getImageData(0, 0, 1, 1).data[0];
+    }
+    draw();
+    const times = [];
+    let checksum = 0;
+    for (let run = 0; run < 3; ++run) {
+        const start = performance.now();
+        for (let i = 0; i < 3; ++i) checksum += draw();
+        times.push(performance.now() - start);
+    }
+    check(whole ? "replacement checksum" : "incremental checksum", checksum, 9 * 255);
+    return {timesMs: times, checksum};
+}
+
+async function fontCases() {
+    // axis.ttf defines a rectangular A, with advance 600 / 1000 em.
+    const bytes = await (await fetch("/axis.ttf")).arrayBuffer();
+    const dataURL = "data:font/ttf;base64," + btoa(String.fromCharCode(...new Uint8Array(bytes)));
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 48;
+    const ctx = canvas.getContext("2d");
+    function draw(name) {
+        ctx.clearRect(0, 0, 64, 48);
+        ctx.font = "40px " + name;
+        ctx.fillText("A", 0, 36);
+        ctx.strokeText("A", 32, 36);
+        const pixels = ctx.getImageData(0, 0, 64, 48).data;
+        const px = (x, y) => pixels[(y * 64 + x) * 4 + 3];
+        let fill = 0, stroke = 0;
+        for (let y = 0; y < 48; ++y) {
+            for (let x = 0; x < 32; ++x) {
+                fill += px(x, y);
+                stroke += px(x + 32, y);
+            }
+        }
+        return [ctx.measureText("A").width, fill, stroke, px(3, 12), px(18, 25), px(27, 15)];
+    }
+    const local = draw("sans-serif");
+    check("system font paints", local[1] > 0 && local[2] > 0, true);
+    const sources = [["Web", 'url("/axis.ttf")'], ["Data", 'url("' + dataURL + '")'], ["Array", bytes]];
+    for (const [kind, source] of sources) {
+        const name = kind + "FontProbe";
+        const face = new FontFace(name, source);
+        await face.load();
+        document.fonts.add(face);
+        const result = draw(name);
+        // The 40px synthetic face has an ideal advance of 24 CSS pixels.
+        // Chromium reports 23.999984741210938 after floating-point shaping.
+        // Allow 1/1024 CSS px only for these three measureText widths.
+        cases.push({id: kind + " font metrics", ok: Math.abs(result[0] - 24) <= 1 / 1024,
+                    actual: result[0], expected: 24});
+        check(kind + " font fill", result.slice(3), [255, 255, 0]);
+        check(kind + " font stroke", result[2] > 0, true);
+        check(kind + " repeat text", draw(name), result);
+        document.fonts.delete(face);
+    }
+    check("system font after custom fonts", draw("sans-serif"), local);
+}
+
+function bench() {
+    const c = document.createElement("canvas");
+    c.width = 1536;
+    c.height = 1024;
+    const ctx = c.getContext("2d", {willReadFrequently: true});
+    ctx.fillStyle = "#123456";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.getImageData(0, 0, 1, 1);
+    const times = [];
+    let checksum = 0;
+    for (let run = 0; run < 3; ++run) {
+        const start = performance.now();
+        for (let i = 0; i < 48; ++i) {
+            const pixel = ctx.getImageData(i * 31, i * 19, 1, 1).data;
+            checksum += pixel[0] + pixel[1] + pixel[2] + pixel[3];
+        }
+        times.push(performance.now() - start);
+    }
+    check("benchmark checksum", checksum, 3 * 48 * (18 + 52 + 86 + 255));
+    return {timesMs: times, checksum};
+}
+
+addEventListener("load", async () => {
+    try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 4;
+        canvas.height = 3;
+        exercise(canvas, "HTMLCanvasElement");
+        exercise(new OffscreenCanvas(4, 3), "OffscreenCanvas");
+        clips(document.createElement("canvas"), "HTMLCanvasElement");
+        clips(new OffscreenCanvas(40, 40), "OffscreenCanvas");
+        if (options.has("transfer")) {
+            transfers(canvas, "HTMLCanvasElement");
+            transfers(new OffscreenCanvas(4, 3), "OffscreenCanvas");
+        }
+        if (options.has("fonts")) await fontCases();
+        if (options.has("crop")) {
+            drawClipped(canvas, "HTMLCanvasElement");
+            drawClipped(new OffscreenCanvas(4, 3), "OffscreenCanvas");
+            drawEmpty(document.createElement("canvas"), "HTMLCanvasElement");
+            drawEmpty(new OffscreenCanvas(512, 512), "OffscreenCanvas");
+        }
+        const timings = options.has("bench") ? bench() : {};
+        let writes, updates;
+        if (options.has("writes")) {
+            replacement(canvas, "HTMLCanvasElement", 512);
+            replacement(new OffscreenCanvas(64, 64), "OffscreenCanvas", 64);
+            if (options.has("bench")) writes = writeBench(true);
+        }
+        if (options.has("incremental")) {
+            incremental(canvas, "HTMLCanvasElement", 512);
+            incremental(new OffscreenCanvas(64, 64), "OffscreenCanvas", 64);
+            if (options.has("bench")) updates = writeBench(false);
+        }
+        fetch("/results", {method: "POST", body: JSON.stringify({cases, timings, writes, updates})});
+    } catch (error) {
+        fetch("/results", {method: "POST", body: JSON.stringify({error: String(error)})});
+    }
+});
+</script>

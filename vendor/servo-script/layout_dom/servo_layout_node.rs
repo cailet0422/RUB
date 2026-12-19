@@ -63,6 +63,50 @@ unsafe impl Send for ServoLayoutNode<'_> {}
 unsafe impl Sync for ServoLayoutNode<'_> {}
 
 impl<'dom> ServoLayoutNode<'dom> {
+    /// Use an empty formatting context for a distant auto box. Its actual
+    /// computed style (and the cascade seen by CSSOM) stays untouched.
+    pub fn auto_content_style(&self, style: Arc<ComputedValues>) -> Arc<ComputedValues> {
+        use style::values::computed::{ContainIntrinsicSize, ContentVisibility, NonNegativeLength};
+        if !self.pseudo_element_chain.is_empty() {
+            return style;
+        }
+        let Some(element) = self.node.downcast::<Element>() else { return style; };
+        use style::computed_value_flags::ComputedValueFlags;
+        if style.get_box().display.is_inline_flow() { return style; }
+        let state = element.auto_visibility_for_layout();
+        if *style.get_box().get_content_visibility() == ContentVisibility::Hidden {
+            if state.is_some_and(|s| s.forced) {
+                return style.clone_with_flags(style.flags | ComputedValueFlags::FORCE_SKIPPED_GEOMETRY, None);
+            }
+            return style;
+        }
+        let Some(state) = state.filter(|s| s.initialized) else {
+            self.node.owner_doc_for_layout().request_auto_visibility();
+            return style;
+        };
+        if !state.skipped {
+            return style;
+        }
+        let mut flags = style.flags;
+        if state.forced {
+            flags.insert(ComputedValueFlags::FORCE_SKIPPED_GEOMETRY);
+        }
+        let mut adjusted = style.clone_with_flags(flags, None);
+        let Some(values) = Arc::get_mut(&mut adjusted) else { return style; };
+        values.mutate_box().set_content_visibility(ContentVisibility::Hidden);
+        if let Some((width, height)) = state.remembered {
+            let pos = values.mutate_position();
+            if matches!(pos.get_contain_intrinsic_width(), ContainIntrinsicSize::AutoLength(_) | ContainIntrinsicSize::AutoNone) {
+                pos.set_contain_intrinsic_width(ContainIntrinsicSize::AutoLength(NonNegativeLength::new(width)));
+            }
+            if matches!(pos.get_contain_intrinsic_height(), ContainIntrinsicSize::AutoLength(_) | ContainIntrinsicSize::AutoNone) {
+                pos.set_contain_intrinsic_height(ContainIntrinsicSize::AutoLength(NonNegativeLength::new(height)));
+            }
+        }
+        adjusted
+    }
+
+
     /// Create a new [`ServoLayoutNode`] for this given [`TrustedNodeAddress`].
     ///
     /// # Safety

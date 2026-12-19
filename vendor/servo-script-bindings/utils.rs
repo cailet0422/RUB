@@ -343,7 +343,10 @@ pub fn has_property_on_prototype(
     if !JS_GetPrototype(cx, proxy, proto.handle_mut()) {
         return false;
     }
-    assert!(!proto.is_null());
+    if proto.is_null() {
+        *found = false;
+        return true;
+    }
     unsafe { JS_HasPropertyById(cx, proto.handle(), id, found) }
 }
 

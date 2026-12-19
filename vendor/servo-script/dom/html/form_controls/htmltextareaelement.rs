@@ -34,7 +34,6 @@ use crate::dom::element::{AttributeMutation, Element};
 use crate::dom::event::Event;
 use crate::dom::event::event::{EventBubbles, EventCancelable, EventComposed};
 use crate::dom::eventtarget::EventTarget;
-use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
 use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
 use crate::dom::html::form_controls::text_control::TextControlElement;
 use crate::dom::html::form_controls::text_input::{KeyReaction, Lines, TextInput};
@@ -155,9 +154,8 @@ impl HTMLTextAreaElement {
         )
     }
 
-    pub(crate) fn auto_directionality(&self) -> String {
-        let value: String = String::from(self.Value());
-        HTMLInputElement::directionality_from_value(&value)
+    pub(crate) fn auto_value_is_rtl(&self) -> bool {
+        crate::dom::element::direction::first_strong_rtl(&String::from(self.Value())).unwrap_or(false)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#concept-fe-mutable>
@@ -344,6 +342,7 @@ impl TextControlElement for HTMLTextAreaElement {
     }
 
     fn handle_text_content_changed(&self, cx: &mut JSContext) {
+        self.upcast::<Element>().refresh_auto_direction(cx.no_gc());
         self.update_related_validity_states(cx);
 
         let placeholder_shown =

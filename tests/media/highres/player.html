@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' data:; connect-src 'self'">
+<title>RUB 10비트 동영상 검사</title>
+<style>
+  :root { color-scheme:dark; font:16px/1.5 system-ui,sans-serif; background:#111924; color:#f4f8ff }
+  body { max-width:960px; margin:auto; padding:20px }
+  h1 { font-size:24px; margin:0 }
+  p { color:#c6d1e5; margin:8px 0 16px }
+  button { padding:9px 19px; border:0; border-radius:9px; font:inherit; font-weight:bold; background:#64ead2; color:#052825; cursor:pointer }
+  button:disabled { opacity:.5; cursor:default }
+  main { margin-top:16px; background:#070b10; display:grid; place-items:center; border-radius:10px; overflow:hidden }
+  video { width:100%; max-width:896px; aspect-ratio:16/9; object-fit:contain; max-height:45vh }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; margin:12px 0 }
+  th,td { padding:.45em .7em; text-align:right; border-bottom:1px solid #354358 }
+  th:first-child,td:first-child { text-align:left }
+  #status { padding-left:1em }
+  th { color:#abd0f7; font-size:14px }
+  .error { color:#ffb8ae }
+  #note { font-size:14px }
+</style>
+<h1>RUB 10비트 동영상 검사</h1>
+<p>AV1, H.265와 H.266 샘플 여섯 개를 순서대로 재생합니다. 검사 중에는 이 탭을 열어 두세요.</p>
+<button type="button" id="start">검사 시작</button><span id="status" aria-live="polite">준비됨</span>
+<main id="player"></main>
+<table>
+<thead><tr><th>샘플</th><th>재생</th><th>준비 시간</th><th>재생 시간</th><th>누락 / 전체</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<p id="note">샘플 길이는 2초이며 1080p는 60프레임, 4K는 48프레임입니다. 재생 시간은 첫 재생부터 종료까지 걸린 시간입니다. 누락 수는 브라우저가 보고한 값으로 실제 화면 표시와 차이가 날 수 있습니다. 표시된 크기는 창에 맞춰 조정됩니다.</p>
+<script>
+"use strict";
+const clips = /*CLIPS*/{};
+const automated = false;
+const checkPixels = false;
+const get = id => document.getElementById(id);
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const post = message => automated && fetch("/progress", {method:"POST", body:JSON.stringify(message)});
+async function play(file) {
+  const id = file.split("-")[1].split(".")[0];
+  const size = file.startsWith("3840") ? "4K" : "1080p";
+  const name = size + " " + {av01:"AV1",hvc1:"H.265",vvc1:"H.266"}[id];
+  get("status").textContent = name + " 검사 중";
+  const video = document.createElement("video");
+  video.playsInline = video.muted = true;
+  get("player").replaceChildren(video);
+  await post({phase:"load",file});
+  const hashes = new Set(), errors = [];
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 36;
+  function sample() {
+    if (video.readyState < 2) return;
+    try {
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, 64, 36);
+      let hash = 0;
+      for (const value of ctx.getImageData(0,0,64,36).data) hash = (Math.imul(hash,31) + value) | 0;
+      hashes.add(hash);
+    } catch(e) {
+      if (!errors.length) errors.push(String(e));
+    }
+  }
+  const sampler = checkPixels ? setInterval(sample,130) : 0;
+  const t = performance.now();
+  let first;
+  video.onplaying = () => { first ??= performance.now(); };
+  const reason = await new Promise(resolve => {
+    const timer = setTimeout(() => resolve("timeout"), 32000);
+    const done = value => { clearTimeout(timer); resolve(value); };
+    video.onended = () => done("ended");
+    video.onerror = () => done("error " + video.error?.code);
+    video.src = clips[file];
+    video.play().catch(e => done(String(e).slice(0,120)));
+  });
+  clearInterval(sampler);
+  const result = {
+    phase:"result", file, reason, started:first ? (first - t)/1000 : null,
+    elapsed:(performance.now() - t)/1000, pos:video.currentTime, duration:video.duration,
+    w:video.videoWidth, h:video.videoHeight, hashes:hashes.size, errors
+  };
+  const quality = video.getVideoPlaybackQuality?.();
+  if (quality) {
+    result.frames = quality.totalVideoFrames;
+    result.dropped = quality.droppedVideoFrames;
+  }
+  const item = get("rows").insertRow();
+  const success = reason === "ended" && first && result.pos >= 1.95 &&
+    file.startsWith(result.w + "x" + result.h + "-");
+  if (!success) item.className = "error";
+  for (const cell of [
+      name, success ? "종료" : reason,
+      first ? result.started.toFixed(2) + "초" : "—",
+      first ? (result.elapsed - result.started).toFixed(2) + "초" : "—",
+      quality ? result.dropped + " / " + result.frames : "집계 없음"
+  ]) item.insertCell().textContent = cell;
+  await post(result);
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  video.remove();
+  await wait(450);
+}
+async function start() {
+  get("start").disabled = true;
+  get("rows").replaceChildren();
+  try {
+    for (const file of Object.keys(clips)) await play(file);
+    get("status").textContent = "검사 완료";
+    await post({phase:"done"});
+  } catch(error) {
+    get("status").textContent = String(error);
+    await post({phase:"error",message:String(error)});
+  } finally {
+    get("start").disabled = false;
+  }
+}
+get("start").onclick = start;
+if (automated) addEventListener("load", () => setTimeout(start, 800));
+</script>
+</html>

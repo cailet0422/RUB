@@ -161,13 +161,23 @@ impl HTMLImageElement {
         self.current_request.borrow().image.clone()
     }
 
-    /// Gets the copy of the raster image data.
     pub(crate) fn get_raster_image_data(&self) -> Option<Snapshot> {
-        let Some(raster_image) = self.image_data()?.as_raster_image() else {
-            warn!("Vector image is not supported as raster image source");
-            return None;
-        };
-        Some(raster_image.as_snapshot())
+        match self.image_data()? {
+            Image::Raster(image) => Some(image.as_snapshot()),
+            Image::Vector(image) => {
+                let url = {
+                    let request = self.current_request.borrow();
+                    request.parsed_url.as_ref().or(request.final_url.as_ref())?.clone()
+                };
+                let window = self.owner_window();
+                window.image_cache().snapshot_vector_image(
+                    &image,
+                    &url,
+                    window.origin().immutable(),
+                    cors_setting_for_element(self.upcast()),
+                )
+            },
+        }
     }
 }
 
@@ -932,6 +942,7 @@ impl HTMLImageElement {
                     let mut current_request = self.current_request.safe_borrow_mut(cx.no_gc());
                     current_request.metadata = Some(image.metadata());
                     current_request.image = Some(image);
+                    current_request.parsed_url = Some(image_url.clone());
                     current_request.final_url = Some(image_url.clone());
 
                     // TODO Step 7.4.5. Prepare the current request for presentation given the img
@@ -1666,9 +1677,28 @@ impl HTMLImageElementMethods<crate::DomTypeHolder> for HTMLImageElement {
     make_url_setter!(SetSrc, "src");
 
     // https://html.spec.whatwg.org/multipage/#dom-img-srcset
-    make_url_getter!(Srcset, "srcset");
+    fn Srcset(&self) -> USVString {
+        // The attribute reflects a list of image candidates, not a single URL.
+        USVString(
+            self.upcast::<Element>()
+                .get_attribute_string_value(&local_name!("srcset"))
+                .unwrap_or_default(),
+        )
+    }
     // https://html.spec.whatwg.org/multipage/#dom-img-src
     make_url_setter!(SetSrcset, "srcset");
+
+    // <https://html.spec.whatwg.org/multipage/#dom-img-decoding>
+    // This is a presentation hint. The image cache chooses how to schedule decoding.
+    make_enumerated_getter!(
+        Decoding,
+        "decoding",
+        "sync" | "async" | "auto",
+        missing => "auto",
+        invalid => "auto",
+        empty => "auto"
+    );
+    make_setter!(SetDecoding, "decoding");
 
     // <https://html.spec.whatwg.org/multipage/#dom-img-sizes>
     make_getter!(Sizes, "sizes");
@@ -1928,7 +1958,8 @@ impl VirtualMethods for HTMLImageElement {
             &local_name!("width") |
             &local_name!("height") |
             &local_name!("hspace") |
-            &local_name!("vspace") => true,
+            &local_name!("vspace") |
+            &local_name!("border") => true,
             _ => self
                 .super_type()
                 .unwrap()

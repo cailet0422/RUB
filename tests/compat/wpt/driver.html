@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8"><title>RUB · Web Platform Tests</title>
+<style>
+* {margin:0;padding:0;border:0}
+body {background:white; overflow:hidden; padding:16px 0 0 24px}
+#present {width:1024px;height:4px}
+#marker {width:1024px;height:6px;background:#17abcb}
+main {display:flex; width:1024px}
+iframe {width:512px; height:420px; flex:none; background:white}
+iframe:only-child {width:800px;height:600px}
+</style>
+<div id="present"></div><div id="marker"></div><main></main>
+<script>
+"use strict";
+const stage = document.querySelector("main");
+const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+const post = (url,data) => fetch("/_rub_/" + url, {method:"POST", body:JSON.stringify(data)});
+let pairNumber = 0;
+async function visual(pair) {
+  await Promise.all(pair.map(path => new Promise((ok, reject) => {
+    const frame = document.createElement("iframe");
+    frame.onload = async () => {
+      try {
+        const doc = frame.contentDocument;
+        if (!doc || frame.contentWindow.location.pathname !== path) throw Error("frame URL");
+        await doc.fonts?.ready;
+        while (doc.documentElement.classList.contains("reftest-wait")) {
+          if (!frame.isConnected) return;
+          await delay(40);
+        }
+        ok();
+      } catch (e) { reject(e); }
+    };
+    frame.src = path;
+    stage.append(frame);
+  })));
+  // Change the marker only once both child documents report ready.
+  const marker = ++pairNumber;
+  document.getElementById("present").style.backgroundColor =
+    "rgb(79," + (marker & 255) + "," + ((marker >> 8) & 255) + ")";
+  await tick();
+  await tick();
+  await delay(100);
+  if (stage.lastChild.getBoundingClientRect().right > innerWidth ||
+      stage.lastChild.getBoundingClientRect().bottom > innerHeight ||
+      devicePixelRatio !== 1) throw Error("Unexpected test viewport");
+  return {type:"capture",marker};
+}
+function scripted(path) {
+  return new Promise(resolve => {
+    const frame = document.createElement("iframe");
+    window.onmessage = e => {
+      if (e.origin === location.origin && e.source === frame.contentWindow && e.data?.rubWpt) {
+        resolve(e.data.rubWpt);
+      }
+    };
+    frame.src = path;
+    stage.append(frame);
+  });
+}
+async function run() {
+  const queue = await (await fetch("/_rub_/queue")).json();
+  await tick();
+  await tick();
+  await post("start",{width:innerWidth,height:innerHeight, dpr:devicePixelRatio, userAgent:navigator.userAgent});
+  for (const item of queue) {
+    document.title = "WPT " + item.url;
+    let result, timer;
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => resolve({type:"timeout"}), item.timeout);
+    });
+    try {
+      result = await Promise.race([item.ref ? visual([item.url,item.ref]) : scripted(item.url), timeout]);
+    } catch (e) {
+      result = {type:"error",message:String(e).slice(0,240)};
+    }
+    clearTimeout(timer);
+    window.onmessage = null;
+    const reply = await post("result",{path:item.url,result});
+    if (!reply.ok) throw Error("Failed to record result");
+    stage.replaceChildren();
+    await delay(0);
+  }
+  await post("done",{});
+}
+run().catch(e => post("error",{message:String(e)}));
+</script>

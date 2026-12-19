@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::{Rc, Weak};
 
-use super::{ExtInfo, ExtState, ext_root, newtab_page, read_manifest};
+use super::{ExtInfo, ExtState, newtab_page, read_manifest};
 use crate::engine::WebView;
 use crate::{protocol, util};
 use serde_json::{Value, json};
@@ -186,12 +186,7 @@ impl Features {
 }
 
 pub(super) fn directory(item: &ExtInfo) -> Option<PathBuf> {
-    let root = ext_root().canonicalize().ok()?;
-    let path = asset_path(&root, Path::new(&item.dir))?;
-    if path.parent()? != root || path.canonicalize().ok()? != path || !path.is_dir() {
-        return None;
-    }
-    Some(path)
+    super::profile::directory(&util::data_dir(), &item.dir)
 }
 
 pub(crate) fn refresh(items: &[ExtInfo], private: bool) -> Vec<ExtState> {

@@ -77,6 +77,7 @@ pub struct Settings {
     pub proxy_port: String,
     pub proxy_pac_url: String,
     pub proxy_bypass: String,
+    /// Stable WebView2 toolbar order. Servo keeps its own order in ExtRegistry.
     pub pinned_extensions: Vec<String>,
     pub newtab: Value,
     pub pw_offer_save: bool,
@@ -745,7 +746,7 @@ pub struct ExtInfo {
     /// chrome | firefox | local
     pub source: String,
     pub store_id: String,
-    /// folder name under data/extensions
+    /// Folder name under the owning engine's package root.
     pub dir: String,
     pub popup: String,
     pub options: String,
@@ -761,6 +762,8 @@ pub struct ExtInfo {
 #[derive(Serialize, Deserialize, Default)]
 pub struct ExtRegistry {
     pub items: Vec<ExtInfo>,
+    #[serde(default)]
+    pub pinned: Vec<String>,
 }
 
 // ---------------------------------------------------------------- store
@@ -808,13 +811,15 @@ impl Store {
                 downloads_dirty = true;
             }
         }
+        let settings: Settings = load(&dir.join("settings.json"));
+        let exts = crate::extensions::profile::open(&dir, &settings.pinned_extensions);
         Store {
-            settings: load(&dir.join("settings.json")),
+            settings,
             bookmarks,
             downloads,
             history: load(&dir.join("history.json")),
             site_zoom: load(&dir.join("zoom.json")),
-            exts: load(&dir.join("extensions.json")),
+            exts,
             vault: load(&dir.join("passwords.json")),
             dir,
             history_dirty: false,
@@ -848,7 +853,7 @@ impl Store {
         save(&self.dir.join("passwords.json"), &self.vault);
     }
     pub fn save_exts(&self) {
-        save(&self.dir.join("extensions.json"), &self.exts);
+        let _ = crate::extensions::profile::save(&self.dir, &self.exts);
     }
     pub fn load_session(&self) -> Session {
         let mut session: Session = load(&self.dir.join("session.json"));

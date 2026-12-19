@@ -9,16 +9,19 @@ use html5ever::{LocalName, Prefix};
 use js::rust::HandleObject;
 use stylo_dom::ElementState;
 
+use crate::dom::bindings::codegen::Bindings::SVGPatternElementBinding::SVGPatternElementMethods;
 use crate::dom::bindings::inheritance::Castable;
-use crate::dom::bindings::root::DomRoot;
+use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::document::Document;
 use crate::dom::node::Node;
 use crate::dom::node::virtualmethods::VirtualMethods;
+use crate::dom::svg::svganimatedstring::SVGAnimatedString;
 use crate::dom::svg::svgelement::SVGElement;
 
 #[dom_struct]
 pub(crate) struct SVGPatternElement {
     svgelement: SVGElement,
+    href: MutNullableDom<SVGAnimatedString>,
 }
 
 impl SVGPatternElement {
@@ -28,6 +31,7 @@ impl SVGPatternElement {
         document: &Document,
     ) -> SVGPatternElement {
         SVGPatternElement {
+            href: Default::default(),
             svgelement: SVGElement::new_inherited_with_state(
                 ElementState::empty(),
                 local_name,
@@ -58,5 +62,12 @@ impl SVGPatternElement {
 impl VirtualMethods for SVGPatternElement {
     fn super_type(&self) -> Option<&dyn VirtualMethods> {
         Some(self.upcast::<SVGElement>() as &dyn VirtualMethods)
+    }
+}
+
+impl SVGPatternElementMethods<crate::DomTypeHolder> for SVGPatternElement {
+    fn Href(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedString> {
+        self.href
+            .or_init(|| SVGAnimatedString::href(cx, self.upcast()))
     }
 }

@@ -22,7 +22,84 @@ use crate::dom::worklet::Worklet;
 #[expect(clippy::upper_case_acronyms)]
 pub(crate) struct CSS {}
 
+macro_rules! numeric_units {
+    ($($name:ident => $unit:literal),* $(,)?) => {
+        $(
+            fn $name(cx:&mut JSContext,win:&Window,value:crate::dom::bindings::num::Finite<f64>)->DomRoot<super::cssunitvalue::CSSUnitValue>{
+                use crate::dom::bindings::inheritance::Castable;
+                super::cssunitvalue::CSSUnitValue::new(cx,win.upcast(),None,value,$unit.to_owned())
+            }
+        )*
+    };
+}
+
 impl CSSMethods<crate::DomTypeHolder> for CSS {
+    numeric_units! {
+        Number => "number",
+        Percent => "percent",
+        Px => "px",
+        Em => "em",
+        Ex => "ex",
+        Ch => "ch",
+        Ic => "ic",
+        Cap => "cap",
+        Rem => "rem",
+        Rlh => "rlh",
+        Lh => "lh",
+        Rex => "rex",
+        Rch => "rch",
+        Ric => "ric",
+        Rcap => "rcap",
+        Cm => "cm",
+        Mm => "mm",
+        Q => "q",
+        In => "in",
+        Pt => "pt",
+        Pc => "pc",
+        Vw => "vw",
+        Vh => "vh",
+        Vi => "vi",
+        Vb => "vb",
+        Vmin => "vmin",
+        Vmax => "vmax",
+        Svw => "svw",
+        Svh => "svh",
+        Svi => "svi",
+        Svb => "svb",
+        Svmin => "svmin",
+        Svmax => "svmax",
+        Lvw => "lvw",
+        Lvh => "lvh",
+        Lvi => "lvi",
+        Lvb => "lvb",
+        Lvmin => "lvmin",
+        Lvmax => "lvmax",
+        Dvw => "dvw",
+        Dvh => "dvh",
+        Dvi => "dvi",
+        Dvb => "dvb",
+        Dvmin => "dvmin",
+        Dvmax => "dvmax",
+        Cqw => "cqw",
+        Cqh => "cqh",
+        Cqi => "cqi",
+        Cqb => "cqb",
+        Cqmin => "cqmin",
+        Cqmax => "cqmax",
+        Deg => "deg",
+        Grad => "grad",
+        Rad => "rad",
+        Turn => "turn",
+        S => "s",
+        Ms => "ms",
+        Hz => "hz",
+        KHz => "khz",
+        Dpi => "dpi",
+        Dpcm => "dpcm",
+        Dppx => "dppx",
+        Fr => "fr",
+    }
+
     /// <https://drafts.csswg.org/cssom/#the-css.escape()-method>
     fn Escape(_: &Window, ident: DOMString) -> Fallible<DOMString> {
         let mut escaped = String::new();

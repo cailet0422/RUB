@@ -98,8 +98,17 @@ dictionary ShadowRootInit {
   boolean serializable = false;
 };
 
+dictionary CheckVisibilityOptions {
+  boolean checkOpacity = false;
+  boolean checkVisibilityCSS = false;
+  boolean contentVisibilityAuto = false;
+  boolean opacityProperty = false;
+  boolean visibilityProperty = false;
+};
+
 // http://dev.w3.org/csswg/cssom-view/#extensions-to-the-element-interface
 partial interface Element {
+  boolean checkVisibility(optional CheckVisibilityOptions options = {});
   DOMRectList getClientRects();
   [NewObject]
   DOMRect getBoundingClientRect();
@@ -197,3 +206,8 @@ partial interface Element {
 
 // https://drafts.csswg.org/web-animations-1/#extensions-to-the-element-interface
 Element includes Animatable;
+
+// https://drafts.css-houdini.org/css-typed-om-1/#computed-styles
+partial interface Element {
+  StylePropertyMapReadOnly computedStyleMap();
+};

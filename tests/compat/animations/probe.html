@@ -1,0 +1,688 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS and Web Animations</title>
+<style>
+  body { margin: 56px; background: white; }
+  #track { position:relative; width: 320px; height: 48px; border-left: 16px solid rgb(21,37,199); }
+  .block { width: 32px; height: 48px; background: rgb(197,41,23); }
+  @keyframes roll { from { transform: translateX(0px) } to { transform: translateX(160px) } }
+</style>
+<div id="track"></div>
+<script>
+"use strict";
+const track = document.getElementById("track");
+const cases = [];
+const next = () => new Promise(requestAnimationFrame);
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const offset = el => Math.round(el.getBoundingClientRect().left - track.getBoundingClientRect().left - 16);
+const width = el => parseFloat(getComputedStyle(el).width);
+const move = [{transform: "translateX(0px)"}, {transform: "translateX(160px)"}];
+const options = {duration: 1000, fill: "both", id: "slider"};
+let element;
+function fresh() {
+  const node = document.createElement("div");
+  node.className = "block";
+  track.replaceChildren(node);
+  return node;
+}
+async function test(name, expected, read) {
+  let actual;
+  try {
+    actual = await read();
+    if (actual === undefined) actual = "<undefined>";
+  } catch (err) { actual = String(err); }
+  cases.push({id: "animations/" + name, actual, expected,
+    ok: JSON.stringify(actual) === JSON.stringify(expected)});
+}
+let screenSample = 0;
+async function frame() {
+  // A different marker color for each request prevents measuring an
+  // earlier composited frame on slow machines.
+  screenSample++;
+  track.style.borderLeftColor = "rgb(" + (21+screenSample) + ",37,199)";
+  await next(); await next();
+  return (await fetch("/frame/" + screenSample)).json();
+}
+async function run() {
+  element = fresh();
+  element.style.animation = "roll 2s -0.5s linear paused both";
+  await next(); await next();
+  await test("css/negative-delay", 40, () => offset(element));
+  await test("css/paused-pixels", [40,32], frame);
+  await test("css/resume", true, async () => {
+    element.style.animationPlayState = "running";
+    await next(); await wait(160); await next();
+    return offset(element) > 40;
+  });
+  await test("css/cancel", 0, () => {
+    element.style.animation = "none";
+    return offset(element);
+  });
+  element = fresh();
+  let animation;
+  await test("waapi/timing", [1000, "both", 1], () => {
+    animation = element.animate(move, options);
+    const t = animation.effect.getTiming();
+    return [t.duration, t.fill, t.iterations];
+  });
+  await test("waapi/id", "slider", () => animation.id);
+  await test("waapi/pause", "paused", () => {
+    animation.pause();
+    return animation.playState;
+  });
+  await test("waapi/seek", [500, 80], () => {
+    animation.currentTime = 500;
+    return [animation.currentTime, offset(element)];
+  });
+  await test("waapi/paused-pixels", [80,32], frame);
+  await test("waapi/computed", [1000, 500, 0.5, 0, 1000], () => {
+    const c = animation.effect.getComputedTiming();
+    return [c.endTime, c.localTime, c.progress, c.currentIteration, c.activeDuration];
+  });
+  await test("waapi/no-inline", "", () => element.style.transform);
+  await test("waapi/resume", true, async () => {
+    animation.play();
+    await next(); await wait(120); await next();
+    return animation.currentTime > 500 && offset(element) > 80;
+  });
+  await test("waapi/finish", ["finished",1000,160], () => {
+    animation.finish();
+    return [animation.playState, animation.currentTime, offset(element)];
+  });
+  await test("waapi/end-pixels", [160,32], frame);
+  await test("waapi/cancel", ["idle", null, 0], () => {
+    animation.cancel();
+    return [animation.playState, animation.currentTime, offset(element)];
+  });
+  await test("waapi/cancel-pixels", [0,32], frame);
+  function sample(keyframes, time=500, opts=options) {
+    element = fresh();
+    const a = element.animate(keyframes, opts);
+    a.pause();
+    a.currentTime = time;
+    return a;
+  }
+  await test("waapi/indexed", 64, () => {
+    sample({width: ["32px", "96px"]});
+    return width(element);
+  });
+  await test("waapi/shorthand", ["6px","9px"], () => {
+    sample([{padding: "0px"}, {padding: "12px 18px"}]);
+    const style = getComputedStyle(element);
+    return [style.paddingTop, style.paddingRight];
+  });
+  await test("waapi/color", "rgb(64, 96, 128)", () => {
+    sample([{color: "#000000"}, {color: "#80c0ff"}]);
+    return getComputedStyle(element).color;
+  });
+  await test("waapi/neutral", 64, () => {
+    sample([{width: "96px"}]);
+    return width(element);
+  });
+  await test("waapi/important", 24, () => {
+    sample([{width: "32px"}, {width: "96px"}]);
+    element.style.setProperty("width", "24px", "important");
+    return width(element);
+  });
+  await test("waapi/discrete", "hidden", () => {
+    sample([{overflowX: "visible"}, {overflowX: "hidden"}]);
+    return getComputedStyle(element).overflowX;
+  });
+  await test("waapi/easing", 40, () => {
+    sample(move, 450, {duration: 1000, easing: "steps(4,end)"});
+    return offset(element);
+  });
+  await test("waapi/middle-keyframe", 72, () => {
+    sample([{width: "32px"}, {offset: .25, width: "64px"}, {width: "88px"}]);
+    return width(element);
+  });
+  await test("waapi/alternate", [1,.75,120], () => {
+    const a = sample(move, 1500, {duration:1000, delay:250, iterations:2, direction:"alternate"});
+    const c = a.effect.getComputedTiming();
+    return [c.currentIteration,c.progress,offset(element)];
+  });
+  await test("waapi/effect-boundaries", [0,1150,1000,400,.5,80], () => {
+    const a = sample(move,400,{duration:1000,delay:-100,endDelay:250});
+    const c = a.effect.getComputedTiming();
+    return [c.startTime,c.endTime,c.activeDuration,c.localTime,c.progress,offset(element)];
+  });
+  await test("waapi/update", 40, () => {
+    const a = sample(move);
+    a.effect.updateTiming({duration: 2000});
+    return offset(element);
+  });
+  await test("waapi/no-fill", 0, () => {
+    const a = sample(move, 500, 1000);
+    a.finish();
+    return offset(element);
+  });
+  await test("waapi/invalid-time", "TypeError", () => {
+    try { element.animate(move, -1); } catch (e) { return e.name; }
+    return "accepted";
+  });
+  await test("waapi/invalid-offset", "TypeError", () => {
+    try { element.animate([{offset:.8},{offset:.2}], 5); } catch (e) { return e.name; }
+    return "accepted";
+  });
+  await test("waapi/replace-effect", [80,0,80], () => {
+    const a = sample(move);
+    const before = offset(element), effect = a.effect;
+    a.effect = null;
+    const after = offset(element);
+    a.effect = effect;
+    return [before, after, offset(element)];
+  });
+  await test("waapi/layers", [40,80,0], () => {
+    const first = sample(move);
+    const last = element.animate(move, options);
+    last.pause(); last.currentTime = 250;
+    const top = offset(element);
+    last.cancel();
+    const bottom = offset(element);
+    first.cancel();
+    return [top,bottom,offset(element)];
+  });
+  await test("waapi/detach", [80,40,0], () => {
+    const a = sample(move);
+    const initial = offset(element);
+    element.remove();
+    a.currentTime = 250;
+    track.appendChild(element);
+    const reattached = offset(element);
+    a.cancel();
+    return [initial, reattached, offset(element)];
+  });
+  await test("waapi/reverse", true, async () => {
+    const a = sample(move,750);
+    a.reverse();
+    await next(); await wait(140); await next();
+    return a.currentTime < 750 && offset(element) < 120;
+  });
+  await test("waapi/rate-zero", [80,"InvalidStateError"], () => {
+    const a = sample(move);
+    a.playbackRate = 0;
+    try { a.finish(); } catch (e) { return [offset(element), e.name]; }
+    return "accepted";
+  });
+  await test("waapi/offsets", [0,.125,.25,1], () => {
+    const a = sample([{}, {}, {offset:.25}, {}]);
+    return a.effect.getKeyframes().map(k=>k.computedOffset);
+  });
+  await test("waapi/bad-easing", "TypeError", () => {
+    try { element.animate(move,{easing:"ease extra"}); } catch (e) { return e.name; }
+    return "accepted";
+  });
+  await test("waapi/keyframe-update", 96, () => {
+    const a = sample(move);
+    a.effect.setKeyframes([{width:"32px"},{width:"160px"}]);
+    return width(element);
+  });
+  await test("waapi/css-layers", [40,80,0], () => {
+    const a = sample(move, 250);
+    element.style.animation = "roll 2s -1s linear paused both";
+    const script = offset(element);
+    a.cancel();
+    const css = offset(element);
+    element.style.animation = "none";
+    return [script, css, offset(element)];
+  });
+  await test("waapi/css-first", [80,40,80], () => {
+    element = fresh();
+    element.style.animation = "roll 2s -1s linear paused both";
+    const original = offset(element);
+    const a = element.animate(move,options);
+    a.pause(); a.currentTime = 250;
+    const script = offset(element);
+    a.cancel();
+    return [original, script, offset(element)];
+  });
+  await test("waapi/css-mixed-properties", [64,80], () => {
+    sample([{width:"32px"},{width:"96px"}]);
+    element.style.animation = "roll 2s -1s linear paused both";
+    return [width(element),offset(element)];
+  });
+  const limited = promise => Promise.race([promise,wait(2400).then(()=> "timed out")]);
+  await test("waapi/ready", true, async () => {
+    const a = sample(move);
+    return a.ready === a.ready && (await limited(a.ready)) === a;
+  });
+  await test("waapi/start-on-frame", [true,null,true,false,true], async () => {
+    element = fresh();
+    const a = element.animate(move, options);
+    const initial = [a.pending,a.startTime];
+    const ready = await limited(a.ready);
+    const result = initial.concat([ready === a,a.pending,a.startTime !== null]);
+    a.cancel();
+    return result;
+  });
+  await test("waapi/cancel-pending", ["AbortError",false,null], async () => {
+    element = fresh();
+    const a = element.animate(move, options);
+    const failed = a.ready.catch(e=>e.name);
+    a.cancel();
+    return [await limited(failed),a.pending,a.startTime];
+  });
+  await test("waapi/seek-paused", [false,null,250,40], () => {
+    const a = sample(move,250);
+    return [a.pending,a.startTime,a.currentTime,offset(element)];
+  });
+  await test("waapi/replay-promises", [true,true,true,true,"AbortError","AbortError"], async () => {
+    const a = fresh().animate(move,options);
+    const firstReady = a.ready;
+    const firstFinished = a.finished;
+    a.finish();
+    a.play();
+    const secondReady = a.ready, secondFinished = a.finished;
+    const settled = Promise.all([
+      firstReady.then(value=>value === a),
+      firstFinished.then(value=>value === a),
+      secondReady.catch(error=>error.name),
+      secondFinished.catch(error=>error.name)
+    ]);
+    a.cancel();
+    return [firstReady !== secondReady,firstFinished !== secondFinished].concat(await limited(settled));
+  });
+  await test("waapi/reseek-promises", [true,true,true,"AbortError"], async () => {
+    const a = fresh().animate(move,options);
+    const play = a.ready;
+    a.pause();
+    const pause = a.ready;
+    a.currentTime = 100;
+    a.play();
+    const replay = a.ready;
+    const settled = Promise.all([pause.then(value=>value === a),replay.catch(error=>error.name)]);
+    a.cancel();
+    return [play === pause,pause !== replay].concat(await limited(settled));
+  });
+  await test("waapi/finished", true, async () => {
+    const a = sample(move);
+    const finished = a.finished;
+    a.finish();
+    return await limited(finished) === a && a.finished === finished;
+  });
+  await test("waapi/natural-finish", [true, "finished",160], async () => {
+    element = fresh();
+    const a = element.animate(move, {duration:140,fill:"forwards"});
+    return [await limited(a.finished) === a, a.playState, offset(element)];
+  });
+  await test("waapi/abort", ["AbortError",true], async () => {
+    const a = sample(move);
+    const finished = a.finished;
+    const catchError = finished.catch(e=>e.name);
+    a.cancel();
+    return [await limited(catchError),a.finished !== finished];
+  });
+  await test("waapi/renew-finished", true, async () => {
+    const a = sample(move);
+    a.finish();
+    const first = a.finished;
+    await limited(first);
+    a.play();
+    const next = a.finished;
+    a.finish();
+    return first !== next && (await limited(next)) === a;
+  });
+  await test("events/constructor", ["finish",-5,123,false,true,true,true,null,null], () => {
+    const custom = new AnimationPlaybackEvent("finish",{currentTime:-5,timelineTime:123,
+      bubbles:true,cancelable:true,composed:true});
+    const empty = new AnimationPlaybackEvent("cancel");
+    return [custom.type,custom.currentTime,custom.timelineTime,custom.isTrusted,custom.bubbles,
+      custom.cancelable,custom.composed,empty.currentTime,empty.timelineTime];
+  });
+  await test("waapi/overall-progress", [0,.5,1,1,null], () => {
+    const a = sample(move,-1), list = [a.overallProgress];
+    for (const time of [500,1000,1500]) {
+      a.currentTime = time;
+      list.push(a.overallProgress);
+    }
+    a.cancel();
+    return list.concat(a.overallProgress);
+  });
+  await test("waapi/duration-changed", [true,5000,true], async () => {
+    const a = fresh().animate(move,10000);
+    await limited(a.ready);
+    a.currentTime = 5000;
+    a.effect.updateTiming({duration:2500});
+    const first = a.finished;
+    const result = [await limited(first) === a,Math.round(a.currentTime)];
+    a.effect.updateTiming({duration:10000});
+    result.push(first !== a.finished);
+    a.cancel();
+    return result;
+  });
+  await test("waapi/seek-withdrawn", [true,false,false], async () => {
+    const a = fresh().animate(move,10000);
+    let finished = false, fired = false;
+    await limited(a.ready);
+    a.onfinish = () => fired = true;
+    a.currentTime = 10000;
+    const first = a.finished;
+    first.then(()=>finished = true,()=>{});
+    a.currentTime = 5000;
+    await next(); await next();
+    const result = [first === a.finished,finished,fired];
+    a.cancel();
+    return result;
+  });
+  await test("events/finish", [true,true,true,true,true,120,160,"promise,finish"], async () => {
+    const node = fresh(), order = [];
+    const a = node.animate(move,{duration:120,fill:"forwards"});
+    a.finished.then(()=>order.push("promise"));
+    return limited(new Promise(resolve=>{
+      a.onfinish = function(e) {
+        order.push(e.type);
+        resolve([this===a,e.target===a,e instanceof AnimationPlaybackEvent,e.isTrusted,
+          e.timelineTime !== null,e.currentTime,offset(node),order.join(",")]);
+      };
+    }));
+  });
+  await test("events/cancel", ["cancel",null,true,true,false,1], async () => {
+    const a = sample(move);
+    let count = 0, synchronously = true;
+    const fired = new Promise(resolve=>{
+      a.addEventListener("cancel",()=>{count++});
+      a.oncancel = e => resolve([e.type,e.currentTime,e.timelineTime !== null,e.isTrusted,synchronously]);
+    });
+    a.cancel();
+    a.cancel();
+    synchronously = false;
+    const result = await limited(fired);
+    await next();
+    return result.concat(count);
+  });
+  await test("events/reentrant-finish", [1000,0,"idle"], async () => {
+    const a = sample(move);
+    const fired = new Promise(resolve=>{
+      a.onfinish = e => {
+        a.cancel();
+        resolve([e.currentTime,offset(element),a.playState]);
+      };
+    });
+    a.finish();
+    return limited(fired);
+  });
+  await test("events/finish-and-replay", [1000,250,"paused"], async () => {
+    const a = sample(move);
+    const fired = new Promise(resolve=>{
+      a.onfinish = e => resolve([e.currentTime,a.currentTime,a.playState]);
+    });
+    a.finish();
+    a.play();
+    a.pause();
+    a.currentTime = 250;
+    return limited(fired);
+  });
+  await test("events/remove", ["finish,remove",true,"removed",120], async () => {
+    const node = fresh(), events = [], opts = {duration:120,fill:"forwards"};
+    const first = node.animate(move,opts), second = node.animate(move,opts);
+    let time = null;
+    second.onfinish = e => { events.push(e.type); time = e.timelineTime; };
+    return limited(new Promise(resolve=>{
+      first.onremove = e => {
+        events.push(e.type);
+        resolve([events.join(","),time !== null && e.timelineTime===time,first.replaceState,e.currentTime]);
+      };
+    }));
+  });
+  await test("events/persist", ["persisted",160], async () => {
+    const node = fresh();
+    const first = node.animate(move,options);
+    first.persist();
+    first.finish();
+    const last = node.animate(move,options);
+    last.finish();
+    await next(); await next();
+    last.cancel();
+    return [first.replaceState,offset(node)];
+  });
+  await test("waapi/composite-add", 48, () => {
+    sample([{width:"8px"},{width:"24px"}],500,{duration:1000,composite:"add"});
+    return width(element);
+  });
+  await test("waapi/indexed-offsets", 64, () => {
+    sample({width:["32px","64px","96px"],offset:[0,.25,1]},250);
+    return width(element);
+  });
+  await test("keyframes/implicit-offset", [[.5,.75,1],64], () => {
+    const a = sample({width:["32px","64px","96px"],offset:.5},750);
+    return [a.effect.getKeyframes().map(frame=>frame.computedOffset),width(element)];
+  });
+  await test("keyframes/nullable-offset", [null,.5,64], () => {
+    const a = sample({width:["32px","64px","96px"],offset:[.25,null,.75]},500);
+    const mid = a.effect.getKeyframes()[1];
+    return [mid.offset,mid.computedOffset,width(element)];
+  });
+  await test("keyframes/invalid-css-slot", [2,false,"96px",64], () => {
+    const a = sample({width:["invalid","96px"]});
+    const frames = a.effect.getKeyframes();
+    return [frames.length,"width" in frames[0],frames.at(-1).width,width(element)];
+  });
+  await test("keyframes/access-order", ["left","marginLeft","top","TypeError"], () => {
+    const read = [];
+    const frame = {easing:"invalid"};
+    for (const property of ["marginLeft","float","left"]) {
+      Object.defineProperty(frame,property,{
+        enumerable:true,get() { read.push(property); return "10px"; }
+      });
+    }
+    const nextFrame = {get top() { read.push("top"); return "20px"; }};
+    try { new KeyframeEffect(fresh(),[frame,nextFrame],1000); }
+    catch (error) { read.push(error.name); }
+    return read;
+  });
+  await test("keyframes/invalid-unused-easing", ["TypeError",80], () => {
+    const a = sample(move);
+    try { a.effect.setKeyframes({width:"100px",easing:["ease","invalid"]}); }
+    catch (error) { return [error.name,offset(element)]; }
+    return "accepted";
+  });
+  await test("waapi/replaced-fill", [160,0], async () => {
+    element = fresh();
+    const first = element.animate(move, options);
+    first.finish();
+    const last = element.animate(move, options);
+    last.finish();
+    await next(); await next();
+    const before = offset(element);
+    last.cancel();
+    return [before,offset(element)];
+  });
+  await test("waapi/constructor", [40, "paused"], () => {
+    element = fresh();
+    const a = new Animation(new KeyframeEffect(element,move,1000),document.timeline);
+    a.currentTime = 250;
+    return [offset(element),a.playState];
+  });
+  await test("timeline/frame-time", [true,true,true], async () => {
+    const frame = await next(), current = document.timeline.currentTime;
+    const early = new DocumentTimeline({originTime:-187.125});
+    const late = new DocumentTimeline({originTime:250.375});
+    return [frame===current,Math.abs(early.currentTime-current-187.125)<.01,
+      Math.abs(late.currentTime-current+250.375)<.01];
+  });
+  await test("timeline/custom-motion", [true,true,true], async () => {
+    const clock = new DocumentTimeline({originTime:150});
+    element = fresh();
+    const a = new Animation(new KeyframeEffect(element,move,{duration:5000,fill:"both"}),clock);
+    a.play();
+    await limited(a.ready);
+    const before = a.currentTime, x = offset(element);
+    await wait(160); await next();
+    const result = [a.currentTime>before+10,offset(element)>x,
+      Math.abs(document.timeline.currentTime-clock.currentTime-150)<.01];
+    a.cancel();
+    return result;
+  });
+  await test("waapi/reassigned-effect", [true,"finished",true,40], () => {
+    element = fresh();
+    const first = element.animate(move, options);
+    const effect = first.effect;
+    const next = new Animation(effect);
+    next.play();
+    next.pause();
+    next.currentTime = 250;
+    return [first.effect === null,first.playState,next.effect === effect,offset(element)];
+  });
+  await test("effect/target", [true,16,40,32,16,32,40,true,16,40,32,40], () => {
+    const a = sample([{width:"8px"},{width:"24px"}]);
+    const old = element, other = document.createElement("div");
+    other.style.width = "40px";
+    track.appendChild(other);
+    const result = [a.effect.target === old];
+    const record = () => result.push(width(old),width(other));
+    record();
+    a.effect.target = other;
+    record();
+    a.effect.target = null;
+    record();
+    result.push(a.effect.target === null);
+    a.effect.target = old;
+    record();
+    a.cancel();
+    record();
+    return result;
+  });
+  await test("effect/composite", ["replace",16,48,48,16,32], () => {
+    const a = sample([{width:"8px"},{width:"24px"}]);
+    const result = [a.effect.composite,width(element)];
+    for (const mode of ["add","accumulate","replace"]) {
+      a.effect.composite = mode;
+      result.push(width(element));
+    }
+    a.cancel();
+    return result.concat(width(element));
+  });
+  await test("effect/repeated-rebind", [true,true,500,48,40,32,56,32,40], async () => {
+    const frames = [{width:"8px"},{width:"24px"}];
+    const a = sample(frames,500,{duration:1000,composite:"add"});
+    const other = document.createElement("div");
+    other.style.width = "40px";
+    track.appendChild(other);
+    const ready = a.ready, finished = a.finished;
+    for (let i=0; i<16; ++i) {
+      a.effect.target = other;
+      a.effect.setKeyframes([{width:"4px"},{width:"12px"}]);
+      if (width(other)!==48 || width(element)!==32) throw Error("stale target at "+i);
+      a.effect.target = element;
+      a.effect.setKeyframes(frames);
+    }
+    const result = [await limited(ready) === a && a.ready === ready,
+      a.finished === finished,a.currentTime,width(element),width(other)];
+    a.effect.target = other;
+    result.push(width(element),width(other));
+    finished.catch(()=>{});
+    a.cancel();
+    return result.concat(width(element),width(other));
+  });
+  await test("effect/replaced-object", [true,24,32,true], async () => {
+    const a = sample([{width:"8px"},{width:"24px"}]);
+    const finished = a.finished;
+    const second = new KeyframeEffect(element,[{width:"16px"},{width:"32px"}],1000);
+    const first = a.effect;
+    for(let i=0; i<16; ++i) {
+      a.effect = second;
+      a.effect = first;
+    }
+    a.effect = second;
+    const result = [a.finished === finished,width(element)];
+    a.effect = null;
+    result.push(width(element));
+    a.effect = first;
+    a.finish();
+    return result.concat(await limited(finished) === a);
+  });
+  await test("events/zero-duration", ["finish",0,true], async () => {
+    const a = fresh().animate(move,{duration:0});
+    return limited(new Promise(resolve=>{
+      a.onfinish = e => resolve([e.type,e.currentTime,e.target===a]);
+    }));
+  });
+  await test("waapi/parent-inherit", .5, () => {
+    track.style.opacity = ".8";
+    sample([{opacity:"inherit"}, {opacity:".2"}]);
+    const value = +getComputedStyle(element).opacity;
+    track.style.removeProperty("opacity");
+    return value;
+  });
+  await test("waapi/target-variable", 56, () => {
+    element = fresh();
+    element.style.setProperty("--end", "80px");
+    const a = element.animate([{width:"32px"},{width:"var(--end)"}], options);
+    a.pause(); a.currentTime=500;
+    return width(element);
+  });
+  await test("waapi/accent", "rgb(80, 100, 120)", () => {
+    sample([{accentColor:"rgb(40,60,80)"},{accentColor:"rgb(120,140,160)"}]);
+    return getComputedStyle(element).accentColor;
+  });
+  track.innerHTML = '<input type=checkbox checked><input type=radio checked><input type=range value=75>' +
+                    '<progress value=75 max=100></progress>';
+  Array.from(track.children).forEach((el,i) => {
+    el.style.cssText = "position:absolute;margin:0;top:16px;left:" + [8,40,72,184][i] +
+      "px;width:" + [14,14,96,120][i] + "px";
+  });
+  track.style.accentColor = "rgb(183,17,77)";
+  await test("controls/inherit", "rgb(183, 17, 77)", () => getComputedStyle(track.firstChild).accentColor);
+  await test("controls/widgets", [true,true,true,true], frame);
+  await test("controls/update", "rgb(10, 90, 30)", () => {
+    track.style.accentColor = "rgb(10,90,30)";
+    return getComputedStyle(track.lastChild).accentColor;
+  });
+  await test("controls/repaint", [true,true,true,true], frame);
+  Array.from(track.children).forEach(el => {
+    el.style.color = "rgb(104,22,166)";
+    el.style.accentColor = "currentColor";
+  });
+  await test("controls/current-color", [true,true,true,true], frame);
+  await test("transforms/two-axis", "matrix(1, 0, 0, 1, 40, 80)", () => {
+    sample([{transform:"translateX(80px)"},{transform:"translateY(160px)"}]);
+    return getComputedStyle(element).transform;
+  });
+  await test("transforms/2d-to-3d", ["matrix","matrix3d","matrix"], () => {
+    const a = sample([{transform:"translateZ(0)"},{transform:"translateZ(24px)"}],0);
+    function kind() { return getComputedStyle(element).transform.split("(")[0]; }
+    const from = kind();
+    a.currentTime = 500;
+    const mid = kind();
+    a.currentTime = 0;
+    return [from,mid,kind()];
+  });
+  track.style.removeProperty("accent-color");
+  track.innerHTML = '<div id=context><div class=block style="position:absolute;z-index:10"></div></div>' +
+    '<div class=block style="position:absolute;top:0;left:0;background:rgb(28,120,218)"></div>';
+  const layer = track.firstChild;
+  layer.style.cssText = "position:absolute;top:0;left:0;transform:translateZ(0);width:32px;height:48px";
+  await test("transforms/translate-z-zero", "matrix(1, 0, 0, 1, 0, 0)", () => getComputedStyle(layer).transform);
+  // Without a stacking context the red z-index:10 child escapes over the later blue sibling.
+  await test("transforms/stacking-context", [28,120,218], frame);
+  layer.style.transform = "none";
+  await test("transforms/no-context", [197,41,23], frame);
+  await test("transforms/3d-pixels", [64,32], async () => {
+    sample([{transform:"translateX(0px)"},{transform:"translate3d(128px,0,24px)"}]);
+    return frame();
+  });
+  await test("transforms/2d-pixels", [32,32], async () => {
+    sample([{transform:"translate3d(64px,0,0)"},{transform:"translateX(0px)"}]);
+    return frame();
+  });
+  track.style.containerType = "inline-size";
+  await test("container/initial", [64,32], async () => {
+    sample([{transform:"translateX(10cqw)"},{transform:"translateX(30cqw)"}]);
+    return frame();
+  });
+  await test("container/covered-resize", [120,120,48], async () => {
+    const cover = element.animate(move,options);
+    cover.pause();
+    cover.currentTime = 750;
+    const before = offset(element);
+    track.style.width = "240px";
+    await next(); await next();
+    const covered = offset(element);
+    cover.cancel();
+    return [before,covered,offset(element)];
+  });
+  await test("container/resized-pixels", [48,32], frame);
+}
+run().catch(error => cases.push({id:"animations/script", ok:false, actual:String(error), expected:"completion"}))
+     .then(() => fetch("/results", {method:"POST",body:JSON.stringify(cases)}));
+</script>

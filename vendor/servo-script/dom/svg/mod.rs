@@ -2,7 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+mod bounds;
+mod coordinates;
+mod geometry;
+pub(crate) mod svglength;
+pub(crate) mod svganimatedlength {
+    pub(crate) use super::svglength::SVGAnimatedLength;
+}
+pub(crate) use self::svglength::{SVGAnimatedLength, SVGLength};
 pub(crate) mod svgaelement;
+pub(crate) mod svganimatednumber;
+pub(crate) mod svganimatedstring;
+mod svgfilters;
+pub(crate) use self::svgfilters::*;
 pub(crate) mod svgcircleelement;
 pub(crate) mod svgdefselement;
 pub(crate) mod svgelement;

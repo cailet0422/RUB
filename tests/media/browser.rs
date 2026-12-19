@@ -32,6 +32,12 @@ fn inline_hls_vod_and_request_policy() {
     run_browser_suite("hls.py", "");
 }
 
+#[test]
+#[ignore = "run alone with Python 3 and GStreamer with AVC, HEVC and AAC"]
+fn inline_video_playback_quality() {
+    run_browser_suite("quality.py", "");
+}
+
 #[cfg(feature = "mse")]
 #[test]
 #[ignore = "run alone with Python 3, FFmpeg 7.1+, GStreamer 1.26+ and all test decoders"]
@@ -85,6 +91,7 @@ fn run_browser_suite(script: &str, entry: &str) {
     let mut last_pixels = Vec::new();
     let mut phase = match script {
         "hls.py" => "hls",
+        "quality.py" => "quality",
         "mse.py" => "mse",
         _ => "video",
     };
@@ -113,6 +120,8 @@ fn run_browser_suite(script: &str, entry: &str) {
             }
             "RUB stream PASS" if phase == "stream" => break,
             "RUB HLS PASS" if phase == "hls" => break,
+            "RUB quality PASS" if phase == "quality" => break,
+            "RUB quality FAIL" => panic!("{title}"),
             "RUB MSE PASS" if phase == "mse" => break,
             "RUB MSE FAIL" => panic!("{title}"),
             "RUB media FAIL" | "RUB audio FAIL" | "RUB stream FAIL" | "RUB HLS FAIL" => {

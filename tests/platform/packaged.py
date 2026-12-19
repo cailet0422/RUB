@@ -168,6 +168,10 @@ def validate(key, result, software):
             raise RuntimeError(f"MP4 codec records failed {result}")
     elif len(result) != (8 if key == "video" else 5) or not all(row["ok"] for row in result):
         raise RuntimeError(f"{key} playback failed")
+    elif key == "video":
+        for row in result:
+            if not row.get("ended") or not 0 <= row.get("dropped", -1) < row.get("total", 0):
+                raise RuntimeError(f"Missing video output, playback counts or final state {row}")
 
 
 def main():

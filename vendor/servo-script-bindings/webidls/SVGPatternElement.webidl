@@ -15,4 +15,4 @@ interface SVGPatternElement : SVGElement {
 };
 
 // SVGPatternElement includes SVGFitToViewBox;
-// SVGPatternElement includes SVGURIReference;
+SVGPatternElement includes SVGURIReference;

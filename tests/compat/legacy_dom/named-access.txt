@@ -1,0 +1,13 @@
+html/dom/documents/dom-tree-accessors/nameditem-02.html
+html/dom/documents/dom-tree-accessors/nameditem-adoption.html
+html/dom/documents/dom-tree-accessors/nameditem-img-name-added.html
+html/dom/documents/dom-tree-accessors/nameditem-img-name-removed.html
+html/dom/documents/dom-tree-accessors/nameditem-names.html
+html/dom/documents/dom-tree-accessors/nameditem-no-shadowing.tentative.html
+html/dom/documents/dom-tree-accessors/nameditem-sandboxed-iframe.html
+html/dom/documents/dom-tree-accessors/nameditem-setattribute-attr-mutation.html
+html/dom/documents/dom-tree-accessors/nameditem-supported-property-names-order.html
+html/semantics/forms/the-form-element/form-elements-nameditem-01.html
+html/semantics/forms/the-form-element/form-elements-nameditem-02.html
+html/semantics/forms/the-form-element/form-nameditem.html
+html/semantics/forms/the-select-element/select-named-getter.html

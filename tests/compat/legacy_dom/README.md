@@ -1,0 +1,48 @@
+# 구형 DOM과 동적 표 검사
+
+RUB가 실제로 연 문서에서 항목의 순서와 객체 동일성, 변경 후의 배치와 화면을 확인합니다. [구형 문서 호환성 검사](../legacy/README.md)와 같은 Linux 환경을 사용합니다. 화면 비교에는 Python Pillow도 필요합니다.
+
+## 로컬 회귀 검사
+
+저장소 최상위에서 실행합니다. Chromium으로 비교하려면 실행 파일을 `/usr/bin/chromium`으로 바꾸고 `--chromium`을 추가합니다.
+
+```sh
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/local.txt \
+  --json /tmp/legacy-dom.json --save /tmp/legacy-dom-diff
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/links.txt \
+  --json /tmp/legacy-links.json --save /tmp/legacy-links-diff
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/overrides.txt \
+  --json /tmp/legacy-overrides.json
+```
+
+| 파일 | 확인하는 내용 |
+| --- | --- |
+| `document-all.html` | `document.all`의 거짓 값 변환과 `typeof`, 호출 시 문자열 변환 및 예외, 한글과 NUL이 든 이름, 같은 출처의 iframe, 분리된 문서, XML, 섀도 트리 |
+| `named-properties.html` | `document[name]`과 `document.all[name]`의 차이, `object`, `embed`, `img`의 이름 변경과 이동, 이미 받은 컬렉션이 새 내용을 반영하는지 확인 |
+| `table-cells.html` | HTML과 CSS 표의 셀 내용을 교체한 뒤 높이가 커지고 줄어들 때 수직 정렬, 스크롤 높이와 위치 확인 |
+| `legacy-menu.html` | HTML 4.01 화면에서 `document.all`로 한글 메뉴를 변경한 뒤 정적 기준 화면과 픽셀 단위로 비교 |
+| `collection-properties.html` | 읽기 전용 인덱스와 이름, 엄격 모드에서 삭제, 상속한 객체에 할당, 스크립트가 추가한 속성의 우선순위 |
+| `input-names.html` | 폼 컨트롤과 이름이 있는 HTML 요소의 차이, 메서드와 이름 충돌, 라디오 그룹, 빈 이름, 프로토타입 교체 |
+| `dataset.html` | 숫자와 한글이 포함된 폼 입력 요소의 `data-*` 속성을 읽고 변경하고 지우는 동작, 잘못된 이름으로 다른 속성을 지우는지 확인 |
+| `enumeration.html` | 한글 ID와 이름을 가진 입력 요소 100∼2,000개의 열거 순서와 개수 확인. `medianMs`는 세 번 측정한 시간의 중앙값으로 합격 기준에 포함하지 않습니다. |
+| `link-color.html`, `link-color-render.html` | `document.linkColor`와 `body.link`의 속성 반영과 본문 교체, CSS 우선순위를 검사하고 한글 링크의 실제 색상을 정적 화면과 비교합니다. 방문 기록은 조회하지 않습니다. |
+| `named-overrides.html`, `form-groups.html` | 폼과 데이터 속성이 내장 메서드와 같은 이름을 쓸 때의 우선순위, 폼 소유권 이동, 이전 이름, 읽기 전용 속성, 128회 이름 변경 후 그룹 동일성, iframe의 프로토타입과 별도 수신 객체 |
+
+로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
+
+## 공식 WPT 발췌
+
+`wpt.txt`는 [HTMLAllCollection](https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#the-htmlallcollection-interface)과 `document.all` 검사입니다. `collections.txt`는 HTMLCollection, 폼, 이름 기반 문서 접근과 데이터 속성 등 인접 기능을 확인합니다. `dataset.txt`는 속성 이름의 유효성과 HTML, SVG, MathML 요소의 지원 여부를 추가로 확인합니다. `named-access.txt`는 iframe, 폼 소유권과 문서 프로토타입 관련 이름 조회를 검사합니다. `reactions.txt`는 데이터 속성을 바꿀 때 사용자 정의 요소의 콜백 순서를 검사합니다. [Web IDL의 레거시 플랫폼 객체 규칙](https://webidl.spec.whatwg.org/#legacy-platform-objects)도 참고하세요.
+
+실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
+
+```sh
+for suite in wpt collections dataset named-access reactions; do
+  python3 -B tests/compat/wpt/run.py target/release/rub \
+    --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
+    --json "/tmp/legacy-dom-$suite.json"
+done
+```

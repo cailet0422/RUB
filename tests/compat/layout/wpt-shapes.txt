@@ -1,0 +1,151 @@
+css/css-borders/corner-shape/corner-shape-border-side-colors.html css/css-borders/corner-shape/corner-shape-border-side-colors-ref.html
+css/css-borders/corner-shape/corner-shape-outline-auto-002.html css/css-borders/corner-shape/corner-shape-outline-auto-002-ref.html
+css/css-borders/corner-shape/corner-shape-noop-keyframe.html css/css-borders/corner-shape/corner-shape-noop-keyframe-ref.html
+css/css-borders/corner-shape/corner-shape-outline-auto-003.html css/css-borders/corner-shape/corner-shape-outline-auto-003-ref.html
+css/css-borders/corner-shape/corner-shape-offset-path-coord-box-002.html css/css-borders/corner-shape/corner-shape-offset-path-coord-box-002-ref.html
+css/css-borders/corner-shape/corner-shape-opposite-scale-notch.html css/css-borders/corner-shape/corner-shape-opposite-scale-notch-ref.html
+css/css-borders/corner-shape/corner-shape-square-notch-mixed.html css/css-borders/corner-shape/corner-shape-square-notch-mixed-ref.html
+css/css-borders/corner-shape/corner-top-computed.html
+css/css-borders/corner-shape/corner-block-start-valid.html
+css/css-borders/corner-shape/corner-shape-offset-path-coord-box-003.html
+css/css-borders/corner-shape/corner-valid.html
+css/css-borders/corner-shape/corner-shape-outside-shape-margin.html
+css/css-borders/corner-shape/corner-shape-outside-margin-box.html
+css/css-borders/corner-shape/corner-shape-hittest.html
+css/css-borders/corner-shape/corner-shape-computed.html
+css/css-borders/corner-shape/corner-block-start-writing-modes.html
+css/css-borders/corner-shape/corner-computed.html
+css/css-borders/corner-shape/corner-invalid.html
+css/css-borders/corner-shape/corner-top-left-valid.html
+css/css-borders/corner-shape/corners-invalid.html
+css/css-borders/corner-shape/corner-top-invalid.html
+css/css-borders/corner-shape/corner-shape-outside-right.html
+css/css-borders/corner-shape/corner-top-left-invalid.html
+css/css-borders/corner-shape/corner-shape-invalid.html
+css/css-borders/corner-shape/corner-shape-valid.html
+css/css-borders/corner-shape/corner-top-left-computed.html
+css/css-borders/corner-shape/corner-shape-outside-content-box.html
+css/css-borders/corner-shape/corner-shape-interpolation.html
+css/css-borders/corner-shape/corner-top-valid.html
+css/css-borders/corner-shape/corner-shape-outside-corners.html
+css/css-borders/corner-shape/corner-block-start-computed.html
+css/css-borders/corner-shape/corner-shape-outside-padding-box.html
+css/css-borders/corner-shape/corner-shape-outside-left.html
+css/css-shapes/shape-outside/shape-box/shape-outside-box-009.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-box-005-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-content-box-003.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-padding-box-003-ref.html
+css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-030.html css/css-shapes/shape-outside/supported-shapes/inset/reference/shape-outside-inset-010-ref.html
+css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-022.html css/css-shapes/shape-outside/supported-shapes/polygon/reference/shape-outside-polygon-022-ref.html
+css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-014.html css/css-shapes/shape-outside/supported-shapes/inset/reference/shape-outside-inset-010-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-012.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-border-box-border-radius-012-ref.html
+css/css-shapes/shape-outside/supported-shapes/shape/shape-outside-shape-000.html css/css-shapes/shape-outside/supported-shapes/shape/reference/shape-outside-shape-000-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-content-box-with-margin.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-content-box-with-margin-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-004.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-border-box-border-radius-004-ref.html
+css/css-shapes/shape-outside/shape-image/shape-image-020.html css/css-shapes/shape-outside/shape-image/reference/shape-image-020-ref.html
+css/css-shapes/shape-outside/shape-image/gradients/shape-outside-linear-gradient-004.html css/css-shapes/shape-outside/shape-image/gradients/reference/shape-outside-linear-gradient-004-ref.html
+css/css-shapes/shape-outside/shape-image/shape-image-006.html css/css-shapes/shape-outside/shape-image/reference/shape-image-006-ref.html
+css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-018.html css/css-shapes/shape-outside/supported-shapes/ellipse/reference/shape-outside-ellipse-013-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-box-002.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-box-001-ref.html
+css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-017.html css/css-shapes/shape-outside/supported-shapes/circle/reference/shape-outside-circle-013-ref.html
+css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-035.html css/css-shapes/shape-outside/supported-shapes/circle/reference/shape-outside-circle-035-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-006.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-border-box-border-radius-006-ref.html
+css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-031.html css/css-shapes/shape-outside/supported-shapes/inset/reference/shape-outside-inset-010-ref.html
+css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-020.html css/css-shapes/shape-outside/supported-shapes/circle/reference/shape-outside-circle-013-ref.html
+css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-024.html css/css-shapes/shape-outside/supported-shapes/polygon/reference/shape-outside-polygon-024-ref.html
+css/css-shapes/shape-outside/supported-shapes/path/shape-outside-path-000.html css/css-shapes/shape-outside/supported-shapes/path/reference/shape-outside-path-000-ref.html
+css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-014.html css/css-shapes/shape-outside/supported-shapes/circle/reference/shape-outside-circle-013-ref.html
+css/css-shapes/shape-outside/assorted/float-retry-push-inset.html css/css-shapes/shape-outside/assorted/reference/float-retry-push-ref.html
+css/css-shapes/shape-outside/shape-image/shape-image-026.html css/css-shapes/shape-outside/shape-image/reference/shape-image-006-ref.html
+css/css-shapes/shape-outside/shape-image/shape-image-007.html css/css-shapes/shape-outside/shape-image/reference/shape-image-007-ref.html
+css/css-shapes/shape-outside/supported-shapes/path/shape-outside-path-001.html css/css-shapes/shape-outside/supported-shapes/path/reference/shape-outside-path-000-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-003.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-margin-box-border-radius-003-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-010.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-border-box-border-radius-010-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-padding-box-border-radius-001.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-padding-box-border-radius-001-ref.html
+css/css-shapes/shape-outside/supported-shapes/path/shape-outside-path-002.html css/css-shapes/shape-outside/supported-shapes/path/reference/shape-outside-path-002-ref.html
+css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-013.html css/css-shapes/shape-outside/supported-shapes/ellipse/reference/shape-outside-ellipse-013-ref.html
+css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-033.html css/css-shapes/shape-outside/supported-shapes/ellipse/reference/shape-outside-ellipse-033-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-border-box-002.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-border-box-002-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-box-003.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-box-001-ref.html
+css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-004.html css/css-shapes/shape-outside/shape-box/reference/shape-outside-margin-box-border-radius-004-ref.html
+css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-054.html css/css-shapes/shape-outside/supported-shapes/ellipse/reference/shape-outside-ellipse-054-ref.html
+css/css-shapes/shape-outside-invalid-circle-000.html
+css/css-shapes/shape-outside/values/shape-outside-shape-inherit-000.html
+css/css-shapes/shape-functions/polygon-function-valid.html
+css/css-shapes/shape-outside/shape-image/gradients/shape-outside-radial-gradient-001.html
+css/css-shapes/parsing/shape-outside-path-valid.html
+css/css-shapes/shape-functions/circle-function-computed.html
+css/css-shapes/shape-functions/path-function-invalid.html
+css/css-shapes/shape-functions/ellipse-function-valid.html
+css/css-shapes/shape-outside-invalid-inset-002.html
+css/css-shapes/shape-functions/ellipse-function-computed.html
+css/css-shapes/inheritance.html
+css/css-shapes/shape-outside/values/shape-margin-005.html
+css/css-shapes/shape-functions/polygon-function-invalid.html
+css/css-shapes/parsing/shape-margin-computed.html
+css/css-shapes/parsing/shape-outside-computed.html
+css/css-shapes/shape-outside-shape-function.html
+css/css-shapes/shape-outside-invalid-ellipse-004.html
+css/css-shapes/shape-functions/path-function-computed.html
+css/css-shapes/parsing/shape-outside-valid-position.html
+css/css-shapes/shape-outside/values/shape-outside-shape-initial-000.html
+css/css-shapes/shape-outside/values/shape-image-threshold-003.html
+css/css-shapes/shape-functions/rect-function-valid.html
+css/css-shapes/shape-outside-invalid-ellipse-006.html
+css/css-shapes/shape-outside-invalid-circle-003.html
+css/css-shapes/shape-functions/shape-function-computed.html
+css/css-shapes/shape-functions/rect-function-computed.html
+css/css-shapes/parsing/shape-margin-invalid.html
+css/css-shapes/shape-functions/inset-function-computed.html
+css/css-shapes/shape-functions/inset-function-valid.html
+css/css-shapes/animation/shape-outside-shape-interpolation.html
+css/css-shapes/parsing/shape-image-threshold-invalid.html
+css/css-shapes/parsing/shape-outside-path-invalid.html
+css/css-shapes/shape-outside-invalid-ellipse-002.html
+css/css-shapes/shape-functions/polygon-function-computed.html
+css/css-shapes/shape-functions/shape-function-valid.html
+css/css-shapes/animation/shape-outside-interpolation.html
+css/css-shapes/shape-outside-invalid-circle-001.html
+css/css-shapes/shape-outside/values/shape-outside-shape-none-000.html
+css/css-shapes/shape-outside/values/shape-outside-gradient-computed.html
+css/css-shapes/shape-outside-invalid-ellipse-001.html
+css/css-shapes/shape-functions/polygon-function-round-valid.html
+css/css-shapes/animation/shape-margin-interpolation.html
+css/css-shapes/shape-functions/xywh-function-computed.html
+css/css-shapes/shape-functions/polygon-function-round-computed.html
+css/css-shapes/parsing/shape-image-threshold-computed.html
+css/css-shapes/shape-outside/shape-image/shape-image-030.html
+css/css-shapes/shape-outside/shape-image/shape-image-028.html
+css/css-shapes/shape-functions/xywh-function-valid.html
+css/css-shapes/parsing/shape-outside-half-border-box-valid.html
+css/css-shapes/shape-outside/shape-image/gradients/shape-outside-radial-gradient-003.html
+css/css-shapes/shape-functions/polygon-function-round-invalid.html
+css/css-shapes/animation/shape-outside-composition.html
+css/css-shapes/shape-outside/shape-image/gradients/shape-outside-linear-gradient-last-column.html
+css/css-shapes/shape-outside-invalid-inset-004.html
+css/css-shapes/shape-functions/xywh-function-invalid.html
+css/css-shapes/shape-functions/ellipse-function-invalid.html
+css/css-shapes/shape-outside/shape-image/gradients/shape-outside-radial-gradient-002.html
+css/css-shapes/basic-shape-interpolation.html
+css/css-shapes/shape-outside-invalid-inset-001.html
+css/css-shapes/parsing/shape-outside-shape-invalid.html
+css/css-shapes/shape-outside-invalid-ellipse-003.html
+css/css-shapes/shape-outside-invalid-ellipse-005.html
+css/css-shapes/parsing/shape-image-threshold-valid.html
+css/css-shapes/parsing/shape-outside-shape-valid.html
+css/css-shapes/animation/shape-outside-path-interpolation.html
+css/css-shapes/parsing/shape-outside-invalid-position.html
+css/css-shapes/shape-functions/circle-function-valid.html
+css/css-shapes/shape-functions/circle-function-invalid.html
+css/css-shapes/shape-outside-invalid-circle-002.html
+css/css-shapes/shape-functions/shape-function-invalid.html
+css/css-shapes/shape-outside-invalid-001.html
+css/css-shapes/shape-outside/shape-box/shape-outside-border-box-oversized-float-direction.html
+css/css-shapes/shape-functions/path-function-computed-collision.html
+css/css-shapes/shape-functions/rect-function-invalid.html
+css/css-shapes/animation/shape-image-threshold-interpolation.html
+css/css-shapes/shape-outside-invalid-inset-003.html
+css/css-shapes/shape-functions/inset-function-invalid.html
+css/css-shapes/basic-shape-circle-ellipse-serialization.html
+css/css-shapes/parsing/shape-margin-valid.html
+css/css-shapes/shape-functions/path-function-valid.html
+css/css-shapes/animation/shape-margin-composition.html
+css/css-shapes/shape-outside/shape-image/gradients/shape-outside-radial-gradient-004.html

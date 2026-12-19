@@ -5,6 +5,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use rustc_hash::FxHashMap;
+use script_bindings::cell::DomRefCell;
+use script_bindings::weakref::WeakRef;
+
+use crate::dom::bindings::codegen::Bindings::SVGSVGElementBinding::SVGSVGElementMethods;
+use crate::dom::svg::SVGAnimatedLength;
+use crate::dom::svg::SVGLength;
 use atomic_refcell::AtomicRefCell;
 use base64::Engine as _;
 use cssparser::Parser;
@@ -21,31 +28,40 @@ use style::stylesheets::Origin;
 use style::values::specified::LengthPercentage;
 use style_traits::ParsingMode;
 use uuid::Uuid;
-use xml5ever::serialize::TraversalScope;
 
-use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
-use crate::dom::bindings::codegen::Bindings::NodeBinding::NodeMethods;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::reflector::DomGlobal;
-use crate::dom::bindings::root::{DomRoot, LayoutDom};
+use crate::dom::bindings::root::{DomRoot, LayoutDom, MutNullableDom};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::console::Console;
 use crate::dom::document::Document;
+use crate::dom::dommatrix::DOMMatrix;
+use crate::dom::dompoint::DOMPoint;
+use crate::dom::domrect::DOMRect;
+use crate::dom::iterators::ShadowIncluding;
 use crate::dom::element::attributes::storage::AttrRef;
 use crate::dom::element::{AttributeMutation, Element};
-use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{
-    ChildrenMutation, CloneChildrenFlag, Node, NodeDamage, NodeTraits, UnbindContext,
+    ChildrenMutation, Node, NodeDamage, NodeTraits, UnbindContext,
 };
 use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
+
+#[path = "sprite.rs"]
+mod sprite;
 
 #[dom_struct]
 pub(crate) struct SVGSVGElement {
     svggraphicselement: SVGGraphicsElement,
+    length_x: MutNullableDom<SVGAnimatedLength>,
+    length_y: MutNullableDom<SVGAnimatedLength>,
+    length_width: MutNullableDom<SVGAnimatedLength>,
+    length_height: MutNullableDom<SVGAnimatedLength>,
     #[no_trace]
     uuid: Uuid,
     viewbox_ratio: Cell<Option<f32>>,
+    /// Consumers of local SVG sprites, held until the next source change.
+    sprite_clients: DomRefCell<FxHashMap<WeakRef<SVGSVGElement>, usize>>,
     // The XML source of subtree rooted at this SVG element, serialized into
     // a base64 encoded `data:` url. This is cached to avoid recomputation
     // on each layout and must be invalidated when the subtree changes.
@@ -60,9 +76,14 @@ impl SVGSVGElement {
         document: &Document,
     ) -> SVGSVGElement {
         SVGSVGElement {
+            length_x: Default::default(),
+            length_y: Default::default(),
+            length_width: Default::default(),
+            length_height: Default::default(),
             svggraphicselement: SVGGraphicsElement::new_inherited(local_name, prefix, document),
             uuid: Uuid::new_v4(),
             viewbox_ratio: Default::default(),
+            sprite_clients: Default::default(),
             cached_serialized_data_url: Default::default(),
         }
     }
@@ -84,32 +105,10 @@ impl SVGSVGElement {
     }
 
     pub(crate) fn serialize_and_cache_subtree(&self, cx: &mut js::context::JSContext) {
-        let document_fragment = self.owner_document().CreateDocumentFragment(cx);
-        let cloned_node = Node::clone(
-            cx,
-            self.upcast(),
-            None,
-            CloneChildrenFlag::CloneChildren,
-            None,
-        );
-        if document_fragment
-            .upcast::<Node>()
-            .AppendChild(cx, &cloned_node)
-            .is_err()
-        {
-            error!("Unable to clone SVG tree");
-            *self.cached_serialized_data_url.borrow_mut() = Some(Err(()));
-            return;
-        }
-
-        self.process_use_elements(cx, &cloned_node);
-
-        let Ok(xml_source) = cloned_node.xml_serialize(TraversalScope::IncludeNode) else {
+        let Some(xml_source) = self.serialize_with_sprites(cx) else {
             *self.cached_serialized_data_url.borrow_mut() = Some(Err(()));
             return;
         };
-
-        let xml_source: String = xml_source.into();
         let base64_encoded_source = base64::engine::general_purpose::STANDARD.encode(xml_source);
         let data_url = format!("data:image/svg+xml;base64,{base64_encoded_source}");
         match ServoUrl::parse(&data_url) {
@@ -118,60 +117,34 @@ impl SVGSVGElement {
         };
     }
 
-    fn process_use_elements(&self, cx: &mut JSContext, root_node: &Node) {
-        for node in root_node.traverse_preorder(ShadowIncluding::No) {
-            if let Some(element) = node.downcast::<Element>() &&
-                element.local_name() == &local_name!("use")
-            {
-                self.process_single_use_element(cx, element, root_node)
+    pub(crate) fn invalidate_after_descendant_change(&self, no_gc: &NoGC) {
+        // A hidden sprite sheet may never produce its own painted image.
+        self.invalidate_sprite_clients(no_gc);
+        if self.cached_serialized_data_url.borrow().is_some() {
+            self.invalidate_own_image(no_gc);
+        }
+    }
+
+    fn invalidate_sprite_clients(&self, no_gc: &NoGC) {
+        // Each consumer registers all nested sources directly. Do not recurse
+        // through the dependency graph, which may contain cycles.
+        let clients = std::mem::take(&mut *self.sprite_clients.borrow_mut());
+        for (client, _) in clients {
+            if let Some(root) = client.root() {
+                let cached = root.cached_serialized_data_url.borrow().is_some();
+                if cached {
+                    root.invalidate_own_image(no_gc);
+                }
             }
         }
     }
 
-    fn process_single_use_element(
-        &self,
-        cx: &mut JSContext,
-        use_element: &Element,
-        root_node: &Node,
-    ) {
-        let href = use_element.get_string_attribute(&local_name!("href"));
-        let Some(id_string) = href.str().strip_prefix("#").map(DOMString::from) else {
-            return;
-        };
-
-        let document = self.upcast::<Node>().owner_doc();
-        let Some(referenced_element) = document.GetElementById(cx, id_string) else {
-            return;
-        };
-        let referenced_node = referenced_element.upcast::<Node>();
-
-        // Don't use this node if it doesn't have an `<svg>` ancestor.
-        if !referenced_node
-            .inclusive_ancestors_unrooted(cx.no_gc(), ShadowIncluding::No)
-            .any(|ancestor| ancestor.is::<SVGSVGElement>())
-        {
-            return;
-        };
-
-        // Don't use this node if it already exists within the same `<svg>` element.
-        if referenced_node
-            .inclusive_ancestors_unrooted(cx.no_gc(), ShadowIncluding::No)
-            .any(|ancestor| *ancestor == self.upcast())
-        {
-            return;
-        };
-
-        let cloned_node = Node::clone(
-            cx,
-            referenced_node,
-            None,
-            CloneChildrenFlag::CloneChildren,
-            None,
-        );
-        let _ = root_node.AppendChild(cx, &cloned_node);
+    fn invalidate_cached_serialized_subtree_and_rasterization_result(&self, no_gc: &NoGC) {
+        self.invalidate_sprite_clients(no_gc);
+        self.invalidate_own_image(no_gc);
     }
 
-    fn invalidate_cached_serialized_subtree_and_rasterization_result(&self, no_gc: &NoGC) {
+    fn invalidate_own_image(&self, no_gc: &NoGC) {
         let owner_window = self.owner_window();
         owner_window
             .image_cache()
@@ -297,7 +270,7 @@ impl VirtualMethods for SVGSVGElement {
                     style::values::specified::AllowQuirks::Always,
                 );
                 AttrValue::LengthPercentage(value.to_string(), val.ok())
-            },
+            }
 
             local_name!("viewBox") => {
                 let viewbox_ratio = self.ratio_from_view_box(Some(&value));
@@ -305,7 +278,7 @@ impl VirtualMethods for SVGSVGElement {
                 self.super_type()
                     .unwrap()
                     .parse_plain_attribute(name, value)
-            },
+            }
             _ => self
                 .super_type()
                 .unwrap()
@@ -327,5 +300,57 @@ impl VirtualMethods for SVGSVGElement {
         }
 
         self.invalidate_cached_serialized_subtree_and_rasterization_result(cx.no_gc());
+    }
+}
+
+impl SVGSVGElementMethods<crate::DomTypeHolder> for SVGSVGElement {
+    fn X(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedLength> {
+        self.length_x
+            .or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "x"))
+    }
+
+    fn Y(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedLength> {
+        self.length_y
+            .or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "y"))
+    }
+
+    fn Width(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedLength> {
+        self.length_width
+            .or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "width"))
+    }
+
+    fn Height(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedLength> {
+        self.length_height
+            .or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "height"))
+    }
+
+    fn GetElementById(&self, element_id: DOMString) -> Option<DomRoot<Element>> {
+        if element_id.is_empty() {
+            return None;
+        }
+        let id = stylo_atoms::Atom::from(element_id);
+        self.upcast::<Node>()
+            .traverse_preorder(ShadowIncluding::No)
+            .skip(1)
+            .find_map(|node| {
+                let element = node.downcast::<Element>()?;
+                (element.get_id().as_ref() == Some(&id)).then(|| DomRoot::from_ref(element))
+            })
+    }
+
+    fn CreateSVGPoint(&self, cx: &mut JSContext) -> DomRoot<DOMPoint> {
+        DOMPoint::new(cx, &self.global(), 0., 0., 0., 1.)
+    }
+
+    fn CreateSVGRect(&self, cx: &mut JSContext) -> DomRoot<DOMRect> {
+        DOMRect::new(cx, &self.global(), 0., 0., 0., 0.)
+    }
+
+    fn CreateSVGMatrix(&self, cx: &mut JSContext) -> DomRoot<DOMMatrix> {
+        DOMMatrix::new(cx, &self.global(), true, euclid::default::Transform3D::identity())
+    }
+
+    fn CreateSVGLength(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGLength> {
+        SVGLength::new(cx, self.upcast(), None, false)
     }
 }

@@ -33,7 +33,6 @@ use style::str::split_commas;
 use stylo_atoms::Atom;
 use stylo_dom::ElementState;
 use time::OffsetDateTime;
-use unicode_bidi::{BidiClass, bidi_class};
 use webdriver::error::ErrorStatus;
 use xml5ever::ns;
 
@@ -229,34 +228,9 @@ impl HTMLInputElement {
         )
     }
 
-    pub(crate) fn auto_directionality(&self) -> Option<String> {
-        match *self.input_type() {
-            InputType::Text(_) | InputType::Search(_) | InputType::Url(_) | InputType::Email(_) => {
-                let value: String = String::from(self.Value());
-                Some(HTMLInputElement::directionality_from_value(&value))
-            },
-            _ => None,
-        }
-    }
-
-    pub(crate) fn directionality_from_value(value: &str) -> String {
-        if HTMLInputElement::is_first_strong_character_rtl(value) {
-            "rtl".to_owned()
-        } else {
-            "ltr".to_owned()
-        }
-    }
-
-    fn is_first_strong_character_rtl(value: &str) -> bool {
-        for ch in value.chars() {
-            return match bidi_class(ch) {
-                BidiClass::L => false,
-                BidiClass::AL => true,
-                BidiClass::R => true,
-                _ => continue,
-            };
-        }
-        false
+    pub(crate) fn auto_value_is_rtl(&self) -> bool {
+        self.is_auto_directionality_form_associated_element() &&
+            crate::dom::element::direction::first_strong_rtl(&String::from(self.Value())).unwrap_or(false)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-input-value>
@@ -1264,6 +1238,7 @@ impl TextControlElement for HTMLInputElement {
     }
 
     fn handle_text_content_changed(&self, cx: &mut JSContext) {
+        self.upcast::<Element>().refresh_auto_direction(cx.no_gc());
         *self.internal_value.safe_borrow_mut(cx.no_gc()) =
             self.text_input.borrow().get_content().traced();
         self.update_placeholder_shown_state(cx.no_gc());
@@ -2380,6 +2355,7 @@ impl HTMLInputElement {
     }
 
     fn value_changed(&self, cx: &mut JSContext, changed_by_user: bool) {
+        self.upcast::<Element>().refresh_auto_direction(cx.no_gc());
         self.changed_by_user_while_focused
             .set(changed_by_user && self.upcast::<Element>().focus_state());
         self.maybe_update_shared_selection();
@@ -2697,6 +2673,7 @@ impl VirtualMethods for HTMLInputElement {
                     },
                 }
 
+                self.upcast::<Element>().refresh_direction(cx.no_gc());
                 self.update_placeholder_shown_state(cx.no_gc());
                 self.input_type()
                     .as_specific()

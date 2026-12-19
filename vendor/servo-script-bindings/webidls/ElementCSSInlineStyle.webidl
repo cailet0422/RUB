@@ -7,4 +7,5 @@
 [Exposed=Window]
 interface mixin ElementCSSInlineStyle {
   [SameObject, PutForwards=cssText] readonly attribute CSSStyleDeclaration style;
+  [SameObject] readonly attribute StylePropertyMap attributeStyleMap;
 };

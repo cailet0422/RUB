@@ -309,6 +309,59 @@ impl CSSStyleDeclaration {
         }
     }
 
+    /// A deferred var() from a shorthand can have an empty longhand
+    /// serialization. It still prevents appending to that longhand.
+    pub(super) fn pending_substitution(&self, id: &PropertyId) -> bool {
+        id.as_shorthand().err().is_some_and(|property| {
+            self.owner.with_block(|block| {
+                block.get(property).is_some_and(|(value, _)| value.is_unparsed())
+            })
+        })
+    }
+
+    /// Get declared or computed values without reading used geometry.
+    pub(crate) fn style_snapshot(
+        &self,
+        cx: &mut JSContext,
+        id: &PropertyId,
+    ) -> Option<super::cssstylevalue::StyleSnapshot> {
+        use super::cssstylevalue::StyleSnapshot;
+        use style::properties::PropertyDeclarationId;
+        if self.is_empty(cx.no_gc()) {
+            return None;
+        }
+        if !self.readonly {
+            return Some(
+                self.owner
+                    .with_block(|block| StyleSnapshot::read(block, id)),
+            );
+        }
+        let CSSStyleOwner::Element(el) = &self.owner else {
+            return None;
+        };
+        if let Err(property) = id.as_shorthand()
+            && let Some(values) = el.style(cx)
+        {
+            let typed = if let PropertyDeclarationId::Longhand(longhand) = property {
+                values.property_value_to_typed_value_list(longhand)
+            } else {
+                None
+            };
+            return Some(StyleSnapshot {
+                text: values.computed_value_to_string(property),
+                typed,
+            });
+        }
+        let value = self.get_property_value(cx.no_gc(), id.clone());
+        if value.is_empty() {
+            return None;
+        }
+        Some(StyleSnapshot {
+            text: value.str().to_string(),
+            typed: None,
+        })
+    }
+
     fn get_computed_style(&self, no_gc: &NoGC, property: PropertyId) -> DOMString {
         match self.owner {
             CSSStyleOwner::CSSRule(..) => {
@@ -665,4 +718,9 @@ impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
 
     // https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-_camel_cased_attribute
     style::css_properties_accessors!(css_properties);
+    css_properties!([
+        Zoom,
+        SetZoom,
+        PropertyId::NonCustom(LonghandId::Zoom.into())
+    ],);
 }

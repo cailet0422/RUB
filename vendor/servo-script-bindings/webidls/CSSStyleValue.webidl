@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // https://drafts.css-houdini.org/css-typed-om-1/#cssstylevalue
-// NOTE: should this be exposed to Window?
-[Pref="dom_worklet_enabled", Exposed=(Worklet)]
+[Exposed=(Window,Worklet)]
 interface CSSStyleValue {
+    [Throws] static CSSStyleValue parse(DOMString property, DOMString cssText);
+    [Throws] static sequence<CSSStyleValue> parseAll(DOMString property, DOMString cssText);
     stringifier;
 };

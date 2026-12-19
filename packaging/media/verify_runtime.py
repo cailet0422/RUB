@@ -111,6 +111,9 @@ def main():
             entry = codecs[name]
             if not entry["decoders"] or not all(t["canPlayType"] for t in entry["types"]):
                 raise RuntimeError(f"RUB did not report support for {name}")
+        if not any(item["name"] == "dav1ddec" and not item["hardware"]
+                   for item in codecs["AV1"]["decoders"]):
+            raise RuntimeError("The packaged AV1 software decoder dav1d is missing")
         for filename in VIDEO:
             decode(launch, cwd, filename, True)
         for filename in AUDIO:

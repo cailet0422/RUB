@@ -1417,7 +1417,7 @@ impl App {
         let id = next_tab_id();
         let url = url.map(|u| self.resolve_input(u)).unwrap_or_else(|| {
             if self.win(win).is_some_and(|w| w.kind == WinKind::Normal) {
-                if let Some(page) = extensions::profile_newtab(&self.store.dir.join("extensions"), &mut self.store.exts.items, &self.ext_cache) {
+                if let Some(page) = extensions::profile_newtab(&self.store.dir, &mut self.store.exts.items, &self.ext_cache) {
                     return page;
                 }
             }
@@ -2669,6 +2669,7 @@ impl App {
         let mut cur = serde_json::to_value(&self.store.settings).unwrap_or(json!({}));
         if let (Some(c), Some(p)) = (cur.as_object_mut(), patch.as_object()) {
             for (k, v) in p {
+                if k == "pinned_extensions" { continue; } // WebView2's settings, retained for channel switches.
                 c.insert(k.clone(), v.clone());
             }
         }

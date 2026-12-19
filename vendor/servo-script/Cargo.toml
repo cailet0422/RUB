@@ -245,6 +245,9 @@ features = [
     "webdriver",
 ]
 
+[dependencies.kurbo]
+version = "0.13.1"
+
 [dependencies.layout_api]
 version = "=0.9.0"
 package = "servo-layout-api"
@@ -430,6 +433,9 @@ version = "0.25.0"
 
 [dependencies.stylo_traits]
 version = "0.25.0"
+
+[dependencies.svgtypes]
+version = "0.16.2"
 
 [dependencies.swapper]
 version = "0.1"

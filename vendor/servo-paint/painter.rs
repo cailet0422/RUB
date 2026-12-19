@@ -207,7 +207,14 @@ impl Painter {
 
         // Use same texture upload method as Gecko with ANGLE:
         // https://searchfox.org/mozilla-central/source/gfx/webrender_bindings/src/bindings.rs#1215-1219
-        let upload_method = if webrender_gl.get_string(RENDERER).starts_with("ANGLE") {
+        // On software Mesa, staging a large upload in a pixel buffer
+        // adds another full-size CPU copy. Keep asynchronous uploads
+        // for hardware OpenGL drivers.
+        let renderer = webrender_gl.get_string(RENDERER).to_ascii_lowercase();
+        let upload_method = if renderer.starts_with("angle") ||
+            renderer.starts_with("llvmpipe") ||
+            renderer.starts_with("softpipe")
+        {
             UploadMethod::Immediate
         } else {
             UploadMethod::PixelBuffer(ONE_TIME_USAGE_HINT)
@@ -783,6 +790,12 @@ impl Painter {
     /// and not the entire scene?
     fn update_transaction_with_all_scroll_offsets(&self, transaction: &mut Transaction) {
         for webview_renderer in self.webview_renderers.values() {
+            // The root only references visible WebViews. Keep hidden scroll
+            // trees local until show() sends the new root and its offsets in
+            // one transaction. Avoid walking every background tab per frame.
+            if webview_renderer.hidden() {
+                continue;
+            }
             for details in webview_renderer.pipelines.values() {
                 for node in details.scroll_tree.nodes.iter() {
                     let (Some(offset), Some(external_id)) = (node.offset(), node.external_id())
@@ -903,7 +916,9 @@ impl Painter {
         };
 
         webview_renderer.set_frame_tree(frame_tree);
-        self.send_root_pipeline_display_list();
+        if !webview_renderer.hidden() {
+            self.send_root_pipeline_display_list();
+        }
     }
 
     pub(crate) fn set_throttled(
@@ -1128,13 +1143,16 @@ impl Painter {
 
         let mut transaction = Transaction::new();
         let is_root_pipeline = Some(pipeline_id.into()) == webview_renderer.root_pipeline_id;
-        if is_root_pipeline && old_scale != webview_renderer.device_pixels_per_page_pixel() {
+        if is_root_pipeline &&
+            !webview_renderer.hidden() &&
+            old_scale != webview_renderer.device_pixels_per_page_pixel()
+        {
+            // The root update already includes the scroll offsets.
             self.send_root_pipeline_display_list_in_transaction(&mut transaction);
+        } else {
+            self.update_transaction_with_all_scroll_offsets(&mut transaction);
         }
-
         transaction.set_display_list(epoch, (pipeline_id, built_display_list));
-
-        self.update_transaction_with_all_scroll_offsets(&mut transaction);
         self.send_transaction(transaction);
     }
 
@@ -1362,7 +1380,11 @@ impl Painter {
         }
         self.send_transaction(transaction);
 
-        self.send_root_pipeline_display_list();
+        // A hidden WebView is already absent from the root. Still remove
+        // its WebRender pipelines above to release their retained lists.
+        if !webview_renderer.hidden() {
+            self.send_root_pipeline_display_list();
+        }
     }
 
     pub(crate) fn is_empty(&mut self) -> bool {
@@ -1602,6 +1624,7 @@ impl Painter {
         if self.needs_repaint() {
             self.webview_renderers
                 .values()
+                .filter(|webview_renderer| !webview_renderer.hidden())
                 .map(|webview_renderer| webview_renderer.id)
                 .collect()
         } else {

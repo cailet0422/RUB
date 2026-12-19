@@ -34,7 +34,7 @@ use crate::dom::element::attributes::storage::AttrRef;
 use crate::dom::element::{AttributeMutation, Element};
 use crate::dom::node::focus::FocusTrigger;
 use crate::dom::node::virtualmethods::VirtualMethods;
-use crate::dom::node::{Node, NodeTraits};
+use crate::dom::node::{ChildrenMutation, Node, NodeTraits};
 use crate::dom::svg::svgcircleelement::SVGCircleElement;
 use crate::dom::svg::svgellipseelement::SVGEllipseElement;
 use crate::dom::svg::svgimageelement::SVGImageElement;
@@ -51,6 +51,20 @@ pub(crate) struct SVGElement {
 }
 
 impl SVGElement {
+    fn invalidate_ancestor_svg(&self, no_gc: &js::context::NoGC) {
+        // Inline SVG paint comes from a serialized ancestor subtree. Changing
+        // a descendant also changes that image, even if no CSS
+        // declaration changed. Avoid walking detached clones during serialization.
+        let node = self.upcast::<Node>();
+        if node.is_connected() {
+            for ancestor in node.ancestors_unrooted(no_gc) {
+                if let Some(svg) = ancestor.downcast::<SVGSVGElement>() {
+                    svg.invalidate_after_descendant_change(no_gc);
+                }
+            }
+        }
+    }
+
     fn new_inherited(
         tag_name: LocalName,
         prefix: Option<Prefix>,
@@ -97,6 +111,13 @@ impl VirtualMethods for SVGElement {
         Some(self.as_element() as &dyn VirtualMethods)
     }
 
+    fn children_changed(&self, cx: &mut JSContext, mutation: &ChildrenMutation) {
+        if let Some(parent) = self.super_type() {
+            parent.children_changed(cx, mutation);
+        }
+        self.invalidate_ancestor_svg(cx.no_gc());
+    }
+
     fn attribute_mutated(
         &self,
         cx: &mut js::context::JSContext,
@@ -106,6 +127,7 @@ impl VirtualMethods for SVGElement {
         self.super_type()
             .unwrap()
             .attribute_mutated(cx, attr, mutation);
+        self.invalidate_ancestor_svg(cx.no_gc());
         let element = self.as_element();
         if let (&local_name!("nonce"), mutation) = (attr.local_name(), mutation) {
             match mutation {
@@ -155,7 +177,42 @@ impl VirtualMethods for SVGElement {
 }
 
 impl SVGElementMethods<crate::DomTypeHolder> for SVGElement {
+    fn GetOwnerSVGElement(&self) -> Option<DomRoot<SVGSVGElement>> {
+        self.upcast::<Node>()
+            .ancestors()
+            .find_map(|node| node.downcast::<SVGSVGElement>().map(DomRoot::from_ref))
+    }
+
+    fn GetViewportElement(&self) -> Option<DomRoot<SVGElement>> {
+        self.GetOwnerSVGElement().map(DomRoot::upcast)
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#the-style-attribute>
+
+    fn AttributeStyleMap(
+        &self,
+        cx: &mut JSContext,
+    ) -> DomRoot<crate::dom::stylepropertymap::StylePropertyMap> {
+        let el = self.upcast::<Element>();
+        if let Some(cached) = el
+            .rare_data()
+            .as_ref()
+            .and_then(|d| d.attribute_style_map.get())
+        {
+            return cached;
+        }
+        let declaration = self.Style(cx);
+        let map = crate::dom::stylepropertymap::StylePropertyMap::new(
+            cx,
+            self.owner_window().upcast(),
+            &declaration,
+        );
+        el.ensure_rare_data(cx.no_gc())
+            .attribute_style_map
+            .set(Some(&*map));
+        map
+    }
+
     fn Style(&self, cx: &mut JSContext) -> DomRoot<CSSStyleDeclaration> {
         self.style_decl.or_init(|| {
             let global = self.owner_window();

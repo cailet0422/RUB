@@ -94,7 +94,7 @@ use crate::dom::mediafragmentparser::MediaFragmentParser;
 use crate::dom::medialist::MediaList;
 use crate::dom::mediastream::MediaStream;
 use crate::dom::node::virtualmethods::VirtualMethods;
-use crate::dom::node::{Node, NodeDamage, NodeTraits, UnbindContext};
+use crate::dom::node::{BindContext, Node, NodeDamage, NodeTraits, UnbindContext};
 use crate::dom::performance::performanceresourcetiming::InitiatorType;
 use crate::dom::promise::Promise;
 use crate::dom::rules_for_rendering::{
@@ -228,6 +228,11 @@ pub(crate) struct HTMLMediaElement {
     #[ignore_malloc_size_of = "servo_media"]
     #[no_trace]
     player: DomRefCell<Option<Arc<Mutex<dyn Player>>>>,
+    /// Owned by this media load only. JS can read counters without acquiring
+    /// the player lock or waiting for a streaming thread during a seek.
+    #[ignore_malloc_size_of = "servo_media"]
+    #[no_trace]
+    video_counters: DomRefCell<Option<Arc<servo_media::player::VideoPlaybackCounters>>>,
     #[conditional_malloc_size_of]
     #[no_trace]
     video_renderer: Arc<Mutex<MediaFrameRenderer>>,
@@ -243,6 +248,10 @@ pub(crate) struct HTMLMediaElement {
     duration: Cell<f64>,
     /// <https://html.spec.whatwg.org/multipage/#current-playback-position>
     current_playback_position: Cell<f64>,
+
+    /// True only after an EOS notification. An estimated fMP4 duration can be
+    /// shorter than the current playback position while more fragments arrive.
+    at_forward_eos: Cell<bool>,
     /// <https://html.spec.whatwg.org/multipage/#official-playback-position>
     official_playback_position: Cell<f64>,
     /// <https://html.spec.whatwg.org/multipage/#default-playback-start-position>
@@ -442,6 +451,7 @@ impl HTMLMediaElement {
             pending_play_promises: Default::default(),
             in_flight_play_promises_queue: Default::default(),
             player: Default::default(),
+            video_counters: Default::default(),
             video_renderer: Arc::new(Mutex::new(MediaFrameRenderer::new(
                 document.webview_id(),
                 document.window().paint_api().clone(),
@@ -452,6 +462,7 @@ impl HTMLMediaElement {
             show_poster: Cell::new(true),
             duration: Cell::new(f64::NAN),
             current_playback_position: Cell::new(0.),
+            at_forward_eos: Cell::new(false),
             official_playback_position: Cell::new(0.),
             default_playback_start_position: Cell::new(0.),
             volume: Cell::new(1.0),
@@ -497,7 +508,8 @@ impl HTMLMediaElement {
             .as_ref()
             .is_some_and(|player| !player.lock().unwrap().paused());
 
-        if self.is_potentially_playing() && !is_playing {
+        let should_play = self.is_potentially_playing();
+        if should_play && !is_playing {
             if let Some(ref player) = *self.player.borrow() {
                 let player = player.lock().unwrap();
 
@@ -511,7 +523,7 @@ impl HTMLMediaElement {
                     error!("Could not play media: {error:?}");
                 }
             }
-        } else if is_playing &&
+        } else if !should_play && is_playing &&
             let Some(ref player) = *self.player.borrow() &&
             let Err(error) = player.lock().unwrap().pause()
         {
@@ -1943,6 +1955,7 @@ impl HTMLMediaElement {
             // TODO Step 7.9. Set the timeline offset to Not-a-Number (NaN).
 
             // Step 7.10. Update the duration attribute to Not-a-Number (NaN).
+            self.at_forward_eos.set(false);
             self.duration.set(f64::NAN);
         }
 
@@ -2170,6 +2183,7 @@ impl HTMLMediaElement {
             return;
         }
 
+        self.at_forward_eos.set(false);
         let mut nearest_seekable_position = 0.0;
         let mut in_seekable_range = false;
         let mut nearest_seekable_distance = f64::MAX;
@@ -2241,6 +2255,17 @@ impl HTMLMediaElement {
         self.seeking.set(false);
 
         self.current_seek_position.set(f64::NAN);
+
+        // EOS leaves only the final frame available (HAVE_CURRENT_DATA).
+        // After the backend completes a seek away from the end, play() can
+        // resume without loading a new resource. Leaving the old EOS state
+        // here blocks playback and strands any pending play promises.
+        if self.ready_state.get() == ReadyState::HaveCurrentData &&
+            self.current_playback_position.get() < self.duration.get() &&
+            !self.in_error_state()
+        {
+            self.change_ready_state(cx, ReadyState::HaveFutureData);
+        }
 
         // Step 15. Run the time marches on steps.
         self.time_marches_on(cx, PlaybackPositionWasMoved::ExplicitMove);
@@ -2459,6 +2484,7 @@ impl HTMLMediaElement {
                 warn!("Could not set mute state: {error:?}");
             }
 
+            *self.video_counters.borrow_mut() = player_guard.video_playback_counters();
             let id = player_guard.get_id();
             if shared_player_id.set(id).is_err() {
                 error!("Error setting player id. Already set?");
@@ -2483,7 +2509,17 @@ impl HTMLMediaElement {
         Ok(())
     }
 
+    pub(crate) fn video_playback_quality(&self) -> (u32, u32) {
+        self.video_counters
+            .borrow()
+            .as_ref()
+            .map_or((0, 0), |counters| counters.snapshot())
+    }
+
     fn reset_media_player(&self, no_gc: &NoGC) {
+        // Never reuse a previous load's counters. In-flight callbacks may
+        // finish asynchronously after stop but cannot affect the new load.
+        self.video_counters.borrow_mut().take();
         if self.player.borrow().is_none() {
             return;
         }
@@ -2570,6 +2606,31 @@ impl HTMLMediaElement {
                 /* approximate_for_speed */ false,
             );
             return;
+        }
+
+        // This is a confirmed backend EOS, not an estimate based on time.
+        // A final position tick can be a nanosecond short of the duration.
+        // Publish the exact endpoint before dispatching pause and ended.
+        // GstPlay may still report the duration of an earlier fragment for
+        // a non-seekable fragmented MP4. Never rewind to that estimate.
+        // MediaSource manages its timeline separately.
+        let mut duration = self.Duration();
+        let position = self.current_playback_position.get();
+        #[cfg(feature = "mse")]
+        let regular_resource = self.media_source.get().is_none();
+        #[cfg(not(feature = "mse"))]
+        let regular_resource = true;
+        if regular_resource && position.is_finite() && position > 0.0 &&
+            (!duration.is_finite() || position > duration)
+        {
+            duration = position;
+            self.duration.set(duration);
+            self.queue_media_element_task_to_fire_event(atom!("durationchange"));
+        }
+        if duration.is_finite() && duration >= 0.0 {
+            self.current_playback_position.set(duration);
+            self.official_playback_position.set(duration);
+            self.at_forward_eos.set(true);
         }
 
         // Step 2. As defined above, the ended IDL attribute starts returning true once the event
@@ -2931,6 +2992,10 @@ impl HTMLMediaElement {
         }
     }
 
+    pub(crate) fn flush_pending_video_frame(&self) -> bool {
+        self.video_renderer.lock().unwrap().flush_pending_raw_frame()
+    }
+
     fn playback_video_frame_updated(&self, no_gc: &NoGC) {
         let Some(video_element) = self.downcast::<HTMLVideoElement>() else {
             return;
@@ -2942,22 +3007,32 @@ impl HTMLMediaElement {
         // the media element to fire an event named resize at the media element.
         // <https://html.spec.whatwg.org/multipage/#concept-video-intrinsic-width>
 
-        // The event for the prerolled frame from media engine could reached us before the media
-        // element HAVE_METADATA ready state so subsequent steps will be cancelled.
-        if self.ready_state.get() == ReadyState::HaveNothing {
+        // A preroll can arrive before metadata. Keep the latest pixels, but
+        // let metadata establish the intrinsic dimensions before resizing.
+        let has_metadata = self.ready_state.get() != ReadyState::HaveNothing;
+        let (frame, pending, needs_layout) = {
+            let mut renderer = self.video_renderer.lock().unwrap();
+            (
+                renderer.current_frame(),
+                renderer.has_pending_raw_frame(),
+                has_metadata && renderer.frame_needs_layout(self.show_poster.get()),
+            )
+        };
+        if pending && self.upcast::<Node>().is_connected() {
+            self.owner_document().mark_video_as_dirty(video_element);
+        }
+        if !has_metadata {
             return;
         }
 
-        if let Some(frame) = self.video_renderer.lock().unwrap().current_frame() {
+        if let Some(frame) = frame {
             if video_element.set_natural_dimensions(
                 no_gc,
                 Some(frame.width as u32),
                 Some(frame.height as u32),
             ) {
                 self.queue_media_element_task_to_fire_event(atom!("resize"));
-            } else {
-                // If the natural dimensions have not been changed, the node should be marked as
-                // damaged to force a repaint with the new frame contents.
+            } else if needs_layout {
                 self.upcast::<Node>().dirty(no_gc, NodeDamage::Other);
             }
         }
@@ -3014,8 +3089,9 @@ impl HTMLMediaElement {
     }
 
     fn playback_position_changed(&self, cx: &mut JSContext, position: f64) {
-        // Abort the following steps of the current time update if seeking is in progress.
-        if self.seeking.get() {
+        // Ignore ticks queued before an explicit seek or the confirmed end
+        // of playback. Seeking away from the endpoint clears this condition.
+        if self.seeking.get() || self.at_forward_eos.get() {
             return;
         }
 
@@ -3892,10 +3968,25 @@ impl VirtualMethods for HTMLMediaElement {
         };
     }
 
+    fn bind_to_tree(&self, cx: &mut JSContext, context: &BindContext) {
+        self.super_type().unwrap().bind_to_tree(cx, context);
+        // A detached video may have been paused after a seek or used only
+        // by drawImage. It may never receive another frame after insertion.
+        if context.tree_connected &&
+            let Some(video) = self.downcast::<HTMLVideoElement>() &&
+            self.video_renderer.lock().unwrap().has_pending_raw_frame()
+        {
+            self.owner_document().mark_video_as_dirty(video);
+        }
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#playing-the-media-resource:remove-an-element-from-a-document>
     fn unbind_from_tree(&self, cx: &mut JSContext, context: &UnbindContext) {
         self.super_type().unwrap().unbind_from_tree(cx, context);
 
+        if let Some(video) = self.downcast::<HTMLVideoElement>() {
+            self.owner_document().unmark_dirty_video(video);
+        }
         self.remove_controls(cx);
 
         // Step 1. Await a stable state, allowing the task that removed the media element from the Document to continue.

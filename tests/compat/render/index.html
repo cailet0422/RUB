@@ -1,0 +1,838 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RUB responsive layout checks</title>
+<style id="conditions">
+  @container card (width >= 300px) { .tile { height: 52px } }
+  @container card (width < 300px) { .tile { height: 24px } }
+  @container scene (height = 240px) and (width > 320px) { .tile { border-top: 3px solid } }
+  @container card (width > 399px) { .tile::after { content: "wide" } }
+  @container outer (width >= 500px) { .inner { width: 350px } }
+  @container inner (width >= 300px) { .deep { height: 33px } }
+</style>
+<style>
+  body { margin:0; font:14px sans-serif }
+  .scene { container: scene / size; width:600px; height:240px }
+  .card { container: card / inline-size; padding:8px; border:2px solid; width:420px; box-sizing:border-box }
+  .tile { width:50cqi; padding:0 0 10cqb }
+  .outer { container:outer / inline-size; width:510px }
+  :where(.inner) { container:inner / inline-size; width:220px }
+  :where(.deep) { width:50cqw; height:14px }
+  .feed { width: 1216px; display:grid; grid-template-columns:repeat(4,1fr); gap:8px }
+  .feed .item { padding:4px; border:1px solid; min-width:0 }
+  .feed h2,.feed p { font-size:14px; margin:0; line-height:16px }
+  .feed .status { display:block; width:60%; height:3px }
+  .feed .item.active .status { height:11px }
+  .feed .item:has(.selected) .status { height:13px }
+  .feed.responsive .item { container: news / inline-size }
+  @container news (inline-size > 250px) { .feed .status { width:75cqi } }
+</style>
+<main></main>
+<script>
+"use strict";
+const root = document.querySelector("main");
+const el = selector => root.querySelector(selector);
+const style = (e, pseudo) => getComputedStyle(e, pseudo);
+const result = {cases:[], timings:{}, userAgent:navigator.userAgent, width:innerWidth, height:innerHeight};
+function check(id, expected, get) {
+  let actual;
+  try { actual = get(); } catch (e) { actual = String(e); }
+  result.cases.push({id, expected, actual, ok:JSON.stringify(actual) === JSON.stringify(expected)});
+}
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function responsive() {
+  root.innerHTML = '<div class="scene"><div class="card"><div class="tile"></div></div></div>';
+  const [scene,card,tile] = [el(".scene"),el(".card"),el(".tile")];
+  check("container grammar",true,()=>CSS.supports("container","card / inline-size"));
+  check("container shorthand",["card","inline-size"],()=>[style(card).containerName,style(card).containerType]);
+  check("container API",true,()=> document.getElementById("conditions").sheet.cssRules[0] instanceof CSSContainerRule);
+  const firstRule = () => document.getElementById("conditions").sheet.cssRules[0];
+  check("container CSSOM",["card",1,0],()=>[firstRule().containerName,firstRule().cssRules.length,firstRule().type]);
+  check("container CSSOM text",true,()=>firstRule().conditionText === "card " + firstRule().containerQuery &&
+    firstRule().cssText.includes("@container card") && firstRule().containerQuery.includes("300px"));
+  check("container condition list",["card",true],()=>[firstRule().conditions[0].name,
+    firstRule().conditions[0].query===firstRule().containerQuery]);
+  check("cq initial",52,()=>parseInt(style(tile).height));
+  check("cq content box",200,()=>tile.offsetWidth);
+  check("cq block axis from outer container","24px",()=>style(tile).paddingBottom);
+  check("cq nested named query","3px",()=>style(tile).borderTopWidth);
+  check("cq pseudo",'"wide"',()=>style(tile,"::after").content);
+  card.style.width = "319px";
+  check("cq fractional inline units","149.5px",()=>style(tile).width);
+  check("cq narrow","24px",()=>style(tile).height);
+  card.style.width = "320px";
+  check("cq inclusive boundary","52px",()=>style(tile).height);
+  card.style.width = "480px";
+  card.style.transform = "scale(1.5)";
+  check("cq ignores transforms",230,()=>tile.offsetWidth);
+  scene.style.height = "140px";
+  check("cq height change",["0px","14px"],()=>[style(tile).borderTopWidth,style(tile).paddingBottom]);
+  scene.style.display = "none";
+  check("cq hidden",0,()=>tile.offsetWidth);
+  scene.style.display = "";
+  check("cq restored",230,()=>tile.offsetWidth);
+  card.style.containerName = "other";
+  check("cq name mutation","0px",()=>style(tile).height);
+  card.style.containerName = "card";
+  check("cq name restored","52px",()=>style(tile).height);
+  tile.style.width = "calc(5cqw + 10cqh + 2px)";
+  check("cq mixed axes",39,()=>tile.offsetWidth);
+  tile.style.width = "10cqmin";
+  check("cq minimum",14,()=>tile.offsetWidth);
+  tile.style.width = "10cqmax";
+  check("cq maximum",46,()=>tile.offsetWidth);
+  root.innerHTML = '<div class="outer"><div class="inner"><div class="deep"></div></div></div>';
+  const [outer,inner,deep] = [el(".outer"),el(".inner"),el(".deep")];
+  const measurements=()=>[outer.offsetWidth,inner.offsetWidth,deep.offsetWidth,deep.offsetHeight];
+  check("cq multi-level",[510,350,175,33],measurements);
+  outer.style.width = "380px";
+  check("cq multi-level resize",[380,220,110,14],measurements);
+  outer.style.width = "500px";
+  await frame();
+  check("cq multi-level after frame",[500,350,175,33],measurements);
+  inner.style.containerType = "normal";
+  check("cq switches to ancestor",250,()=>deep.offsetWidth);
+  root.innerHTML = '<div class="card"></div>';
+  const host = el(".card");
+  const shadow = host.attachShadow({mode:"open"});
+  shadow.innerHTML='<style>@container (width > 390px){ b {height: 23px} }</style><b style="display:block;width:25cqi"></b>';
+  const b=shadow.querySelector("b");
+  check("cq shadow host",[100,23],()=>[b.offsetWidth,b.offsetHeight]);
+  host.style.width="380px";
+  check("cq shadow host resize",[90,0],()=>[b.offsetWidth,b.offsetHeight]);
+  root.innerHTML = '<span style="container-type:inline-size"><span style="display:inline-block;width:10cqi"></span></span>';
+  check("cq non-replaced inline",Math.round(innerWidth * 0.1),()=>el("span span").offsetWidth);
+  root.innerHTML = '<div style="width:fit-content;container-type:inline-size"><div style="width:177px"></div></div>';
+  check("cq containment on intrinsic width",0,()=>el("div").offsetWidth);
+  root.innerHTML = '<div style="width:120px;container-type:size"><div style="height:104px"></div></div>';
+  check("cq containment on auto height",0,()=>el("div").offsetHeight);
+  root.replaceChildren();
+}
+function containment() {
+  root.innerHTML = '<div style="contain:size;width:fit-content"><div style="width:290px;height:180px"></div></div>';
+  check("contain size isolates intrinsic dimensions",[0,0],()=>[root.firstChild.offsetWidth,root.firstChild.offsetHeight]);
+  root.firstChild.style.contain="inline-size";
+  check("contain inline keeps height",[0,180],()=>[root.firstChild.offsetWidth,root.firstChild.offsetHeight]);
+  root.innerHTML='<div style="width:200px;margin:20px 0 0 30px;contain:layout"><div style="position:fixed;left:10px;top:15px;width:10px;height:20px"></div></div>';
+  check("contain layout creates fixed containing block",40,()=>el("div div").getBoundingClientRect().left);
+  root.innerHTML='<div style="contain:paint;width:50px;height:30px"><div style="width:200px;height:100px"></div></div>';
+  check("contain paint clips descendants",false,()=>document.elementFromPoint(60,16)===el("div div"));
+  root.innerHTML='<style>@container style(--format: dense){.t{height:15px}}</style><section style="--format:dense"><div class="t"></div></section>';
+  check("style query custom property",15,()=>el(".t").offsetHeight);
+  el("section").style.setProperty("--format","loose");
+  check("style query change",0,()=>el(".t").offsetHeight);
+  root.replaceChildren();
+}
+async function contentVisibility() {
+  root.innerHTML = '<section style="width:fit-content;contain-intrinsic-size:135px 63px">'+
+    '<div style="width:220px;height:96px;background:red"><span>text</span></div></section>';
+  const outer=el("section"),child=el("div");
+  const box=()=>[outer.offsetWidth,outer.offsetHeight];
+  const hit=()=>child.contains(document.elementFromPoint(4,4));
+  check("content visible initial",[220,96],box);
+  check("content visible hit",true,hit);
+  outer.style.contentVisibility="hidden";
+  check("content visibility cssom","hidden",()=>style(outer).contentVisibility);
+  check("content hidden placeholder",[135,63],box);
+  check("content hidden hit",false,hit);
+  check("hidden geometry", [220,96,220,96],()=>{
+    const rect=child.getBoundingClientRect(), list=child.getClientRects();
+    return [rect.width,rect.height,list[0].width,list[0].height];
+  });
+  check("hidden keeps placeholder and hit exclusion", [135,63,false,false],()=>[...box(),hit(),child.checkVisibility()]);
+  await frame(); await frame();
+  check("hidden after frame",[135,63,false],()=>[...box(),hit()]);
+  child.style.height="135px";
+  check("content hidden child mutation",[135,63],box);
+  outer.style.containIntrinsicSize="98px";
+  check("content hidden same placeholder",[98,98],box);
+  outer.style.containIntrinsicBlockSize="44px";
+  check("content hidden logical placeholder",[98,44],box);
+  outer.style.contentVisibility="visible";
+  check("reveal changed content",[220,135],box);
+  check("reveal hit",true,hit);
+  outer.style.contain="inline-size";
+  check("contain intrinsic inline only",[98,135],box);
+  outer.style.contain="size";
+  check("contain intrinsic both axes",[98,44],box);
+  outer.style.contain="none";
+  outer.style.contentVisibility="auto";
+  await frame(); await frame(); await frame();
+  check("content auto near viewport",[220,135],box);
+  check("content auto hit",true,hit);
+  outer.style.removeProperty("contain-intrinsic-block-size");
+  outer.style.containIntrinsicSize="none";
+  outer.style.contentVisibility="hidden";
+  check("content hidden empty",[0,0],box);
+  outer.style.cssText="display:grid;height:90px;width:70px;content-visibility:hidden";
+  check("content hidden explicit dimensions",[70,90],box);
+  check("content hidden grid hit",false,hit);
+  root.replaceChildren();
+}
+async function anchors() {
+  root.innerHTML = [
+    '<style id="anchorStyle">@position-try --higher { bottom: 4px; }',
+    '#panel { width:600px; height:310px; position:relative; padding:12px; border:3px solid }',
+    '.trigger {anchor-name: --control; display:block; margin:32px 0 0 28px; width:114px; height:58px; border:3px solid}',
+    '.popup {position:absolute; position-anchor:--control; left:anchor(left); top:anchor(bottom); width:anchor-size(width); height:22px; background:green}',
+    '</style><div id="panel"><div class="trigger"></div><div class="popup"></div></div>'
+  ].join("");
+  const trigger=el(".trigger"), popup=el(".popup"), panel=el("#panel");
+  const geometry=()=>[popup.offsetLeft,popup.offsetTop,popup.offsetWidth,popup.offsetHeight];
+  check("anchor syntax",true,()=>CSS.supports("top","anchor(--control bottom, 15px)"));
+  check("anchor name", "--control",()=>style(trigger).anchorName);
+  check("anchor named defaults", [40,108,120,22],geometry);
+  check("position try CSSOM", ["--higher","4px"],()=>{
+    const rule = el("#anchorStyle").sheet.cssRules[0];
+    return [rule.name,rule.style.bottom];
+  });
+  popup.style.cssText = "left:anchor(--control right);top:anchor(--control center);width:anchor-size(--control height)";
+  check("explicit name and size", [160,76,64,22],geometry);
+  popup.style.cssText = "left:calc(anchor(right) + 6px); top:calc(anchor(bottom) - 4px);width:calc(anchor-size(width) + 15px)";
+  check("anchor inside calc", [166,104,135,22],geometry);
+  popup.style.cssText = "left:anchor(25%);top:anchor(75%);width:anchor-size(inline); height:anchor-size(block)";
+  check("anchor percentage", [70,92,120,64],geometry);
+  popup.style.cssText = "left:auto;top:auto;right:anchor(left);bottom:anchor(top);width:20px; height:12px";
+  check("anchored right bottom", [20,32,20,12],geometry);
+  popup.style.cssText = "left:anchor(--missing right, 25px);top:anchor(--missing bottom, 4px);width:anchor-size(--missing width, 45px)";
+  check("missing anchor fallback",[25,4,45,22],geometry);
+  popup.style.cssText="left:anchor(--control top, 10px);top:anchor(--control right, 11px)";
+  check("wrong-axis fallback",[10,11,120,22],geometry);
+  popup.style.cssText="left:calc(anchor(--missing right, anchor(--control right)) + 1px)";
+  check("nested anchor fallback",161,()=>popup.offsetLeft);
+  popup.style.cssText="";
+  trigger.style.width="146px";
+  trigger.style.marginLeft="45px";
+  check("after anchor resize", [57,108,152,22],geometry);
+  trigger.style.anchorName="--moved";
+  popup.style.cssText = "left:anchor(left, 6px);top:anchor(bottom,9px);width:anchor-size(width,33px)";
+  check("after anchor rename",[6,9,33,22],geometry);
+  trigger.style.anchorName="--control";
+  check("renamed anchor restored",[57,108,152,22],geometry);
+  trigger.remove();
+  check("anchor removed",[6,9,33,22],geometry);
+  panel.prepend(trigger);
+  await frame();
+  check("anchor reinserted",[57,108,152,22],geometry);
+  popup.style.cssText="inset:auto;position-area:bottom; width:40px";
+  check("position-area bottom",[113,108,40,22],geometry);
+  popup.style.positionArea="top left";
+  check("position-area top left",[17,22,40,22],geometry);
+  popup.style.cssText="inset:auto;position-area:center; width:40px";
+  check("position-area center",[113,65,40,22],geometry);
+  popup.style.cssText="left:anchor(left);top:anchor(bottom);width:20px;margin-left:anchor-size(width)";
+  check("anchor-size in margin",209,()=>popup.offsetLeft);
+  trigger.style.cssText="position:absolute;top:42px;left:75px;margin:0";
+  popup.style.cssText="";
+  check("absolute anchor before dependent",[75,106,120,22],geometry);
+  trigger.style.left="108px";
+  check("absolute anchor after move",[108,106,120,22],geometry);
+  trigger.style.cssText="position:relative;left:5px;top:6px";
+  check("relative anchor",[45,114,120,22],geometry);
+  root.replaceChildren();
+}
+function directionality() {
+  root.innerHTML='<style>.mixed:dir(rtl){margin-left:29px}.mixed:dir(ltr){margin-left:17px}</style>'+
+    '<div dir=rtl><section class=mixed dir="AUTO"><span>123 · </span>'+
+    '<bdi>한국어</bdi><small dir=ltr>RUB</small><span class=t>אב 한글</span></section></div>';
+  const mixed=el(".mixed"),t=el(".t");
+  const read=()=>[mixed.matches(":dir(rtl)"),t.matches(":dir(RTL)"),style(mixed).direction,style(mixed).marginLeft];
+  check("dir ignores explicit and isolate",[true,true,"rtl","29px"],read);
+  t.firstChild.data="123 ... 한글 اب";
+  check("dir text mutation",[false,false,"ltr","17px"],read);
+  t.textContent="123 اب ABC";
+  check("dir text replacement",[true,true,"rtl","29px"],read);
+  t.dir="rtl";
+  check("dir nested set",[false,true,"ltr","17px"],read);
+  t.removeAttribute("dir");
+  check("dir nested unset",[true,true,"rtl","29px"],read);
+  mixed.style.direction="ltr";
+  check("dir independent from CSS",[true,true,"ltr","29px"],read);
+  t.remove();
+  check("dir removed and neutral",[false,false,"ltr","17px"],read);
+  const isolate = el("bdi");
+  isolate.dir="invalid";
+  isolate.textContent="123 א";
+  check("bdi invalid attribute",["rtl","ltr"],()=>[style(isolate).direction,style(mixed).direction]);
+  check("dir malformed syntax",false,()=>CSS.supports("selector(:dir(rtl ltr))"));
+  check("dir unknown ident",[true,false],()=>[CSS.supports("selector(:dir(other))"),mixed.matches(":dir(other)")]);
+  const detached=document.createElement("bdi");
+  detached.textContent="אב";
+  check("detached bdi direction",true,()=>detached.matches(":dir(rtl)"));
+  const tree=el("[dir=rtl]");
+  for (const tag of ["input","textarea"]) {
+    const field=document.createElement(tag);tree.appendChild(field);
+    field.dir="auto";
+    const state=()=>[field.matches(":dir(rtl)"),style(field).direction];
+    field.value="42 العربية";
+    check(tag+" Arabic value",[true,"rtl"],state);
+    field.value="42 한글";
+    check(tag+" Hangul value",[false,"ltr"],state);
+    field.value="";
+    check(tag+" empty value",[false,"ltr"],state);
+    field.dir="";
+    check(tag+" inherited value",[true,"rtl"],state);
+    if (tag==="input") {
+      field.type="tel";
+      check("tel default direction",[false,"ltr"],state);
+      field.dir="auto";field.value="א";
+      check("tel automatic direction",[true,"rtl"],state);
+    }
+  }
+  const host=document.createElement("div");tree.appendChild(host);
+  const shadow=host.attachShadow({mode:"open"});
+  shadow.innerHTML='<div id="w"><slot dir="auto"></slot></div>';
+  const slot=shadow.querySelector("slot");
+  host.textContent="123 한국어";
+  check("shadow directionality",[true,false],()=>[shadow.firstChild.matches(":dir(rtl)"),slot.matches(":dir(rtl)")]);
+  host.textContent="123 אב";
+  check("assigned directionality",[true,true],()=>[shadow.firstChild.matches(":dir(rtl)"),slot.matches(":dir(rtl)")]);
+  host.replaceChildren();
+  check("cleared directionality",false,()=>slot.matches(":dir(rtl)"));
+  host.dir="ltr";
+  check("host direction change",false,()=>shadow.firstChild.matches(":dir(rtl)"));
+  root.replaceChildren();
+}
+async function automaticVisibility(){
+  root.innerHTML='<section style="position:absolute;left:20px;top:10000px;width:240px;content-visibility:auto;contain-intrinsic-size:auto 65px"><div style="height:120px;background:green">Web</div></section>';
+  const box=el('section'),child=el('div'),events=[];
+  box.addEventListener("contentvisibilityautostatechange",e=>events.push([e.skipped,e.isTrusted,e.target===box,e.bubbles]));
+  const settle=async()=>{for(let i=0;i<5;i++)await frame();};
+  const probe=()=>[box.checkVisibility({contentVisibilityAuto:true}),child.checkVisibility({contentVisibilityAuto:true})];
+  check("visibility state constructor",[true,false],()=>{
+    const E=ContentVisibilityAutoStateChangeEvent;
+    return [new E("test",{skipped:true}).skipped,new E("test").skipped];
+  });
+  await settle();
+  check("distant auto placeholder",65,()=>box.offsetHeight);
+  check("auto computed style","auto",()=>style(box).contentVisibility);
+  check("distant visibility",[true,false],probe);
+  check("skipped event",[true,true,true,true],()=>events[0]);
+  box.style.top="12px";
+  await settle();
+  check("near auto",[120,true,true],()=>[box.offsetHeight,...probe()]);
+  check("near hit",true,()=>child.contains(document.elementFromPoint(45,46)));
+  check("near event",[false,true,true,true],()=>events.at(-1));
+  box.style.top="10000px";
+  await settle();
+  check("auto remembered height",120,()=>box.offsetHeight);
+  child.style.height="84px";
+  await settle();
+  check("auto retained after mutation",120,()=>box.offsetHeight);
+  check("auto synchronous geometry",84,()=>child.getBoundingClientRect().height);
+  await settle();
+  check("restored skipping",[true,false],probe);
+  box.style.contentVisibility="visible";
+  await settle();
+  check("visible override",[84,true,true],()=>[box.offsetHeight,...probe()]);
+  root.innerHTML="<span style='content-visibility:hidden'><span>inline</span></span>";
+  check("hidden ignored on plain inline",true,()=>el("span span").checkVisibility());
+  root.innerHTML="<section style='position:absolute;top:4000px;left:42px;content-visibility:auto;contain-intrinsic-size:40px'><div style='content-visibility:hidden'><b style='display:block;width:8px;height:45px'></b></div></section>";
+  await settle();
+  check("nested skipped layout",[8,45,40,false],()=>{
+    const child=el("b"),rect=child.getBoundingClientRect();
+    return [rect.width,rect.height,el("section").offsetHeight,child.checkVisibility()];
+  });
+  root.replaceChildren();
+}
+function variableStyles(){
+  root.innerHTML='<div></div>';
+  const div=el("div"), inline=div.attributeStyleMap;
+  check("typed variable and fallback",["--size","21px"],()=>{
+    const v=new CSSVariableReferenceValue("--size",new CSSUnparsedValue(["21px"]));
+    return [v.variable,v.fallback[0]];
+  });
+  check("typed token separation","lem/**/on/**/ade",()=>String(new CSSUnparsedValue(["lem","on","ade"])));
+  check("variable repeat serialization","var(--a,var(--b))var(--a,var(--b))",()=>{
+    const fallback=new CSSUnparsedValue([new CSSVariableReferenceValue("--b")]);
+    const a=new CSSVariableReferenceValue("--a",fallback);
+    return String(new CSSUnparsedValue([a,a]));
+  });
+  check("typed unparsed indexed mutation",[3,"x","--y","z"],()=>{
+    const v=new CSSUnparsedValue(["X","Y"]);
+    v[0]="x";v[1]=new CSSVariableReferenceValue("--y");v[2]="z";
+    return [v.length,v[0],v[1].variable,v[2]];
+  });
+  check("typed unparsed range","RangeError",()=>{
+    try {new CSSUnparsedValue([])[3]="no";}catch(e){return e.name;}
+  });
+  check("typed custom property",["75px","75px"],()=>{
+    inline.set("--wide",new CSSUnparsedValue(["75px"]));
+    inline.set("width",new CSSUnparsedValue([new CSSVariableReferenceValue("--wide")]));
+    return [String(inline.get("--wide")),style(div).width];
+  });
+  check("typed property substitution","--wide",()=>inline.get("width")[0].variable);
+  check("typed invalid variable","TypeError",()=>{
+    try {new CSSVariableReferenceValue("color");}catch(e){return e.name;}
+  });
+  check("typed cyclic fallback safely rejected",true,()=>{
+    const cycle=new CSSUnparsedValue([]);
+    cycle[0]=new CSSVariableReferenceValue("--x",cycle);
+    try { inline.set("width",cycle); } catch (error) {return error.name==="TypeError";}
+    return false;
+  });
+  root.replaceChildren();
+}
+function transformValues(){
+  root.innerHTML="<div style='position:absolute;top:20px;left:10px;transform-origin:0 0;width:40px;height:25px'></div>";
+  const box=el("div"), map=box.attributeStyleMap;
+  const error=f=>{try{f();return "none";}catch(e){return e.name;}};
+  const rounded=v=>Math.round(v * 1000)/1000;
+  const matrix=m=>[m.a,m.b,m.c,m.d,m.e,m.f].map(rounded);
+  check("transform sequence",[2,0,0,3,12,5],()=>matrix(new CSSTransformValue([new CSSTranslate(CSS.px(12),CSS.px(5)),new CSSScale(2,3)]).toMatrix()));
+  check("rotate and scale",[0,2,-3,0,0,0],()=>matrix(new CSSTransformValue([new CSSRotate(CSS.deg(90)),new CSSScale(2,3)]).toMatrix()));
+  check("skew xy",[1,1,1,1,0,0],()=>matrix(new CSSSkew(CSS.deg(45),CSS.deg(45)).toMatrix()));
+  check("skew axes",["skewX(4deg)","skewY(5deg)"],()=>[String(new CSSSkewX(CSS.deg(4))),String(new CSSSkewY(CSS.deg(5)))]);
+  check("translate relative units","TypeError",()=>error(()=>new CSSTranslate(CSS.percent(90),CSS.px(2)).toMatrix()));
+  check("angle validation",["TypeError","90deg"],()=>{
+    const rot=new CSSRotate(CSS.deg(90));
+    return [error(()=>rot.angle=CSS.px(3)),String(rot.angle)];
+  });
+  check("percent translation z","TypeError",()=>error(()=>new CSSTranslate(CSS.percent(90),CSS.px(2),CSS.percent(1))));
+  check("compound exponent","TypeError",()=>error(()=>new CSSTranslate(new CSSMathProduct(CSS.px(4),CSS.em(3)),CSS.px(2))));
+  check("translate component mutable",[10,15,0],()=>{
+    const t=new CSSTranslate(CSS.px(4),CSS.px(5),CSS.px(10));
+    const first=t.toMatrix().m43;
+    t.z=CSS.px(15);
+    const second=t.toMatrix().m43;
+    t.is2D=true;
+    return [first,second,t.toMatrix().m43];
+  });
+  check("matrix detached on construction and read",[7,8,8],()=>{
+    const m=new DOMMatrix([1,0,0,1,7,0]), c=new CSSMatrixComponent(m);
+    m.e=9;
+    const before=c.matrix.e;
+    c.matrix.e=8;
+    const copy=c.toMatrix();
+    copy.e=12;
+    return [before,c.matrix.e,c.toMatrix().e];
+  });
+  check("perspective depth",[-0.01,"none"],()=>[new CSSPerspective(CSS.px(100)).toMatrix().m34,new CSSPerspective("none").length.value]);
+  check("transform indexed append",[2,true,true],()=>{
+    const scale=new CSSScale(1,2), rotation=new CSSRotate(CSS.deg(30));
+    const t=new CSSTransformValue([scale]);
+    t[1]=rotation;
+    return [t.length,t[1]===rotation,t.is2D];
+  });
+  check("transform parsed operation types",[true,true,true],()=>{
+    const t=CSSStyleValue.parse("transform","translate(10px, 20px) rotate(30deg)");
+    return [t instanceof CSSTransformValue,t[0] instanceof CSSTranslate,t[1] instanceof CSSRotate];
+  });
+  check("transform rendered position",[22,25,80,75],()=>{
+    map.set("transform",new CSSTransformValue([new CSSTranslate(CSS.px(12),CSS.px(5)),new CSSScale(2,3)]));
+    const rect=box.getBoundingClientRect();
+    return [rect.x,rect.y,rect.width,rect.height].map(rounded);
+  });
+  check("transform hit testing",[true,false],()=>[document.elementFromPoint(94,87)===box,document.elementFromPoint(18,30)===box]);
+  check("transform read-back", [2,0,0,3,12,5],()=>matrix(map.get("transform").toMatrix()));
+  check("image URL typed value",true,()=>CSSStyleValue.parse("background-image",'url("local.png")') instanceof CSSImageValue);
+  root.replaceChildren();
+}
+function numericExpressions(){
+  root.innerHTML="<section style='width:500px'><div></div></section>";
+  const unit=v=>[v.value,v.unit], div=el("div");
+  const error=f=>{try{f();return "none";}catch(e){return e.name;}};
+  check("typed sum",[12,"px"],()=>unit(CSS.px(7).add(CSS.px(8)).sub(CSS.px(3))));
+  check("typed product",[3,"s"],()=>unit(CSS.s(4).mul(1.5).div(2)));
+  check("typed minmax",[5,12],()=>[CSS.px(10).min(CSS.px(5)).value,CSS.s(3).max(CSS.s(12)).value]);
+  check("typed compound to",[98,"px"],()=>unit(new CSSMathSum(CSS.in(1),CSS.px(2)).to("px")));
+  check("typed negate","calc(2em - 4px)",()=>String(new CSSMathSum(CSS.em(2),new CSSMathNegate(CSS.px(4)))));
+  check("typed divide serialization","calc(24px / 4)",()=>String(new CSSMathProduct(CSS.px(24),new CSSMathInvert(4))));
+  check("typed sum expansion",["4em","2px","1vw"],()=>Array.from(new CSSMathSum(CSS.vw(1),CSS.px(2),CSS.em(4)).toSum().values,String));
+  check("typed sum conversion",["20mm","0cm"],()=>Array.from(new CSSMathSum(CSS.cm(1),CSS.mm(10)).toSum("mm","cm").values,v=>Math.round(v.value)+v.unit));
+  check("typed compound powers",[2,-1],()=>{const t=new CSSMathProduct(CSS.px(3),CSS.em(7),new CSSMathInvert(CSS.s(2))).type();return [t.length,t.time];});
+  check("typed percent hint",[1,"length"],()=>{const t=new CSSMathSum(CSS.px(10),CSS.percent(25)).type();return [t.length,t.percentHint];});
+  check("typed clamp",[10,22,30],()=>[5,22,40].map(n=>new CSSMathClamp(CSS.px(10),CSS.px(n),CSS.px(30)).to("px").value));
+  check("typed input identity",[true,true,3,12],()=>{
+    const a=CSS.px(1), sum=new CSSMathSum(a,CSS.px(2)), before=sum.to("px").value;
+    a.value=10;
+    return [sum.values===sum.values,sum.values[0]===a,before,sum.to("px").value];
+  });
+  check("typed incompatible units",["TypeError","SyntaxError","TypeError"],()=>[
+    error(()=>CSS.s(1).add(CSS.px(3))),error(()=>new CSSMathSum()),error(()=>new CSSMathProduct(CSS.px(2),CSS.px(4)).to("px"))]);
+  check("typed calc parse",["sum",97],()=>{const n=CSSNumericValue.parse("calc(1in + 1px)");return [n.operator,n.to("px").value];});
+  check("typed math declaration",[230,"sum"],()=>{
+    div.attributeStyleMap.set("width",new CSSMathSum(CSS.percent(50),new CSSMathNegate(CSS.px(20))));
+    return [div.offsetWidth,div.attributeStyleMap.get("width").operator];
+  });
+  check("typed clamp declaration",300,()=>{
+    div.attributeStyleMap.set("width",new CSSMathClamp(CSS.px(200),CSS.percent(80),CSS.px(300)));
+    return div.offsetWidth;
+  });
+  check("typed structural equals",[true,false],()=>{const a=()=>new CSSMathProduct(5,CSS.em(7));return [a().equals(a()),a().equals(CSS.em(35))];});
+  root.replaceChildren();
+}
+function typedRanges(){
+  root.innerHTML="<div></div>";
+  const div=el('div'), map=div.attributeStyleMap;
+  const result=f=>{try{f();return "ok";}catch(e){return e.name;}};
+  check("typed zero keeps its dimension",["TypeError","25px"],()=>{
+    map.set("width",CSS.px(25));
+    return [result(()=>map.set("width",CSS.number(0))),div.style.width];
+  });
+  check("typed number accepts zero",0,()=>{map.set("opacity",CSS.number(0));return map.get("opacity").value;});
+  check("typed length clamped when computed",["sum","0px"],()=>{
+    map.set("width",CSS.px(-3));
+    return [map.get("width").operator,style(div).width];
+  });
+  check("typed shorthand keyword","inherit",()=>CSSStyleValue.parse("margin","inherit").value);
+  check("typed shorthand opaque",true,()=>Object.getPrototypeOf(CSSStyleValue.parse("margin","1px"))===CSSStyleValue.prototype);
+  check("typed shorthand setter","TypeError",()=>result(()=>map.set("margin",CSS.px(1))));
+  check("typed empty custom value","TypeError",()=>result(()=>CSSStyleValue.parse("--size","")));
+  check("typed shorthand var",["--size"," 1em"],()=>{
+    const value=CSSStyleValue.parse("margin","var(--size, 1em)")[0];
+    return [value.variable,value.fallback[0]];
+  });
+  check("typed existing variable protected",["TypeError","var(--duration)"],()=>{
+    map.set("transition-duration","var(--duration)");
+    return [result(()=>map.append("transition-duration",CSS.s(3))),div.style.transitionDuration];
+  });
+  check("typed list atomic append",["TypeError","1s"],()=>{
+    map.set("transition-duration","1s");
+    return [result(()=>map.append("transition-duration","2s","var(--duration)")),div.style.transitionDuration];
+  });
+  check("typed non-list empty append","TypeError",()=>result(()=>map.append("height")));
+  check("typed perspective used length",-1,()=>new CSSPerspective(CSS.px(-10)).toMatrix().m34);
+  root.replaceChildren();
+}
+function typedStyles() {
+  root.innerHTML='<style>.card72{font-size:20px; padding:8px}</style><div class="card72"></div><svg></svg>';
+  const div=el("div"),inline=div.attributeStyleMap;
+  check("typed inline identity",true,()=>inline instanceof StylePropertyMap && inline===div.attributeStyleMap);
+  check("typed computed identity",true,()=>div.computedStyleMap()===div.computedStyleMap());
+  check("typed empty",[true,false,0,0],()=>[inline.get("width")===undefined,inline.has("width"),inline.getAll("width").length,inline.size]);
+  check("typed keyword",["auto","auto"],()=>{const v=new CSSKeywordValue('auto');return [v.value,String(v)];});
+  const unit=(e)=>[e.value,e.unit];
+  check("typed constructor",[-0.25,"em"],()=>unit(new CSSUnitValue(-.25,"Em")));
+  check("typed mutation",["2px","-3px"],()=>{const v=CSS.px(2);const first=String(v);v.value=-3;return [first,String(v)];});
+  check("typed time conversion",[125,"ms"],()=>unit(CSS.s(.125).to("ms")));
+  check("typed length conversion",[192,"px"],()=>unit(new CSSUnitValue(2,"in").to("px")));
+  check("typed frequency conversion",[1000,"hz"],()=>unit(CSS.kHz(1).to("hz")));
+  check("typed percent",[2.25,"percent"],()=>unit(CSSNumericValue.parse("2.25%")));
+  check("typed angle",[180,"deg"],()=>unit(CSS.turn(.5).to("deg")));
+  check("typed resolution",[96,"dpi"],()=>unit(CSS.dppx(1).to("dpi")));
+  check("typed units equals",[true,true,false],()=>[CSS.px(.5).equals(CSS.px(.5)),CSS.number(2).equals(2),CSS.px(2).equals(CSS.em(2))]);
+  const throws=f=>{try{f();return false;}catch(e){return e.name==="TypeError";}};
+  check("typed invalid units",[true,true,true],()=>[throws(()=>new CSSUnitValue(2,"bad")),throws(()=>CSS.s(3).to("px")),throws(()=>CSS.em(2).to("px"))]);
+  check("typed invalid properties",true,()=>throws(()=>inline.get("unknown-xyz")));
+  check("typed invalid value",true,()=>throws(()=>CSSStyleValue.parse("color","3px")));
+  check("typed parse unit",[2.5,"em"],()=>unit(CSSStyleValue.parse("margin-left","2.5em")));
+  check("typed parse keyword","none",()=>CSSStyleValue.parse("display","none").value);
+  check("typed declared style",["1.5em",1.5,"em"],()=>{inline.set("margin-left",CSS.em(1.5));return [div.style.marginLeft,...unit(inline.get("margin-left"))];});
+  check("typed computed length",[30,"px"],()=>unit(div.computedStyleMap().get("margin-left")));
+  check("typed unchanged after rejection",["1.5em",true],()=>{const error=throws(()=>inline.set("margin-left",CSS.s(1)));return [div.style.marginLeft,error];});
+  check("typed detached value","1.5em",()=>{inline.get("margin-left").value=42;return div.style.marginLeft;});
+  check("typed live property",[12,"px"],()=>{div.style.marginLeft="12px";return unit(inline.get("margin-left"));});
+  check("typed property iterator",[["margin-left",["12px"]]],()=>Array.from(inline,([p,values])=>[p,Array.from(values,String)]));
+  check("typed delete",0,()=>{inline.delete("margin-left");return inline.size;});
+  check("typed append list",["2s","500ms"],()=>{inline.set("transition-duration","2s");inline.append("transition-duration",CSS.ms(500));return inline.getAll("transition-duration").map(String);});
+  check("typed clear","",()=>{inline.clear();return div.style.cssText;});
+  check("typed CSS rule map",[7,7],()=>{
+      const rule=el("style").sheet.cssRules[0];
+      rule.styleMap.set("margin-top",CSS.px(7));
+      return [rule.styleMap.get("margin-top").value,div.computedStyleMap().get("margin-top").value];
+  });
+  check("typed SVG map","18px",()=>{const s=el("svg");s.attributeStyleMap.set("width",CSS.px(18));return s.style.width;});
+  for(const u of ["cqw","cqh","cqi","cqb","cqmin","cqmax","dvh","dvw","svh","lvh"]){
+    check("typed CSS."+u,[11,u,1,"11"+u],()=>{
+      inline.set("width",CSS[u](11));
+      const value=inline.get("width");
+      return [...unit(value),value.type().length,String(value)];
+    });
+  }
+  root.replaceChildren();
+}
+function elementVisibility() {
+  root.innerHTML='<section><div style="width:0;height:0"></div></section>';
+  const parent=el("section"), child=el("div");
+  check("disconnected element",false,()=>document.createElement("div").checkVisibility());
+  check("zero-size box",true,()=>child.checkVisibility());
+  parent.style.display="none";
+  check("display none ancestor",false,()=>child.checkVisibility());
+  parent.style.display="contents";
+  check("contents has no box",[false,true],()=>[parent.checkVisibility(),child.checkVisibility()]);
+  parent.style.display="";
+  parent.style.visibility="hidden";
+  check("visibility options",[true,false,false],()=>[child.checkVisibility(),
+      child.checkVisibility({visibilityProperty:true}),child.checkVisibility({checkVisibilityCSS:true})]);
+  child.style.visibility="visible";
+  check("visibility override",true,()=>child.checkVisibility({visibilityProperty:true}));
+  parent.style.cssText="opacity:0";
+  check("opacity options",[true,false,false],()=>[child.checkVisibility(),
+      child.checkVisibility({opacityProperty:true}),child.checkVisibility({checkOpacity:true})]);
+  parent.style.cssText="content-visibility:hidden";
+  check("hidden content",[true,false],()=>[parent.checkVisibility(),child.checkVisibility()]);
+  parent.style.cssText="position:absolute;top:-9999px";
+  check("outside viewport",true,()=>child.checkVisibility());
+  const shadow=parent.attachShadow({mode:"open"});
+  check("unassigned child",false,()=>child.checkVisibility());
+  shadow.innerHTML='<slot></slot>';
+  check("assigned to default slot",true,()=>child.checkVisibility());
+  shadow.firstChild.style.opacity="0";
+  check("slot opacity",false,()=>child.checkVisibility({opacityProperty:true}));
+  root.replaceChildren();
+}
+function parserInsertions() {
+  const frame=document.createElement("iframe");
+  root.appendChild(frame);
+  check("parser retains original document type",["rub",1],()=>{
+    const doc=frame.contentDocument;
+    doc.open();
+    doc.appendChild(doc.implementation.createDocumentType("rub","",""));
+    doc.write("<!DOCTYPE html>");
+    return [doc.doctype.name,doc.childNodes.length];
+  });
+  check("parser skips doctype after element",[null,"html"],()=>{
+    const doc=frame.contentDocument;
+    doc.open();
+    doc.appendChild(doc.createElement("html"));
+    doc.write("<!DOCTYPE html>");
+    return [doc.doctype,doc.documentElement.localName];
+  });
+  frame.remove();
+}
+function columns() {
+  root.innerHTML='<style>.columns{position:relative;width:320px;column-count:3;column-gap:10px;column-rule:2px solid red;font:16px/20px sans-serif}'+
+      '.columns>div{height:20px;break-inside:avoid}</style><section class="columns">'+'<div></div>'.repeat(6)+'</section>';
+  const group=el(".columns"), boxes=group.children;
+  const points=()=>Array.from(boxes,n=>[n.offsetLeft,n.offsetTop,n.offsetWidth]);
+  const frame=()=>[group.offsetHeight,boxes[0].offsetWidth,boxes[2].offsetLeft,boxes[4].offsetLeft];
+  const cs=()=>style(group);
+  check("column grammar",true,()=>CSS.supports("columns","3 90px") && CSS.supports("column-fill","auto"));
+  check("column rule CSSOM",["2px","solid","rgb(255, 0, 0)"],()=>[cs().columnRuleWidth,cs().columnRuleStyle,cs().columnRuleColor]);
+  check("three balanced columns",[40,100,110,220],frame);
+  check("equal-height blocks",[[0,0,100],[0,20,100],[110,0,100],[110,20,100],[220,0,100],[220,20,100]],points);
+  group.dir="rtl";
+  check("columns in RTL",[40,100,110,0],frame);
+  group.dir="ltr";
+  group.style.columns="auto 150px";
+  check("column width auto count",[60,155,0,165],frame);
+  group.style.width="470px";
+  check("columns resize",[40,150,160,320],frame);
+  group.style.width="140px";
+  check("columns narrow",[120,140,0,0],frame);
+  group.style.cssText="height:60px;column-fill:auto";
+  check("sequential columns",[[0,0,100],[0,20,100],[0,40,100],[110,0,100],[110,20,100],[110,40,100]],points);
+  group.style.height="20px";
+  check("overflow columns",[550,0],()=>[boxes[5].offsetLeft,boxes[5].offsetTop]);
+  group.style.cssText="";
+  boxes[2].style.columnSpan="all";
+  check("column spanning heading",[[0,0,100],[110,0,100],[0,20,320],[0,40,100],[110,40,100],[220,40,100]],points);
+  boxes[2].style.columnSpan="";
+  group.style.cssText="column-count:2;height:90px;column-fill:auto";
+  boxes[1].style.breakBefore="column";
+  check("forced column break",[165,0],()=>[boxes[1].offsetLeft,boxes[1].offsetTop]);
+  group.style.cssText="column-count:2";
+  group.innerHTML='A<br>B<br>C<br>D';
+  check("line breaking between columns",40,()=>group.offsetHeight);
+  group.innerHTML='<div style="height:50px"></div>'+'<div></div>'.repeat(3);
+  check("uneven columns",[60,165,40],()=>[group.offsetHeight,boxes[1].offsetLeft,boxes[3].offsetTop]);
+  group.innerHTML="";
+  group.style.cssText="column-count:2147483647;column-gap:500px";
+  check("empty columns extreme count",0,()=>group.offsetHeight);
+  root.replaceChildren();
+}
+function logicalGeometry() {
+  root.innerHTML='<div style="font-size:16px"></div>';
+  const n=el("div");
+  n.style.textIndent="calc(1px - max(0px, (max(1em, 1px) - 1px) / 2))";
+  check("nested negative math","-6.5px",()=>style(n).textIndent);
+  n.style.textIndent="calc(10px - min(1em + 1px))";
+  check("serialize negative math",true,()=>{
+    const text=n.style.textIndent;
+    n.style.textIndent="";
+    n.style.textIndent=text;
+    return style(n).textIndent==="-7px";
+  });
+  for (const rule of ["row nowrap","column nowrap","row wrap","column wrap"]) {
+    root.innerHTML='<div style="display:flex"><div style="display:flex;gap:16px;flex-flow:'+rule+'"></div></div>';
+    const child=el("div div"), rect=()=>{const r=child.getBoundingClientRect();return [r.width,r.height]};
+    check("empty flex gap "+rule,[0,0],rect);
+    child.style.width="max-content";
+    child.innerHTML='<div style="position:absolute;width:70px;height:50px"></div>';
+    check("out of flow flex gap "+rule,[0,0],rect);
+  }
+  root.innerHTML='<div style="position:relative;width:300px;height:200px;writing-mode:vertical-rl">'+
+    '<div style="position:absolute;right:40px;top:20px;width:60px;height:30px;anchor-name:--vr"></div>'+
+    '<div style="position:absolute;right:anchor(--vr left);top:anchor(--vr bottom);width:50px;height:40px"></div></div>';
+  const children=el("div").children, placement=()=>Array.from(children,x=>[x.offsetLeft,x.offsetTop]);
+  check("vertical-rl physical absolute and anchor",[[200,20],[150,50]],placement);
+  el("div").style.writingMode="vertical-lr";
+  check("vertical-lr physical absolute and anchor",[[200,20],[150,50]],placement);
+  root.replaceChildren();
+}
+async function anchorFallbacks() {
+  root.innerHTML=`<style>
+    @position-try --above { position-area: top; }
+    @position-try --before { position-area: left; }
+    @position-try --impossible { width: 999px; }
+    .boundary { position:relative; width:200px; height:200px }
+    .mark { position:absolute; width:30px; height:20px; top:160px; left:90px; anchor-name:--mark }
+    .label { position:absolute; position-anchor:--mark; position-area:bottom;
+      width:40px; height:40px; position-try-fallbacks:--above }
+  </style><div class="boundary"><div class="mark"></div><div class="label"></div></div>`;
+  const mark=el(".mark"),label=el(".label"),pos=()=>[label.offsetLeft,label.offsetTop];
+  await frame();
+  check("position-try rule",[85,120],pos);
+  label.style.positionTryFallbacks="--missing, --impossible, --above, --before";
+  check("first position that fits",[85,120],pos);
+  label.style.positionTryFallbacks="flip-block";
+  check("position-try flip-block",[85,120],pos);
+  label.style.positionTryFallbacks="top left";
+  check("position-try area",[50,120],pos);
+  mark.style.top="30px";
+  await frame();await frame();
+  check("return to base placement",[85,50],pos);
+  label.style.positionTryFallbacks="--missing";
+  mark.style.top="160px";
+  check("default overflow after unknown rule",[85,160],pos);
+  mark.style.top="60px";
+  mark.style.left="40px";
+  label.style.positionTry="most-height top, right, left";
+  check("position order most height",[70,50],pos);
+  label.style.positionTry="most-width left, right";
+  check("position order most width",[35,80],pos);
+  label.style.positionTry="normal top, right";
+  check("default order uses first fit",[35,80],pos);
+  label.style.positionVisibility="no-overflow";
+  label.style.height="250px";
+  check("conditional hiding keeps geometry",250,()=>label.offsetHeight);
+  check("conditional hiding stops hits",false,()=>document.elementsFromPoint(45,100).includes(label));
+  root.innerHTML=`<style>
+    .host {position:relative}
+    .anchor {anchor-name:--same;height:15px}
+    .tag {position:absolute;position-anchor:--same;top:anchor(bottom,5px)}
+    .scoped {anchor-scope:--same}
+  </style><div class="host">
+    <section><div class="anchor"></div><div class="tag"></div></section>
+    <section class="scoped"><div class="anchor"></div><div class="tag"></div></section>
+  </div>`;
+  const positions=()=>[...root.querySelectorAll(".tag")].map(tag=>tag.offsetTop);
+  check("sibling anchor scopes",[15,30],positions);
+  el(".scoped").style.anchorScope="--other";
+  check("renamed anchor scope",[30,30],positions);
+  el(".scoped").style.anchorScope="all";
+  check("all anchor names scoped",[15,30],positions);
+  el(".scoped .anchor").remove();
+  check("unavailable scoped name",[15,5],positions);
+  root.replaceChildren();
+}
+function median(samples) {
+  const sorted=samples.slice().sort((a,b)=>a-b);
+  return sorted[sorted.length>>1];
+}
+function timeBatch(name, operation) {
+  const rawMs=[];
+  let checksum=0;
+  for(let i=0;i<13;i++) {
+    const start=performance.now();
+    const value=operation(i);
+    const elapsed=performance.now()-start;
+    if(i>=2){rawMs.push(elapsed);checksum+=value;}
+  }
+  result.timings[name]={rawMs,medianMs:median(rawMs),checksum};
+}
+async function scrolling() {
+  const settle = async () => { await frame(); await frame(); await frame(); };
+  root.innerHTML = `<style>
+    .scroller { overflow:auto; width:160px; height:120px; container: scroller / scroll-state }
+    .scroller .head { position:sticky; top:0; height:16px; container-type:scroll-state }
+    .scroller b { --up:no; --down:no; --both:no; --sticky:no; --moved:no; --moving:no; --side:no }
+    @container scroller scroll-state(scrollable: block-start) { .scroller b { --up:yes } }
+    @container scroller scroll-state(scrollable: bottom) { .scroller b { --down:yes } }
+    @container scroller scroll-state((scrollable: top) and (scrollable: bottom)) {
+      .scroller b { --both:yes }
+    }
+    @container scroll-state(stuck: top) { .scroller b { --sticky:yes } }
+    @container scroller scroll-state(scrolled) { .scroller b { --moved:yes } }
+    @container scroller scroll-state(scrolled: bottom) { .scroller b { --moving:yes } }
+    @container scroller scroll-state(scrollable: inline-end) { .scroller b { --side:yes } }
+  </style><section class="scroller"><div class="head"><b>section</b></div>
+      <div class="long" style="height:900px"></div></section>`;
+  const scroller = el(".scroller"), long = el(".long"), head = el("b");
+  const read = (...keys) => keys.map(name=>style(head).getPropertyValue("--"+name).trim());
+  const directions = () => read("up","down","both","sticky");
+  await settle();
+  check("scroll-state grammar",true,()=>CSS.supports("container-type","inline-size scroll-state"));
+  check("scroll-state top",["no","yes","no","no"],directions);
+  scroller.scrollTop = 72;
+  await settle();
+  check("scroll-state middle",["yes","yes","yes","yes"],directions);
+  check("scroll-state absolute",["no","no"],()=>read("moved","moving"));
+  scroller.scrollBy(0,45);
+  await settle();
+  check("scroll-state relative down",["yes","yes"],()=>read("moved","moving"));
+  scroller.scrollBy(0,-15);
+  await settle();
+  check("scroll-state relative up",["yes","no"],()=>read("moved","moving"));
+  scroller.scrollTo(0,2000);
+  await settle();
+  check("scroll-state end",["yes","no","no","yes"],directions);
+  long.style.height="40px";
+  await settle();
+  check("scroll-state shorter",["no","no","no","no"],directions);
+  long.style.width="600px";
+  await settle();
+  check("scroll-state inline",["yes"],()=>read("side"));
+  scroller.style.containerType="normal";
+  await settle();
+  check("scroll-state disabled",["no"],()=>read("side"));
+  scroller.style.containerType="scroll-state";
+  await settle();
+  check("scroll-state enabled",["yes"],()=>read("side"));
+  root.replaceChildren();
+}
+async function benchmark() {
+  const template = '<article class="item"><h2>Web standards</h2><p>Inline text and grid layout</p><span class="status"></span></article>';
+  for (const responsive of [false,true]) {
+    const mode=responsive?"containers":"plain";
+    root.innerHTML='<div class="feed '+(responsive?"responsive":"")+'">'+template.repeat(320)+'</div>';
+    const grid=el(".feed"), items=[...grid.children], last=items[319].lastElementChild;
+    await frame();
+    await frame();
+    check(mode+" initial status width",responsive?216:173,()=>last.offsetWidth);
+    timeBatch(mode+" resize", i=>{
+      grid.style.width = i%2?"1216px":"936px";
+      return grid.offsetHeight+last.offsetWidth;
+    });
+    timeBatch(mode+" single class", i=>{
+      items[0].classList.toggle("active", i%2===0);
+      return grid.offsetHeight+items[0].lastElementChild.offsetHeight;
+    });
+    timeBatch(mode+" 80 relational changes", i=>{
+      for(let j=0;j<items.length;j+=4) items[j].firstElementChild.classList.toggle("selected", i%2===0);
+      return grid.offsetHeight+items[0].lastElementChild.offsetHeight;
+    });
+    timeBatch(mode+" cached reads", ()=>{
+      let sum = 0;
+      for (const item of items) sum+=item.offsetWidth;
+      return sum;
+    });
+    root.replaceChildren();
+  }
+}
+(async()=>{
+  try {
+    await responsive();
+    containment();
+    await contentVisibility();
+    await automaticVisibility();
+    typedStyles();
+    numericExpressions();
+    transformValues();
+    typedRanges();
+    variableStyles();
+    elementVisibility();
+    parserInsertions();
+    directionality();
+    columns();
+    logicalGeometry();
+    await anchors();
+    await scrolling();
+    await anchorFallbacks();
+    if(location.hash==="#bench") await benchmark();
+  } catch(e) {
+    result.cases.push({id:"uncaught",expected:"no error",actual:String(e),ok:false});
+  }
+  await fetch("/results",{method:"POST",body:JSON.stringify(result)});
+})();
+</script>

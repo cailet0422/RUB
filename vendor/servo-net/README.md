@@ -5,6 +5,17 @@ from [Servo d3c09dcb](https://github.com/servo/servo/tree/d3c09dcb1e33f1106af961
 with RUB patches under [MPL 2.0](LICENSE). The original crate archive's SHA-256
 is `4e4a81cdfd98a2462d0aa61223048c4a33cced3839b14f63034b988c8173456f`.
 
+## SVG images
+
+The image cache preserves the root viewBox and aspect ratio so the same
+tree can be drawn into different viewports. The Canvas path makes a
+natural-size raster from an existing tree after matching its identity
+and request origin. It retains CORS status, releases locks before
+rendering and caches one raster up to 16 MiB. SVG and decompressed SVGZ
+input are each limited to 32 MiB. Raster dimensions cannot exceed 5000
+pixels per axis. The [image tests](../../tests/compat/images/) include
+viewports, alpha, cached draws, source changes and cross-origin checks.
+
 ## Connections
 
 RUB uses the same proxy selection for HTTP, HTTPS and WebSockets. The proxy

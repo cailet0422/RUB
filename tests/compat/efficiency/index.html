@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shared WebRender tab test</title>
+<style>
+body { margin: 0; background: #eef1f2 }
+#above, .hidden { height: 128px; background: #b02222 }
+header, aside, section, footer { height: 40px }
+section { overflow: hidden }
+.hidden { height: 80px }
+.after { height: 80px; background: #2d8bdb }
+footer { background: #28c7a1 }
+aside { background: #e59011 }
+@media (max-width: 1100px) { footer { background: #64a13b } }
+#tail { height: 1200px }
+</style>
+<body>
+<div id="above"></div>
+<header></header>
+<main></main>
+<aside></aside>
+<footer></footer>
+<div id="tail"></div>
+<script>
+const [id, scrollers, frames] = location.pathname.slice(1).split("/").map(Number);
+const header = document.querySelector("header");
+header.style.background = 'rgb(' + (16 * id) + ', 45, 194)';
+const activity = document.querySelector("aside");
+const main = document.querySelector("main");
+const outer = 128 + id * 19;
+const inner = 80 + id * 23;
+document.getElementById("above").style.height = outer + "px";
+const row = '<section><div class="hidden" style="height:' + inner +
+            'px"></div><div class="after"></div></section>';
+main.innerHTML = row.repeat(scrollers);
+const ready = () => new Promise(resolve => requestAnimationFrame(resolve));
+addEventListener("load", async () => {
+    scrollTo(0, outer);
+    for (const box of main.children) box.scrollTop = inner;
+    if (scrollY !== outer || !Array.from(main.children).every(box => box.scrollTop === inner)) {
+        await fetch("/failed");
+        return;
+    }
+    await fetch("/ready/" + id);
+    if (frames === 0) return;
+    // Give the initial paint and the other tab loads time to finish. The
+    // server waits for actual X11 pixels before it releases the workload.
+    for (let i = 0; i < 5; ++i) await ready();
+    await fetch("/start");
+    for (let i = 0; i < frames; ++i) {
+        await ready();
+        activity.style.background = i % 2 ? "#1c7321" : "#76ca28";
+    }
+    await ready();
+    activity.style.background = "#ae3f93";
+    await ready();
+    await fetch("/done");
+});
+</script>

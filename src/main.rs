@@ -64,6 +64,19 @@ use crate::hooks::UserEvent;
 
 fn main() {
     engine::memory::initialize();
+    // These parser preferences aren't mapped through Servo's Preferences.
+    // Apply the same settings in the parent and in optional content processes.
+    stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.nth-child-of.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.zoom.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.corner-shape.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.style-queries.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.scroll-state.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.contain.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.columns.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.anchor-positioning.enabled", true);
     // One taskbar group (and jump list) for every RUB window.
     #[cfg(windows)]
     unsafe {

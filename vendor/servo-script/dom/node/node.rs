@@ -206,7 +206,8 @@ bitflags! {
         /// animating image. This flag is never cleared once it is set.
         const HAS_EVER_ANIMATED = 1 << 3;
 
-        // There is one free bit here.
+        /// Text in this element can influence an automatic directionality boundary.
+        const AFFECTS_AUTO_DIRECTION = 1 << 4;
 
         /// Whether the style declarations mapped from attributes (presentational hints)
         /// have been resolved already and are up-to-date.
@@ -636,6 +637,18 @@ impl Node {
         cx: &mut JSContext,
         event_type: Atom,
     ) {
+        self.dispatch_synthetic_pointer(cx, event_type, false);
+    }
+
+    /// Keyboard activation is the default action of a real key press.
+    /// A dispatched KeyboardEvent must never grant a user gesture.
+    pub(crate) fn fire_keyboard_click(&self, cx: &mut JSContext, source: &KeyboardEvent) {
+        if source.upcast::<Event>().IsTrusted() {
+            self.dispatch_synthetic_pointer(cx, atom!("click"), true);
+        }
+    }
+
+    fn dispatch_synthetic_pointer(&self, cx: &mut JSContext, event_type: Atom, trusted: bool) {
         // Spec says the choice of which global to create the pointer event
         // on is not well-defined,
         // and refers to heycam/webidl#135
@@ -678,33 +691,13 @@ impl Node {
         pointer_event.upcast::<Event>().set_composed(true);
 
         // Step 5. If the not trusted flag is set, initialize event's isTrusted attribute to false.
-        pointer_event.upcast::<Event>().set_trusted(false);
+        pointer_event.upcast::<Event>().set_trusted(trusted);
 
         // Step 6,8. TODO keyboard modifiers
 
         pointer_event
             .upcast::<Event>()
             .dispatch(cx, self.upcast::<EventTarget>(), false);
-    }
-
-    pub(crate) fn parent_directionality(&self) -> String {
-        let mut current = self.GetParentNode();
-
-        loop {
-            match current {
-                Some(node) => {
-                    if let Some(directionality) = node
-                        .downcast::<HTMLElement>()
-                        .and_then(|html_element| html_element.directionality())
-                    {
-                        return directionality;
-                    } else {
-                        current = node.GetParentNode();
-                    }
-                },
-                None => return "ltr".to_owned(),
-            }
-        }
     }
 
     /// Implements the combination of:

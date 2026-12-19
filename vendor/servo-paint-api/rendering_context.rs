@@ -816,15 +816,10 @@ impl OffscreenRenderingContext {
     ) {
         use glow::HasContext as _;
         unsafe {
-            gl.clear_color(0.0, 0.0, 0.0, 0.0);
-            gl.scissor(
-                target_rect.origin.x,
-                target_rect.origin.y,
-                target_rect.width(),
-                target_rect.height(),
-            );
-            gl.enable(gl::SCISSOR_TEST);
-            gl.clear(gl::COLOR_BUFFER_BIT);
+            // The full source is in bounds and a color blit replaces all
+            // destination pixels, including alpha. A scissored clear would
+            // write the same rectangle twice and affect the previously bound
+            // draw buffer, which need not be the destination.
             gl.disable(gl::SCISSOR_TEST);
 
             gl.bind_framebuffer(gl::READ_FRAMEBUFFER, Some(source_framebuffer_id));

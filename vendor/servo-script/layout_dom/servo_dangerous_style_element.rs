@@ -181,11 +181,42 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
     ) -> Option<Arc<StyleLocked<PropertyDeclarationBlock>>> {
         let node = self.as_node();
         let document = node.owner_doc();
-        context.animations.get_animation_declarations(
+        let lock = &document.shared_style_locks().author;
+        let css = context.animations.get_animation_declarations(
             &AnimationSetKey::new_for_non_pseudo(node.opaque()),
             context.current_time_for_animations,
-            &document.shared_style_locks().author,
-        )
+            lock,
+        );
+        // Script effects follow CSS animations in composite order. Keep both
+        // below !important and transitions in the normal Stylo cascade.
+        if !self.may_have_animations() {
+            return css;
+        }
+        let Some((sample, layers)) = self.element.script_animation_rule() else {
+            return css;
+        };
+        let mut result = match css {
+            Some(block) => block.read_with(&context.guards.author).clone(),
+            None => PropertyDeclarationBlock::default(),
+        };
+        if let Some(layers) = layers {
+            use crate::dom::animation::SampleLayer;
+            for layer in layers.iter() {
+                match layer {
+                    SampleLayer::Container(live) => live.append(*self, context, &mut result),
+                    SampleLayer::Constant(block) => {
+                        for decl in block.declarations() {
+                            result.push(decl.clone(), style::properties::Importance::Normal);
+                        }
+                    }
+                }
+            }
+        } else {
+            for decl in sample.declarations() {
+                result.push(decl.clone(), style::properties::Importance::Normal);
+            }
+        }
+        Some(Arc::new(lock.wrap(result)))
     }
 
     fn transition_rule(
@@ -366,10 +397,11 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
     fn has_animations(&self, context: &SharedStyleContext) -> bool {
         // This is not used for pseudo elements currently so we can use the non-pseudo key.
         let key = AnimationSetKey::new_for_non_pseudo(self.as_node().opaque());
-        self.may_have_animations() &&
-            context
+        self.may_have_animations()
+            && (context
                 .animations
                 .has_active_animations_or_transitions(&key)
+                || self.element.script_animation_rule().is_some())
     }
 
     fn has_css_animations(
@@ -463,8 +495,15 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
         self.element.namespace()
     }
 
+    fn query_scroll_state(&self) -> style::queries::condition::scroll::ScrollState {
+        let node = self.as_node();
+        node.owner_doc().scroll_state(node.opaque())
+    }
+
     fn query_container_size(&self, _display: &Display) -> Size2D<Option<app_units::Au>> {
-        todo!();
+        let node = self.as_node();
+        let (width, height) = node.owner_doc().container_size(node.opaque());
+        Size2D::new(width, height)
     }
 
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
@@ -525,7 +564,14 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
             let old_box = old.get_box();
             let new_box = new.get_box();
 
-            if old_box.display != new_box.display ||
+            // A writing-mode change may create/remove an independent flow root.
+            if !old.writing_mode_equals(new) ||
+                old_box.get_container_type() != new_box.get_container_type() ||
+                old_box.get_contain() != new_box.get_contain() ||
+                old_box.get_content_visibility() != new_box.get_content_visibility() ||
+                old.get_position().get_contain_intrinsic_width() != new.get_position().get_contain_intrinsic_width() ||
+                old.get_position().get_contain_intrinsic_height() != new.get_position().get_contain_intrinsic_height() ||
+                old_box.display != new_box.display ||
                 old_box.float != new_box.float ||
                 old_box.position != new_box.position
             {
@@ -623,8 +669,7 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
         };
 
         let text_shaping_needs_recollect = || {
-            if !old.writing_mode_equals(new) ||
-                !old.direction_equals(new) ||
+            if !old.direction_equals(new) ||
                 !old.unicode_bidi_equals(new) ||
                 !old.text_orientation_equals(new)
             {
@@ -794,7 +839,7 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
         match *pseudo_class {
             // https://github.com/servo/servo/issues/8718
             NonTSPseudoClass::Link | NonTSPseudoClass::AnyLink => self.is_link(),
-            NonTSPseudoClass::Visited => false,
+            NonTSPseudoClass::Visited | NonTSPseudoClass::DirOther(_) => false,
 
             NonTSPseudoClass::CustomState(ref state) => self.has_custom_state(&state.0),
             NonTSPseudoClass::Lang(ref lang) => self.match_element_lang(None, lang),
@@ -814,6 +859,8 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
             NonTSPseudoClass::Checked |
             NonTSPseudoClass::Default |
             NonTSPseudoClass::Defined |
+            NonTSPseudoClass::DirLtr |
+            NonTSPseudoClass::DirRtl |
             NonTSPseudoClass::Disabled |
             NonTSPseudoClass::Enabled |
             NonTSPseudoClass::Focus |
@@ -924,15 +971,20 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
         // Handle flags that apply to the element.
         let self_flags = flags.for_self();
         if !self_flags.is_empty() {
-            self.element.insert_selector_flags(flags);
+            self.element.insert_selector_flags(self_flags);
         }
 
         // Handle flags that apply to the parent.
-        let parent_flags = flags.for_parent();
+        let mut parent_flags = flags.for_parent();
+        // A sibling-relative selector may change on a preceding child
+        // even when the insertion point itself has never been styled.
+        if self_flags.intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING) {
+            parent_flags.insert(ElementSelectorFlags::HAS_SLOW_SELECTOR);
+        }
         if !parent_flags.is_empty() &&
             let Some(p) = self.as_node().parent_element()
         {
-            p.element.insert_selector_flags(flags);
+            p.element.insert_selector_flags(parent_flags);
         }
     }
 

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>RUB quality RUNNING</title>
+<style>body{max-width:44em;margin:2em auto;font:17px/1.5 system-ui}video{width:320px;background:#162535}</style>
+<h1>비디오 재생 통계 검사</h1>
+<video muted playsinline></video>
+<pre></pre>
+<script>
+"use strict";
+const video = document.querySelector("video");
+const output = document.querySelector("pre");
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+function check(ok, label) {
+  if (!ok) throw Error(label);
+}
+function read(label) {
+  const before = performance.now();
+  const quality = video.getVideoPlaybackQuality();
+  const after = performance.now();
+  check(quality instanceof VideoPlaybackQuality, "interface");
+  check(before <= quality.creationTime && quality.creationTime <= after, "clock");
+  check(quality.totalVideoFrames >= quality.droppedVideoFrames, "counts");
+  output.textContent += label + " " + quality.totalVideoFrames +
+    " (" + quality.droppedVideoFrames + " dropped)\n";
+  return quality;
+}
+function reset(label) {
+  const info = read(label);
+  check(info.totalVideoFrames === 0 && info.droppedVideoFrames === 0, label);
+}
+function event(name) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error(name + " timeout")), 12000);
+    video.addEventListener(name, () => {
+      clearTimeout(timer);
+      resolve();
+    }, {once:true});
+  });
+}
+async function run() {
+  check(typeof HTMLAudioElement.prototype.getVideoPlaybackQuality === "undefined", "audio");
+  reset("initial");
+  const first = read("new");
+  check(first !== video.getVideoPlaybackQuality(), "snapshot identity");
+  for (const key of ["totalVideoFrames", "droppedVideoFrames", "creationTime"]) {
+    const descriptor = Object.getOwnPropertyDescriptor(VideoPlaybackQuality.prototype, key);
+    check(typeof descriptor.get === "function" && !descriptor.set, "readonly " + key);
+  }
+  video.src = "/video.mp4";
+  reset("source");
+  const end = event("ended");
+  await video.play();
+  await sleep(380);
+  video.pause();
+  await sleep(180);
+  const paused = read("paused");
+  const before = paused.totalVideoFrames;
+  check(before > 0 && before < 12, "pause");
+  await video.play();
+  await end;
+  check(video.ended && video.paused && video.currentTime === video.duration, "endpoint");
+  const complete = read("ended");
+  // The test file has exactly 12 coded frames. The first is also preroll.
+  check(complete.totalVideoFrames === 12 && complete.droppedVideoFrames < 12,
+        "expected each of 12 video frames exactly once");
+  check(first.totalVideoFrames === 0 && paused.totalVideoFrames === before, "frozen counts");
+
+  await sleep(220);
+  check(video.ended && video.paused && video.currentTime === video.duration, "unexpected rewind");
+  const seek = event("seeked");
+  video.currentTime = 0;
+  await seek;
+  check(read("seek").totalVideoFrames >= 12, "seek reset");
+  // A seek does not invoke the media element load algorithm.
+  await sleep(180);
+  check(read("preroll").totalVideoFrames === 12, "preroll counted twice");
+  const replay = event("ended");
+  await video.play();
+  await replay;
+  check(read("replay").totalVideoFrames === 24, "cumulative after replay");
+  video.load();
+  reset("load");
+  video.src = "/other.mp4";
+  reset("replacement");
+  const last = event("ended");
+  await video.play();
+  await last;
+  check(read("replaced").totalVideoFrames === 12, "replacement count");
+  const autoSeek = event("ended");
+  await video.play();
+  await autoSeek;
+  check(read("automatic rewind").totalVideoFrames === 24, "play after end");
+  video.removeAttribute("src");
+  video.load();
+  await sleep(180);
+  reset("empty");
+  check(complete.totalVideoFrames === 12, "stale callback");
+}
+async function report(result) {
+  const response = await fetch("/" + result, {method:"POST", body:output.textContent});
+  document.title = "RUB quality " + (response.ok ? result.toUpperCase() : "FAIL");
+}
+const timeout = new Promise((_, reject) => {
+  setTimeout(() => reject(Error("unresolved play promise")), 30000);
+});
+Promise.race([run(), timeout]).then(() => report("pass"), e => {
+  output.textContent += String(e);
+  return report("fail");
+}).catch(() => { document.title = "RUB quality FAIL"; });
+</script>
+</html>

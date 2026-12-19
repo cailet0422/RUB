@@ -63,6 +63,10 @@ pub(crate) struct NodeRareData {
 #[derive(Default, JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 pub(crate) struct ElementRareData {
+    pub(crate) auto_visibility: Option<Box<crate::dom::document::autovisibility::AutoVisibility>>,
+    /// Only elements targeted by script animations allocate the effect stack.
+    pub(crate) script_animations: Option<Box<crate::dom::animation::ScriptAnimations>>,
+
     /// <https://dom.spec.whatwg.org/#dom-element-shadowroot>
     /// The ShadowRoot this element is host of.
     pub(crate) shadow_root: Option<Dom<ShadowRoot>>,
@@ -96,6 +100,9 @@ pub(crate) struct ElementRareData {
 
     /// <https://drafts.csswg.org/css-shadow-parts/#dom-element-part>
     pub(crate) part: MutNullableDom<DOMTokenList>,
+    pub(crate) computed_style_map:
+        MutNullableDom<crate::dom::stylepropertymapreadonly::StylePropertyMapReadOnly>,
+    pub(crate) attribute_style_map: MutNullableDom<crate::dom::stylepropertymap::StylePropertyMap>,
 
     /// <https://w3c.github.io/selection-api/#definition>
     /// > This one selection must be shared by all the content of the document (though not by nested documents),

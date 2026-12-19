@@ -1,6 +1,6 @@
 """Compare packaged RUB on one Windows desktop with the Linux loopback workload.
 
-Requires x64 Python 3.12, pywin32 and psutil. Give the v0.4.6 rub.exe followed
+Requires x64 Python 3.12, pywin32 and psutil. Give a stable rub.exe followed
 by the packaged rub-beta.exe. Both are opened in temporary RUB_DATA_DIRs.
 The only window message sent by this script is WM_CLOSE to the isolated RUB
 window. No desktop keyboard focus, global process-name match or installer.
@@ -227,7 +227,7 @@ def summary(report):
              "Median of five readings on the same runner. All memory values are MiB.",
              "Private commit includes nonresident memory. Summed working sets count shared pages repeatedly.",
              "Timer rows show elapsed policy thresholds. Restore can load tabs lazily.", "",
-             "| Phase | Processes old/new | Private v0.4.6 | Private beta | Change | Working set v0.4.6 | Working set beta |",
+             "| Phase | Processes old/new | Private stable | Private beta | Change | Working set stable | Working set beta |",
              "|---|---:|---:|---:|---:|---:|---:|"]
     for old, new in zip(report["baseline"]["samples"], report["beta"]["samples"], strict=True):
         if new["phase"] != old["phase"]:
@@ -237,13 +237,14 @@ def summary(report):
         change = (private[1] / private[0] - 1) * 100
         lines.append(f"| {old['phase']} | {old['processes']}/{new['processes']} | {private[0]:.1f} | "
                      f"{private[1]:.1f} | {change:+.1f}% | {working[0]:.1f} | {working[1]:.1f} |")
-    lines += ["", f"Beta commit {report['beta_commit']}", f"WebView2 runtime {report['webview2']}"]
+    lines += ["", f"Stable executable SHA-256 {report['baseline']['sha256']}",
+              f"Beta commit {report['beta_commit']}", f"WebView2 runtime {report['webview2']}"]
     return "\n".join(lines) + "\n"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path, help="v0.4.6 rub.exe")
+    parser.add_argument("baseline", type=Path, help="stable rub.exe")
     parser.add_argument("beta", type=Path, help="packaged rub-beta.exe")
     parser.add_argument("--output", type=Path, default=Path("windows-memory.json"))
     parser.add_argument("--quick", action="store_true", help="skip the two timed idle samples")

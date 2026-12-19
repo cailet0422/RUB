@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use cssparser::ToCss;
 use embedder_traits::{AnimationState as AnimationsPresentState, UntrustedNodeAddress};
+use indexmap::IndexSet;
 use js::context::NoGC;
 use layout_api::AnimatingImages;
 use libc::c_void;
@@ -22,6 +23,7 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::refcounted::Trusted;
+use script_bindings::weakref::WeakRef;
 use serde::{Deserialize, Serialize};
 use servo_base::id::PipelineId;
 use servo_constellation_traits::ScriptToConstellationMessage;
@@ -34,8 +36,10 @@ use style::selector_parser::PseudoElement;
 use stylo_atoms::Atom;
 use timers::TimerId;
 
+use crate::dom::animation::Animation as ScriptAnimation;
 use crate::dom::NodeFlags;
 use crate::dom::animationevent::AnimationEvent;
+use crate::dom::animationplaybackevent::{PlaybackKind, PlaybackRecord};
 use crate::dom::bindings::codegen::Bindings::AnimationEventBinding::AnimationEventInit;
 use crate::dom::bindings::codegen::Bindings::EventBinding::EventInit;
 use crate::dom::bindings::codegen::Bindings::TransitionEventBinding::TransitionEventInit;
@@ -67,6 +71,14 @@ pub(crate) struct AnimationManager {
     /// Whether or not we have animations that are running.
     has_running_animations: Cell<bool>,
 
+    /// Weak entries let GC collect detached target/effect cycles. Only ticking
+    /// animations request callbacks. Paused and filling effects remain on the target.
+    #[no_trace]
+    script_animations: DomRefCell<IndexSet<WeakRef<ScriptAnimation>>>,
+
+    /// Playback events retain their target only up to the next dispatch.
+    playback_events: DomRefCell<Vec<(Dom<ScriptAnimation>, PlaybackRecord)>>,
+
     /// A map of nodes with in-progress CSS transitions or pending events.
     rooted_animation_nodes: DomRefCell<FxHashMap<NoTrace<OpaqueNode>, Dom<Node>>>,
 
@@ -93,6 +105,8 @@ impl AnimationManager {
             sets: Default::default(),
             animating_images: Default::default(),
             has_running_animations: Cell::new(false),
+            script_animations: Default::default(),
+            playback_events: Default::default(),
             rooted_animation_nodes: Default::default(),
             rooted_image_nodes: Default::default(),
             pending_events: Default::default(),
@@ -111,6 +125,8 @@ impl AnimationManager {
 
     pub(crate) fn clear(&self) {
         self.sets.sets.write().clear();
+        self.script_animations.borrow_mut().clear();
+        self.playback_events.borrow_mut().clear();
         self.animating_images.write().node_to_state_map.clear();
         self.rooted_animation_nodes.borrow_mut().clear();
         self.rooted_image_nodes.borrow_mut().clear();
@@ -337,9 +353,80 @@ impl AnimationManager {
         self.handle_animation_presence_or_pending_events_change(window);
     }
 
+    pub(crate) fn set_script_animation(
+        &self,
+        window: &Window,
+        animation: &ScriptAnimation,
+        running: bool,
+    ) {
+        let mut entries = self.script_animations.borrow_mut();
+        let was_empty = entries.is_empty();
+        // Preserve frame callback order without scanning the document's
+        // entire running set for every play or seek.
+        let weak = WeakRef::new(animation);
+        if running {
+            entries.insert(weak);
+        } else {
+            entries.shift_remove(&weak);
+        }
+        let changed = was_empty != entries.is_empty();
+        drop(entries);
+        if changed {
+            self.handle_animation_presence_or_pending_events_change(window);
+        }
+    }
+
+    pub(crate) fn tick_script_animations(&self, cx: &mut js::context::JSContext, window: &Window) {
+        let no_gc = cx.no_gc();
+        let mut entries = self.script_animations.safe_borrow_mut(no_gc);
+        if entries.is_empty() {
+            return;
+        }
+        let mut notifications = Vec::new();
+        entries.retain(|entry| {
+            let Some(animation) = entry.unrooted(no_gc) else {
+                return false;
+            };
+            let running = animation.tick(no_gc);
+            if animation.has_resolutions() {
+                notifications.push(animation.as_rooted());
+            }
+            running
+        });
+        let done = entries.is_empty();
+        drop(entries);
+        if done {
+            self.handle_animation_presence_or_pending_events_change(window);
+        }
+        // Promise reactions run at the upcoming microtask checkpoint,
+        // before playback events. A thenable getter may reenter playback.
+        for animation in notifications {
+            animation.deliver(cx);
+        }
+    }
+
+    pub(crate) fn queue_playback_event(
+        &self,
+        window: &Window,
+        animation: &ScriptAnimation,
+        record: PlaybackRecord,
+    ) {
+        let mut events = self.playback_events.borrow_mut();
+        events.push((Dom::from_ref(animation), record));
+        if events.len() == 1 {
+            // A manual finish/cancel also needs a render opportunity.
+            // During a frame the running animation set is mutably borrowed.
+            window.send_to_constellation(ScriptToConstellationMessage::ChangeRunningAnimationsState(
+                AnimationsPresentState::AnimationsPresent,
+            ));
+        }
+    }
+
     fn handle_animation_presence_or_pending_events_change(&self, window: &Window) {
-        let has_running_animations = self.has_running_animations.get();
-        let has_pending_events = !self.pending_events.borrow().is_empty();
+        let has_running_animations =
+            self.has_running_animations.get() || !self.script_animations.borrow().is_empty();
+        let has_pending_events =
+            !self.pending_events.borrow().is_empty() || !self.playback_events.borrow().is_empty();
 
         // Do not send the AnimationCallbacksAbsent state until all pending
         // animation events are delivered.
@@ -358,7 +445,8 @@ impl AnimationManager {
             .read()
             .values()
             .map(|state| state.running_animation_and_transition_count())
-            .sum()
+            .sum::<usize>()
+            + self.script_animations.borrow().len()
     }
 
     /// Walk through the list of pending animations and start all of the ones that
@@ -625,7 +713,13 @@ impl AnimationManager {
         // Take all of the events here, in case sending one of these events
         // triggers adding new events by forcing a layout.
         let events = std::mem::take(&mut *self.pending_events.safe_borrow_mut(cx.no_gc()));
-        if events.is_empty() {
+        let mut playback: Vec<_> = self
+            .playback_events
+            .safe_borrow_mut(cx.no_gc())
+            .drain(..)
+            .map(|(target, record)| (target.as_rooted(), record))
+            .collect();
+        if events.is_empty() && playback.is_empty() {
             return;
         }
 
@@ -637,7 +731,13 @@ impl AnimationManager {
         // >    2. Within events with equal scheduled event times, sort by their composite
         // >       order.
         //
-        // TODO: Sorting of animation events isn't done yet.
+        // Script playback notifications precede removals at a given frame.
+        // Maintain insertion order for animations replaced together.
+        // TODO: combine CSS and script event queues by scheduled event time.
+        playback.sort_by_key(|(_, record)| record.kind == PlaybackKind::Remove);
+        for (target, record) in playback {
+            record.fire(cx, window, target.upcast());
+        }
 
         // 7. Dispatch each of the events in events to dispatch at their corresponding
         // target using the order established in the previous step.

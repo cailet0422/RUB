@@ -1,0 +1,279 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// https://svgwg.org/svg2-draft/coords.html#BoundingBoxes
+use html5ever::{LocalName, local_name, ns};
+use js::context::JSContext;
+use kurbo::{Affine, Point, Rect, Vec2};
+
+use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
+use crate::dom::bindings::codegen::Bindings::SVGGraphicsElementBinding::{
+    SVGBoundingBoxOptions, SVGGraphicsElementMethods,
+};
+use crate::dom::bindings::error::{Error, Fallible};
+use crate::dom::bindings::inheritance::Castable;
+use crate::dom::bindings::reflector::DomGlobal;
+use crate::dom::bindings::root::DomRoot;
+use crate::dom::bindings::str::DOMString;
+use crate::dom::dommatrix::DOMMatrix;
+use crate::dom::domrect::DOMRect;
+use crate::dom::svg::coordinates::{local_transform, nested_viewport};
+use crate::dom::element::Element;
+use crate::dom::node::{Node, NodeTraits};
+use crate::dom::svg::geometry::Measurement;
+use crate::dom::svg::svggeometryelement::{SVGGeometryElement, length};
+use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
+
+// A query never retains node or image references. Apply aggregate budgets
+// even if a subtree is referenced by several nested <use> elements.
+struct BoundsQuery<'a> {
+    options: &'a SVGBoundingBoxOptions,
+    nodes: usize,
+    bytes: usize,
+    segments: usize,
+    bounds: Option<Rect>,
+}
+
+impl BoundsQuery<'_> {
+    fn include(&mut self, rect: Rect) -> Option<()> {
+        if !rect.is_finite() {
+            return None;
+        }
+        self.bounds = Some(self.bounds.map_or(rect, |r| r.union(rect)));
+        Some(())
+    }
+
+    fn visit(
+        &mut self,
+        cx: &mut JSContext,
+        element: &Element,
+        mut transform: Affine,
+        depth: usize,
+    ) -> Option<()> {
+        if depth > 48 || !transform.is_finite() {
+            return None;
+        }
+        self.nodes = self.nodes.checked_sub(1)?;
+        let tag: &str = element.local_name();
+        if depth > 0 {
+            if hidden(element) {
+                return Some(());
+            }
+            transform *= local_transform(element, &mut self.bytes)?;
+            if !transform.is_finite() {
+                return None;
+            }
+        }
+        let value = |name| Some(length(element, name)?.unwrap_or(0.));
+        if let Some(shape) = element.downcast::<SVGGeometryElement>() {
+            let key = match tag {
+                "polygon" | "polyline" => Some("points"),
+                "path" => Some("d"),
+                _ => None,
+            };
+            if let Some(key) = key {
+                let attr = element
+                    .get_attribute_string_ref(&LocalName::from(key))
+                    .unwrap_or_default();
+                self.bytes = self.bytes.checked_sub(attr.value().as_ref().len())?;
+            }
+            let mut measurement = Measurement::for_bounds(transform);
+            shape.trace_geometry(&mut measurement)?;
+            self.segments = self.segments.checked_sub(measurement.lines)?;
+            if let Some(bounds) = measurement.bounds() {
+                if self.options.fill {
+                    self.include(bounds)?;
+                }
+                if self.options.stroke && visible_stroke(element) {
+                    let radius = length(element, "stroke-width")?.unwrap_or(1.) / 2.;
+                    if radius > 0. {
+                        if measurement.lines == 1
+                            && let Some((a, b)) = measurement.first_line
+                        {
+                            self.include(line_stroke(element, transform, a, b, radius)?)?;
+                        } else if matches!(tag, "circle" | "ellipse" | "rect") {
+                            let [a, b, c, d, _, _] = transform.as_coeffs();
+                            let (x, y) = if tag == "rect" {
+                                (a.abs() + c.abs(), b.abs() + d.abs())
+                            } else {
+                                (a.hypot(c), b.hypot(d))
+                            };
+                            self.include(bounds.inflate(radius * x, radius * y))?;
+                        } else if measurement.lines != 0 {
+                            return None;
+                        }
+                    }
+                }
+            }
+            return Some(());
+        }
+        let node = element.upcast::<Node>();
+        match tag {
+            "image" | "foreignObject" => {
+                let (x, y, w, h) = (value("x")?, value("y")?, value("width")?, value("height")?);
+                if w > 0. && h > 0. {
+                    self.include(transform.transform_rect_bbox(Rect::new(x, y, x + w, y + h)))?;
+                }
+            }
+            "use" => {
+                // Resolve local document fragments only, without network requests.
+                let read = |namespace| {
+                    element.with_attribute(&namespace, &local_name!("href"), |attr| {
+                        let value = attr.value();
+                        let href = value.as_ref();
+                        (href.len() <= 16_384).then(|| href.to_owned())
+                    })
+                };
+                let href = read(ns!()).or_else(|| read(ns!(xlink))).flatten();
+                if let Some(id) = href.as_deref().and_then(|v| v.strip_prefix('#')) {
+                    self.bytes = self.bytes.checked_sub(id.len())?;
+                    if let Some(target) = element
+                        .owner_document()
+                        .GetElementById(cx, DOMString::from(id))
+                        && target.is::<SVGGraphicsElement>()
+                    {
+                        let offset = Affine::translate((value("x")?, value("y")?));
+                        self.visit(cx, &target, transform * offset, depth + 1)?;
+                    }
+                }
+            }
+            "g" | "svg" | "a" | "symbol" | "defs" => {
+                if depth > 0 && tag == "svg" {
+                    transform *= nested_viewport(element)?;
+                }
+                for node in node.children() {
+                    self.nodes = self.nodes.checked_sub(1)?;
+                    let Some(child) = node.downcast::<Element>() else {
+                        continue;
+                    };
+                    if matches!(&**child.local_name(), "defs" | "symbol") {
+                        continue;
+                    }
+                    if child.is::<SVGGraphicsElement>() {
+                        self.visit(cx, child, transform, depth + 1)?;
+                    }
+                }
+            }
+            "text" | "tspan" if node.children_count() == 0 || hidden(element) => {}
+            // Unsupported text metrics, viewport mappings and paint effects
+            // cannot be approximated by CSS layout boxes in screen pixels.
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
+fn hidden(element: &Element) -> bool {
+    use style::properties::{LonghandId, PropertyDeclaration, PropertyDeclarationId};
+
+    // Servo's UA sheet uses "svg > * { display:none }" to keep SVG
+    // descendants out of HTML layout. Use the presentation attributes
+    // and inline declarations consumed by the SVG image renderer.
+    if let Some(declarations) = element.style_attribute().borrow().as_ref() {
+        let document = element.owner_document();
+        let shared_lock = document.style_shared_author_lock();
+        let read_lock = shared_lock.read();
+        if let Some((PropertyDeclaration::Display(value), _)) = declarations
+            .read_with(&read_lock)
+            .get(PropertyDeclarationId::Longhand(LonghandId::Display))
+        {
+            return value.is_none();
+        }
+    }
+    element
+        .with_attribute(&ns!(), &LocalName::from("display"), |a| {
+            a.value().as_ref().trim() == "none"
+        })
+        .unwrap_or(false)
+}
+
+fn visible_stroke(element: &Element) -> bool {
+    element
+        .with_attribute(&ns!(), &LocalName::from("stroke"), |a| {
+            a.value().as_ref().trim() != "none"
+        })
+        .unwrap_or(false)
+}
+
+fn line_stroke(element: &Element, transform: Affine, a: Point, b: Point, r: f64) -> Option<Rect> {
+    let linecap = element
+        .get_attribute_string_ref(&LocalName::from("stroke-linecap"))
+        .unwrap_or_default();
+    let linecap = linecap.value();
+    let v = b - a;
+    let len = v.hypot();
+    if linecap.as_ref() == "round" {
+        let [xx, xy, yx, yy, _, _] = transform.as_coeffs();
+        return Some(
+            Rect::from_points(transform * a, transform * b)
+                .inflate(r * xx.hypot(yx), r * xy.hypot(yy)),
+        );
+    }
+    let along = if len > 0. {
+        v * (r / len)
+    } else {
+        Vec2::new(r, 0.)
+    };
+    let cap = if linecap.as_ref() == "square" {
+        along
+    } else {
+        Vec2::ZERO
+    };
+    let normal = if len == 0. && cap == Vec2::ZERO {
+        Vec2::ZERO
+    } else {
+        Vec2::new(-along.y, along.x)
+    };
+    let start = Rect::from_points(
+        transform * (a - cap - normal),
+        transform * (a - cap + normal),
+    );
+    let end = Rect::from_points(
+        transform * (b + cap - normal),
+        transform * (b + cap + normal),
+    );
+    Some(start.union(end))
+}
+
+impl SVGGraphicsElementMethods<crate::DomTypeHolder> for SVGGraphicsElement {
+    fn GetCTM(&self, cx: &mut JSContext) -> Option<DomRoot<DOMMatrix>> {
+        self.current_transform(cx, false)
+    }
+
+    fn GetScreenCTM(&self, cx: &mut JSContext) -> Option<DomRoot<DOMMatrix>> {
+        self.current_transform(cx, true)
+    }
+
+    fn GetBBox(
+        &self,
+        cx: &mut JSContext,
+        options: &SVGBoundingBoxOptions,
+    ) -> Fallible<DomRoot<DOMRect>> {
+        if options.markers || options.clipped {
+            return Err(Error::NotSupported(None));
+        }
+        let element = self.upcast::<Element>();
+        let mut query = BoundsQuery {
+            options,
+            nodes: 8192,
+            bytes: 2 * 1024 * 1024,
+            segments: 65536,
+            bounds: None,
+        };
+        if options.fill || options.stroke {
+            query
+                .visit(cx, element, Affine::IDENTITY, 0)
+                .ok_or(Error::InvalidState(None))?;
+        }
+        let rect = query.bounds.unwrap_or(Rect::ZERO);
+        Ok(DOMRect::new(
+            cx,
+            &self.global(),
+            rect.x0,
+            rect.y0,
+            rect.width(),
+            rect.height(),
+        ))
+    }
+}

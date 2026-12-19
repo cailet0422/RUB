@@ -6,7 +6,14 @@ on:
     paths:
       - '.github/workflows/linux.yml'
       - 'packaging/linux/**'
+      - 'src/**'
+      - 'vendor/**'
+      - 'ui/**'
+      - 'tests/**'
+      - 'packaging/media/**'
+      - 'build.rs'
       - 'Cargo.toml'
+      - 'Cargo.lock'
   workflow_dispatch:
 
 permissions:
@@ -44,6 +51,9 @@ jobs:
         run: |
           cargo build --locked --release --features webcodecs
           cargo test --locked --release --features webcodecs
+          cargo test --locked --release -p servo-media-gstreamer --lib
+          cargo test --locked --release -p servo-media-player --lib frame_ownership
+          python3 -B docs/device/refresh.py --check
       - name: Run renderer and media integration tests in separate processes
         run: |
           set -eu
@@ -51,7 +61,8 @@ jobs:
           test -f "${gpu[0]}"
           export VK_DRIVER_FILES="${gpu[0]}"
           for test in shared_painter_never webgpu_and_webgl_render webcodecs_decodes \
-                      decode_media_fixtures inline_media_and_fragmented inline_hls_vod inline_media_source; do
+                      decode_media_fixtures convert_downloaded_video_surfaces inline_media_and_fragmented \
+                      inline_hls_vod inline_media_source inline_video_playback_quality; do
             xvfb-run -a -s '-screen 0 1400x900x24' cargo test --locked --release \
               --features webcodecs "$test" -- --ignored --nocapture
           done

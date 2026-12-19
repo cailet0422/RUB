@@ -1,0 +1,122 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS float exclusions and corner clips</title>
+<style>
+html, body {margin: 0; background: #f0f2f6}
+mark {position: absolute; width: 12px; height: 12px; top: 16px; left: 16px; background: #fe03f8}
+section {position: absolute; width: 100px; height: 100px; border-radius: 40px; background: #1569d4}
+section b {display: block; width: 100%; height: 100%; background: #1569d4}
+s {position: absolute; top: 320px; left: 310px; width: 6px; height: 6px;
+   corner-shape: squircle; border-radius: 3px; background: #c42255}
+main {position: absolute; top: 350px; left: 40px; width: 240px; height: 130px; font: 0/20px monospace}
+div {float: left; width: 100px; height: 100px}
+i {display: inline-block; width: 4px; height: 20px; vertical-align: top; background: #18b875}
+</style>
+<mark></mark><mark style="left:496px;background:#0bf4d1"></mark>
+<mark style="top:316px;background:#eeb409"></mark><mark id="phase" style="left:48px"></mark>
+<main><div></div></main>
+<script>
+"use strict";
+const root = document.querySelector("main"), floated = root.firstChild;
+floated.insertAdjacentHTML("afterend", "<i></i><br>".repeat(6));
+const cases = [];
+const test = (id, actual, expected, epsilon = 0.1) => {
+  const ok = actual.length === expected.length &&
+    expected.every((v, n) => Math.abs(actual[n] - v) <= epsilon);
+  cases.push({id, actual, expected, ok});
+};
+const box = "width:40px;height:40px;padding:10px;margin:10px;border:10px solid";
+const full = [100, 100, 100, 100, 100], diagonal = [20, 40, 60, 80, 100];
+const disk = [90, 98.99, 100, 98.99, 90], empty = [0, 0, 0, 0, 0];
+const trials = [
+  ["ordinary", "none", "", full],
+  ["circle", "circle(50%)", "", disk],
+  ["circle-margin", "circle(40px at 45px 50px)", "shape-margin:10px", [85, 93.99, 95, 93.99, 85], [95, 100, 100, 100, 95]],
+  ["ellipse", "ellipse(40px 50px)", "", [82, 89.19, 90, 89.19, 82]],
+  ["inset", "inset(20px 40px 20px 10px)", "", [0, 60, 60, 60, 0], [0, 90, 90, 90, 0]],
+  ["round-inset", "inset(0 round 50%)", "", disk],
+  ["triangle", "polygon(0 0, 100% 100%, 0 100%)", "", diagonal, full],
+  ["margin-triangle", "polygon(0 0, 100% 100%, 0 100%)", "shape-margin:6px", [28.49, 48.49, 68.49, 88.49, 100], full],
+  ["content", "content-box", box, [0, 70, 70, 70, 0]],
+  ["padding", "padding-box", box, [0, 80, 80, 80, 0]],
+  ["border", "border-box", box, [90, 90, 90, 90, 90]],
+  ["margin", "margin-box", "border-radius:50px", disk],
+  ["empty-circle", "circle(0)", "", empty],
+  ["empty-inset", "inset(50%)", "", empty],
+  ["percentage-margin", "inset(0 50px 0 0)", "shape-margin:10%", [74, 74, 74, 74, 74], full],
+  ["path", 'path("M0 0 L100 100 L0 100 Z")', "", diagonal, full],
+  ["shape", "shape(from 0 0, line to 100% 100%, line to 0 100%, close)", "", diagonal, full],
+  ["quadratic", 'path("M0 0 Q50 50 100 100 H0 Z")', "", diagonal, full],
+  ["cubic", 'path("M0 0 C20 20 80 80 100 100 H0 Z")', "", diagonal, full],
+];
+function offsets() {
+  const r = root.getBoundingClientRect();
+  return Array.from(root.querySelectorAll("i"), item => {
+    const b = item.getBoundingClientRect();
+    return +(root.style.textAlign === "right" ? r.right - b.right : b.left - r.left).toFixed(3);
+  });
+}
+const options = new URLSearchParams(location.hash.slice(1));
+if (options.has("paths")) {
+  const hump = [32, 48, 50, 48, 32], gap = [50, 0, 0, 0, 30];
+  trials.push(
+    ["arc-path", 'path("M0 50 A50 50 0 1 1 100 50 A50 50 0 1 1 0 50 Z")', "", disk],
+    ["arc-shape", "shape(from 0 50%, arc to 100% 50% of 50px cw, arc to 0 50% of 50px cw, close)", "", disk],
+    ["hump-path", 'path("M0 0 Q100 50 0 100 Z")', "", hump, full],
+    ["hump-shape", "shape(from 0 0, curve to 0 100% with 100% 50%, close)", "", hump, full],
+    ["relative-axis", "shape(from 0 0, hline by 50%, vline by 100%, hline to 0, close)", "", [50, 50, 50, 50, 50], full],
+    ["gap", 'path("M0 0 L50 0 L50 20 L0 20Z M0 80 L30 80 L30 100 L0 100Z")', "", gap, [100, 0, 0, 0, 100]],
+  );
+}
+for (const dir of ["ltr", "rtl"]) {
+  for (const side of ["left", "right"]) {
+    root.style.cssText = "direction:" + dir + ";text-align:" + side;
+    for (const [label, shape, extra, l, r] of trials) {
+      floated.style.cssText = "float:" + side + ";shape-outside:" + shape + ";" + extra;
+      const tolerance = /^(arc|hump)-/.test(label) ? 0.25 : 0.1;
+      test([dir, side, label].join("."), offsets(), [...(side === "right" && r ? r : l), 0], tolerance);
+    }
+  }
+}
+root.style.cssText = "";
+floated.style.cssText = "shape-outside:circle(50%)";
+const shapes = ["round", "square", "bevel", "scoop", "notch", "squircle", "superellipse(3)",
+  "superellipse(-2)", "bevel scoop notch square", "squircle", "bevel", "notch"];
+const points = [[4,4], [8,8], [16,16], [24,24], [32,32], [36,36],
+                [6,28], [28,6], [16,30], [30,16], [50,50]];
+const sections = shapes.map((shape, n) => {
+  const el = document.createElement("section");
+  el.style.cssText = "left:" + (44 + 120 * (n % 6)) + "px;top:" + (44 + 120 * Math.floor(n / 6)) +
+    "px;corner-shape:" + shape;
+  if (n >= 9) {
+    el.style.cssText += ";overflow:hidden;background:none";
+    el.innerHTML = "<b></b>";
+  }
+  document.body.appendChild(el);
+  return el;
+});
+async function report(stage, color) {
+  document.getElementById("phase").style.background = "#" + color;
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const samples = sections.map(el => {
+    const {left, top} = el.getBoundingClientRect();
+    return points.flatMap(([x, y]) => [[x,y], [99-x,y], [99-x,99-y], [x,99-y]].map(([a, b]) =>
+      [left+a, top+b, el.contains(document.elementFromPoint(left+a+0.5, top+b+0.5))]));
+  });
+  await fetch("/results", {method: "POST", body: JSON.stringify({stage, color, samples, cases})});
+}
+async function run() {
+  await report("normal", "8141ce");
+  cases.length = 0;
+  if (options.has("limits")) {
+    document.body.insertAdjacentHTML("afterbegin", "<s></s>".repeat(20));
+    // Reserve all sixty-four shape slots, then start the next line below them.
+    const spacer = '<div style="width:1px;height:1px;shape-outside:circle(0)"></div>';
+    floated.style.cssText = "clear:both;shape-outside:inset(0 40px 0 0)";
+    floated.insertAdjacentHTML("beforebegin", spacer.repeat(64) + '<aside style="clear:both;height:1px"></aside>');
+    test("limits.float", offsets(), [...full, 0]);
+    await report("limits", "8c33ca");
+  }
+}
+run();
+</script>

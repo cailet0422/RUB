@@ -1,0 +1,194 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS interaction probes</title>
+<style>
+  body { margin: 56px; background: white; }
+  #track { position: relative; width: 320px; height: 48px; border-left: 16px solid rgb(21,37,199); }
+  #item { width: 32px; height: 48px; background: rgb(197,41,23); }
+  @keyframes travel { from { transform: translateX(0) } to { transform: translateX(160px) } }
+  .loader { animation: travel 4s linear -1s infinite paused; }
+  .loader.active { animation-play-state: running; }
+  .drawer { transition: transform .55s linear; transform: translateX(0); }
+  .drawer.active { transform: translateX(160px); }
+  .notice { animation: travel .3s linear both; }
+  .enter { transform: translateX(160px); transition: transform .55s linear; }
+  @starting-style { .enter { transform: translateX(0); } }
+  .nested { transform: translateX(160px); transition: transform .55s linear;
+    @starting-style { transform: translateX(40px); }
+  }
+</style>
+<div id="track"><div id="item" class="loader"></div></div>
+<button type="button" id="toggle">Toggle</button>
+<script>
+"use strict";
+const item = document.getElementById("item");
+const track = document.getElementById("track");
+const toggle = document.getElementById("toggle");
+const results = [], events = [];
+const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
+const tick = () => new Promise(requestAnimationFrame);
+const position = () => Math.round(item.getBoundingClientRect().left - track.getBoundingClientRect().left - 16);
+let trusted = 0, presses = 0, sample = 0;
+const inputEvents = [];
+for (const name of ["keydown","keyup","click"]) {
+  document.addEventListener(name,e=>inputEvents.push([name,e.key,e.target.id,e.isTrusted]));
+}
+toggle.onclick = event => {
+  presses++;
+  if (event.isTrusted) trusted++;
+  item.classList.toggle("active");
+};
+for (const type of ["transitionrun","transitionstart","transitioncancel","transitionend",
+                    "animationstart","animationend","animationcancel"]) {
+  item.addEventListener(type,event=>{
+    if (event.target === item && event.isTrusted) events.push(event.type);
+  });
+}
+function check(name,expected,actual) {
+  results.push({id:"components/"+name,expected,actual,ok:JSON.stringify(expected)===JSON.stringify(actual)});
+}
+async function until(test,ms=2500) {
+  const end = performance.now()+ms;
+  while (!test() && performance.now()<end) await tick();
+  return test();
+}
+async function activate() {
+  const before = presses;
+  toggle.focus();
+  await fetch("/activate");
+  if (!await until(()=>presses > before)) {
+    throw Error("Space did not activate the focused button "+JSON.stringify(inputEvents));
+  }
+}
+async function frame() {
+  track.style.borderLeftColor = "rgb("+(21+ ++sample)+",37,199)";
+  await tick(); await tick();
+  return (await fetch("/frame/"+sample)).json();
+}
+async function exercise() {
+  await tick(); await tick();
+  check("loader-initial", [40,32], await frame());
+  for (let i=1; i<=2; i++) {
+    const before = position();
+    await activate();
+    check("loader-moved-"+i,true,await until(()=>Math.abs(position()-before)>4));
+    await activate();
+    await tick(); await tick();
+    const stopped = position();
+    await wait(180); await tick();
+    check("loader-paused-"+i,["paused",stopped],[getComputedStyle(item).animationPlayState,position()]);
+  }
+  item.className = "drawer";
+  await tick(); await tick();
+  check("loader-cleared",0,position());
+  for (const [label,end] of [["open",160],["close",0]]) {
+    events.length=0;
+    await activate();
+    let intermediate = false;
+    await until(()=>{
+      const x=position();
+      if (x>0 && x<160) intermediate=true;
+      return events.includes("transitionend");
+    });
+    check("drawer-moving-"+label,true,intermediate);
+    check("drawer-events-"+label,["transitionrun","transitionstart","transitionend"],events.slice());
+    check("drawer-final-"+label,[end,32],await frame());
+  }
+  item.style.transitionDuration = "1.2s";
+  await tick(); await tick();
+  events.length=0;
+  await activate();
+  check("reverse-midpoint",true,await until(()=>position()>20 && position()<160));
+  await activate();
+  await until(()=>events.includes("transitionend") && position()===0);
+  check("reverse-events",["transitioncancel","transitionend"],
+        events.filter(name=>name==="transitioncancel" || name==="transitionend"));
+  check("reverse-closed",0,position());
+  item.style.removeProperty("transition-duration");
+  item.className = "";
+  await tick(); await tick();
+  events.length=0;
+  item.className = "notice";
+  await until(()=>events.includes("animationend"));
+  check("notice-events",["animationstart","animationend"],events.slice());
+  check("notice-held",[160,32],await frame());
+  item.hidden=true;
+  check("notice-hidden",0,item.getBoundingClientRect().width);
+  item.className="";
+  item.hidden=false;
+  check("notice-reset",0,position());
+  await tick(); await tick();
+  check("notice-cleared-events",["animationstart","animationend"],events.slice());
+  // A retained end fill should disappear silently. An active animation
+  // should instead send a single asynchronous cancellation on removal.
+  for (const status of ["finished","active"]) {
+    const child = document.createElement("div");
+    const received = [];
+    for (const type of ["animationstart","animationend","animationcancel"]) {
+      child.addEventListener(type,e=>received.push(e.type));
+    }
+    child.style.animation = "travel " + (status==="finished"?".2s":"30s") + " linear both";
+    document.body.appendChild(child);
+    await until(()=>received.includes(status==="finished"?"animationend":"animationstart"));
+    child.remove();
+    check("remove-async-"+status,false,received.includes("animationcancel"));
+    if (status==="active") await until(()=>received.includes("animationcancel"));
+    await tick(); await tick();
+    check("remove-events-"+status,
+          ["animationstart",status==="finished"?"animationend":"animationcancel"],received.slice());
+  }
+  check("keyboard-input",8,inputEvents.filter(([name,key,id,real])=>
+    name==="keydown" && key===" " && id==="toggle" && real).length);
+  check("trusted-activation",8,trusted);
+  const programmatic=document.createElement("button"), origins=[];
+  document.body.append(programmatic);
+  programmatic.addEventListener("click",e=>origins.push(e.isTrusted));
+  programmatic.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));
+  programmatic.click();
+  programmatic.remove();
+  check("script-activation",[false],origins);
+  const sheet = document.styleSheets[0];
+  const rule = Array.from(sheet.cssRules).find(r=>r.cssText.startsWith("@starting-style"));
+  check("starting-interface",true,!!(rule && rule instanceof CSSStartingStyleRule &&
+        rule instanceof CSSGroupingRule && rule.type===0 && rule.parentStyleSheet===sheet));
+  if (rule) {
+    try {
+      const n = rule.cssRules.length;
+      const index = rule.insertRule(".extra { color: red; }", n);
+      check("starting-insert",[1,1,".extra",true],[n,index,
+            rule.cssRules[index].selectorText,rule.cssRules[index].parentRule===rule]);
+      rule.deleteRule(index);
+      check("starting-delete",[1,".enter"],[rule.cssRules.length,rule.cssRules[0].selectorText]);
+    } catch (e) { check("starting-cssom","success",String(e)); }
+  } else {
+    check("starting-insert",[1,1,".extra",true],null);
+    check("starting-delete",[1,".enter"],null);
+  }
+  for (const [type,start] of [["insert",0],["unhide",0],["nested",40]]) {
+    if (type==="insert") item.remove();
+    else item.hidden=true;
+    check("starting-detached-"+type,0,item.getBoundingClientRect().width);
+    item.className=type==="nested"?"nested":"enter";
+    events.length=0;
+    if (type==="insert") track.appendChild(item);
+    else item.hidden=false;
+    check("starting-from-"+type,start,position());
+    let intermediate = false;
+    await until(()=>{
+      const x=position();
+      if (x>start && x<160) intermediate=true;
+      return events.includes("transitionend") || x===160;
+    });
+    await tick(); await tick();
+    check("starting-motion-"+type,true,intermediate);
+    check("starting-events-"+type,["transitionrun","transitionstart","transitionend"],events.slice());
+    check("starting-pixels-"+type,[160,32],await frame());
+    events.length=0;
+    item.style.color=type==="unhide"?"red":"blue";
+    await tick(); await tick();
+    check("starting-restyle-"+type,[160,0],[position(),events.length]);
+  }
+}
+exercise().catch(error=>check("script","completion",String(error)))
+          .then(()=>fetch("/results",{method:"POST",body:JSON.stringify(results)}));
+</script>

@@ -1,0 +1,40 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<meta charset="utf-8">
+<title>Body and document link color</title>
+<body link="#125634">
+<a href="#menu">메뉴</a>
+<a href="#overridden" style="color:#223344">강조</a>
+<script>
+"use strict";
+const rows = [];
+function check(name, actual, expected) {
+  const ok = actual === expected;
+  rows.push([name, ok ? 0 : 1, ok ? "" : "Expected " + JSON.stringify(expected) + ", got " + JSON.stringify(actual)]);
+}
+const [first, second] = document.links;
+check("body reflects markup", document.body.link, "#125634");
+check("document reflects markup", document.linkColor, "#125634");
+check("initial color", getComputedStyle(first).color, "rgb(18, 86, 52)");
+document.linkColor = "#1267ac";
+check("document writes body", document.body.getAttribute("link"), "#1267ac");
+check("body reads document", document.body.link, "#1267ac");
+check("updated color", getComputedStyle(first).color, "rgb(18, 103, 172)");
+document.body.link = "#ac3456";
+check("body writes content attribute", document.body.getAttribute("link"), "#ac3456");
+check("document reads body", document.linkColor, "#ac3456");
+check("color updates again", getComputedStyle(first).color, "rgb(172, 52, 86)");
+check("explicit CSS wins", getComputedStyle(second).color, "rgb(34, 51, 68)");
+document.body.link = null;
+check("body null conversion", document.body.getAttribute("link"), "");
+document.linkColor = null;
+check("document null conversion", document.linkColor, "");
+const other = document.implementation.createHTMLDocument();
+other.body.remove();
+other.linkColor = "red";
+check("no body ignores writes", other.linkColor, "");
+const replacement = other.createElement("body");
+replacement.setAttribute("link", "green");
+other.body = replacement;
+check("document follows new body", other.linkColor, "green");
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Form group identity and attribute descriptors</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    const result = fn();
+    rows.push([label, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+const form = document.body.appendChild(document.createElement("form"));
+form.innerHTML = '<input name="stable"><input name="stable"><input name="changing"><input name="changing">';
+const elements = form.elements;
+const data = elements[0].dataset;
+check("group identity survives repeated renames", () => {
+  const stable = form.stable;
+  let previous = form.changing;
+  for (let i = 0; i < 128; ++i) {
+    const name = "사용자" + i;
+    elements[2].name = elements[3].name = name;
+    const current = form[name];
+    if (previous.length !== 0 || current.length !== 2 ||
+        current[0] !== elements[2] || stable !== form.stable) return false;
+    previous = current;
+  }
+  return stable.length === 2;
+});
+check("dataset ToString errors propagate", () => {
+  const expected = new Error("value");
+  try {
+    data.test = {toString() { throw expected; }};
+  } catch (error) {
+    return error === expected && !("test" in data);
+  }
+  return false;
+});
+check("dataset receiver own accessors are not data properties", () => {
+  const ok = Reflect.defineProperty(data, "custom", {get() { return "fake"; }});
+  return (!ok && !("custom" in data)) || JSON.stringify({ok, value: data.custom});
+});
+check("form reflected setter under a matching name", () => {
+  const control = document.createElement("input");
+  control.name = "method";
+  form.append(control);
+  form.method = "post";
+  const ok = form.method === control && form.getAttribute("method") === "post";
+  control.remove();
+  return ok && form.method === "post";
+});
+check("form synthetic key duplicates", () => {
+  form.custom = 42;
+  const input = document.createElement("input");
+  input.name = "custom";
+  form.append(input);
+  const keys = Object.getOwnPropertyNames(form);
+  return keys.filter(k => k === "custom").length === 1 || JSON.stringify(keys);
+});
+check("one control, two matches", () => {
+  const input = document.createElement("input");
+  input.name = input.id = "dual";
+  form.append(input);
+  return form.dual === input;
+});
+check("dataset prototype string is reflected", () => {
+  const x = {toString() { return "text"; }};
+  const base = Object.getPrototypeOf(data);
+  data.__proto__ = x;
+  return data.__proto__ === "text" && Object.getPrototypeOf(data) === base;
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

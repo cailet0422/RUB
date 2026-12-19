@@ -6,7 +6,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates curl git tar xz-utils unzip file build-essential binutils \
   clang libclang-dev cmake ninja-build pkg-config python3 libfontconfig-dev \
-  libfreetype-dev libssl-dev libudev-dev libegl1-mesa-dev libgl1-mesa-dev \
+  libfreetype-dev libdav1d-dev libssl-dev libudev-dev libegl1-mesa-dev libgl1-mesa-dev \
   libxkbcommon-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libx11-xcb1 \
   libwayland-client0 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \

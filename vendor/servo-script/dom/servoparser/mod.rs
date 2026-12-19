@@ -1808,9 +1808,15 @@ fn insert(
         },
         NodeOrText::AppendText(t) => {
             // https://html.spec.whatwg.org/multipage/#insert-a-character
-            let text = reference_child
-                .and_then(Node::GetPreviousSibling)
-                .or_else(|| parent.GetLastChild())
+            if parent.is::<Document>() {
+                return;
+            }
+            // Inserting before the first child must not merge characters
+            // into a text node at the opposite end of the parent.
+            let text = match reference_child {
+                Some(reference) => reference.GetPreviousSibling(),
+                None => parent.GetLastChild(),
+            }
                 .and_then(DomRoot::downcast::<Text>);
 
             if let Some(text) = text {
@@ -2073,9 +2079,11 @@ impl TreeSink for Sink {
             Some(DOMString::from(String::from(system_id))),
             doc,
         );
-        doc.upcast::<Node>()
-            .AppendChild(cx, doctype.upcast())
-            .expect("Appending failed");
+        // Script can put an element or a doctype in a document between
+        // document.open() and document.write(). Per the initial insertion
+        // mode, discard this token if appending it violates DOM hierarchy.
+        // AppendChild checks before insertion and leaves other nodes intact.
+        let _ = doc.upcast::<Node>().AppendChild(cx, doctype.upcast());
     }
 
     #[expect(unsafe_code)]

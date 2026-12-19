@@ -4,7 +4,46 @@
 
 #![deny(missing_docs)]
 
+use app_units::Au;
 use encoding_rs::Encoding;
+use style::dom::OpaqueNode;
+use style::queries::condition::scroll::ScrollState;
+
+/// A scroll query's snapshot. Absolute scroll positions are only used
+/// to calculate the direction of a subsequent relative scroll.
+#[derive(Default, Clone, Copy, malloc_size_of_derive::MallocSizeOf)]
+pub struct ContainerScroll {
+    /// The exposed physical state.
+    #[ignore_malloc_size_of = "Four inline u8 flags with no heap allocations"]
+    pub state: ScrollState,
+    /// Direction and writing mode resolve logical directions and axes in queries.
+    pub writing_mode: u8,
+    /// Horizontal offset in CSS pixels.
+    pub x: f32,
+    /// Vertical offset in CSS pixels.
+    pub y: f32,
+    /// A relative scroll has occurred since the previous snapshot.
+    pub relative: bool,
+}
+
+/// Queried containers, per document. Keys are never dereferenced.
+#[derive(Default, malloc_size_of_derive::MallocSizeOf)]
+pub struct ContainerScrolls {
+    /// Previous completed scroll measurements.
+    pub nodes: std::collections::HashMap<OpaqueNode, ContainerScroll>,
+    /// New queries and input events trigger a refresh before paint.
+    pub pending: bool,
+}
+
+/// Physical CSS content box dimensions by node. An uncontained axis has no value.
+#[derive(Default, malloc_size_of_derive::MallocSizeOf)]
+pub struct ContainerSizes {
+    /// Only boxes referenced from a query or container-relative length.
+    pub nodes: std::collections::HashMap<OpaqueNode, (Option<Au>, Option<Au>)>,
+    /// A first lookup must be measured even in a style-only reflow.
+    pub pending: bool,
+}
+
 use layout_api::DangerousStyleElement;
 use selectors::matching::QuirksMode;
 use style::dom::{TDocument, TNode};
@@ -76,6 +115,72 @@ impl<'dom> ::style::dom::TDocument for ServoDangerousStyleDocument<'dom> {
 }
 
 impl<'dom> ServoDangerousStyleDocument<'dom> {
+    pub(crate) fn scroll_state(self, id: OpaqueNode) -> ScrollState {
+        let snapshots = self.document.query_container_scrolls();
+        if let Some(measured) = snapshots.read().as_ref().and_then(|v| v.nodes.get(&id)) {
+            return measured.state;
+        }
+        let mut guard = snapshots.write();
+        let state = guard.get_or_insert_with(Default::default);
+        state.nodes.entry(id).or_insert_with(|| {
+            state.pending = true;
+            ContainerScroll::default()
+        }).state
+    }
+
+    /// Called exclusively between completed style traversals.
+    pub fn take_container_scrolls(self, changed: bool) -> Option<Box<ContainerScrolls>> {
+        let mut snapshots = self.document.query_container_scrolls().write();
+        if changed || snapshots.as_ref().is_some_and(|s| s.pending) {
+            snapshots.take()
+        } else {
+            None
+        }
+    }
+
+    /// Release the allocation when the last queried container disappears.
+    pub fn publish_container_scrolls(self, values: Box<ContainerScrolls>) {
+        if !values.nodes.is_empty() {
+            *self.document.query_container_scrolls().write() = Some(values);
+        }
+    }
+
+    pub(crate) fn container_size(self, id: OpaqueNode) -> (Option<Au>, Option<Au>) {
+        let sizes = self.document.query_container_sizes();
+        {
+            let guard = sizes.read();
+            if let Some(size) = guard.as_ref().and_then(|s| s.nodes.get(&id)) {
+                return *size;
+            }
+        }
+        // Two parallel style workers may encounter a new container. Record
+        // its opaque key only once, without retaining a pointer into the DOM.
+        let mut guard = sizes.write();
+        let snapshot = guard.get_or_insert_with(ContainerSizes::default);
+        *snapshot.nodes.entry(id).or_insert_with(|| {
+            snapshot.pending = true;
+            (None, None)
+        })
+    }
+
+    /// Take the snapshot between style traversals. Documents without size
+    /// queries do not require a walk or any per-element storage.
+    pub fn take_container_sizes(self, ran_layout: bool) -> Option<ContainerSizes> {
+        let mut guard = self.document.query_container_sizes().write();
+        if ran_layout || guard.as_ref().is_some_and(|snapshot| snapshot.pending) {
+            guard.take()
+        } else {
+            None
+        }
+    }
+
+    /// Supply measured sizes for the next style traversal.
+    pub fn publish_container_sizes(self, sizes: ContainerSizes) {
+        if !sizes.nodes.is_empty() {
+            *self.document.query_container_sizes().write() = Some(sizes);
+        }
+    }
+
     /// Get the root node for this [`ServoDangerousStyleDocument`].
     pub fn root_element(&self) -> Option<ServoLayoutElement<'dom>> {
         self.as_node()

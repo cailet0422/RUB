@@ -3463,7 +3463,9 @@ class CGWrapMethod(CGAbstractMethod):
         else:
             proxy_handler = "None"
         proto_object_fn = "GetProtoObject::<D>"
-        if self.descriptor.proxy:
+        if self.descriptor.interface.identifier.name == "HTMLAllCollection":
+            c = "Some(&proxyhandler::HTML_ALL_CLASS)"
+        elif self.descriptor.proxy:
             c = "None"
         else:
             c = "Some(&Class.get().base)"
@@ -4243,6 +4245,18 @@ class CGGetConstructorObjectMethod(CGGetPerInterfaceObject):
         )
 
 
+def is_readonly_collection(descriptor: Descriptor) -> bool:
+    # Indexed and named getters without corresponding setters or deleters.
+    return descriptor.interface.identifier.name in ("HTMLCollection", "HTMLAllCollection", "HTMLFormElement")
+
+
+def overrides_builtins(descriptor: Descriptor) -> bool:
+    # These interfaces have matching dynamic shadow checks in proxyhandler.rs.
+    return descriptor.interface.identifier.name in ("HTMLFormElement", "DOMStringMap") and bool(
+        descriptor.interface.getExtendedAttribute("LegacyOverrideBuiltIns")
+    )
+
+
 class CGDefineProxyHandler(CGAbstractMethod):
     """
     A method to create and cache the proxy trap for a given interface.
@@ -4268,13 +4282,18 @@ class CGDefineProxyHandler(CGAbstractMethod):
         customDefineProperty = "proxyhandler::define_property"
         if (
             self.descriptor.isMaybeCrossOriginObject()
+            or is_readonly_collection(self.descriptor)
             or self.descriptor.operations["IndexedSetter"]
             or self.descriptor.operations["NamedSetter"]
         ):
             customDefineProperty = "defineProperty::<D>"
 
         customDelete = "proxyhandler::delete"
-        if self.descriptor.isMaybeCrossOriginObject() or self.descriptor.operations["NamedDeleter"]:
+        if (
+            self.descriptor.isMaybeCrossOriginObject()
+            or is_readonly_collection(self.descriptor)
+            or self.descriptor.operations["NamedDeleter"]
+        ):
             customDelete = "delete::<D>"
 
         customGetPrototypeIfOrdinary = "Some(proxyhandler::get_prototype_if_ordinary)"
@@ -4289,7 +4308,11 @@ class CGDefineProxyHandler(CGAbstractMethod):
         # This is the desired behavior, so we don't override it.
 
         customSet = "None"
-        if self.descriptor.isMaybeCrossOriginObject():
+        if is_readonly_collection(self.descriptor):
+            customSet = "Some(proxyhandler::set_collection_property::<false>)"
+        elif self.descriptor.interface.identifier.name == "DOMStringMap":
+            customSet = "Some(proxyhandler::set_collection_property::<true>)"
+        elif self.descriptor.isMaybeCrossOriginObject():
             # `maybe_cross_origin_set_rawcx` doesn't support legacy platform objects'
             # `[[Set]]` (https://heycam.github.io/webidl/#legacy-platform-object-set) (yet).
             assert not self.descriptor.operations["IndexedGetter"]
@@ -4302,6 +4325,12 @@ class CGDefineProxyHandler(CGAbstractMethod):
             or self.descriptor.isMaybeCrossOriginObject()
         ):
             getOwnEnumerablePropertyKeys = "getOwnEnumerablePropertyKeys::<D>"
+
+        # HTMLAllCollection is the only callable legacy platform object.
+        call = is_callable = "None"
+        if self.descriptor.interface.identifier.name == "HTMLAllCollection":
+            call = "Some(proxyhandler::call_html_all::<D>)"
+            is_callable = "Some(proxyhandler::html_all_is_callable)"
 
         return CGGeneric(f"""
 init_proxy_handler_dom_class::<D>();
@@ -4322,7 +4351,7 @@ let traps = ProxyTraps {{
     has: None,
     get: Some(get::<D>),
     set: {customSet},
-    call: None,
+    call: {call},
     construct: None,
     hasOwn: Some(hasOwn::<D>),
     getOwnEnumerablePropertyKeys: Some({getOwnEnumerablePropertyKeys}),
@@ -4335,7 +4364,7 @@ let traps = ProxyTraps {{
     trace: Some({TRACE_HOOK_NAME}::<D>),
     finalize: Some({FINALIZE_HOOK_NAME}::<D>),
     objectMoved: None,
-    isCallable: None,
+    isCallable: {is_callable},
     isConstructor: None,
 }};
 
@@ -6069,8 +6098,14 @@ def getUnionTypeTemplateVars(type: IDLType, descriptorProvider: DescriptorProvid
             typeName += "<D>"
     elif type.isSequence() or type.isRecord():
         name = type.name
-        inner = getUnionTypeTemplateVars(innerContainerType(type), descriptorProvider)
-        typeName = wrapInNativeContainerType(type, CGGeneric(inner["typeName"])).define()
+        innerType = innerContainerType(type)
+        inner = getUnionTypeTemplateVars(innerType, descriptorProvider)
+        # Nullable sequence entries inside a union must preserve null, e.g.
+        # Web Animations offsets [0, null, 1] are distinct from [0, 0, 1].
+        innerName = inner["typeName"]
+        if innerType.nullable():
+            innerName = f"Option<{innerName}>"
+        typeName = wrapInNativeContainerType(type, CGGeneric(innerName)).define()
     elif type.isUnion():
         name = type.name
         typeName = union_native_type(type)
@@ -7066,10 +7101,14 @@ class CGDOMJSProxyHandler_getOwnPropertyDescriptor(CGAbstractExternMethod):
             condition = "id.is_string() || id.is_int()"
             if indexedGetter:
                 condition = f"index.is_none() && ({condition})"
-            # Once we start supporting OverrideBuiltins we need to make
-            # ResolveOwnProperty or EnumerateOwnProperties filter out named
-            # properties that shadow prototype properties.
-            namedGet = f"""
+            if overrides_builtins(self.descriptor):
+                namedGet = f"""
+if {condition} {{
+    {CGIndenter(CGProxyNamedGetter(self.descriptor, templateValues)).define()}
+}}
+"""
+            else:
+                namedGet = f"""
 if {condition} {{
     let mut has_on_proto = false;
     if !has_property_on_prototype(cx, proxy, id, &mut has_on_proto) {{
@@ -7148,7 +7187,7 @@ class CGDOMJSProxyHandler_defineProperty(CGAbstractExternMethod):
                 "}\n"
             )
         elif self.descriptor.operations["IndexedGetter"]:
-            set += "if get_array_index_from_id(id).is_some() {\n    return (*opresult).failNoIndexedSetter();\n}\n"
+            set += "if get_array_index_from_id(id).is_some() {\n    return (*opresult).fail_no_indexed_setter();\n}\n"
 
         namedSetter = self.descriptor.operations["NamedSetter"]
         if namedSetter:
@@ -7157,13 +7196,30 @@ class CGDOMJSProxyHandler_defineProperty(CGAbstractExternMethod):
                     "Can't handle a named setter on an interface that has "
                     "unforgeables. Figure out how that should work!"
                 )
+            set += "if id.is_string() || id.is_int() {\n"
+            if self.descriptor.interface.identifier.name == "DOMStringMap":
+                set += (
+                    "    if !proxyhandler::is_data_descriptor(&desc) {\n"
+                    "        return (*opresult).fail_not_data_descriptor();\n"
+                    "    }\n"
+                )
             set += (
-                "if id.is_string() || id.is_int() {\n"
                 f"{CGIndenter(CGProxyNamedSetter(self.descriptor)).define()}"
                 "    return (*opresult).succeed();\n"
                 "}\n"
             )
         elif self.descriptor.supportsNamedProperties():
+            if is_readonly_collection(self.descriptor) and not overrides_builtins(self.descriptor):
+                # An ordinary own property can predate the matching element.
+                set += dedent(
+                    """
+                    match proxyhandler::has_expando_property(cx, proxy, id) {
+                        Err(()) => return false,
+                        Ok(true) => return proxyhandler::define_property(cx.raw_cx(), proxy.into(), id.into(), desc, opresult),
+                        Ok(false) => {},
+                    }
+                    """
+                )
             set += (
                 "if id.is_string() || id.is_int() {\n"
                 f"{CGIndenter(CGProxyNamedGetter(self.descriptor)).define()}"
@@ -7210,6 +7266,24 @@ class CGDOMJSProxyHandler_delete(CGAbstractExternMethod):
                 """
             )
 
+        if is_readonly_collection(self.descriptor):
+            # Only supported indices and visible names are non-deletable.
+            # hasOwn already accounts for shadowing by the prototype.
+            set += dedent(
+                """
+                match proxyhandler::has_expando_property(cx, proxy, id) {
+                    Err(()) => return false,
+                    Ok(false) => {
+                        let mut found = false;
+                        if !hasOwn::<D>(cx.raw_cx(), proxy.into(), id.into(), &mut found) {
+                            return false;
+                        }
+                        return if found { (*res).fail_cant_delete() } else { (*res).succeed() };
+                    },
+                    Ok(true) => {},
+                }
+                """
+            )
         if self.descriptor.operations["NamedDeleter"]:
             if self.descriptor.hasLegacyUnforgeableMembers:
                 raise TypeError(
@@ -7364,7 +7438,15 @@ class CGDOMJSProxyHandler_hasOwn(CGAbstractExternMethod):
         condition = "id.is_string() || id.is_int()"
         if indexedGetter:
             condition = f"index.is_none() && ({condition})"
-        if self.descriptor.supportsNamedProperties():
+        if overrides_builtins(self.descriptor):
+            named = f"""
+if {condition} {{
+    {CGIndenter(CGProxyNamedGetter(self.descriptor)).define()}
+    *bp = result.is_some();
+    return true;
+}}
+"""
+        elif self.descriptor.supportsNamedProperties():
             named = f"""
 if {condition} {{
     let mut has_on_proto = false;
@@ -7478,6 +7560,10 @@ if !expando.is_null() {
                 f"if {condition} {{\n{CGIndenter(CGProxyNamedGetter(self.descriptor, templateValues)).define()}}}\n"
             )
         else:
+            getNamed = ""
+
+        if overrides_builtins(self.descriptor):
+            getIndexedOrExpando += getNamed
             getNamed = ""
 
         return f"""
@@ -8101,6 +8187,7 @@ class CGDescriptor(CGThing):
 
                 if (
                     descriptor.isMaybeCrossOriginObject()
+                    or is_readonly_collection(descriptor)
                     or descriptor.operations["IndexedSetter"]
                     or descriptor.operations["NamedSetter"]
                 ):
@@ -8109,7 +8196,11 @@ class CGDescriptor(CGThing):
                 # We want to prevent indexed deleters from compiling at all.
                 assert not descriptor.operations["IndexedDeleter"]
 
-                if descriptor.isMaybeCrossOriginObject() or descriptor.operations["NamedDeleter"]:
+                if (
+                    descriptor.isMaybeCrossOriginObject()
+                    or is_readonly_collection(descriptor)
+                    or descriptor.operations["NamedDeleter"]
+                ):
                     cgThings.append(CGDOMJSProxyHandler_delete(descriptor))
 
                 if descriptor.isMaybeCrossOriginObject():

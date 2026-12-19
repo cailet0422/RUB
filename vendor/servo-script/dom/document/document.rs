@@ -68,6 +68,7 @@ use script_bindings::interfaces::DocumentHelpers;
 use script_bindings::reflector::reflect_dom_object_with_proto;
 use script_bindings::tasks::NonSendTaskBox;
 use script_bindings::trace::CustomTraceable;
+use script_bindings::weakref::WeakRef;
 use script_traits::{DocumentActivity, ProgressiveWebMetricType};
 use servo_arc::Arc;
 use servo_base::cross_process_instant::CrossProcessInstant;
@@ -85,7 +86,8 @@ use style::context::QuirksMode;
 use style::dom::OpaqueNode;
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::selector_parser::Snapshot;
-use style::shared_lock::{SharedRwLock, SharedRwLockReadGuard};
+use style::properties::{Importance, PropertyDeclaration, PropertyDeclarationBlock, longhands};
+use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard};
 use style::str::{split_html_space_chars, str_join};
 use style::stylesheet_set::DocumentStylesheetSet;
 use style::stylesheets::{Origin, OriginSet, Stylesheet};
@@ -115,7 +117,6 @@ use crate::dom::bindings::codegen::Bindings::IntersectionObserverBinding::Inters
 use crate::dom::bindings::codegen::Bindings::NavigatorBinding::Navigator_Binding::NavigatorMethods;
 use crate::dom::bindings::codegen::Bindings::NodeBinding::NodeMethods;
 use crate::dom::bindings::codegen::Bindings::NodeFilterBinding::NodeFilter;
-use crate::dom::bindings::codegen::Bindings::PerformanceBinding::PerformanceMethods;
 use crate::dom::bindings::codegen::Bindings::PermissionStatusBinding::PermissionName;
 use crate::dom::bindings::codegen::Bindings::SanitizerBinding::{
     SetHTMLOptions, SetHTMLUnsafeOptions,
@@ -176,6 +177,7 @@ use crate::dom::focusevent::FocusEvent;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::hashchangeevent::HashChangeEvent;
 use crate::dom::history::History;
+use crate::dom::html::htmlallcollection::HTMLAllCollection;
 use crate::dom::html::htmlanchorelement::HTMLAnchorElement;
 use crate::dom::html::htmlareaelement::HTMLAreaElement;
 use crate::dom::html::htmlbaseelement::HTMLBaseElement;
@@ -188,6 +190,7 @@ use crate::dom::html::htmlhtmlelement::HTMLHtmlElement;
 use crate::dom::html::htmliframeelement::HTMLIFrameElement;
 use crate::dom::html::htmlimageelement::HTMLImageElement;
 use crate::dom::html::htmlmediaelement::HTMLMediaElement;
+use crate::dom::html::htmlobjectelement::HTMLObjectElement;
 use crate::dom::html::htmlscriptelement::{HTMLScriptElement, ScriptResult, TracedScriptResult};
 use crate::dom::html::htmltitleelement::HTMLTitleElement;
 use crate::dom::htmldetailselement::DetailsNameGroups;
@@ -221,7 +224,7 @@ use crate::dom::textevent::TextEvent;
 use crate::dom::touchevent::TouchEvent as DomTouchEvent;
 use crate::dom::touchlist::TouchList;
 use crate::dom::trustedtypes::trustedhtml::TrustedHTML;
-use crate::dom::types::{HTMLCanvasElement, VisibilityStateEntry};
+use crate::dom::types::{HTMLCanvasElement, HTMLVideoElement, VisibilityStateEntry};
 use crate::dom::uievent::UIEvent;
 use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollingBox};
 use crate::dom::window::{PerformReflow, Window};
@@ -471,6 +474,13 @@ pub(crate) struct Document {
     #[ignore_malloc_size_of = "defined in selectors"]
     #[no_trace]
     quirks_mode: Cell<QuirksMode>,
+    /// The current body's legacy link color, independent of browsing history.
+    #[no_trace]
+    body_link_color: Cell<Option<style::color::AbsoluteColor>>,
+    body_link_dirty: Cell<bool>,
+    #[ignore_malloc_size_of = "shared with the link elements' declaration blocks"]
+    #[no_trace]
+    body_link_rule: AtomicRefCell<Option<Arc<Locked<PropertyDeclarationBlock>>>>,
     /// A helper used to process and store data related to input event handling.
     event_handler: DocumentEventHandler,
     /// A helper used to process and store data related to focus handling.
@@ -481,6 +491,7 @@ pub(crate) struct Document {
     embedder_controls: DocumentEmbedderControls,
     id_map: TreeOrderedIndexMap,
     name_map: TreeOrderedIndexMap,
+    named_collections: DomRefCell<HashMapTracedValues<Atom, Dom<HTMLCollection>, FxBuildHasher>>,
     tag_map: DomRefCell<HashMapTracedValues<LocalName, Dom<HTMLCollection>, FxBuildHasher>>,
     tagns_map: DomRefCell<HashMapTracedValues<QualName, Dom<HTMLCollection>, FxBuildHasher>>,
     classes_map: DomRefCell<HashMapTracedValues<Vec<Atom>, Dom<HTMLCollection>>>,
@@ -491,6 +502,7 @@ pub(crate) struct Document {
     scripts: MutNullableDom<HTMLCollection>,
     anchors: MutNullableDom<HTMLCollection>,
     applets: MutNullableDom<HTMLCollection>,
+    all: MutNullableDom<HTMLAllCollection>,
     /// Information about the `<iframes>` in this [`Document`].
     iframes: IFrameCollection,
     /// Shared locks used for style attributes, author-origin stylesheets, and user and
@@ -629,6 +641,8 @@ pub(crate) struct Document {
     /// A set of dirty HTML canvas elements that need their WebRender images updated the
     /// next time the rendering is updated.
     dirty_canvases: DomRefCell<Vec<Dom<HTMLCanvasElement>>>,
+    /// At most one repaint per video. Never keep a hidden video alive for a pending paint.
+    dirty_videos: DomRefCell<FxHashSet<WeakRef<HTMLVideoElement>>>,
     /// Whether or not animated images need to have their contents updated.
     has_pending_animated_image_update: Cell<bool>,
     /// <https://w3c.github.io/slection-api/#dfn-selection>
@@ -669,6 +683,7 @@ pub(crate) struct Document {
     has_trustworthy_ancestor_origin: Cell<bool>,
     /// <https://w3c.github.io/IntersectionObserver/#document-intersectionobservertaskqueued>
     intersection_observer_task_queued: Cell<bool>,
+    auto_visibility: super::autovisibility::AutoVisibilityObserver,
     /// Active intersection observers that should be processed by this document in
     /// the update intersection observation steps.
     /// <https://w3c.github.io/IntersectionObserver/#run-the-update-intersection-observations-steps>
@@ -701,6 +716,13 @@ pub(crate) struct Document {
     /// <https://wicg.github.io/container-timing/#dom-performancecontainertiming-firstrendertime>
     #[no_trace]
     container_first_render_times: DomRefCell<HashMap<OpaqueNode, CrossProcessInstant>>,
+    /// Content boxes from the most recent layout. None until a style query needs
+    /// them. Opaque keys are only compared, never converted to DOM pointers.
+    #[no_trace]
+    query_container_sizes: parking_lot::RwLock<Option<crate::layout_dom::ContainerSizes>>,
+    /// Activated only when style matching encounters a scroll-state query.
+    #[no_trace]
+    query_container_scrolls: parking_lot::RwLock<Option<Box<crate::layout_dom::ContainerScrolls>>>,
     /// The constructed stylesheet that is adopted by this [Document].
     /// The DOM-side adopted stylesheet list for this [Document], including duplicates.
     /// <https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets>
@@ -1213,8 +1235,8 @@ impl Document {
                 }
                 // Step 4.6.2 Set document's page showing flag to true.
                 document.page_showing.set(true);
-                // Step 4.6.3 Update the visibility state of document to "visible".
-                document.update_visibility_state(cx, DocumentVisibilityState::Visible);
+                // History traversal can reactivate a document in a hidden tab.
+                document.sync_view_visibility(cx);
                 // Step 4.6.4 Fire a page transition event named pageshow at document's relevant
                 // global object with true.
                 let event = PageTransitionEvent::new(
@@ -1416,6 +1438,7 @@ impl Document {
     /// Remove any existing association between the provided id and any elements in this document.
     pub(crate) fn unregister_element_id(&self, cx: &mut JSContext, id: &Atom) {
         self.id_map.remove(id);
+        self.forget_unused_named_collection(id);
         self.reset_form_owner_for_listeners(cx, id);
     }
 
@@ -1428,6 +1451,19 @@ impl Document {
     /// Remove any existing association between the provided name and any elements in this document.
     pub(crate) fn unregister_element_name(&self, name: &Atom) {
         self.name_map.remove(name);
+        self.forget_unused_named_collection(name);
+    }
+
+    // Keep a live collection stable across changes in tree order. Drop the
+    // cache entry once the key can no longer occur in either index.
+    fn forget_unused_named_collection(&self, key: &Atom) {
+        let mut collections = self.named_collections.borrow_mut();
+        if collections.contains_key(key) &&
+            !self.id_map.contains_key(key) &&
+            !self.name_map.contains_key(key)
+        {
+            collections.remove(key);
+        }
     }
 
     /// Associate an element present in this document with the provided name.
@@ -1865,6 +1901,12 @@ impl Document {
     /// These are the shared steps 3 and 4 from all scroll targets listed in the
     /// first section of the specification.
     pub(crate) fn finish_handle_scroll_event(&self, event_target: &EventTarget) {
+        // A change can affect a sticky descendant even if the scroller
+        // itself has no query. Layout compares masks before restyling.
+        if let Some(queries) = self.query_container_scrolls.write().as_mut() {
+            queries.pending = true;
+            self.add_restyle_reason(RestyleReason::DOMChanged);
+        }
         // Step 3.
         // > If the element is already in doc’s pending scroll event targets, abort these steps.
         let event = "scroll".into();
@@ -1885,6 +1927,26 @@ impl Document {
                 target: Dom::from_ref(event_target),
                 event: "scroll".into(),
             });
+    }
+
+    /// Absolute scrollTo/scrollTop updates change "scrollable" but never
+    /// set a new direction for "scrolled". Wheel and scrollBy are relative.
+    pub(crate) fn mark_relative_scroll(&self, element: Option<&Element>) {
+        if self.query_container_scrolls.read().is_none() {
+            return;
+        }
+        let key = match element {
+            Some(element) => element.upcast::<Node>().to_opaque(),
+            None => {
+                let Some(root) = self.GetDocumentElement() else { return };
+                root.upcast::<Node>().to_opaque()
+            },
+        };
+        if let Some(entry) = self.query_container_scrolls.write().as_mut()
+            .and_then(|scrolls| scrolls.nodes.get_mut(&key))
+        {
+            entry.relative = true;
+        }
     }
 
     /// <https://dom.spec.whatwg.org/#converting-nodes-into-a-node>
@@ -1914,6 +1976,48 @@ impl Document {
                 }
             }
             Ok(fragment)
+        }
+    }
+
+    pub(crate) fn body_link_changed(&self) {
+        self.body_link_dirty.set(true);
+    }
+
+    /// Coalesce mutations until style is flushed. An unchanged color, including
+    /// the normal case of no link attribute, never walks the document.
+    fn flush_body_link_color(&self, no_gc: &NoGC) {
+        if !self.body_link_dirty.replace(false) {
+            return;
+        }
+        let raw = self.get_body_attribute(&local_name!("link"));
+        let color = style::attr::parse_legacy_color(&raw.str()).ok();
+        if self.body_link_color.replace(color) == color {
+            return;
+        }
+        // Stylo compares declaration blocks by pointer identity for style
+        // sharing. Build one immutable block for all ordinary links.
+        *self.body_link_rule.borrow_mut() = color.map(|color| {
+            let mut block = PropertyDeclarationBlock::default();
+            let color = style::values::specified::Color::from_absolute_color(color);
+            block.push(
+                PropertyDeclaration::Color(longhands::color::SpecifiedValue(color)),
+                Importance::Normal,
+            );
+            Arc::new(self.style_shared_author_lock().wrap(block))
+        });
+        for node in self
+            .upcast::<Node>()
+            .traverse_preorder_unrooted(no_gc, ShadowIncluding::Yes)
+        {
+            if node.get_flag(NodeFlags::HAS_RESOLVED_PRESENTATIONAL_HINTS) &&
+                let Some(element) = node.downcast::<Element>() &&
+                element.is_html_element() &&
+                matches!(element.local_name(), &local_name!("a") | &local_name!("area") | &local_name!("link")) &&
+                element.has_attribute(&local_name!("href"))
+            {
+                element.dirty_presentational_hints();
+                element.restyle(no_gc, NodeDamage::Style);
+            }
         }
     }
 
@@ -2062,7 +2166,8 @@ impl Document {
     /// <https://html.spec.whatwg.org/multipage/#run-the-animation-frame-callbacks>
     pub(crate) fn run_the_animation_frame_callbacks(&self, cx: &mut CurrentRealm) {
         self.running_animation_callbacks.set(true);
-        let timing = self.global().performance(cx).Now();
+        // Both steps in update-the-rendering receive the same frame timestamp.
+        let timing = self.timeline.upcast::<AnimationTimeline>().current_time_ms();
 
         let num_callbacks = self.animation_frame_list.borrow().len();
         for _ in 0..num_callbacks {
@@ -2073,7 +2178,7 @@ impl Document {
                 .unwrap()
                 .1);
             if let Some(ref callback) = *maybe_callback {
-                callback.call(cx, self, *timing);
+                callback.call(cx, self, timing);
             }
         }
         self.running_animation_callbacks.set(false);
@@ -3373,6 +3478,14 @@ impl Document {
         );
     }
 
+    pub(crate) fn mark_video_as_dirty(&self, video: &HTMLVideoElement) {
+        self.dirty_videos.borrow_mut().insert(WeakRef::new(video));
+    }
+
+    pub(crate) fn unmark_dirty_video(&self, video: &HTMLVideoElement) {
+        self.dirty_videos.borrow_mut().remove(&WeakRef::new(video));
+    }
+
     pub(crate) fn mark_canvas_as_dirty(&self, canvas: &Dom<HTMLCanvasElement>) {
         let mut dirty_canvases = self.dirty_canvases.borrow_mut();
         if dirty_canvases
@@ -3392,7 +3505,7 @@ impl Document {
             return false;
         }
         if !self.window().layout_blocked() &&
-            (!self.restyle_reason(no_gc).is_empty() ||
+            (self.auto_visibility.pending() || !self.restyle_reason(no_gc).is_empty() ||
                 self.window().layout().needs_new_display_list() ||
                 self.window().layout().needs_accessibility_update())
         {
@@ -3411,6 +3524,9 @@ impl Document {
             return true;
         }
         if self.window().has_unhandled_resize_event() {
+            return true;
+        }
+        if !self.window().throttled() && !self.dirty_videos.borrow().is_empty() {
             return true;
         }
         if self.has_pending_animated_image_update.get() || !self.dirty_canvases.borrow().is_empty()
@@ -3458,6 +3574,17 @@ impl Document {
         // Step 22: For each doc of docs, update the rendering or user interface of
         // doc and its node navigable to reflect the current state.
         let mut phases = ReflowPhasesRun::empty();
+        // Unthrottling triggers another rendering check. Retain the weak
+        // entry until then, even if playback ends or pauses in the background.
+        if !self.window().throttled() {
+            for video in self.dirty_videos.borrow_mut().drain() {
+                if let Some(video) = video.root() &&
+                    video.upcast::<HTMLMediaElement>().flush_pending_video_frame()
+                {
+                    phases.insert(ReflowPhasesRun::UpdatedImageData);
+                }
+            }
+        }
         if self.has_pending_animated_image_update.get() {
             self.animation_manager.update_active_image_animation_frames(
                 &self.window,
@@ -3609,9 +3736,10 @@ impl Document {
     /// <https://html.spec.whatwg.org/multipage/#update-the-rendering>
     pub(crate) fn run_the_resize_observer_steps(&self, cx: &mut JSContext) {
         // Not specified, but allows us to skip work when it isn't necessary.
-        if self.resize_observers.borrow().is_empty() {
+        if self.resize_observers.borrow().is_empty() && !self.auto_visibility.active() {
             return;
         }
+        let mut visibility_pass = 0;
 
         // Step 16.1. Let resizeObserverDepth be 0.
         let mut resize_observer_depth = Default::default();
@@ -3624,7 +3752,14 @@ impl Document {
             // Step 16.2.2. Let hadInitialVisibleContentVisibilityDetermination be false.
             // Step 16.2.3. For each element element with 'auto' used value of 'content-visibility':
             // Step 16.2.4. If hadInitialVisibleContentVisibilityDetermination is true, then continue.
-            // TODO: Implement content-visibility
+            // A change can move other auto boxes. Limit feedback on
+            // pages whose placeholder and visible sizes alternate.
+            if visibility_pass < 4 && self.auto_visibility.active() {
+                visibility_pass += 1;
+                if self.auto_visibility.update(self, cx.no_gc(), self.target_element.get().as_deref()) {
+                    continue;
+                }
+            }
 
             // Step 16.2.5. Gather active resize observations at depth resizeObserverDepth for doc.
             let has_active_resize_observers =
@@ -3748,6 +3883,10 @@ impl Document {
 
     /// Add an [`IntersectionObserver`] to the [`Document`], to be processed in the [`Document`]'s event loop.
     /// <https://github.com/w3c/IntersectionObserver/issues/525>
+    pub(crate) fn auto_visibility(&self) -> &super::autovisibility::AutoVisibilityObserver {
+        &self.auto_visibility
+    }
+
     pub(crate) fn add_intersection_observer(&self, intersection_observer: &IntersectionObserver) {
         self.intersection_observers
             .borrow_mut()
@@ -4224,9 +4363,35 @@ struct DocumentSizes {
 }
 
 impl<'dom> LayoutDom<'dom, Document> {
+    pub(crate) fn request_auto_visibility(self) {
+        self.unsafe_get().auto_visibility.request();
+    }
+
+    pub(crate) fn query_container_scrolls(
+        self,
+    ) -> &'dom parking_lot::RwLock<Option<Box<crate::layout_dom::ContainerScrolls>>> {
+        &self.unsafe_get().query_container_scrolls
+    }
+
+    pub(crate) fn query_container_sizes(
+        self,
+    ) -> &'dom parking_lot::RwLock<Option<crate::layout_dom::ContainerSizes>> {
+        &self.unsafe_get().query_container_sizes
+    }
+
     #[inline]
     pub(crate) fn is_html_document_for_layout(&self) -> bool {
         self.unsafe_get().is_html_document
+    }
+
+    #[inline]
+    pub(crate) fn body_link_color(self) -> Option<style::color::AbsoluteColor> {
+        self.unsafe_get().body_link_color.get()
+    }
+
+    #[inline]
+    pub(crate) fn body_link_rule(self) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+        self.unsafe_get().body_link_rule.borrow().clone()
     }
 
     #[inline]
@@ -4410,12 +4575,16 @@ impl Document {
             url: AtomicRefCell::new(url),
             about_base_url: DomRefCell::new(about_base_url),
             quirks_mode: Cell::new(quirks_mode),
+            body_link_color: Cell::new(None),
+            body_link_dirty: Cell::new(false),
+            body_link_rule: AtomicRefCell::new(None),
             event_handler: DocumentEventHandler::new(window),
             focus_handler: DocumentFocusHandler::new(window, has_focus),
             overlay_handler: Default::default(),
             embedder_controls: DocumentEmbedderControls::new(window),
             id_map: TreeOrderedIndexMap::id(),
             name_map: TreeOrderedIndexMap::name(),
+            named_collections: DomRefCell::new(HashMapTracedValues::new_fx()),
             // https://dom.spec.whatwg.org/#concept-document-encoding
             encoding: Cell::new(encoding),
             is_html_document: is_html_document == IsHTMLDocument::HTMLDocument,
@@ -4430,6 +4599,7 @@ impl Document {
             scripts: Default::default(),
             anchors: Default::default(),
             applets: Default::default(),
+            all: Default::default(),
             iframes: IFrameCollection::new(),
             shared_style_locks,
             stylesheets: DomRefCell::new(DocumentStylesheetSet::new()),
@@ -4483,6 +4653,7 @@ impl Document {
             shadow_roots_styles_changed: Cell::new(false),
             media_controls: DomRefCell::new(HashMap::new()),
             dirty_canvases: DomRefCell::new(Default::default()),
+            dirty_videos: DomRefCell::new(Default::default()),
             has_pending_animated_image_update: Cell::new(false),
             selection: MutNullableDom::new(None),
             timeline: Dom::from_ref(timeline),
@@ -4501,6 +4672,7 @@ impl Document {
             inherited_insecure_requests_policy: Cell::new(inherited_insecure_requests_policy),
             has_trustworthy_ancestor_origin: Cell::new(has_trustworthy_ancestor_origin),
             intersection_observer_task_queued: Cell::new(false),
+            auto_visibility: Default::default(),
             intersection_observers: Default::default(),
             lazy_load_intersection_observer: Default::default(),
             highlighted_dom_node: Default::default(),
@@ -4508,6 +4680,8 @@ impl Document {
             paint_timing_info: Cell::new(PaintTimingInfo::now()),
             container_timing_records: DomRefCell::new(Default::default()),
             container_first_render_times: DomRefCell::new(Default::default()),
+            query_container_sizes: Default::default(),
+            query_container_scrolls: Default::default(),
             adopted_stylesheets: Default::default(),
             pending_scroll_events: Default::default(),
             rendering_update_reasons: Default::default(),
@@ -5268,6 +5442,7 @@ impl Document {
         &self,
         no_gc: &NoGC,
     ) -> Vec<(TrustedNodeAddress, PendingRestyle)> {
+        self.flush_body_link_color(no_gc);
         self.pending_restyles
             .borrow_mut()
             .drain()
@@ -5363,6 +5538,8 @@ impl Document {
         let current_timeline_value = self.current_animation_timeline_value();
         self.animation_manager
             .update_for_new_timeline_value(&self.window, current_timeline_value);
+        self.animation_manager
+            .tick_script_animations(cx, self.window());
         self.maybe_mark_animating_nodes_as_dirty(cx.no_gc());
 
         // > 3. Perform a microtask checkpoint.
@@ -5473,6 +5650,20 @@ impl Document {
     }
     pub(crate) fn set_declarative_refresh(&self, refresh: DeclarativeRefresh) {
         *self.declarative_refresh.borrow_mut() = Some(refresh);
+    }
+
+    /// A hidden WebView throttles its pipelines without deactivating the
+    /// document. Do not suspend the media pipeline or fire pagehide here.
+    pub(crate) fn sync_view_visibility(&self, cx: &mut JSContext) {
+        if !self.is_fully_active() || self.window_detached() {
+            return;
+        }
+        let visibility = if self.window().throttled() {
+            DocumentVisibilityState::Hidden
+        } else {
+            DocumentVisibilityState::Visible
+        };
+        self.update_visibility_state(cx, visibility);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#visibility-state>
@@ -6853,7 +7044,7 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     fn Anchors(&self, cx: &mut JSContext) -> DomRoot<HTMLCollection> {
         self.anchors.or_init(|| {
             HTMLCollection::new_with_filter_fn(cx, &self.window, self.upcast(), |element, _| {
-                element.is::<HTMLAnchorElement>() && element.has_attribute(&local_name!("href"))
+                element.is::<HTMLAnchorElement>() && element.has_attribute(&local_name!("name"))
             })
         })
     }
@@ -6862,6 +7053,11 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     fn Applets(&self, cx: &mut JSContext) -> DomRoot<HTMLCollection> {
         self.applets
             .or_init(|| HTMLCollection::always_empty(cx, &self.window, self.upcast()))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-document-all>
+    fn All(&self, cx: &mut JSContext) -> DomRoot<HTMLAllCollection> {
+        self.all.or_init(|| HTMLAllCollection::new(cx, self))
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-document-location>
@@ -6997,6 +7193,16 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         Ok(())
     }
 
+    /// <https://html.spec.whatwg.org/multipage/#dom-document-linkcolor>
+    fn LinkColor(&self) -> DOMString {
+        self.get_body_attribute(&local_name!("link"))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-document-linkcolor>
+    fn SetLinkColor(&self, cx: &mut JSContext, value: DOMString) {
+        self.set_body_attribute(cx, &local_name!("link"), value)
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-document-bgcolor>
     fn BgColor(&self) -> DOMString {
         self.get_body_attribute(&local_name!("bgcolor"))
@@ -7057,6 +7263,12 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
 
         // Step 4. Otherwise, return an HTMLCollection rooted at the Document node,
         // whose filter matches only named elements with the name name.
+        if let Some(collection) = self.named_collections.borrow().get(&name) {
+            return Some(NamedPropertyValue::HTMLCollection(DomRoot::from_ref(
+                collection,
+            )));
+        }
+
         #[derive(JSTraceable, MallocSizeOf)]
         struct DocumentNamedGetter {
             #[no_trace]
@@ -7064,31 +7276,21 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         }
         impl CollectionFilter for DocumentNamedGetter {
             fn filter(&self, elem: &Element, _root: &Node) -> bool {
-                let type_ = match elem.upcast::<Node>().type_id() {
-                    NodeTypeId::Element(ElementTypeId::HTMLElement(type_)) => type_,
-                    _ => return false,
-                };
-                match type_ {
-                    HTMLElementTypeId::HTMLFormElement | HTMLElementTypeId::HTMLIFrameElement => {
-                        elem.get_name().as_ref() == Some(&self.name)
-                    },
-                    HTMLElementTypeId::HTMLImageElement => elem.get_name().is_some_and(|name| {
-                        name == *self.name ||
-                            !name.is_empty() && elem.get_id().as_ref() == Some(&self.name)
-                    }),
-                    // TODO handle <embed> and <object>; these depend on whether the element is
-                    // “exposed”, a concept that doesn’t fully make sense until embed/object
-                    // behaviour is actually implemented
-                    _ => false,
-                }
+                (is_named_element_with_name_attribute(elem) &&
+                    elem.get_name().as_ref() == Some(&self.name)) ||
+                    (is_named_element_with_id_attribute(elem) &&
+                        elem.get_id().as_ref() == Some(&self.name))
             }
         }
         let collection = HTMLCollection::create(
             cx,
             self.window(),
             self.upcast(),
-            Box::new(DocumentNamedGetter { name }),
+            Box::new(DocumentNamedGetter { name: name.clone() }),
         );
+        self.named_collections
+            .borrow_mut()
+            .insert(name, Dom::from_ref(&collection));
         Some(NamedPropertyValue::HTMLCollection(collection))
     }
 
@@ -7134,7 +7336,7 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             names_with_first_named_element_map.into_iter().collect();
         names_with_first_named_element_vec.sort_unstable_by(|a, b| {
             if a.1 == b.1 {
-                // This can happen if an img has an id different from its name,
+                // This can happen if an img or object has an id different from its name,
                 // spec does not say which string to put first.
                 a.0.cmp(&b.0)
             } else if a.1.upcast::<Node>().is_before(no_gc, b.1.upcast::<Node>()) {
@@ -7772,22 +7974,19 @@ fn is_named_element_with_name_attribute(elem: &Element) -> bool {
         NodeTypeId::Element(ElementTypeId::HTMLElement(type_)) => type_,
         _ => return false,
     };
-    match type_ {
-        HTMLElementTypeId::HTMLFormElement |
-        HTMLElementTypeId::HTMLIFrameElement |
-        HTMLElementTypeId::HTMLImageElement => true,
-        // TODO handle <embed> and <object>; these depend on whether the element is
-        // “exposed”, a concept that doesn’t fully make sense until embed/object
-        // behaviour is actually implemented
-        _ => false,
-    }
+    matches!(
+        type_,
+        HTMLElementTypeId::HTMLEmbedElement |
+            HTMLElementTypeId::HTMLFormElement |
+            HTMLElementTypeId::HTMLIFrameElement |
+            HTMLElementTypeId::HTMLImageElement |
+            HTMLElementTypeId::HTMLObjectElement
+    )
 }
 
 fn is_named_element_with_id_attribute(elem: &Element) -> bool {
-    // TODO handle <embed> and <object>; these depend on whether the element is
-    // “exposed”, a concept that doesn’t fully make sense until embed/object
-    // behaviour is actually implemented
-    elem.is::<HTMLImageElement>() && elem.get_name().is_some_and(|name| !name.is_empty())
+    elem.is::<HTMLObjectElement>() ||
+        (elem.is::<HTMLImageElement>() && elem.get_name().is_some_and(|name| !name.is_empty()))
 }
 
 impl DocumentHelpers for Document {

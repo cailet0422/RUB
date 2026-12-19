@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Descriptors and receiver semantics for read-only DOM collections</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(name, test) {
+  try {
+    const result = test();
+    rows.push([name, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([name, 1, String(error)]);
+  }
+}
+function typeError(fn) {
+  try { fn(); } catch (e) { return e instanceof TypeError; }
+  return false;
+}
+for (const kind of ["HTMLCollection", "HTMLAllCollection"]) {
+  const doc = document.implementation.createHTMLDocument("");
+  doc.body.innerHTML = '<p id="첫째"></p><p id="둘째"></p><p id="item"></p>';
+  const c = kind === "HTMLCollection" ? doc.getElementsByTagName("p") : doc.all;
+  const node = doc.querySelector("p");
+  const index = Array.prototype.indexOf.call(c, node);
+  const test = (name, fn) => check(kind + " " + name, fn);
+  test("supported index is read-only", () =>
+    !Reflect.defineProperty(c, index, {value: 5}) && !Reflect.deleteProperty(c, index) &&
+    !Reflect.set(c, index, 5) && c[index] === node);
+  test("strict delete throws", () => typeError(() => { delete c[index]; }) &&
+    typeError(() => { delete c.첫째; }));
+  test("missing index cannot become an expando", () =>
+    !Reflect.set(c, c.length, 5) && !Reflect.defineProperty(c, 4294967294, {get() { return 5; }}) &&
+    typeError(() => { c[101] = 5; }) && Reflect.deleteProperty(c, c.length));
+  test("supported name is read-only", () =>
+    !Reflect.set(c, "둘째", 3) && !Reflect.defineProperty(c, "둘째", {value: 7}) &&
+    !Reflect.deleteProperty(c, "둘째") && c.둘째 === doc.querySelectorAll("p")[1]);
+  test("non-canonical and out-of-range indices can be ordinary properties", () => {
+    for (const key of ["-1", "01", "4294967295", Symbol("custom")]) {
+      c[key] = 42;
+      if (c[key] !== 42 || !Reflect.deleteProperty(c, key)) return false;
+    }
+    return true;
+  });
+  test("receiver can shadow names but not supported indices", () => {
+    const obj = Object.create(c);
+    obj.첫째 = 4;
+    return obj.첫째 === 4 && c.첫째 === node && !Reflect.set(c, index, 9, obj) &&
+           !Object.hasOwn(obj, index);
+  });
+  test("ordinary expando takes precedence until deleted", () => {
+    c.셋째 = 3;
+    const child = doc.createElement("p");
+    child.id = "셋째";
+    doc.body.append(child);
+    c.셋째 = 4;
+    return c.셋째 === 4 && c.namedItem("셋째") === child && delete c.셋째 && c.셋째 === child;
+  });
+  test("expando setter observes the receiver", () => {
+    let self;
+    Object.defineProperty(c, "custom", {set(value) { self = this; }, configurable: true});
+    const obj = Object.create(c);
+    obj.custom = 8;
+    return self === obj && Reflect.deleteProperty(c, "custom") && !("custom" in c);
+  });
+  test("a prototype method hides a named property from deletion", () =>
+    Reflect.deleteProperty(c, "item") && typeof c.item === "function" && c.namedItem("item").id === "item");
+  test("named keys are ordinary once the element is removed", () => {
+    node.remove();
+    return Reflect.defineProperty(c, "첫째", {value: 5, configurable: true}) && c.첫째 === 5 &&
+           Reflect.deleteProperty(c, "첫째") && c.첫째 === undefined;
+  });
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

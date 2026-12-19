@@ -640,10 +640,17 @@ impl CanvasRenderingContext2DMethods<crate::DomTypeHolder> for CanvasRenderingCo
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-putimagedata>
-    fn PutImageData(&self, no_gc: &NoGC, imagedata: &ImageData, dx: i32, dy: i32) {
-        self.canvas_state
-            .put_image_data(no_gc, self.canvas.size(), imagedata, dx, dy);
-        self.mark_as_dirty();
+    fn PutImageData(
+        &self,
+        no_gc: &NoGC,
+        imagedata: &ImageData,
+        dx: i32,
+        dy: i32,
+    ) -> ErrorResult {
+        if self.canvas_state.put_image_data(no_gc, self.canvas.size(), imagedata, dx, dy)? {
+            self.mark_as_dirty();
+        }
+        Ok(())
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-putimagedata>
@@ -657,8 +664,8 @@ impl CanvasRenderingContext2DMethods<crate::DomTypeHolder> for CanvasRenderingCo
         dirty_y: i32,
         dirty_width: i32,
         dirty_height: i32,
-    ) {
-        self.canvas_state.put_image_data_(
+    ) -> ErrorResult {
+        if self.canvas_state.put_image_data_(
             no_gc,
             self.canvas.size(),
             imagedata,
@@ -668,8 +675,10 @@ impl CanvasRenderingContext2DMethods<crate::DomTypeHolder> for CanvasRenderingCo
             dirty_y,
             dirty_width,
             dirty_height,
-        );
-        self.mark_as_dirty();
+        )? {
+            self.mark_as_dirty();
+        }
+        Ok(())
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-createlineargradient>

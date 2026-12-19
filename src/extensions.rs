@@ -25,6 +25,7 @@ pub struct ExtState {
 
 mod action;
 mod content;
+pub(crate) mod profile;
 mod review;
 mod runtime;
 mod seal;
@@ -67,12 +68,6 @@ pub fn amo_slug_from(s: &str) -> Option<String> {
         return it.next().filter(|x| !x.is_empty()).map(|x| x.to_string());
     }
     (!s.is_empty() && !s.contains(' ')).then(|| s.to_string())
-}
-
-fn ext_root() -> PathBuf {
-    let d = util::data_dir().join("extensions");
-    let _ = std::fs::create_dir_all(&d);
-    d
 }
 
 // ------------------------------------------------------------------ package handling
@@ -307,7 +302,7 @@ fn newtab_page(dir: &Path, id: &str, raw: &str) -> Option<String> {
     (extension_id(&url) == Some(id)).then(|| url.into())
 }
 
-pub fn profile_newtab(root: &Path, items: &mut [ExtInfo], states: &[ExtState]) -> Option<String> {
+pub fn profile_newtab(profile: &Path, items: &mut [ExtInfo], states: &[ExtState]) -> Option<String> {
     // Registry order breaks ties for installs completed in the same millisecond.
     let mut candidates: Vec<_> = items
         .iter_mut()
@@ -324,12 +319,8 @@ pub fn profile_newtab(root: &Path, items: &mut [ExtInfo], states: &[ExtState]) -
         return None;
     }
     candidates.sort_by_key(|e| std::cmp::Reverse(e.installed));
-    let root = root.canonicalize().ok()?;
     candidates.into_iter().find_map(|e| {
-        let dir = root.join(&e.dir);
-        if dir.canonicalize().ok()? != dir {
-            return None;
-        }
+        let dir = profile::directory(profile, &e.dir)?;
         if e.newtab.is_none() {
             if !dir.join("manifest.json").canonicalize().ok()?.starts_with(&dir) {
                 return None;
@@ -362,49 +353,7 @@ fn install_package(bytes: &[u8], store_id: &str, source: &str) -> Result<(tempfi
 }
 
 fn package_dir() -> Result<tempfile::TempDir, String> {
-    tempfile::Builder::new().prefix("pkg-").rand_bytes(24).tempdir_in(ext_root()).map_err(|e| e.to_string())
-}
-
-fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
-    use std::io::{Error, ErrorKind};
-    let invalid = || Error::new(ErrorKind::InvalidData, "Invalid extension file, path or size");
-    let mut queue = vec![(src.to_owned(), dst.to_owned())];
-    let mut count = 0;
-    let mut remaining = 192 * 1024 * 1024u64;
-    while let Some((parent, destination)) = queue.pop() {
-        for entry in std::fs::read_dir(parent)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if name == ".git" || name == "node_modules" {
-                continue;
-            }
-            count += 1;
-            if count > 8192 {
-                return Err(invalid());
-            }
-            let from = entry.path();
-            let to = runtime::asset_path(&destination, Path::new(&name)).ok_or_else(invalid)?;
-            let kind = entry.file_type()?;
-            if kind.is_symlink() || from.canonicalize()? != from {
-                return Err(invalid());
-            }
-            if kind.is_dir() {
-                std::fs::create_dir(&to)?;
-                queue.push((from, to));
-            } else if kind.is_file() {
-                let mut output = std::fs::File::create_new(to)?;
-                let limit = remaining.min(48 * 1024 * 1024);
-                let size = std::io::copy(&mut std::fs::File::open(from)?.take(limit + 1), &mut output)?;
-                if size > limit {
-                    return Err(invalid());
-                }
-                remaining -= size;
-            } else {
-                return Err(invalid());
-            }
-        }
-    }
-    Ok(())
+    profile::stage(&util::data_dir()).map_err(|e| e.to_string())
 }
 
 fn ext_agent() -> ureq::Agent {
@@ -483,7 +432,7 @@ fn prepare(source: &str, value: &str) -> Result<(tempfile::TempDir, ExtInfo), St
             {
                 return Err("Invalid extension directory".into());
             }
-            copy_dir(&src, dir.path()).map_err(|e| e.to_string())?;
+            profile::copy_folder(&src, dir.path()).map_err(|e| e.to_string())?;
             staged(dir, "", "local")
         }
         _ => Err("unknown source".into()),
@@ -508,7 +457,7 @@ impl App {
                 v["enabled"] = json!(st.is_some_and(|s| s.enabled));
                 v["features"] = st.map(|s| s.features.clone()).unwrap_or_default();
                 v["installed_ok"] = json!(st.is_some());
-                v["pinned"] = json!(self.store.settings.pinned_extensions.contains(&e.id));
+                v["pinned"] = json!(self.store.exts.pinned.contains(&e.id));
                 v
             })
             .collect();
@@ -521,8 +470,8 @@ impl App {
         }
         let v: Vec<Value> = self
             .store
-            .settings
-            .pinned_extensions
+            .exts
+            .pinned
             .iter()
             .filter_map(|id| self.store.exts.items.iter().find(|e| &e.id == id))
             .filter(|e| self.ext_cache.iter().any(|s| s.id == e.id && s.enabled))
@@ -681,8 +630,7 @@ impl App {
             .filter(|e| e.dir.starts_with("pkg-") && e.id == package_id(&e.dir))
             .and_then(runtime::directory);
         self.store.exts.items.retain(|e| e.id != id);
-        self.store.settings.pinned_extensions.retain(|e| e != id);
-        self.store.save_settings();
+        self.store.exts.pinned.retain(|e| e != id);
         self.ext_cache = refresh(&self.store.exts.items, self.env.private);
         self.store.save_exts();
         if let Some(dir) = dir {
@@ -695,13 +643,13 @@ impl App {
     }
 
     pub fn ext_pin(&mut self, id: &str) {
-        let p = &mut self.store.settings.pinned_extensions;
+        let p = &mut self.store.exts.pinned;
         if let Some(i) = p.iter().position(|x| x == id) {
             p.remove(i);
         } else if self.ext_cache.iter().any(|e| e.id == id && e.enabled) {
             p.push(id.to_string());
         }
-        self.store.save_settings();
+        self.store.save_exts();
         self.push_extensions();
     }
 
@@ -833,13 +781,14 @@ mod tests {
         use super::{ExtInfo, ExtState, newtab_page, profile_newtab};
         use std::fs;
 
-        let root = std::env::temp_dir().join(format!("rub-newtab-{}-{}", std::process::id(), crate::util::now_ms()));
-        fs::create_dir(&root).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path();
+        let packages = root.join("extensions-servo");
         let older = "a".repeat(32);
         let newer = "b".repeat(32);
         let mut entries = Vec::new();
         for id in [&older, &newer] {
-            let dir = root.join(id);
+            let dir = packages.join(id);
             fs::create_dir_all(dir.join("pages")).unwrap();
             fs::write(dir.join("pages/new tab.html"), "").unwrap();
             fs::write(dir.join("manifest.json"), r#"{"chrome_url_overrides":{"newtab":"pages/new%20tab.html#home"}}"#)
@@ -863,12 +812,12 @@ mod tests {
         states[1].enabled = true;
         entries[1].installed = 122;
         assert_eq!(profile_newtab(&root, &mut entries, &states), current(&older));
-        fs::remove_file(root.join(&older).join("pages/new tab.html")).unwrap();
+        fs::remove_file(packages.join(&older).join("pages/new tab.html")).unwrap();
         assert_eq!(profile_newtab(&root, &mut entries, &states), current(&newer));
         entries[1].enabled = false;
         assert_eq!(profile_newtab(&root, &mut entries, &states), None);
 
-        let dir = root.join(&newer).canonicalize().unwrap();
+        let dir = packages.join(&newer).canonicalize().unwrap();
         for invalid in [
             "../manifest.json",
             "%2e%2e/newtab.html",
@@ -881,7 +830,6 @@ mod tests {
             assert_eq!(newtab_page(&dir, &newer, invalid), None, "{invalid}");
         }
         assert_eq!(newtab_page(&dir, "not-an-extension-id", "pages/new%20tab.html"), None);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

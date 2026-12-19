@@ -1,0 +1,129 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Built-in names, form controls and ordinary HTML collections</title>
+<body>
+<form id="sample" name="신청">
+  <input name="length" id="길이">
+  <input name="item" id="항목">
+  <input name="constructor" id="생성">
+  <input name="확인" type="radio" value="예">
+  <input name="확인" type="radio" value="아니요">
+  <input name="0" id="숫자">
+  <input name="01" id="문자">
+  <input type="image" name="그림" alt="">
+  <select name="목록"><option name="첫째">A</option></select>
+  <div name="일반">test</div>
+</form>
+<input form="sample" name="외부">
+<script>
+"use strict";
+const rows = [];
+function check(name, test) {
+  try {
+    const result = test();
+    rows.push([name, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([name, 1, String(error)]);
+  }
+}
+const form = document.forms.신청;
+const fields = form.elements;
+const all = document.all;
+const inputs = document.getElementsByTagName("input");
+const byId = id => document.getElementById(id);
+for (const [kind, list] of [["inputs", inputs], ["form.elements", fields], ["all", all]]) {
+  check(kind + " numeric and noncanonical name access", () =>
+    list.namedItem("0") === byId("숫자") && list["01"] === byId("문자") && list[0] !== byId("숫자"));
+  check(kind + " built-in members still callable", () =>
+    typeof list.item === "function" && typeof list.length === "number" &&
+    list.namedItem("item") === byId("항목") && list.namedItem("length") === byId("길이") &&
+    list.namedItem("constructor") === byId("생성"));
+  check(kind + " hidden names have no own descriptor", () =>
+    ["item", "length", "constructor"].every(name =>
+      !Object.hasOwn(list, name) && Object.getOwnPropertyDescriptor(list, name) === undefined));
+  check(kind + " own keys contain visible names just once", () => {
+    const names = Object.getOwnPropertyNames(list);
+    const bad = names.filter(name => ["length", "item", "constructor"].includes(name));
+    return (bad.length === 0 && new Set(names).size === names.length &&
+      names.filter(name => name === "확인").length === 1) || JSON.stringify(names);
+  });
+}
+check("input names differ from arbitrary HTMLElement names", () =>
+  all.일반 === undefined && form.children.일반 === document.querySelector("div") &&
+  fields.일반 === undefined && all.외부 === fields.외부);
+check("form membership excludes image inputs", () =>
+  fields.그림 === undefined && inputs.그림 === all.그림);
+check("selected option remains writable by index", () => {
+  const options = fields.목록.options;
+  options[0] = new Option("B");
+  return options[0].text === "B" && options.namedItem("첫째") === null;
+});
+check("named radios use live group in form and ordinary list in all", () => {
+  const radios = fields.확인;
+  const pair = all.확인;
+  if (!(radios instanceof RadioNodeList) || radios.length !== 2 ||
+      !(pair instanceof HTMLCollection) || pair.length !== 2) return false;
+  radios.value = "예";
+  const second = radios[1];
+  second.name = "다른이름";
+  return radios.length === 1 && pair.length === 1 && fields.확인 === radios[0] &&
+    fields.다른이름 === second && radios[0].checked;
+});
+check("expando remains unique after matching name appears", () => {
+  inputs.나중 = "직접";
+  const child = document.createElement("input");
+  child.name = "나중";
+  form.append(child);
+  const keys = Object.getOwnPropertyNames(inputs);
+  return (keys.filter(k => k === "나중").length === 1 && inputs.나중 === "직접" &&
+          delete inputs.나중 && inputs.나중 === child) || JSON.stringify(keys);
+});
+check("empty name and id do not contribute keys", () => {
+  const empty = document.createElement("input");
+  empty.id = "";
+  empty.name = "";
+  form.append(empty);
+  return [inputs, fields, all].every(c =>
+    !Object.hasOwn(c, "") && c.namedItem("") === null && !Object.getOwnPropertyNames(c).includes(""));
+});
+check("enumeration avoids invoking prototype getters", () => {
+  const container = document.createElement("div");
+  container.innerHTML = '<input id="custom"><input id="plain">';
+  const list = container.children;
+  const prototype = Object.create(HTMLCollection.prototype, {
+    custom: {get() { throw new Error("accessor called during enumeration"); }}
+  });
+  const inherited = new Proxy(prototype, {
+    get(target, key, receiver) {
+      if (key === "custom") throw new Error("prototype get trap invoked");
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  Object.setPrototypeOf(list, inherited);
+  const names = Object.getOwnPropertyNames(list);
+  return !names.includes("custom") && names.includes("plain") &&
+    !Object.hasOwn(list, "custom") && list.namedItem("custom") === container.firstChild;
+});
+check("prototype errors propagate without corrupting the collection", () => {
+  const container = document.createElement("div");
+  container.innerHTML = '<input id="custom">';
+  const list = container.children;
+  const previous = Object.getPrototypeOf(list);
+  const error = new Error("prototype lookup");
+  function fail() { throw error; }
+  Object.setPrototypeOf(list, new Proxy(previous, {has: fail, getOwnPropertyDescriptor: fail}));
+  let caught;
+  try { Object.getOwnPropertyNames(list); } catch (e) { caught = e; }
+  finally { Object.setPrototypeOf(list, previous); }
+  return caught === error && list.custom === container.firstChild;
+});
+check("null prototype reveals names that otherwise shadow methods", () => {
+  const container = document.createElement("div");
+  container.innerHTML = '<input id="item">';
+  const list = container.children;
+  Object.setPrototypeOf(list, null);
+  return Object.hasOwn(list, "item") && list.item === container.firstChild &&
+    Object.getOwnPropertyNames(list).includes("item");
+});
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

@@ -1,0 +1,15 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<meta charset="utf-8">
+<title>동적 링크색</title>
+<style>
+body { margin: 28px; font: bold 22px/38px sans-serif; }
+a { display: block; }
+</style>
+<body link="#b82030">
+<a href="#notice">공지 사항</a>
+<a href="#contact" style="color:#156c42">문의하기</a>
+<a href="#account">회원 정보</a>
+<script>
+var initial = getComputedStyle(document.links[0]).color;
+document.linkColor = "#174b96";
+</script>

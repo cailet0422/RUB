@@ -116,6 +116,9 @@ version = "=0.9.0"
 [dependencies.url]
 version = "2.5"
 
+[dependencies.yuv]
+version = "=0.8.23"
+
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies.servo-media-gstreamer-render-unix]
 version = "=0.9.0"
 features = ["gl-egl"]

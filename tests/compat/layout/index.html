@@ -1,0 +1,106 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'">
+<title>RUB layout checks</title>
+<style>
+  html,body { margin:0; overflow:hidden; background:#f0f2f6 }
+  #probe { visibility:hidden; position:absolute; width:440px; top:0; left:0 }
+  #probe i { display:block; height:12px }
+  #probe .nested { & > i { width:77px } }
+  #probe .rel:has(> .active) { width:104px }
+  #probe .rel { width:46px }
+  #probe .ancestor-test { width:36px }
+  #probe .ancestor-test:has(:is(.outer .item)) { width:80px }
+  #probe .ancestor-test:has(:not(.outer .item)) { height:60px }
+  #probe .ancestor-test:has(:is([data-state="1"] .item)) { margin-left:20px }
+  #probe .ancestor-test:has(:is(#outer .item)) { margin-right:24px }
+  #probe .adjacent > i { width:18px }
+  #probe .adjacent > i:has(+ .active) { width:63px }
+  #probe .indexed + b { display:block; width:22px }
+  #probe .indexed:has(> :only-child) + b { width:68px }
+  #probe .indexed:has(> .active:nth-child(2)) + b { width:91px }
+  #probe .filtered > i { width:18px }
+  #probe .filtered > :nth-child(2 of .item) { width:52px }
+  #probe .parent > div { width:42px }
+  #probe .parent:has(input:checked) > div { width:63px }
+  #probe .parent:has([data-state=on]) > div { width:74px }
+  #probe .parent:has(+ .enabled) > div { width:87px }
+  #probe .base { width:14px }
+  @container card (min-width: 200px) { #probe .base { width:88px } }
+  @layer base, top;
+  @layer top { #probe .cascade { width:84px } }
+  @layer base { #probe .cascade { width:36px } }
+  /* Three fiducials align CSS and X11 coordinates independently of the browser UI. */
+  #origin, #axisX, #axisY { position:absolute; top:16px; left:16px; width:12px; height:12px }
+  #origin { background:#fe03f8 }
+  #axisX { background:#0bf4d1; left:496px }
+  #axisY { background:#eeb409; top:316px }
+  #phase { position:absolute; left:48px; top:16px; width:12px; height:12px }
+  #board > div { position:absolute }
+  #flex { left:24px; top:30px; width:152px; height:38px; display:flex; gap:12px }
+  #flex > i { background:#1569d4; flex:1 }
+  #flex > b { background:#18b875; flex:3 }
+  #grid { left:24px; top:84px; width:152px; height:74px; display:grid;
+          grid-template: "a a" 24px "b c" 40px / 42px 1fr; gap:10px }
+  #grid > b { grid-area:a; background:#c42255 }
+  #grid > i { grid-area:b; background:#1569d4 }
+  #grid > s { grid-area:c; background:#18b875 }
+  #clip { left:212px; top:30px; width:70px; height:58px;
+          background:#fc8626; overflow:hidden }
+  #clip i { display:block; width:88px; height:62px; transform:translate(24px,14px); background:#1569d4 }
+  #circle { left:316px; top:30px; width:72px; height:72px;
+            border-radius:50%; background:#c42255 }
+  #shape { left:420px; top:30px; width:72px; height:72px;
+           clip-path:inset(12px 20px); background:#18b875 }
+  #scroller { left:24px; top:182px; width:152px; height:100px; overflow:auto; background:#fc8626 }
+  #sticky { position:sticky; top:6px; height:26px; background:#c42255 }
+  #scroller > span { display:block; height:204px }
+  #stack { top:130px; left:212px; width:92px; height:72px; isolation:isolate }
+  #stack i, #stack b { position:absolute; width:60px; height:52px; background:#1569d4 }
+  #stack i { top:0; left:0; z-index:2; background:#c42255 }
+  #stack b { top:20px; left:30px; z-index:1 }
+  #responsive { left:334px; top:130px; width:72px; height:42px; background:#1569d4 }
+  @media (max-width: 900px) { #responsive { width:138px; background:#fc8626 } }
+  #positioned { top:224px; left:212px; width:100px; height:54px;
+                transform:translateX(20px); background:#1569d4 }
+  #positioned i { position:fixed; inset:10px 22px; background:#18b875 }
+  #zoomBox { left:342px; top:224px; width:150px }
+  #zoomBox i { display:block; zoom:1.5; width:64px; height:40px; background:#c42255 }
+  #vertical { left:520px; top:30px; writing-mode:vertical-rl; inline-size:92px; block-size:52px }
+  #vertical div { width:22px; height:92px; background:#1569d4 }
+  #vertical div + div { width:30px; background:#18b875 }
+  #documentFlow { position:absolute; top:148px; left:520px; width:144px; height:116px; border:0 }
+  #relation { left:24px; top:340px; width:70px; height:38px; background:#1569d4 }
+  #relation:has(> .hot) { background:#fc8626 }
+  #relation + div { left:114px; top:340px; width:70px; height:38px; background:#18b875 }
+  #relation:has(> .hot) + div { background:#c42255 }
+  #subgrid { left:224px; top:340px; width:224px; height:38px; display:grid;
+             grid-template-columns:40px 1fr 60px; gap:12px }
+  #subgrid > div { display:grid; grid-template-columns:subgrid; grid-column:1 / -1 }
+  #subgrid i { background:#1569d4 }
+  #subgrid b { background:#fc8626 }
+  #subgrid s { background:#18b875 }
+  #edgeGrid { left:480px; top:340px; width:132px; height:38px; display:grid;
+              grid-template-columns:42px 34px 40px; gap:8px; background:#fc8626 }
+  #edgeGrid > div { grid-column:1/-1; display:grid; grid-template-columns:subgrid }
+  #edgeGrid i { background:#1569d4 }
+  #flow { left:636px; top:340px; width:64px; height:38px; background:#fc8626 }
+  #flow > div { width:32px; height:38px; background:#18b875 }
+  #baseline { left:480px; top:400px; display:grid; grid-template:44px/80px; background:#fc8626 }
+  #baseline i { height:16px; background:#c42255; align-self:last baseline }
+</style>
+<div id="probe"></div>
+<div id="origin"></div><div id="axisX"></div><div id="axisY"></div><div id="phase"></div>
+<div id="board">
+  <div id="flex"><i></i><b></b></div>
+  <div id="grid"><b></b><i></i><s></s></div>
+  <div id="clip"><i></i></div><div id="circle"></div><div id="shape"></div>
+  <div id="scroller"><div id="sticky"></div><span></span></div>
+  <div id="stack"><i></i><b></b></div><div id="responsive"></div>
+  <div id="positioned"><i></i></div>
+  <div id="zoomBox"><i></i></div><div id="vertical"><div></div><div></div></div>
+  <iframe id="documentFlow" src="/vertical.html" title="Vertical document"></iframe>
+  <div id="relation"><span></span></div><div></div>
+  <div id="subgrid"><div><i></i><b></b><s></s></div></div>
+</div>
+<script src="/layout.js"></script>

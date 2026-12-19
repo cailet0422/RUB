@@ -11,7 +11,9 @@ use std::sync::Arc;
 use bytes::Bytes;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::image_cache::{ImageCache, PendingImageId};
-use net_traits::request::{Destination, InternalRequest, RequestBuilder, RequestId};
+use net_traits::request::{
+    CredentialsMode, Destination, InternalRequest, RequestBuilder, RequestId, RequestMode,
+};
 use net_traits::{FetchMetadata, FetchResponseMsg, NetworkError, ResourceFetchTiming};
 use servo_url::ServoUrl;
 
@@ -108,6 +110,7 @@ pub(crate) fn fetch_image_for_layout(
     cache: Arc<dyn ImageCache>,
 ) {
     let document = node.owner_document();
+    let anonymous_cors = cache.requires_layout_cors(id);
     let context = LayoutImageContext {
         id,
         cache,
@@ -124,6 +127,15 @@ pub(crate) fn fetch_image_for_layout(
     .destination(Destination::Image)
     .is_internal_request(is_internal_request)
     .with_global_scope(&global);
+    // CSS masks use anonymous CORS. Preserve the ordinary CSS image fetch
+    // path, including CSP checks, referrer policy and redirect validation.
+    let request = if anonymous_cors {
+        request
+            .mode(RequestMode::CorsMode)
+            .credentials_mode(CredentialsMode::CredentialsSameOrigin)
+    } else {
+        request
+    };
 
     // Even though https://github.com/w3c/csswg-drafts/issues/1088 has not been resolved,
     // if we don't make this blocking we experience a lot of flakiness in WPT tests. These

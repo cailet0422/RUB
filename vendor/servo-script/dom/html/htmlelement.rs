@@ -1172,6 +1172,30 @@ impl HTMLElement {
 }
 
 impl HTMLElementMethods<crate::DomTypeHolder> for HTMLElement {
+    fn AttributeStyleMap(
+        &self,
+        cx: &mut JSContext,
+    ) -> DomRoot<crate::dom::stylepropertymap::StylePropertyMap> {
+        let el = self.upcast::<Element>();
+        if let Some(cached) = el
+            .rare_data()
+            .as_ref()
+            .and_then(|d| d.attribute_style_map.get())
+        {
+            return cached;
+        }
+        let declaration = self.Style(cx);
+        let map = crate::dom::stylepropertymap::StylePropertyMap::new(
+            cx,
+            self.owner_window().upcast(),
+            &declaration,
+        );
+        el.ensure_rare_data(cx.no_gc())
+            .attribute_style_map
+            .set(Some(&*map));
+        map
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#the-style-attribute>
     fn Style(&self, cx: &mut JSContext) -> DomRoot<CSSStyleDeclaration> {
         self.style_decl.or_init(|| {
@@ -1584,7 +1608,8 @@ impl HTMLElementMethods<crate::DomTypeHolder> for HTMLElement {
         let window = self.owner_window();
         let (_, rect) = window.offset_parent_query(cx, node);
 
-        rect.origin.y.to_nearest_px()
+        self.upcast::<Element>()
+            .unzoom_pixels(rect.origin.y.to_f64_px())
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetleft>
@@ -1597,7 +1622,8 @@ impl HTMLElementMethods<crate::DomTypeHolder> for HTMLElement {
         let window = self.owner_window();
         let (_, rect) = window.offset_parent_query(cx, node);
 
-        rect.origin.x.to_nearest_px()
+        self.upcast::<Element>()
+            .unzoom_pixels(rect.origin.x.to_f64_px())
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetwidth>
@@ -1606,7 +1632,8 @@ impl HTMLElementMethods<crate::DomTypeHolder> for HTMLElement {
         let window = self.owner_window();
         let (_, rect) = window.offset_parent_query(cx, node);
 
-        rect.size.width.to_nearest_px()
+        self.upcast::<Element>()
+            .unzoom_pixels(rect.size.width.to_f64_px())
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetheight>
@@ -1615,7 +1642,8 @@ impl HTMLElementMethods<crate::DomTypeHolder> for HTMLElement {
         let window = self.owner_window();
         let (_, rect) = window.offset_parent_query(cx, node);
 
-        rect.size.height.to_nearest_px()
+        self.upcast::<Element>()
+            .unzoom_pixels(rect.size.height.to_f64_px())
     }
 
     /// <https://html.spec.whatwg.org/multipage/#the-innertext-idl-attribute>
@@ -2083,48 +2111,6 @@ impl HTMLElement {
                 _ => false,
             })
             .count() as u32
-    }
-
-    // https://html.spec.whatwg.org/multipage/#the-directionality.
-    // returns Some if can infer direction by itself or from child nodes
-    // returns None if requires to go up to parent
-    pub(crate) fn directionality(&self) -> Option<String> {
-        let element_direction = &self.Dir();
-
-        if element_direction == "ltr" {
-            return Some("ltr".to_owned());
-        }
-
-        if element_direction == "rtl" {
-            return Some("rtl".to_owned());
-        }
-
-        if let Some(input) = self.downcast::<HTMLInputElement>() &&
-            matches!(*input.input_type(), InputType::Tel(_))
-        {
-            return Some("ltr".to_owned());
-        }
-
-        if element_direction == "auto" {
-            if let Some(directionality) = self
-                .downcast::<HTMLInputElement>()
-                .and_then(|input| input.auto_directionality())
-            {
-                return Some(directionality);
-            }
-
-            if let Some(area) = self.downcast::<HTMLTextAreaElement>() {
-                return Some(area.auto_directionality());
-            }
-        }
-
-        // TODO(NeverHappened): Implement condition
-        // If the element's dir attribute is in the auto state OR
-        // If the element is a bdi element and the dir attribute is not in a defined state
-        // (i.e. it is not present or has an invalid value)
-        // Requires bdi element implementation (https://html.spec.whatwg.org/multipage/#the-bdi-element)
-
-        None
     }
 
     /// <https://html.spec.whatwg.org/multipage/#the-summary-element:activation-behaviour>

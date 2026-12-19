@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Live named properties in legacy HTML</title>
+<section hidden>
+  <object name="사진" id="설명"></object>
+  <embed name="사진" id="삽입">
+  <img id="사진" alt="">
+</section>
+<script>
+"use strict";
+const rows = [];
+function check(name, test) {
+  try {
+    const result = test();
+    rows.push([name, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([name, 1, String(error)]);
+  }
+}
+const section = document.querySelector("section");
+const obj = document.querySelector("object");
+const embed = document.querySelector("embed");
+const img = document.querySelector("img");
+const items = document.사진;
+check("Object exposes both names; embed exposes only name", () =>
+  document.설명 === obj && document.삽입 === undefined && document.embeds.삽입 === embed);
+check("Mixed named collection in document order", () =>
+  items instanceof HTMLCollection && items.length === 2 && items[0] === obj && items[1] === embed);
+check("Same name has different membership on document.all", () => {
+  const allItems = document.all.사진;
+  return allItems !== items && allItems.length === 3 && allItems[2] === img;
+});
+check("Object name and embed name reflect their attributes", () =>
+  obj.name === "사진" && embed.name === "사진" && obj.name === obj.getAttribute("name"));
+check("Image gains id visibility when named", () => {
+  img.name = "대체";
+  return items === document.사진 && items.length === 3 && items[2] === img;
+});
+check("Identity is preserved across reordering", () => {
+  section.prepend(img);
+  return items === document.사진 && items[0] === img && items[2] === embed;
+});
+check("The same object is counted only once", () => {
+  obj.id = "사진";
+  return document.설명 === undefined && items.length === 3 && items[1] === obj;
+});
+check("Removing names changes a collection to a singleton", () => {
+  embed.name = "";
+  img.removeAttribute("name");
+  return document.사진 === obj && items.length === 1 && items[0] === obj;
+});
+check("Last removal drops visibility but leaves the old reference live", () => {
+  section.replaceChildren();
+  return !("사진" in document) && items.length === 0;
+});
+check("Reinsertion revives previous references", () => {
+  embed.name = "사진";
+  section.append(embed, obj);
+  return items.length === 2 && items[0] === embed && document.사진[1] === obj;
+});
+check("Adoption separates the two document roots", () => {
+  const target = document.implementation.createHTMLDocument("");
+  target.body.append(obj);
+  return document.사진 === embed && target.사진 === obj && items.length === 1;
+});
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

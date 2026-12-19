@@ -17,4 +17,4 @@ interface SVGGradientElement : SVGElement {
   //[SameObject] readonly attribute SVGAnimatedEnumeration spreadMethod;
 };
 
-//SVGGradientElement includes SVGURIReference;
+SVGGradientElement includes SVGURIReference;

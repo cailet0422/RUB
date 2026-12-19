@@ -4,7 +4,6 @@
 
 //! Utilities for the implementation of JSAPI proxy handlers.
 
-use std::ffi::CString;
 use std::ops::{Deref, DerefMut};
 use std::os::raw::c_char;
 use std::ptr;
@@ -20,11 +19,13 @@ use js::jsapi::{
     DOMProxyShadowsResult, GetObjectRealmOrNull, GetRealmPrincipals, GetStaticPrototype,
     Handle as RawHandle, HandleId as RawHandleId, HandleObject as RawHandleObject,
     HandleValue as RawHandleValue, HandleValueArray, IsWeakMapObject, IsWindowProxy,
-    JS_IsDeadWrapper, JSErrNum, JSFunctionSpec, JSITER_HIDDEN, JSITER_OWNONLY, JSITER_SYMBOLS,
+    JS_IsDeadWrapper, JSCLASS_DELAY_METADATA_BUILDER, JSCLASS_EMULATES_UNDEFINED,
+    JSCLASS_IS_PROXY, JSCLASS_RESERVED_SLOTS_SHIFT, JSClass, JSClass_NON_NATIVE, JSErrNum,
+    JSFunctionSpec, JSITER_HIDDEN, JSITER_OWNONLY, JSITER_SYMBOLS,
     JSObject, JSPROP_READONLY, JSPropertySpec, JSString,
     MutableHandleIdVector as RawMutableHandleIdVector,
     MutableHandleObject as RawMutableHandleObject, ObjectOpResult, PropertyDescriptor,
-    SetDOMProxyInformation, SymbolCode, jsid,
+    ProxyClassExtension, ProxyClassOps, ProxyObjectOps, SetDOMProxyInformation, SymbolCode, jsid,
 };
 use js::jsid::SymbolId;
 use js::jsval::{ObjectValue, UndefinedValue};
@@ -32,7 +33,7 @@ use js::realm::{AutoRealm, CurrentRealm};
 use js::rust::wrappers2::{
     AppendToIdVector, Call, GetObjectProto, GetRealmKeyObject, GetWeakMapEntry, GetWellKnownSymbol,
     JS_AlreadyHasOwnPropertyById, JS_AtomizeAndPinString, JS_DefineFunctions, JS_DefineProperties,
-    JS_DefinePropertyById, JS_DeletePropertyById, JS_ValueToSource, JS_WrapObject, JS_WrapValue,
+    JS_DefinePropertyById, JS_DeletePropertyById, JS_ValueToId, JS_ValueToSource, JS_WrapObject, JS_WrapValue,
     NewWeakMapObject, RUST_INTERNED_STRING_TO_JSID, RUST_JSID_IS_VOID, SetDataPropertyDescriptor,
     SetPropertyIgnoringNamedGetter, SetWeakMapEntry, int_to_jsid,
 };
@@ -53,6 +54,65 @@ use crate::principals::ServoJSPrincipalsRef;
 use crate::reflector::DomObject;
 use crate::str::DOMString;
 
+/// HTMLAllCollection has [[IsHTMLDDA]]. Only this proxy class should emulate
+/// undefined, including across compartments and in optimized JavaScript.
+/// Mirrors SpiderMonkey's PROXY_CLASS_DEF. Slot zero holds the DOM object.
+pub(crate) static HTML_ALL_CLASS: JSClass = JSClass {
+    name: c"HTMLAllCollection".as_ptr(),
+    flags: JSClass_NON_NATIVE |
+        JSCLASS_IS_PROXY |
+        JSCLASS_DELAY_METADATA_BUILDER |
+        JSCLASS_EMULATES_UNDEFINED |
+        (1 << JSCLASS_RESERVED_SLOTS_SHIFT),
+    cOps: unsafe { &ProxyClassOps },
+    spec: ptr::null(),
+    ext: unsafe { &ProxyClassExtension },
+    oOps: unsafe { &ProxyObjectOps },
+};
+
+pub(crate) extern "C" fn html_all_is_callable(_: *mut JSObject) -> bool {
+    true
+}
+
+/// <https://html.spec.whatwg.org/multipage/#the-htmlallcollection-interface>
+///
+/// # Safety
+/// SpiderMonkey supplies the current context, rooted callee, and arguments
+/// for the duration of the call. The JS receiver is intentionally ignored.
+pub(crate) unsafe extern "C" fn call_html_all<D: DomTypes>(
+    cx: *mut RawJSContext,
+    proxy: RawHandleObject,
+    args: *const js::jsapi::CallArgs,
+) -> bool {
+    use crate::codegen::GenericBindings::HTMLAllCollectionBinding::HTMLAllCollection_Binding::HTMLAllCollectionMethods;
+
+    let mut ok = false;
+    js::panic::wrap_panic(&mut || {
+        // SAFETY: These three pointers are supplied by the proxy call trap.
+        let mut cx = unsafe { JSContext::from_ptr(NonNull::new(cx).unwrap()) };
+        let args = unsafe { &*args };
+        let Ok(collection) = (unsafe {
+            crate::conversions::root_from_object::<D::HTMLAllCollection>(&mut cx, proxy.get())
+        }) else {
+            return;
+        };
+        let arg = unsafe { HandleValue::from_raw(args.get(0)) };
+        let key = if arg.get().is_undefined() {
+            None
+        } else {
+            let Ok(name) = DOMString::from_js_string(&mut cx, arg) else {
+                // Leave the ToString exception pending.
+                return;
+            };
+            Some(name)
+        };
+        let result = collection.Item(&mut cx, key);
+        result.to_jsval(&mut cx, unsafe { MutableHandleValue::from_raw(args.rval()) });
+        ok = true;
+    });
+    ok
+}
+
 /// In WindowProxy and ProxyObject, the second slot is reserved for the
 /// cross-origin property holder weak map. This is a weak map between the realm
 /// and a property holder which stores objects that are used in cross origin
@@ -68,8 +128,6 @@ pub(crate) unsafe extern "C" fn shadow_check_callback(
     object: RawHandleObject,
     id: RawHandleId,
 ) -> DOMProxyShadowsResult {
-    // TODO: support OverrideBuiltins when #12978 is fixed.
-
     // SAFETY: it is safe to construct a JSContext from engine hook.
     let mut cx = unsafe { JSContext::from_ptr(NonNull::new(cx).unwrap()) };
     let cx = &mut cx;
@@ -90,7 +148,15 @@ pub(crate) unsafe extern "C" fn shadow_check_callback(
         }
     }
 
-    // Our expando, if any, didn't shadow, so we're not shadowing at all.
+    // Form controls and data-* attributes can start or stop shadowing
+    // prototype properties without changing the shape of the expando.
+    // Route these lookups through the dynamic trap even after JIT warmup.
+    use crate::codegen::PrototypeList::ID;
+    if unsafe { crate::conversions::get_dom_class(object.get()) }.is_ok_and(|class| {
+        matches!(class.interface_chain[class.depth as usize], ID::HTMLFormElement | ID::DOMStringMap)
+    }) {
+        return DOMProxyShadowsResult::Shadows;
+    }
     DOMProxyShadowsResult::DoesntShadow
 }
 
@@ -103,6 +169,96 @@ pub fn init() {
             ptr::null(),
         );
     }
+}
+
+/// Test for an ordinary own property without invoking the collection's getters.
+pub(crate) fn has_expando_property(
+    cx: &mut JSContext,
+    proxy: HandleObject,
+    id: HandleId,
+) -> Result<bool, ()> {
+    rooted!(&in(cx) let mut expando = ptr::null_mut::<JSObject>());
+    get_expando_object(proxy, expando.handle_mut());
+    let mut found = false;
+    if !expando.is_null() &&
+        !unsafe { JS_AlreadyHasOwnPropertyById(cx, expando.handle(), id, &mut found) }
+    {
+        return Err(());
+    }
+    Ok(found)
+}
+
+/// <https://webidl.spec.whatwg.org/#legacy-platform-object-set>
+///
+/// Read-only collections use ordinary assignment with named getters ignored.
+/// This allows a separate receiver to shadow a name, but preserves read-only
+/// indexed descriptors and ordinary properties on the collection itself.
+///
+/// # Safety
+/// SpiderMonkey supplies a live context, rooted handles and a writable result
+/// for the duration of this proxy trap.
+pub(crate) unsafe extern "C" fn set_collection_property<const DATASET: bool>(
+    cx: *mut RawJSContext,
+    proxy: RawHandleObject,
+    id: RawHandleId,
+    value: RawHandleValue,
+    receiver: RawHandleValue,
+    result: *mut ObjectOpResult,
+) -> bool {
+    let mut ok = false;
+    js::panic::wrap_panic(&mut || {
+        // SAFETY: the context and handles belong to the current proxy trap.
+        let mut cx = unsafe { JSContext::from_ptr(NonNull::new(cx).unwrap()) };
+        let proxy = unsafe { HandleObject::from_raw(proxy) };
+        let id = unsafe { HandleId::from_raw(id) };
+        let receiver = unsafe { HandleValue::from_raw(receiver) };
+        let value = unsafe { HandleValue::from_raw(value) };
+        rooted!(&in(cx) let mut own_desc = PropertyDescriptor::default());
+        // A DOMStringMap has only a named setter. On direct assignment invoke
+        // it before inherited setters, including Object.prototype.__proto__.
+        if DATASET && (id.is_string() || id.is_int()) &&
+            receiver.get().is_object() && receiver.get().to_object() == proxy.get()
+        {
+            // SAFETY: this dispatches the generated defineProperty trap with
+            // a rooted data descriptor built from the original input value.
+            ok = unsafe {
+                SetDataPropertyDescriptor(own_desc.handle_mut(), value, 0);
+                JS_DefinePropertyById(&mut cx, proxy, id, own_desc.handle(), result)
+            };
+            return;
+        }
+        rooted!(&in(cx) let mut holder = ptr::null_mut::<JSObject>());
+        if !DATASET && crate::utils::get_array_index_from_id(id).is_some() {
+            holder.set(proxy.get());
+        } else {
+            get_expando_object(proxy, holder.handle_mut());
+        }
+        let mut is_none = true;
+        if !holder.is_null() &&
+            !JS_GetOwnPropertyDescriptorById(
+                &mut cx,
+                holder.handle(),
+                id,
+                own_desc.handle_mut(),
+                &mut is_none,
+            )
+        {
+            return;
+        }
+        // SAFETY: all inputs are rooted until the underlying operation returns.
+        ok = unsafe {
+            SetPropertyIgnoringNamedGetter(
+                &mut cx,
+                proxy,
+                id,
+                value,
+                receiver,
+                (!is_none).then(|| own_desc.handle()),
+                result,
+            )
+        };
+    });
+    ok
 }
 
 /// Defines an expando on the given `proxy`.
@@ -399,7 +555,7 @@ pub(crate) fn is_accessor_descriptor(d: &PropertyDescriptor) -> bool {
 }
 
 /// <https://tc39.es/ecma262/#sec-isdatadescriptor>
-fn is_data_descriptor(d: &PropertyDescriptor) -> bool {
+pub(crate) fn is_data_descriptor(d: &PropertyDescriptor) -> bool {
     d.hasWritable_() || d.hasValue_()
 }
 
@@ -1033,17 +1189,52 @@ where
         }
 
         if let Some(properties) = config.supported_named_properties {
+            // Collections and forms expose only visible names after indices.
+            // Form controls can also shadow properties on the prototype.
+            use crate::codegen::PrototypeList::ID;
+            let class = crate::conversions::get_dom_class(proxy.get());
+            let collection = class.is_ok_and(|class| {
+                matches!(class.interface_chain[0], ID::HTMLCollection | ID::HTMLAllCollection)
+            });
+            let form = class.is_ok_and(|class| {
+                class.interface_chain[class.depth as usize] == ID::HTMLFormElement
+            });
             for name in properties(unwrapped_proxy, &mut cx) {
-                let cstring = CString::new(name).unwrap();
-                let jsstring = JS_AtomizeAndPinString(&cx, cstring.as_ptr());
-                rooted!(&in(cx) let rooted = jsstring);
-                rooted!(&in(cx) let mut rooted_jsid: jsid);
-                RUST_INTERNED_STRING_TO_JSID(
-                    &mut cx,
-                    rooted.handle().get(),
-                    rooted_jsid.handle_mut(),
-                );
-                AppendToIdVector(props, rooted_jsid.handle());
+                // Names come from markup or script. Preserve non-Latin characters
+                // and embedded NULs without permanently pinning arbitrary atoms.
+                rooted!(&in(cx) let mut value = UndefinedValue());
+                name.to_jsval(&mut cx, value.handle_mut());
+                rooted!(&in(cx) let mut id: jsid);
+                if !JS_ValueToId(&mut cx, value.handle(), id.handle_mut()) {
+                    return false;
+                }
+                if collection || form {
+                    if crate::utils::get_array_index_from_id(id.handle()).is_some() {
+                        continue;
+                    }
+                    match has_expando_property(&mut cx, proxy, id.handle()) {
+                        Err(()) => return false,
+                        Ok(true) => continue,
+                        Ok(false) => {},
+                    }
+                }
+                if collection {
+                    let mut inherited = false;
+                    if !crate::utils::has_property_on_prototype(
+                        &mut cx,
+                        proxy,
+                        id.handle(),
+                        &mut inherited,
+                    ) {
+                        return false;
+                    }
+                    if inherited {
+                        continue;
+                    }
+                }
+                if !AppendToIdVector(props, id.handle()) {
+                    return false;
+                }
             }
         }
 

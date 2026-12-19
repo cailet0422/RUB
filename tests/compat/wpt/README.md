@@ -1,0 +1,34 @@
+# 웹 플랫폼 테스트로 렌더링 비교하기
+
+RUB와 Chromium에서 [Web Platform Tests](https://github.com/web-platform-tests/wpt/tree/985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d)의 같은 페이지를 엽니다. 이 폴더에는 목록과 실행기만 있습니다. 원본 테스트의 라이선스와 파일별 고지를 따르세요.
+
+* `cases.txt`는 CSS 2 표와 인라인 배치, 글쓰기 방향, 컨테이너 쿼리, 그리드, 스크롤, DOM, 인코딩, 애니메이션 등을 다룹니다. 스크립트 4,775쪽과 참조 화면 1,821쌍을 합한 6,596개 항목입니다.
+* `typed.txt`는 CSS Typed OM 전용 355쪽입니다. 기본 목록과 두 항목이 겹치므로 결과를 별도 집계합니다.
+* 첫 번째 경로는 검사할 파일이고 선택적인 두 번째 경로는 같은 브라우저로 열었을 때 화면이 일치해야 할 참조 파일입니다. 1열 항목은 WPT의 `testharness.js`로 실행합니다.
+
+## 재현
+
+Linux에서 Python 3.11 이상, Pillow의 X11 화면 캡처, Xvfb, xauth, xdotool, 한글 글꼴과 각 실행 파일의 런타임이 필요합니다. Debian 13의 테스트 환경은 [의존성 목록](../../../packaging/linux/dependencies.sh)을 참고하세요. 저장소 루트에서 시작합니다. WPT 전체 체크아웃은 별도의 넉넉한 디스크 공간을 사용합니다.
+
+```bash
+git init /tmp/rub-wpt
+git -C /tmp/rub-wpt fetch --depth=1 https://github.com/web-platform-tests/wpt.git 985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d
+git -C /tmp/rub-wpt checkout --detach FETCH_HEAD
+git -C /tmp/rub-wpt rev-parse HEAD
+python3 -B tests/compat/wpt/run.py target/release/rub --root /tmp/rub-wpt \
+  --batch-size 128 --continue-on-error --save /tmp/rub-pairs --json /tmp/rub.json
+python3 -B tests/compat/wpt/run.py /usr/bin/chromium --chromium --root /tmp/rub-wpt \
+  --batch-size 128 --continue-on-error --save /tmp/chromium-pairs --json /tmp/chromium.json
+python3 -B tests/compat/wpt/report.py /tmp/rub.json /tmp/chromium.json --json /tmp/paired.json
+```
+
+브라우저마다 동일한 실행 인수를 사용합니다. `--suite tests/compat/wpt/typed.txt`를 두 실행 명령에 추가하면 Typed OM을 별도로 검사합니다. `--match 'css/css2|css/CSS2'`나 `--limit 10`으로 좁힐 수 있습니다. 결과 JSON은 다른 이름으로 남기세요. 브라우저가 중단되면 `--continue-on-error`는 해당 항목을 기록하고 새 프로필로 이어갑니다. 이때 전체 목록을 마쳐도 종료 코드는 2입니다. 실행기 오류나 연속적인 시작 실패는 중단합니다. `--resume`은 바이너리와 목록 등이 동일한 직전 체크포인트에서 재개합니다. 완료 여부와 세부 실패 수는 JSON에서 확인합니다.
+
+`--root`에는 고정 리비전의 파일 트리 또는 같은 경로와 원문을 담은 읽기 전용 SQLite 캐시를 넣습니다. 캐시의 `files(path TEXT PRIMARY KEY, sha TEXT, body BLOB)`에서 경로는 저장소 루트 기준이며 `sha`는 원본 Git blob 식별자입니다. 캐시는 검증한 데이터만 사용하세요. 실행기가 다른 리비전을 내려받거나 작업 트리의 변경을 되돌리지 않습니다.
+
+## 판정과 범위
+
+* 127.0.0.1의 임시 서버에서 테스트를 제공하고 프로필과 X11 화면을 격리합니다. 시각 비교는 DPR 1에서 512×420의 두 프레임을 한 화면에 놓습니다. 글꼴 준비와 화면 갱신 두 번을 기다리고 100ms 뒤 해당 쌍의 표시를 확인합니다. 이후 80ms 간격으로 읽은 화면 두 장이 일치해야 비교합니다. 전부 흰색이거나 안정화하지 못한 쌍은 성공에서 제외합니다.
+* 픽셀은 **각 브라우저에서 테스트와 해당 참조**를 비교합니다. RGB가 한 픽셀이라도 다르면 불일치입니다. 글꼴 힌팅, 스크롤바, 안티앨리어싱, 촬영 시점의 영향도 받습니다. `pixelMismatchMaxDelta2`는 채널별 오차가 최대 2인 불일치 수로, 전체 불일치에 포함됩니다.
+* 스크립트는 800×600 프레임에서 실행합니다. `testharnessreport.js`를 로컬 수집기로 대체합니다. `report.py`는 경로, 테스트 이름, 같은 이름의 등장 순서를 기준으로 두 결과를 맞춥니다. API 부재로 등록도 되지 않은 검사를 잡아내기 위해 한쪽에서만 보고한 수와 실행기 오류, 페이지 단위 결과를 함께 보여줍니다. 404 발생 여부는 독립 지표입니다. 의도된 실패 요청도 포함됩니다.
+* 정적 리소스, 일부 인코딩 응답 등 제한된 조건만 제공합니다. WPT의 임의 서버 프로그램은 실행하지 않습니다. 다중 출처, 수동 조작, WebDriver, 브라우저 권한, 외부 서비스와 장시간 부하에 의존하는 시험은 대체로 제외했습니다. 프레임 크기, 로컬 CSP, 미지원 응답 규칙의 영향이 있으므로 전체 웹 호환률이나 공식 인증으로 해석할 수 없습니다.

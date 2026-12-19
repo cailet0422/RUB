@@ -80,6 +80,11 @@ pub(crate) struct MediaFrameRenderer {
     old_frame: Option<ImageKey>,
     very_old_frame: Option<ImageKey>,
     current_frame_holder: Option<FrameHolder>,
+    // The holder already owns the latest raw bytes for drawImage and WebGPU.
+    // Never queue a second copy just because the document has not painted yet.
+    pending_raw_frame: bool,
+    // A first frame can have exactly the dimensions announced by metadata.
+    last_layout_frame: Option<(ImageKey, bool)>,
     /// <https://html.spec.whatwg.org/multipage/#poster-frame>
     poster_frame: Option<MediaFrame>,
 }
@@ -100,6 +105,8 @@ impl MediaFrameRenderer {
             old_frame: None,
             very_old_frame: None,
             current_frame_holder: None,
+            pending_raw_frame: false,
+            last_layout_frame: None,
             poster_frame: None,
         }
     }
@@ -114,6 +121,48 @@ impl MediaFrameRenderer {
 
     pub(crate) fn current_frame_holder(&self) -> Option<&FrameHolder> {
         self.current_frame_holder.as_ref()
+    }
+
+    pub(crate) fn has_pending_raw_frame(&self) -> bool {
+        self.pending_raw_frame
+    }
+
+    /// A stable raw image key can be repainted without rebuilding layout. Keep
+    /// the original path for external textures and all poster transitions.
+    pub(crate) fn frame_needs_layout(&mut self, show_poster: bool) -> bool {
+        let layout_frame = self.current_frame.map(|frame| (frame.image_key, show_poster));
+        std::mem::replace(&mut self.last_layout_frame, layout_frame) != layout_frame ||
+            self.current_frame_holder
+                .as_ref()
+                .is_some_and(|holder| holder.1.is_gl_texture())
+    }
+
+    /// Called from the script thread before generating a document frame.
+    /// The renderer lock serializes this with AddImage, DeleteImage and reset.
+    pub(crate) fn flush_pending_raw_frame(&mut self) -> bool {
+        if !std::mem::take(&mut self.pending_raw_frame) {
+            return false;
+        }
+        let (Some(current), Some(holder)) = (self.current_frame, &self.current_frame_holder)
+        else {
+            return false;
+        };
+        let descriptor = ImageDescriptor::new(
+            current.width,
+            current.height,
+            ImageFormat::BGRA8,
+            ImageDescriptorFlags::empty(),
+        );
+        self.paint_api.update_images(
+            self.webview_id.into(),
+            smallvec::smallvec![ImageUpdate::UpdateImage(
+                current.image_key,
+                descriptor,
+                SerializableImageData::Raw(GenericSharedMemory::from_arc_vec(holder.1.get_data())),
+                None,
+            )],
+        );
+        true
     }
 
     pub(crate) fn setup(
@@ -182,6 +231,8 @@ impl MediaFrameRenderer {
         }
 
         self.current_frame_holder = None;
+        self.pending_raw_frame = false;
+        self.last_layout_frame = None;
 
         let mut updates = smallvec::smallvec![];
 
@@ -236,6 +287,7 @@ impl VideoFrameRenderer for MediaFrameRenderer {
             updates.push(ImageUpdate::DeleteImage(old_image_key));
         }
 
+        let mut defer_raw_frame = false;
         let descriptor = ImageDescriptor::new(
             frame.get_width(),
             frame.get_height(),
@@ -248,7 +300,13 @@ impl VideoFrameRenderer for MediaFrameRenderer {
                 if current_frame.width == frame.get_width() &&
                     current_frame.height == frame.get_height() =>
             {
-                if !frame.is_gl_texture() {
+                // Defer only raw-to-raw replacements of a live image key.
+                // External textures must retain their original lock semantics.
+                defer_raw_frame = !frame.is_gl_texture() &&
+                    self.current_frame_holder.as_ref().is_some_and(|holder| {
+                        holder.0 == FrameStatus::Unlocked && !holder.1.is_gl_texture()
+                    });
+                if !defer_raw_frame && !frame.is_gl_texture() {
                     updates.push(ImageUpdate::UpdateImage(
                         current_frame.image_key,
                         descriptor,
@@ -362,7 +420,9 @@ impl VideoFrameRenderer for MediaFrameRenderer {
                 ));
             },
         }
-        self.paint_api
-            .update_images(self.webview_id.into(), updates);
+        self.pending_raw_frame = defer_raw_frame;
+        if !defer_raw_frame || !updates.is_empty() {
+            self.paint_api.update_images(self.webview_id.into(), updates);
+        }
     }
 }

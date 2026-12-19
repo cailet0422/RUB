@@ -1,0 +1,488 @@
+"use strict";
+const byId = id => document.getElementById(id);
+const probe = byId("probe");
+const cases = [];
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const rect = el => el.getBoundingClientRect();
+const w = el => rect(el).width;
+const h = el => rect(el).height;
+const x = el => rect(el).left - rect(el.parentElement).left;
+const y = el => rect(el).top - rect(el.parentElement).top;
+const metrics = el => [x(el), y(el), w(el), h(el)];
+
+function sample(id, expected, read, tolerance = 0.1) {
+  let actual, ok = false;
+  try {
+    actual = read();
+    const same = (a, b) => Array.isArray(b)
+      ? Array.isArray(a) && a.length === b.length && b.every((item, i) => same(a[i], item))
+      : typeof b === "number" ? Number.isFinite(a) && Math.abs(a - b) <= tolerance : a === b;
+    ok = same(actual, expected);
+  } catch (err) {
+    actual = String(err);
+  }
+  cases.push({id, expected, actual, ok});
+}
+
+function box(style, content = "", name = "") {
+  const el = document.createElement("div");
+  el.className = name;
+  el.style.cssText = style;
+  el.innerHTML = content;
+  probe.replaceChildren(el);
+  return el;
+}
+
+function subgrids() {
+  const parent = "display:grid;width:224px;grid-template-columns:40px 1fr 60px;gap:12px;";
+  const child = "display:grid;grid-template-columns:subgrid;grid-column:1/-1;";
+  const contents = "<i></i><i></i><i></i>";
+  const grid = (style = "", items = contents, rootStyle = "") =>
+    box(parent + rootStyle, '<div style="' + child + style + '">' + items + '</div>').firstChild;
+  const columns = el => Array.from(el.children, item => [x(item),w(item)]);
+  sample("grid.subgrid-span", [[0,100],[112,60]], () =>
+    columns(grid("grid-column:2/-1", "<i></i><i></i>")));
+  sample("grid.subgrid-reversed-range", [[0,100],[112,60]], () =>
+    columns(grid("grid-column:-1/2", "<i></i><i></i>")));
+  sample("grid.subgrid-rows", [52,28,100,38], () => {
+    const el = grid("grid-row:1/-1;grid-template-rows:subgrid", '<b style="grid-area:2/2"></b>',
+      "grid-template-rows:22px 38px;row-gap:6px");
+    return metrics(el.firstChild);
+  });
+  sample("grid.subgrid-nested", [[0,40],[52,100],[164,60]], () =>
+    columns(grid("", '<div style="' + child + '">' + contents + '</div>').firstChild));
+  sample("grid.subgrid-empty", ["subgrid [] [] [] []",224], () => {
+    const el = grid("", "");
+    return [getComputedStyle(el).gridTemplateColumns,w(el)];
+  });
+  sample("grid.subgrid-mutate", [40,70,40], () => {
+    const el = grid();
+    return [40,70,40].map(first => {
+      el.parentElement.style.gridTemplateColumns = first + "px 1fr 60px";
+      return w(el.firstChild);
+    });
+  });
+  sample("grid.subgrid-resize", [100,160,100], () => {
+    const el = grid();
+    return [224,284,224].map(width => {
+      el.parentElement.style.width = width + "px";
+      return w(el.children[1]);
+    });
+  });
+  sample("grid.subgrid-rtl", [[184,40],[72,100],[0,60]], () =>
+    columns(grid("", contents, "direction:rtl")));
+  sample("grid.subgrid-opposite", [[164,60],[52,100],[0,40]], () =>
+    columns(grid("direction:rtl")));
+  sample("grid.subgrid-padding", [[4,36],[52,100],[164,56]], () =>
+    columns(grid("padding:0 4px")));
+  sample("grid.subgrid-gap", [[0,46],[46,112],[158,66]], () =>
+    columns(grid("column-gap:0")));
+  sample("grid.subgrid-parent-names", [[52,100]], () => columns(
+    grid("", '<i style="grid-column:middle/last"></i>', "grid-template-columns:40px [middle] 1fr [last] 60px")));
+  sample("grid.subgrid-local-names", ["subgrid [] [middle] [last] []",[[52,100]]], () => {
+    const el = grid("grid-template-columns:subgrid [] [middle] [last]",
+      '<i style="grid-column:middle/last"></i>');
+    return [getComputedStyle(el).gridTemplateColumns,columns(el)];
+  });
+  sample("grid.subgrid-zero-track", [[0,0],[12,140],[164,60]], () =>
+    columns(grid("", contents, "grid-template-columns:0 1fr 60px")));
+  sample("grid.subgrid-implicit", [80,0], () => {
+    const el = box("display:grid;width:80px", '<div style="' + child + '"><i></i></div>');
+    return [w(el.firstChild.firstChild), x(el.firstChild.firstChild)];
+  });
+}
+
+function extended() {
+  const single = "display:grid;grid-template-columns:subgrid;grid-column:1/-1;";
+  const tracks = "display:grid;width:96px;grid-template-columns:20px 40px 30px;gap:3px";
+  const sub = (parent = tracks, style = "", content = "<i></i>") =>
+    box(parent, '<div style="' + single + style + '">' + content + '</div>').firstChild;
+  sample("grid.subgrid-clamp", [[66,30],[0,20],[23,73],[0,63],[66,30],[66,30],[0,96]], () => {
+    const child = sub().firstChild;
+    return ["17","-15","2/15","-15/-2","20/6","x","1/-1"].map(line => {
+      child.style.gridColumn = line;
+      return [x(child),w(child)];
+    });
+  });
+  sample("grid.subgrid-row-clamp", [[66,30],[0,20],[23,73],[0,63]], () => {
+    const child = sub(tracks + ";grid-template-rows:20px 40px 30px",
+      "grid-template-rows:subgrid;grid-row:1/-1", "<div></div>").firstChild;
+    return ["17","-15","2/15","-15/-2"].map(line => {
+      child.style.gridRow = line;
+      return [y(child),h(child)];
+    });
+  });
+  sample("grid.subgrid-limits", [[0,1],[1,1],[127,1],[1023,1]], () =>
+    [1,2,128,1024].map(count => {
+      const child = sub("display:grid;grid-template-columns:repeat(" + count + ",1px)",
+        "", '<i style="grid-column:32767"></i>').firstChild;
+      return [x(child),w(child)];
+    }));
+  sample("grid.subgrid-large-gap", [0,400], () => {
+    const child = sub("display:grid;width:400px;grid-template-columns:repeat(13,1fr)",
+      "gap:10rem", '<i style="grid-column:1/-1"></i>').firstChild;
+    return [x(child),w(child)];
+  });
+  sample("grid.subgrid-stretch-auto", [[0,65],[68,65],[136,65]], () =>
+    Array.from(sub("display:grid;width:201px;grid-template-columns:auto auto auto;" +
+      "justify-content:stretch;gap:3px", "", "<i></i><i></i><i></i>").children,
+      item => [x(item),w(item)]));
+  sample("grid.subgrid-stretch-self", [[10,10,80,80],[20,20,40,40]], () => {
+    const grid = sub("display:grid;grid-template:100px/100px;width:100px",
+      "grid-template-rows:subgrid;margin:10px;padding:10px;border:10px solid;place-self:end",
+      "<div></div>");
+    return [metrics(grid),metrics(grid.firstChild)];
+  });
+  for (const attribute of ["align-self","align-items"]) {
+    sample("grid.last-baseline-" + attribute, [52,18], () => {
+      const grid = box("display:grid;grid-template:70px/100px", '<i style="height:18px"></i>');
+      const item = grid.firstChild;
+      (attribute === "align-items" ? grid : item).style.setProperty(attribute,"last baseline");
+      return [y(item),h(item)];
+    });
+  }
+  sample("has.outer-ancestor",
+    [[36,60,"0px","0px"],[80,0,"20px","24px"],[36,60,"0px","0px"]], () => {
+      const root = box("", '<div class="ancestor-test"><div class="item"></div></div>');
+      const card = root.firstChild;
+      return ["","outer",""].map(value => {
+        root.className = root.id = value;
+        root.dataset.state = value ? "1" : "0";
+        const style = getComputedStyle(card);
+        return [w(card),h(card),style.marginLeft,style.marginRight];
+      });
+    });
+  for (const position of ["static","relative","absolute"]) {
+    sample("logical.flow-switch-" + position,
+      [[80,55,0,0,12],[55,80,31,17,0],[55,80,0,24,0],[80,55,0,0,12]], () => {
+        const root = box("inline-size:80px;block-size:55px;position:" + position,
+          '<div style="width:24px;height:12px"></div><div style="width:14px;height:18px"></div>');
+        return ["horizontal-tb","vertical-rl","vertical-lr","horizontal-tb"].map(value => {
+          root.style.writingMode = value;
+          return [w(root),h(root),x(root.firstChild),x(root.lastChild),y(root.lastChild)];
+        });
+      });
+  }
+  sample("logical.vertical-percentages", [[60,0,60,20],[60,0,60,25],[60,0,60,20]], () => {
+    const root = box("width:120px;writing-mode:vertical-rl",
+      '<div style="width:50%;height:25%"></div>');
+    return [80,100,80].map(height => {
+      root.style.height = height + "px";
+      return metrics(root.firstChild);
+    });
+  });
+  byId("board").insertAdjacentHTML("beforeend",
+    '<div id="edgeGrid"><div><i></i></div></div>' +
+    '<div id="flow"><div></div></div><div id="baseline"><i></i></div>');
+}
+
+function geometry() {
+  sample("flex.grow-gap", [80, 92, 160], () => {
+    const {children: [a,b]} = box("display:flex;width:252px;gap:12px",
+      '<i style="flex:1"></i><i style="flex:2"></i>');
+    return [w(a),x(b),w(b)];
+  });
+  sample("flex.shrink", [116.667, 83.333], () => {
+    const el = box("display:flex;width:200px", '<i style="flex:0 1 150px"></i><i style="flex:0 2 150px"></i>');
+    return Array.from(el.children, w);
+  });
+  sample("flex.wrap-order", [0, 20, 56, 0], () => {
+    const el = box("display:flex;flex-wrap:wrap;width:120px;gap:8px 6px",
+      '<i style="order:1;width:50px"></i><i style="width:50px"></i><i style="width:50px"></i>');
+    const [a,,c] = el.children;
+    return [x(a), y(a), x(c), y(c)];
+  });
+  sample("grid.fractional", [60, 54, 108, 132], () => {
+    const el = box("display:grid;width:240px;grid-template-columns:60px 1fr minmax(20px,2fr);gap:9px",
+      "<i></i><i></i><i></i>");
+    return [...Array.from(el.children,w), x(el.lastChild)];
+  });
+  sample("grid.auto-fit", [100, 100], () => {
+    const el = box("display:grid;width:210px;grid-template-columns:repeat(auto-fit,minmax(50px,1fr));gap:10px",
+      "<i></i><i></i>");
+    return Array.from(el.children,w);
+  });
+  sample("grid.subgrid-columns", [61, 67, 110, 183, 35], () => {
+    const el = box("display:grid;width:218px;grid-template-columns:61px 2fr 35px;gap:6px",
+      '<div style="grid-column:1/-1;display:grid;grid-template-columns:subgrid"><i></i><i></i><i></i></div>');
+    const [a,b,c] = el.firstChild.children;
+    return [w(a),x(b),w(b),x(c),w(c)];
+  });
+  subgrids();
+  sample("container.named-resize", [88, 14, 88], () => {
+    const el = box("width:220px;container:card / inline-size", '<i class="base"></i>');
+    return [220,160,240].map(width => { el.style.width = width + "px"; return w(el.firstChild); });
+  });
+  sample("container.units", [55, 110], () => {
+    const el = box("width:220px;container-type:inline-size", '<i style="width:25cqw"></i><i style="width:50cqi"></i>');
+    return Array.from(el.children,w);
+  });
+  sample("cascade.nesting", 77, () => w(box("", "<i></i>", "nested").firstChild));
+  sample("cascade.layers", 84, () => w(box("", "", "cascade")));
+  sample("selector.has-static", [true,104], () => {
+    const el = box("", '<i class="active"></i>', "rel");
+    return [el.matches(":has(> .active)"), w(el)];
+  });
+  sample("selector.has-live", [46,104,46], () => {
+    const el = box("", "<i></i>", "rel");
+    return ["","active",""].map(name => { el.firstChild.className = name; return w(el); });
+  });
+  sample("selector.has-sibling", [18,63,18], () => {
+    const el = box("", "<i></i><i></i>", "adjacent");
+    return ["","active",""].map(name => { el.lastChild.className = name; return w(el.firstChild); });
+  });
+  sample("selector.has-sibling-insert", [18,63,18], () => {
+    const el = box("", "<i></i><i></i>", "adjacent");
+    const first = el.firstChild;
+    const before = w(first);
+    const inserted = document.createElement("i");
+    inserted.className = "active";
+    el.insertBefore(inserted, el.lastChild);
+    const after = w(first);
+    inserted.remove();
+    return [before, after, w(first)];
+  });
+  sample("selector.has-indexed-subject", [22,68,91,68,22], () => {
+    const el = box("", '<div class="indexed"></div><b></b>');
+    const parent = el.firstChild;
+    const read = () => w(el.lastChild);
+    const results = [read()];
+    parent.innerHTML = '<i class="active"></i>';
+    results.push(read());
+    parent.prepend(document.createElement("i"));
+    results.push(read());
+    parent.lastChild.remove();
+    results.push(read());
+    parent.replaceChildren();
+    return [...results, read()];
+  });
+  sample("selector.has-insert", [46,104,46], () => {
+    const el = box("", "", "rel");
+    const values = [w(el)];
+    el.innerHTML = '<i class="active"></i>';
+    values.push(w(el));
+    el.firstChild.remove();
+    return [...values, w(el)];
+  });
+  sample("selector.has-insert-deep", [42,74,42], () => {
+    const el = box("", "<span></span><div></div>", "parent");
+    const target = el.firstChild;
+    const before = w(el.lastChild);
+    target.innerHTML = '<i data-state="on"></i>';
+    const after = w(el.lastChild);
+    target.firstChild.remove();
+    return [before, after, w(el.lastChild)];
+  });
+  sample("selector.has-state", [42,63,42], () => {
+    const el = box("", '<span><input type="checkbox"></span><div></div>', "parent");
+    const input = el.querySelector("input");
+    return [false,true,false].map(v => { input.checked = v; return w(el.lastChild); });
+  });
+  sample("selector.has-descendant", [42,74,42], () => {
+    const el = box("", "<span><span><i></i></span></span><div></div>", "parent");
+    const target = el.querySelector("i");
+    return ["off","on","off"].map(v => { target.setAttribute("data-state", v); return w(el.lastChild); });
+  });
+  sample("selector.has-non-subject", [42,87,42], () => {
+    const el = box("", '<div class="parent"><div></div></div><div></div>');
+    return ["","enabled",""].map(name => { el.lastChild.className = name; return w(el.firstChild.firstChild); });
+  });
+  sample("selector.nth-of", [18,18,52], () => Array.from(box("",
+    '<i class="item"></i><i></i><i class="item"></i>', "filtered").children,w));
+  sample("selector.nth-of-live", [52,18,52], () => {
+    const el = box("", '<i class="item"></i><i></i><i class="item"></i>', "filtered");
+    return ["","item",""].map(name => { el.children[1].className = name; return w(el.lastChild); });
+  });
+  sample("selector.is-where", 61, () => {
+    const el = box("", "<i></i>");
+    const style = document.createElement("style");
+    style.textContent = "#probe :is(i){width:61px} #probe :where(i){width:12px}";
+    el.appendChild(style);
+    return w(el.firstChild);
+  });
+  sample("logical.rtl-margin", [132,48], () => {
+    const el = box("direction:rtl;width:200px", '<i style="inline-size:48px;margin-inline-start:20px"></i>');
+    return [x(el.firstChild),w(el.firstChild)];
+  });
+  sample("logical.vertical-rl", [44,100], () => {
+    const el = box("writing-mode:vertical-rl;inline-size:100px;block-size:44px");
+    return [w(el),h(el)];
+  });
+  sample("logical.vertical-flow", [52,92,30,0], () => {
+    const el = byId("vertical");
+    return [w(el),h(el),x(el.firstChild),x(el.lastChild)];
+  });
+  sample("logical.vertical-inline", true, () => {
+    const el = box("writing-mode:vertical-rl;font:16px monospace", "<span>abcdef</span>");
+    return h(el.firstChild) > 2 * w(el.firstChild);
+  });
+  sample("logical.vertical-lr", [42,96], () => {
+    const el = box("writing-mode:vertical-lr;inline-size:96px;block-size:42px");
+    return [w(el),h(el)];
+  });
+  sample("logical.vertical-style", [true,"vertical-rl"], () =>
+    [CSS.supports("writing-mode","vertical-rl"), getComputedStyle(byId("vertical")).writingMode]);
+  sample("logical.vertical-document", ["vertical-rl",52,92,30,0], () => {
+    const frame = byId("documentFlow").contentWindow;
+    const el = frame.document.querySelector("section");
+    return [frame.getComputedStyle(el).writingMode,w(el),h(el),x(el.firstChild),x(el.lastChild)];
+  });
+  sample("logical.vertical-switch", [[92,52],[52,92],[52,92]], () => {
+    const doc = byId("documentFlow").contentDocument;
+    const el = doc.querySelector("section");
+    return ["horizontal-tb","vertical-lr","vertical-rl"].map(mode => {
+      doc.documentElement.style.setProperty("writing-mode", mode);
+      return [w(el),h(el)];
+    });
+  });
+  sample("sizing.aspect-ratio", [160,100], () => {
+    const el = box("width:160px;aspect-ratio:8 / 5");
+    return [w(el),h(el)];
+  });
+  sample("sizing.border-box", [128,120,64,56,"128px","64px"], () => {
+    const el = box("box-sizing:border-box;width:128px;height:64px;padding:10px;border:4px solid");
+    const style = getComputedStyle(el);
+    return [w(el),el.clientWidth,h(el),el.clientHeight,style.width,style.height];
+  });
+  sample("sizing.clamp-var", 92, () => w(box("width:200px;--gap:8px",
+    '<i style="width:clamp(64px,calc(50% - var(--gap)),96px)"></i>').firstChild));
+  sample("sizing.css-zoom", [120, 60, 80], () => {
+    const el = box("zoom:1.5;width:80px;height:40px");
+    return [w(el),h(el),el.offsetWidth];
+  });
+  sample("sizing.nested-zoom", [200,60,100,60], () => {
+    const el = box("width:100px;zoom:2", '<div style="zoom:50%;width:60px"></div>');
+    return [w(el),w(el.firstChild),el.offsetWidth,el.firstChild.offsetWidth];
+  });
+  sample("sizing.live-zoom", [64,96,32,64], () => {
+    const el = box("width:64px");
+    return [1,1.5,0.5,1].map(value => { el.style.zoom = value; return w(el); });
+  });
+  sample("sizing.zoom-hit-test", true, () => document.elementFromPoint(427,260) === byId("zoomBox").firstChild);
+  sample("sizing.zoom-style", ["1.5","1.5",120], () => {
+    const el = box("width:80px");
+    el.style.setProperty("zoom","1.5");
+    return [el.style.zoom, el.style.getPropertyValue("zoom"), w(el)];
+  });
+  sample("sizing.zoom-box", [86,46,84,44,84,44], () => {
+    const el = box("zoom:2;width:80px;height:40px;padding:2px;border:1px solid");
+    return [el.offsetWidth,el.offsetHeight,el.clientWidth,el.clientHeight,el.scrollWidth,el.scrollHeight];
+  });
+  sample("sizing.zoom-position", [12,8,24,16], () => {
+    const el = box("zoom:2;position:relative", '<div style="position:absolute;left:12px;top:8px"></div>');
+    const child = el.firstChild;
+    return [child.offsetLeft,child.offsetTop,x(child),y(child)];
+  });
+  sample("sizing.current-zoom", [1.5,3,1], () => {
+    const el = box("zoom:1.5", '<div style="zoom:2"></div>');
+    const detached = document.createElement("div");
+    detached.style.setProperty("zoom","2");
+    return [el.currentCSSZoom, el.firstChild.currentCSSZoom, detached.currentCSSZoom];
+  });
+  sample("sizing.zoom-scroll", [50,20,100,40], () => {
+    const el = box("zoom:2;width:80px;height:40px;overflow:hidden",
+      '<div style="width:220px;height:110px"></div>');
+    el.scrollLeft = 50;
+    el.scrollTop = 20;
+    return [el.scrollLeft,el.scrollTop,-x(el.firstChild),-y(el.firstChild)];
+  });
+  sample("sizing.zoom-computed", ["80px","12px","8px"], () => {
+    const el = box("zoom:2;width:80px;font-size:12px;padding:8px");
+    const style = getComputedStyle(el);
+    return [style.width,style.fontSize,style.paddingLeft];
+  });
+  sample("sizing.zoom-grid", ["32px 64px","4px","12px"], () => {
+    const el = box("zoom:2;position:relative;top:4px;margin:12px;display:grid;width:96px;grid-template-columns:1fr 2fr");
+    const style = getComputedStyle(el);
+    return [style.gridTemplateColumns,style.top,style.marginLeft];
+  });
+  sample("sizing.zoom-line-height", ["20px","24px","20px"], () => {
+    const el = box("zoom:2;font-size:12px;line-height:20px",
+      '<div style="line-height:2"></div><div style="line-height:1lh"></div>');
+    return [el,el.firstChild,el.lastChild].map(item => getComputedStyle(item).lineHeight);
+  });
+  sample("sizing.zoom-border-keywords", ["1px","3px","5px","3px",92], () => {
+    const el = box("zoom:2;width:40px;border-style:solid;border-width:thin medium thick;outline:medium solid");
+    const s = getComputedStyle(el);
+    return [s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.outlineWidth,w(el)];
+  });
+  sample("sizing.zoom-initial", ["3px","3px",92,92], () => {
+    const el = box("zoom:2", '<div style="width:40px;border-style:solid"></div>' +
+      '<div style="width:40px;border-style:solid;border-width:initial"></div>');
+    return [getComputedStyle(el.firstChild).borderLeftWidth,
+      getComputedStyle(el.lastChild).borderLeftWidth,w(el.firstChild),w(el.lastChild)];
+  });
+  sample("sizing.zoom-scrollby", [52,28,78,42], () => {
+    const el = box("zoom:1.5;width:80px;height:40px;overflow:hidden",
+      '<div style="width:220px;height:110px"></div>');
+    el.scrollTo(44,18);
+    el.scrollBy({left:8,top:10});
+    return [el.scrollLeft,el.scrollTop,-x(el.firstChild),-y(el.firstChild)];
+  });
+  sample("position.absolute-inset", [20,8,170,80], () => metrics(box(
+    "position:relative;width:200px;height:100px", '<div style="position:absolute;inset:8px 10px 12px 20px"></div>').firstChild));
+  sample("position.fixed-transform", [22,10,56,34], () => metrics(byId("positioned").firstChild));
+  sample("transform.scale", [0,0,120,60], () => metrics(box("width:80px;height:40px;transform:scale(1.5);transform-origin:0 0")));
+  sample("transform.individual", [10,6,80,40], () => metrics(box(
+    "width:40px;height:20px;translate:10px 6px;scale:2;transform-origin:0 0")));
+  sample("scroll.clamp", [42,80,0], () => {
+    const el = box("height:80px;overflow:auto", '<div style="height:160px"></div>');
+    return [42,200,-2].map(value => { el.scrollTop = value; return el.scrollTop; });
+  });
+  sample("scroll.overflow-clip", 0, () => {
+    const el = box("height:80px;overflow:clip", '<div style="height:160px"></div>');
+    el.scrollTop = 30;
+    return el.scrollTop;
+  });
+  probe.replaceChildren();
+}
+
+async function stage(name) {
+  const paint = {initial:"8141ce", narrow:"f5713a", wide:"3178b0", zoom:"57d832", reset:"d82a2a"};
+  byId("relation").firstChild.className = ["narrow","zoom"].includes(name) ? "hot" : "";
+  if (location.hash === "#extended") {
+    const changed = ["narrow","zoom"].includes(name);
+    byId("edgeGrid").firstChild.firstChild.style.gridColumn = changed ? "-15" : "17";
+    byId("flow").style.writingMode = changed ? "vertical-lr" : "vertical-rl";
+  }
+  if (paint[name]) byId("phase").style.background = "#" + paint[name];
+  const response = await fetch("/results", {method:"POST", body:JSON.stringify({
+    stage:name, paint:paint[name], cases:cases.splice(0), viewport:[innerWidth,innerHeight,devicePixelRatio]
+  })});
+  if (!response.ok) throw Error("Harness stopped at " + name);
+}
+
+async function run() {
+  geometry();
+  if (location.hash === "#extended") extended();
+  byId("scroller").scrollTop = 60;
+  await wait(180);
+  sample("scroll.sticky", [60,6], () => [byId("scroller").scrollTop, y(byId("sticky"))]);
+  sample("grid.areas", [52,34,100,40], () => metrics(byId("grid").lastElementChild));
+  sample("clip.hit-test", false, () => byId("clip").contains(document.elementFromPoint(298,62)));
+  sample("stack.hit-test", true, () => document.elementFromPoint(254,162) === byId("stack").firstChild);
+  await stage("initial");
+  for (const name of ["narrow","wide","zoom","reset"]) {
+    // Window manager and page zoom notifications arrive independently of
+    // the server's response. Bound the wait without masking stale geometry.
+    const until = performance.now() + 3000;
+    const targetWidth = {narrow:760, wide:1260, zoom:1145, reset:1260}[name];
+    while (Math.abs(innerWidth - targetWidth) > 1 && performance.now() < until) await wait(40);
+    await wait(120);
+    sample("media." + name, name === "narrow" ? [true,138] : [false,72],
+      () => [matchMedia("(max-width: 900px)").matches, w(byId("responsive"))]);
+    sample("viewport." + name, [innerWidth,innerHeight], () => {
+      const el = box("width:100vw;height:100vh");
+      return [w(el),h(el)];
+    },1);
+    sample("viewport.dynamic-" + name, [innerWidth,innerHeight], () => {
+      const el = box("width:100dvw;height:100dvh");
+      return [w(el),h(el)];
+    },1);
+    await stage(name);
+  }
+  await stage("done");
+}
+
+window.addEventListener("load", () => run().catch(err =>
+  fetch("/results", {method:"POST", body:JSON.stringify({stage:"error",error:String(err)})})));

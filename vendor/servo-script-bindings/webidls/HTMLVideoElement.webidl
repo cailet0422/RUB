@@ -15,6 +15,9 @@ interface HTMLVideoElement : HTMLMediaElement {
 };
 
 partial interface HTMLVideoElement {
+  // https://w3c.github.io/media-playback-quality/
+  VideoPlaybackQuality getVideoPlaybackQuality();
+
   [Pref="media_testing_enabled"]
   attribute EventHandler onpostershown;
 };

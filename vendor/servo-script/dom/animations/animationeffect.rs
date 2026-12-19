@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::dom::bindings::root::MutNullableDom;
 use cssparser::Parser;
 use dom_struct::dom_struct;
+use js::context::NoGC;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::AnimationEffectBinding::{
     AnimationEffectMethods, ComputedEffectTiming, EffectTiming, FillMode, OptionalEffectTiming,
@@ -17,12 +19,13 @@ use script_bindings::root::Dom;
 use script_bindings::str::DOMString;
 use style::parser::Parse;
 use style::stylesheets::CssRuleType;
-use style::values::generics::easing::TimingKeyword;
+use style::values::generics::easing::{BeforeFlag, TimingKeyword};
 use style::values::specified::TimingFunction;
 use style_traits::{ParsingMode, ToCss};
 
 use crate::css::css::parser_context_for_document;
 use crate::dom::Window;
+use crate::dom::animation::Animation;
 use crate::dom::bindings::codegen::UnionTypes::UnrestrictedDoubleOrString;
 
 /// <https://drafts.csswg.org/web-animations-1/#animationeffect>
@@ -32,6 +35,7 @@ pub(crate) struct AnimationEffect {
 
     /// The window that this `AnimationEffect` was constructed in.
     window: Dom<Window>,
+    animation: MutNullableDom<Animation>,
 
     specified_timing_properties: DomRefCell<SpecifiedTimingProperties>,
 }
@@ -61,7 +65,7 @@ struct SpecifiedTimingProperties {
 
     /// <https://drafts.csswg.org/css-easing-2/#easing-function>
     #[no_trace]
-    easing_function: TimingFunction,
+    easing_function: style::values::computed::TimingFunction,
 }
 
 impl AnimationEffect {
@@ -69,25 +73,125 @@ impl AnimationEffect {
         Self {
             reflector: Reflector::new(),
             window: Dom::from_ref(window),
+            animation: Default::default(),
 
-            // The default values of the timing properties specified here don't matter.
-            // There is no way to construct a AnimationEffect without subsequently initializing them,
-            // even if they're not passed to the constructor.
             specified_timing_properties: DomRefCell::new(SpecifiedTimingProperties {
                 start_delay: Default::default(),
                 end_delay: Default::default(),
-                fill_mode: FillMode::None,
-                iteration_count: Default::default(),
+                fill_mode: FillMode::Auto,
+                iteration_count: 1.0,
                 iteration_start: Default::default(),
                 iteration_duration: IterationDurationOrAuto::Auto,
                 playback_direction: PlaybackDirection::Normal,
-                easing_function: TimingFunction::Keyword(TimingKeyword::Linear),
+                easing_function: style::values::computed::TimingFunction::Keyword(
+                    TimingKeyword::Linear,
+                ),
             }),
         }
     }
 
+    pub(crate) fn animation(&self) -> &MutNullableDom<Animation> {
+        &self.animation
+    }
+
     pub(crate) fn window(&self) -> &Window {
         &self.window
+    }
+
+    pub(crate) fn parse_easing(
+        document: &crate::dom::document::Document,
+        input: &DOMString,
+    ) -> Fallible<style::values::computed::TimingFunction> {
+        let url = document.url().into_url().into();
+        let context =
+            parser_context_for_document(document, CssRuleType::Style, ParsingMode::DEFAULT, &url);
+        let text = input.str();
+        let mut parser = Parser::new(&text);
+        parser
+            .parse_entirely(|p| TimingFunction::parse(&context, p))
+            .map(|easing| easing.to_computed_value_without_context())
+            .map_err(|_| Error::Type(c"Invalid animation easing".to_owned()))
+    }
+
+    // Time-based effects start at local zero. The delay positions the
+    // active interval relative to that origin, independently of the
+    // associated animation's start time on its document timeline.
+    const EFFECT_START_MS: f64 = 0.0;
+
+    fn active_duration(&self) -> f64 {
+        let timing = self.specified_timing_properties.borrow();
+        let duration = timing.iteration_duration.computed_value();
+        if duration == 0.0 || timing.iteration_count == 0.0 {
+            return 0.0;
+        }
+        duration * timing.iteration_count
+    }
+
+    pub(crate) fn end_time(&self) -> f64 {
+        let timing = self.specified_timing_properties.borrow();
+        (*timing.start_delay + self.active_duration() + *timing.end_delay)
+            .max(Self::EFFECT_START_MS)
+    }
+
+    /// Resolve the phase, fill, iteration and directed progress in order.
+    /// None is an out-of-effect sample, not the initial keyframe.
+    /// <https://drafts.csswg.org/web-animations-1/#calculating-the-transformed-progress>
+    pub(crate) fn progress(&self) -> Option<(f64, f64)> {
+        let animation = self.animation.get()?;
+        let time = animation.local_time()?;
+        let timing = self.specified_timing_properties.borrow();
+        let delay = *timing.start_delay;
+        let active = self.active_duration();
+        let end = self.end_time();
+        let start_boundary = delay.clamp(Self::EFFECT_START_MS, end);
+        let end_boundary = (delay + active).clamp(Self::EFFECT_START_MS, end);
+        let before = time < start_boundary || (time == start_boundary && animation.backwards());
+        let after = time > end_boundary || (time == end_boundary && !animation.backwards());
+        if (before && !matches!(timing.fill_mode, FillMode::Backwards | FillMode::Both))
+            || (after && !matches!(timing.fill_mode, FillMode::Forwards | FillMode::Both))
+        {
+            return None;
+        }
+        let elapsed = (time - delay).clamp(0.0, active);
+        let duration = timing.iteration_duration.computed_value();
+        let overall = *timing.iteration_start
+            + if duration > 0.0 {
+                elapsed / duration
+            } else if before {
+                0.0
+            } else {
+                timing.iteration_count
+            };
+        let mut simple = if overall.is_finite() {
+            overall.fract()
+        } else {
+            timing.iteration_start.fract()
+        };
+        if simple == 0.0 && elapsed == active && !before && timing.iteration_count != 0.0 {
+            simple = 1.0;
+        }
+        let iteration = if simple == 1.0 {
+            (overall.floor() - 1.0).max(0.0)
+        } else {
+            overall.floor()
+        };
+        let odd = iteration % 2.0 == 1.0;
+        let reversed = match timing.playback_direction {
+            PlaybackDirection::Normal => false,
+            PlaybackDirection::Reverse => true,
+            PlaybackDirection::Alternate => odd,
+            PlaybackDirection::Alternate_reverse => !odd,
+        };
+        let directed = if reversed { 1.0 - simple } else { simple };
+        let flag = if (before && !reversed) || (after && reversed) {
+            BeforeFlag::Set
+        } else {
+            BeforeFlag::Unset
+        };
+        let progress = timing
+            .easing_function
+            .calculate_output(directed, flag, 1e-7);
+        progress.is_finite().then_some((iteration, progress))
     }
 
     /// <https://drafts.csswg.org/web-animations-1/#update-the-timing-properties-of-an-animation-effect>
@@ -129,14 +233,14 @@ impl AnimationEffect {
                     } else {
                         Ok(IterationDurationOrAuto::Duration(*double))
                     }
-                },
+                }
                 UnrestrictedDoubleOrString::String(string) => {
                     if string == "auto" {
                         Ok(IterationDurationOrAuto::Auto)
                     } else {
                         Err(())
                     }
-                },
+                }
             })
             .transpose()
         else {
@@ -147,30 +251,11 @@ impl AnimationEffect {
 
         // Step 4. If the easing member of input exists but cannot be parsed using the <easing-function> production [CSS-EASING-1],
         // throw a TypeError and abort this procedure.
-        let Ok(easing) = input
+        let easing = input
             .easing
             .as_ref()
-            .map(|easing| {
-                let easing = easing.str();
-                let mut parser = Parser::new(&easing);
-
-                // None of these values should matter
-                let document = self.window.Document();
-                let urlextradata = document.url().into_url().into();
-                let parser_context = parser_context_for_document(
-                    &document,
-                    CssRuleType::Style,
-                    ParsingMode::DEFAULT,
-                    &urlextradata,
-                );
-                TimingFunction::parse(&parser_context, &mut parser).map_err(|_| ())
-            })
-            .transpose()
-        else {
-            return Err(Error::Type(
-                c"\"easing\" is not a valid timing function".to_owned(),
-            ));
-        };
+            .map(|v| Self::parse_easing(&self.window.Document(), v))
+            .transpose()?;
 
         // Step 5. Assign each member that exists in input to the corresponding timing property of effect as follows:
         // delay → start delay
@@ -260,6 +345,11 @@ impl AnimationEffectMethods<crate::DomTypeHolder> for AnimationEffect {
             specified_timing_properties.fill_mode
         };
 
+        let sample = self.progress();
+        let local = self
+            .animation
+            .get()
+            .and_then(|animation| animation.local_time());
         ComputedEffectTiming {
             parent: EffectTiming {
                 delay: specified_timing_properties.start_delay,
@@ -274,20 +364,24 @@ impl AnimationEffectMethods<crate::DomTypeHolder> for AnimationEffect {
                 iterationStart: specified_timing_properties.iteration_start,
                 iterations: specified_timing_properties.iteration_count,
             },
-            // FIXME: These are just placeholder values
-            endTime: None,
-            activeDuration: None,
-            localTime: None,
-            progress: None,
-            currentIteration: None,
+            startTime: Some(Self::EFFECT_START_MS),
+            endTime: Some(self.end_time()),
+            activeDuration: Some(self.active_duration()),
+            localTime: Some(local.and_then(Finite::new)),
+            progress: Some(sample.and_then(|(_, progress)| Finite::new(progress))),
+            currentIteration: Some(sample.map(|(iteration, _)| iteration)),
         }
     }
 
     /// <https://drafts.csswg.org/web-animations-1/#dom-animationeffect-updatetiming>
-    fn UpdateTiming(&self, timing: &OptionalEffectTiming) -> Fallible<()> {
+    fn UpdateTiming(&self, no_gc: &NoGC, timing: &OptionalEffectTiming) -> Fallible<()> {
         // > Updates the specified timing properties of this animation effect by performing the procedure
         // > to update the timing properties of an animation effect passing the timing parameter as input.
-        self.update_the_timing_properties(timing)
+        self.update_the_timing_properties(timing)?;
+        if let Some(animation) = self.animation.get() {
+            animation.refresh(no_gc);
+        }
+        Ok(())
     }
 }
 
@@ -311,10 +405,10 @@ impl From<IterationDurationOrAuto> for UnrestrictedDoubleOrString {
         match value {
             IterationDurationOrAuto::Auto => {
                 UnrestrictedDoubleOrString::String(DOMString::from_static("auto"))
-            },
+            }
             IterationDurationOrAuto::Duration(double) => {
                 UnrestrictedDoubleOrString::UnrestrictedDouble(double)
-            },
+            }
         }
     }
 }

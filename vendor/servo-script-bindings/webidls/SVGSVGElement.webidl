@@ -6,10 +6,10 @@
 [Exposed=Window]
 interface SVGSVGElement : SVGGraphicsElement {
 
-  //[SameObject] readonly attribute SVGAnimatedLength x;
-  //[SameObject] readonly attribute SVGAnimatedLength y;
-  //[SameObject] readonly attribute SVGAnimatedLength width;
-  //[SameObject] readonly attribute SVGAnimatedLength height;
+  [SameObject] readonly attribute SVGAnimatedLength x;
+  [SameObject] readonly attribute SVGAnimatedLength y;
+  [SameObject] readonly attribute SVGAnimatedLength width;
+  [SameObject] readonly attribute SVGAnimatedLength height;
 
   //attribute float currentScale;
   //[SameObject] readonly attribute DOMPointReadOnly currentTranslate;
@@ -22,15 +22,15 @@ interface SVGSVGElement : SVGGraphicsElement {
   //void deselectAll();
 
   //SVGNumber createSVGNumber();
-  //SVGLength createSVGLength();
+  SVGLength createSVGLength();
   //SVGAngle createSVGAngle();
-  //DOMPoint createSVGPoint();
-  //DOMMatrix createSVGMatrix();
-  //DOMRect createSVGRect();
+  DOMPoint createSVGPoint();
+  DOMMatrix createSVGMatrix();
+  DOMRect createSVGRect();
   //SVGTransform createSVGTransform();
   //SVGTransform createSVGTransformFromMatrix(DOMMatrixReadOnly matrix);
 
-  //Element getElementById(DOMString elementId);
+  Element? getElementById(DOMString elementId);
 
   // Deprecated methods that have no effect when called,
   // but which are kept for compatibility reasons.

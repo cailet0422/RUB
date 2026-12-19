@@ -210,6 +210,7 @@ mark.hl { background: var(--accent-soft); color: inherit; border-radius: 3px; pa
 .engine-panel > * + * { border-top: 1px solid var(--border); }
 .engine-panel summary { cursor: pointer; font-weight: 600; }
 .engine-panel .muted { font-size: 12px; }
+#notice-text { max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 monospace; user-select: text; }
 #gpu-status { margin-top: 4px; overflow-wrap: anywhere; }
 .engine-property { padding: 6px 0; }
 .engine-property > span + span { text-align: right; max-width: 65%; overflow-wrap: anywhere; }

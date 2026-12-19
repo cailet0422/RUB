@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>RUB legacy DOM integration</title>
+<iframe srcdoc="<!doctype html><body><b id='nested'></b>"></iframe>
+<script>
+"use strict";
+addEventListener("load", () => {
+  const rows = [];
+  function check(name, test) {
+    try {
+      const result = test();
+      rows.push([name, result === true ? 0 : 1, result === true ? "" : String(result)]);
+    } catch (error) {
+      rows.push([name, 1, String(error)]);
+    }
+  }
+  const all = document.all;
+  const doc = document.implementation.createHTMLDocument("");
+  const other = doc.all;
+  function add(tag, id, name) {
+    const node = doc.createElement(tag);
+    if (id !== undefined) node.id = id;
+    if (name !== undefined) node.setAttribute("name", name);
+    doc.body.append(node);
+    return node;
+  }
+  check("Distinct, stable identities", () => all === document.all && all !== other &&
+        other === doc.all && all instanceof HTMLAllCollection && !(all instanceof HTMLCollection));
+  check("HTMLDDA and nullish coalescing", () => !all && all == null && all == undefined &&
+        all !== undefined && all !== null && (all ?? 1) === all && typeof all === "undefined");
+  check("Repeated HTMLDDA checks", () => {
+    function classify(x) { return typeof x === "undefined" && !x && x == null; }
+    if (all === undefined || all === null) return false;
+    for (let i = 0; i < 20000; ++i) {
+      if (!classify(all) || classify(document.links) || classify(document)) return false;
+    }
+    return true;
+  });
+  check("Only all is callable", () => {
+    try { document.images(); } catch (e) { return e instanceof TypeError && all(0) === document.documentElement; }
+    return false;
+  });
+  check("Prototype and tag", () => Object.getPrototypeOf(all) === HTMLAllCollection.prototype &&
+        Object.prototype.toString.call(all) === "[object HTMLAllCollection]");
+  check("Same-origin frame has its own collection", () => {
+    const frame = document.querySelector("iframe").contentWindow;
+    const inner = frame.document.all;
+    return !inner && inner == null && typeof inner === "undefined" && inner !== all &&
+           inner instanceof frame.HTMLAllCollection && inner("nested") === frame.document.querySelector("b") &&
+           all.namedItem("nested") === null;
+  });
+  check("Name applies to permitted HTML elements", () => {
+    const tags = "a button embed form frame frameset iframe img input map meta object select textarea".split(" ");
+    const missing = tags.filter(tag => {
+      const node = add(tag, undefined, "name-" + tag);
+      return other.namedItem("name-" + tag) !== node;
+    });
+    return missing.length === 0 || missing.join(", ");
+  });
+  check("Other name attributes are ignored", () => {
+    const tags = "applet area div fieldset output param span video".split(" ");
+    const unexpected = tags.filter(tag => {
+      add(tag, undefined, "ignored-" + tag);
+      return other.namedItem("ignored-" + tag) !== null;
+    });
+    return unexpected.length === 0 || unexpected.join(", ");
+  });
+  check("One element matching id and name counts once", () => {
+    const node = add("input", "한글", "한글");
+    return other.한글 === node && other("한글") === node && other.item("한글") === node;
+  });
+  check("Mixed matches stay in tree order after mutation", () => {
+    const a = add("a", undefined, "mixed");
+    const b = add("div", "mixed");
+    const c = add("input", "mixed", "mixed");
+    const group = other.mixed;
+    if (group.length !== 3 || group[0] !== a || group[1] !== b || group[2] !== c) return false;
+    doc.body.insertBefore(c, a);
+    a.remove();
+    b.id = "changed";
+    if (group.length !== 1 || group[0] !== c || other.mixed !== c) return false;
+    c.remove();
+    return group.length === 0 && other.mixed === undefined;
+  });
+  check("Indexing follows replacement of the root", () => {
+    const fresh = document.implementation.createHTMLDocument("");
+    const collection = fresh.all, original = collection[0];
+    const updated = fresh.createElement("html");
+    fresh.replaceChild(updated, original);
+    return collection.length === 1 && collection[0] === updated && collection(1) === null;
+  });
+  check("Noncanonical digits are names", () => ["+1", "01", " 1", "1e0", "１", "4294967295"].every(key => {
+    const el = add("p", key);
+    return other(key) === el && other.item(key) === el && other[key] === el;
+  }));
+  check("Numeric id does not replace an index", () => {
+    const zero = add("p", "0");
+    const named = other.namedItem("0") === zero;
+    const indexed = other("0") === doc.documentElement;
+    const count = Object.getOwnPropertyNames(other).filter(x => x === "0").length;
+    return (named && indexed && count === 1) || JSON.stringify({named,indexed,count});
+  });
+  check("Direct call ignores this and overridden item method", () => {
+    const item = HTMLAllCollection.prototype.item;
+    try {
+      HTMLAllCollection.prototype.item = () => null;
+      return Reflect.apply(other, {}, [0]) === doc.documentElement;
+    } finally {
+      HTMLAllCollection.prototype.item = item;
+    }
+  });
+  check("ToString may mutate the document", () => {
+    let calls = 0;
+    const key = {toString() { ++calls; add("b", "new-node"); return "new-node"; }};
+    const found = other(key) === doc.getElementById("new-node");
+    return (found && calls === 1) || JSON.stringify({found,calls});
+  });
+  check("Omitted and undefined arguments differ from literal strings", () => {
+    const value = add("b", "undefined");
+    return other() === null && other(undefined) === null && other("undefined") === value &&
+           other.item() === null && other.item(undefined) === null && other.namedItem(undefined) === value;
+  });
+  check("Typed array and array arguments use ToString", () => {
+    const value = add("b", "23,42");
+    return other(Uint8Array.of(23, 42)) === value && other.item([23, 42]) === value;
+  });
+  check("ToString exceptions are preserved", () => {
+    const expected = new Error("test");
+    try { other({toString() { throw expected; }}); } catch (error) { return error === expected; }
+    return false;
+  });
+  check("Symbol arguments raise TypeError", () => {
+    try { other(Symbol()); } catch (error) { return error instanceof TypeError; }
+    return false;
+  });
+  check("Shadow descendants stay outside the collection", () => {
+    const host = add("div");
+    const shadow = host.attachShadow({mode:"open"});
+    const before = other.length;
+    shadow.innerHTML = '<input id="hidden-id" name="hidden-name">';
+    return other.length === before && other["hidden-id"] === undefined && other["hidden-name"] === undefined;
+  });
+  check("XML matches id and ignores non-HTML names", () => {
+    const xml = new DOMParser().parseFromString('<root><a id="item-id" name="link"/></root>', "text/xml");
+    return xml.all.length === 2 && xml.all("item-id") === xml.documentElement.firstChild && xml.all("link") === null;
+  });
+  check("Named properties are nonenumerable", () => Object.keys(other).length === other.length &&
+        Object.getOwnPropertyDescriptor(other, "한글").enumerable === false);
+  check("Unicode key enumeration does not duplicate id and name", () =>
+        Object.getOwnPropertyNames(other).filter(key => key === "한글").length === 1);
+  check("Embedded NUL survives DOM key enumeration", () => {
+    const key = "이\0름";
+    const element = add("a", key, key);
+    return other[key] === element && Object.getOwnPropertyNames(other).includes(key) &&
+           Object.getOwnPropertyNames(doc.getElementsByTagName("*")).includes(key);
+  });
+  check("Collection keeps detached document alive during allocation", () => {
+    function fromTemporaryDocument() {
+      const fresh = document.implementation.createHTMLDocument("");
+      fresh.body.innerHTML = '<input name="pair"><a id="pair"></a>';
+      return fresh.all;
+    }
+    const collection = fromTemporaryDocument();
+    const group = collection("pair");
+    for (let n = 0; n < 2500; ++n) {
+      const temp = collection("pair");
+      if (temp[1] !== group[1]) return false;
+    }
+    group[0].remove();
+    return group.length === 1 && collection("pair") === group[0] && group[0].localName === "a";
+  });
+  check("No native prototype changes on ordinary collections", () => {
+    const nodes = document.querySelectorAll("*");
+    const elements = document.getElementsByTagName("*");
+    return !!nodes && !!elements && typeof nodes === "object" && typeof elements === "object" &&
+      nodes.length === all.length && elements.length === all.length &&
+      Array.from(all).every((node, i) => node === nodes[i]);
+  });
+  parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+});
+</script>

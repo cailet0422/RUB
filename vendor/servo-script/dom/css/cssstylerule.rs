@@ -34,6 +34,7 @@ pub(crate) struct CSSStyleRule {
     #[no_trace]
     style_rule: RefCell<Arc<Locked<StyleRule>>>,
     style_declaration: MutNullableDom<CSSStyleDeclaration>,
+    style_map: MutNullableDom<super::stylepropertymap::StylePropertyMap>,
 }
 
 impl CSSStyleRule {
@@ -46,6 +47,7 @@ impl CSSStyleRule {
             css_grouping_rule: CSSGroupingRule::new_inherited(parent_rule, parent_stylesheet),
             style_rule: RefCell::new(stylerule),
             style_declaration: Default::default(),
+            style_map: Default::default(),
         }
     }
 
@@ -122,6 +124,13 @@ impl SpecificCSSRule for CSSStyleRule {
 }
 
 impl CSSStyleRuleMethods<crate::DomTypeHolder> for CSSStyleRule {
+    fn StyleMap(&self, cx: &mut JSContext) -> DomRoot<super::stylepropertymap::StylePropertyMap> {
+        self.style_map.or_init(|| {
+            let decl = self.Style(cx);
+            super::stylepropertymap::StylePropertyMap::new(cx, &self.global(), &decl)
+        })
+    }
+
     /// <https://drafts.csswg.org/cssom/#dom-cssstylerule-style>
     fn Style(&self, cx: &mut JSContext) -> DomRoot<CSSStyleDeclaration> {
         self.style_declaration.or_init(|| {

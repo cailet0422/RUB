@@ -8,8 +8,8 @@ interface SVGElement : Element {
 
   //[SameObject] readonly attribute SVGAnimatedString className;
 
-  //readonly attribute SVGSVGElement? ownerSVGElement;
-  //readonly attribute SVGElement? viewportElement;
+  readonly attribute SVGSVGElement? ownerSVGElement;
+  readonly attribute SVGElement? viewportElement;
 
   //attribute long tabIndex;
   //void focus();

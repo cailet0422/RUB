@@ -360,6 +360,8 @@ impl HTMLSlotElement {
             slottable.set_assigned_slot(cx.no_gc(), Some(self));
         }
 
+        self.upcast::<Element>().refresh_auto_direction(cx.no_gc());
+
         // If the `<slot>` element did not have assigned nodes before, be sure to clear
         // the style and layout data on the fallback content of the element.
         if !had_assigned_nodes && !slottables.is_empty() {

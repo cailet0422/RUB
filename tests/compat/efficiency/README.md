@@ -1,0 +1,101 @@
+# Rendering efficiency checks
+
+Run these probes on Linux with Python 3, Xvfb, xvfb-run, xauth and xdotool.
+The tab probe also needs Pillow with XCB support and permission to read the
+browser's `/proc` counters. Each run starts a temporary profile, a loopback
+HTTP server and a separate X11 display. The shared harness disables automatic
+updates, search suggestions and ad blocking.
+
+## Tab presentation
+
+```sh
+python3 -B tests/compat/efficiency/run.py target/release/rub
+python3 -B tests/compat/efficiency/run.py target/release/rub --software
+```
+
+Each page sets distinct document and inner scroll offsets. The foreground tab
+animates while the other pages remain hidden. The probe checks actual X11 pixels
+as it switches between tabs, resizes the window and closes all but the first tab.
+Use `--tabs`, `--scrollers` and `--frames` to change the workload. The defaults
+are three tabs, 24 scrollers per hidden page and 24 foreground animation steps.
+
+Both runs use software OpenGL under Xvfb. The default exercises RUB's GL
+compositor. The second also disables hardware acceleration in RUB to exercise
+its CPU presentation path.
+
+The JSON output reports process CPU time, elapsed time and minor page faults
+during the animation. In the default single-process configuration it also
+reports proportional set size (PSS) and anonymous resident memory in MiB.
+The idle readings before animation and after resize and closure are medians
+of the last three of five half-second samples. Peak values cover the animation
+and can miss brief allocations between the 80 ms samples. Other processes
+sharing library and executable pages affect PSS. Compare repeated runs on an
+idle machine with identical build settings and workload arguments.
+
+## Canvas 2D
+
+```sh
+python3 -B tests/compat/efficiency/canvas.py target/release/rub \
+  --bench --fonts --writes --transfer --incremental --crop --limits --json results.json
+python3 -B tests/compat/efficiency/canvas.py /usr/bin/chromium \
+  --chromium --bench --fonts --writes --transfer --incremental --crop
+```
+
+The tests compare exact pixel values and exceptions for HTML canvases and
+OffscreenCanvas. They exercise negative extents, clipped reads with transparent
+padding, dirty rectangles, cropped image drawing, independent readbacks,
+transformed clears, even-odd clips and drawing after a readback.
+The optional `--fonts` cases draw and redraw local text and a synthetic
+rectangular glyph from `tests/platform/axis.ttf` loaded via loopback HTTP,
+a data URL and an ArrayBuffer.
+With `--writes`, the page replaces every pixel while a transformed clip
+is active and verifies that subsequent draws still respect that clip.
+Use `--transfer` to check both putImageData overloads after transferring
+the backing buffer to another object.
+The `--incremental` checks combine partial clears, transparency and
+compositing with repeated pixel reads. The `--crop` checks compare every
+pixel of clipped drawImage calls, including negative source and destination
+dimensions. They also draw an uninitialized canvas using six composition modes.
+
+Use `--limits` only with RUB builds enforcing the canvas dimension and padded
+readback limits. This option includes extreme signed coordinates and checks
+that oversized requests fail before allocation.
+
+With `--bench`, the page warms up a 1536 × 1024 canvas and times three batches
+of 48 single-pixel reads from different positions. It reports all times and
+the median in milliseconds, and checks the pixel sum. Timing and memory
+statistics are diagnostic. The probes fail on functional errors.
+Combining `--bench` and `--writes` also times three batches of three full
+512 × 512 replacements. Each replacement follows a fill and ends with
+a single-pixel readback to wait for rendering.
+The `--incremental` benchmark uses the same 512 × 512 canvas and reads
+one pixel after each 12 × 12 update.
+
+The optional WPT suite uses the same pinned checkout or fixture database
+as the shared WPT runner. It contains 99 scripted pages for clearRect,
+getImageData, putImageData, drawImage and compositing. The large crash
+test is excluded. The pinned fixture database may omit the decorative
+`/html/canvas/images/background.png` referenced by the test stylesheet.
+Inspect the missing paths in the JSON separately from script assertions.
+
+```sh
+python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas.txt --json wpt-canvas.json
+```
+
+## Canvas web font retention
+
+```sh
+python3 -B tests/compat/efficiency/font_memory.py target/release/rub
+python3 -B tests/compat/efficiency/font_memory.py target/release/rub --measure-only
+```
+
+This probe uses `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` from
+Debian's fonts-dejavu-core package. It opens and closes three successive
+tabs in a single RUB process. Each tab loads 16 independent FontFace
+objects from copies of the same file and measures text. By default each
+tab also draws filled and stroked text. The control run skips drawing in
+the test tabs. Both warm up the built-in fonts before the first sample.
+
+Compare anonymous resident memory after each tab closes with the initial
+baseline. The script checks widths and pixel sums, and reports memory
+without imposing a threshold on allocator or operating system behavior.

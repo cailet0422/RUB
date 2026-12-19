@@ -43,10 +43,10 @@ gst-inspect-1.0 avdec_h266
 - Debian 계열에서 사용할 수 있는 패키지 예시는 다음과 같습니다. 실제 제공 버전과 플러그인은 배포판마다 다릅니다.
 
 ```sh
-apt install gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+apt install libdav1d7 gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
 # 소스 빌드에 필요한 GStreamer 개발 패키지
-apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
+apt install libdav1d-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
 ```
 
 Windows 설치와 RUB가 같은 GStreamer를 사용하는지 검사하려면 저장소 루트에서 아래와 같이 실행합니다. 다음 예시는 MSVC x64 1.26.11을 대상으로 합니다. 실제 설치한 버전에 맞추거나 `--expect-version`을 생략해 RUB가 보고한 버전과 비교하세요. Python 3과 같은 설치의 `gst-inspect-1.0`, `gst-launch-1.0`이 필요합니다. 이 스크립트는 플러그인 버전과 샘플 파일의 소프트웨어 디코딩을 확인합니다.
@@ -56,6 +56,8 @@ python packaging/media/verify_runtime.py target\release\rub.exe --expect-version
 ```
 
 ## 가속과 메모리
+
+AV1 소프트웨어 재생에 dav1d를 사용할 수 있습니다. Windows 설치 파일은 디코더와 플러그인을 포함합니다. Linux에서는 시스템에 `dav1ddec`가 없을 때 [RUB에 포함된 Rust 플러그인](dav1d-licenses.md)을 등록합니다. 이 플러그인은 시스템의 libdav1d 1.3 이상을 사용합니다.
 
 가속을 켜면 시스템 메모리로 원시 영상을 출력할 수 있는 하드웨어 디코더의 우선순위를 높입니다. 소프트웨어 후보를 유지하며 출력 능력을 확인할 수 없으면 플러그인 기본 순위를 따릅니다. `GST_PLUGIN_FEATURE_RANK` 환경 변수가 설정돼 있으면 가속 모드에서 사용자의 순위를 유지합니다. 비활성화된 플러그인을 강제로 켜지 않습니다.
 
@@ -69,7 +71,15 @@ Linux에서는 종료 중 충돌을 일으킬 수 있는 `va`와 `vaapi` 플러�
 
 플레이어의 버퍼링 목표는 16 MiB·2초이며, 입력 대기열은 8 MiB부터 데이터를 충분히 받았다는 신호를 보냅니다. 일반적인 오디오·비디오 범위 요청에서는 응답의 `Content-Length`가 8 MiB를 초과하거나 저장이 금지된 경우 재생 중 HTTP 캐시에 사본을 쌓지 않습니다. 개발자 도구 빌드, 무결성 검사, 사전 로드와 스크립트 요청은 이 최적화 대상에서 제외합니다. 이 설정은 브라우저 전체의 메모리 상한이 아닙니다.
 
+일반 재생과 MSE에서 시스템 메모리로 들어오는 8비트 I420·NV12와 10비트 I420·P010 영상을 Rust의 [yuv](yuv-license.md)로 BGRA에 직접 변환합니다. 색상 행렬과 범위, 각 평면의 행 간격을 읽으며 인터레이스와 미지원 형식은 GStreamer 변환기를 거칩니다. 이 경로는 8비트 화면 출력을 위한 것으로 HDR 명암과 색역을 보존하는 출력은 지원하지 않습니다. 원시 프레임을 복사하거나 변환한 뒤에는 디코더 버퍼를 즉시 반환하고, 외부 텍스처를 쓸 때만 원본을 유지합니다. 표시 대기열은 두 프레임으로 제한하며, 출력 시각을 50ms 넘게 지난 프레임은 건너뛸 수 있습니다.
+
+[기기별 검사 페이지](device/README.md)에서 동영상과 디코더를 확인할 수 있습니다. `video.getVideoPlaybackQuality()`는 디코더, 필터와 출력 단계에서 집계한 전체·누락 프레임 수를 반환합니다. 플러그인이 보고하지 않는 누락이나 운영체제의 최종 화면 합성 결과는 집계에 포함되지 않을 수 있습니다.
+
+재생 중인 4:2:0 영상의 BGRA 변환에는 플레이어별로 두 개의 프레임 버퍼를 번갈아 사용합니다. 다른 탭, 캔버스, WebGPU, 합성기 등에 참조가 남은 버퍼는 덮어쓰지 않습니다. 재사용을 위해 보관하는 버퍼 용량은 모든 플레이어를 합쳐 최대 64MiB입니다. 이 한도에는 디코더와 화면에 이미 전달된 프레임의 메모리는 포함되지 않습니다. 일시 정지, 버퍼링, 종료나 오류 시 캐시의 참조를 해제합니다. 해상도가 바뀌거나 다른 플레이어가 용량을 사용 중인 경우에는 일반 할당 경로를 사용합니다.
+
 ## 재현 방법
+
+[10비트 1080p와 4K 검사](../tests/media/highres/README.md)에서 AV1·H.265·H.266 샘플과 오프라인 검사 페이지를 생성할 수 있습니다.
 
 저장소 루트에서 실행합니다. 아래 검사는 전체 디코더가 필요하므로 일반 `cargo test`에서는 건너뜁니다. Servo는 프로세스 전역 서비스를 사용하므로 웹뷰 검사를 별도 명령으로 실행하세요.
 

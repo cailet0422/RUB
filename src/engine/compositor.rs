@@ -29,6 +29,53 @@ type Size = PhysicalSize<u32>;
 type Color = (u8, u8, u8, u8);
 type SoftwareSurface = softbuffer::Surface<Arc<Window>, Arc<Window>>;
 
+/// The software presenter reads each layer once and reuses it until a new
+/// paint. Keep the buffer in GL row order to combine flipping with conversion
+/// to the window's XRGB pixels. Captures still need a top-down RGBA image.
+struct SoftwareImage(RgbaImage);
+
+impl SoftwareImage {
+    fn read(context: &SoftwareRenderingContext, previous: Option<Self>) -> Option<Self> {
+        context.make_current().ok()?;
+        context.prepare_for_rendering();
+        let Size { width, height } = context.size();
+        // gleam computes the readback length in signed GLsizei units.
+        let len = i32::try_from(width.checked_mul(height)?.checked_mul(4)?).ok()? as usize;
+        let mut pixels = match previous {
+            Some(image) if image.0.dimensions() == (width, height) => image,
+            _ => {
+                let mut data = Vec::new();
+                data.try_reserve_exact(len).ok()?;
+                data.resize(len, 0);
+                Self(RgbaImage::from_raw(width, height, data)?)
+            }
+        };
+        let gl = context.gleam_gl_api();
+        // Match Servo's OSMesa workaround in Framebuffer::read_framebuffer_to_image.
+        gl.bind_vertex_array(0);
+        // Read directly to the tightly packed CPU buffer. gleam sets PACK_ALIGNMENT.
+        gl.bind_buffer(gl::PIXEL_PACK_BUFFER, 0);
+        gl.pixel_store_i(gl::PACK_ROW_LENGTH, 0);
+        gl.pixel_store_i(gl::PACK_SKIP_ROWS, 0);
+        gl.pixel_store_i(gl::PACK_SKIP_PIXELS, 0);
+        gl.read_pixels_into_buffer(
+            0,
+            0,
+            width as i32,
+            height as i32,
+            gl::RGBA,
+            gl::UNSIGNED_BYTE,
+            pixels.0.as_mut(),
+        );
+        // An unsuccessful read must never display cached pixels.
+        (gl.get_error() == gl::NO_ERROR).then_some(pixels)
+    }
+
+    fn capture(&self) -> RgbaImage {
+        image::imageops::flip_vertical(&self.0)
+    }
+}
+
 enum Presenter {
     Window(Rc<WindowRenderingContext>),
     Software(RefCell<SoftwareSurface>),
@@ -106,7 +153,7 @@ pub(super) struct Layer {
     dirty: Cell<bool>,
     painted: Cell<bool>,
     background: Cell<Color>,
-    software_image: RefCell<Option<RgbaImage>>,
+    software_image: RefCell<Option<SoftwareImage>>,
     pub(super) ime: Cell<Option<ImeField>>,
     pub(super) activation: Activation,
     pub(super) control_owner: Cell<Option<WebViewId>>,
@@ -325,8 +372,11 @@ impl Compositor {
             if layer.dirty.replace(false) {
                 layer.view.paint();
                 layer.painted.set(true);
-                if matches!(self.presenter, Presenter::Software(_)) {
-                    layer.software_image.replace(layer.target.read());
+                if let Target::Software(context) = &*layer.target {
+                    let previous = layer.software_image.take();
+                    layer
+                        .software_image
+                        .replace(SoftwareImage::read(context, previous));
                 }
             }
         }
@@ -340,8 +390,7 @@ impl Compositor {
                 if size != parent.size() {
                     parent.resize(size);
                 }
-                // Servo's blitter clears the currently bound draw buffer first.
-                // Always bind the window, especially after the last view painted.
+                // Bind the window before clearing uncovered pixels.
                 parent.prepare_for_rendering();
                 let gl = parent.gleam_gl_api();
                 gl.disable(gl::SCISSOR_TEST);
@@ -491,7 +540,7 @@ impl Layer {
     }
 
     pub(super) fn frame_ready(&self) {
-        // Servo signals all views using the same painter, including hidden ones.
+        // Visibility can change between the paint notification and redraw.
         if self.visible() && !self.dirty.replace(true) && !self.owner.occluded.get() {
             self.owner.window.request_redraw();
         }
@@ -522,7 +571,11 @@ impl Layer {
         }
         match &*self.target {
             Target::Offscreen(_) => self.target.read(),
-            Target::Software(_) => self.software_image.borrow().clone(),
+            Target::Software(_) => self
+                .software_image
+                .borrow()
+                .as_ref()
+                .map(SoftwareImage::capture),
         }
     }
 
@@ -609,7 +662,7 @@ fn copy_layer(
     size: Size,
     rect: DeviceIntRect,
     bg: Color,
-    image: Option<&RgbaImage>,
+    image: Option<&SoftwareImage>,
 ) {
     let window = DeviceIntRect::from_origin_and_size(
         DeviceIntPoint::zero(),
@@ -618,14 +671,15 @@ fn copy_layer(
     let Some(clip) = rect.intersection(&window) else {
         return;
     };
-    let image =
-        image.filter(|image| image.dimensions() == (rect.width() as u32, rect.height() as u32));
+    let image = image
+        .map(|image| &image.0)
+        .filter(|image| image.dimensions() == (rect.width() as u32, rect.height() as u32));
     let width = clip.width() as usize;
     for y in clip.min.y..clip.max.y {
         let offset = y as usize * size.width as usize + clip.min.x as usize;
         let row = &mut buffer[offset..offset + width];
         if let Some(image) = image {
-            let start = ((y - rect.min.y) as usize * rect.width() as usize
+            let start = ((rect.max.y - 1 - y) as usize * rect.width() as usize
                 + (clip.min.x - rect.min.x) as usize)
                 * 4;
             let rgba = &image.as_raw()[start..start + width * 4];
@@ -760,8 +814,15 @@ mod tests {
             1.,
             size,
         );
-        let bytes: Vec<u8> = (1u8..=9).flat_map(|i| [0x20, i, 0xff, 0xff]).collect();
-        let image = RgbaImage::from_raw(3, 3, bytes).unwrap();
+        // A 3x3 GL readback with distinct channels and rows, bottom first.
+        let bytes: Vec<u8> = [7, 8, 9, 4, 5, 6, 1, 2, 3]
+            .into_iter()
+            .flat_map(|i| [0x20, i, 0xff, 0xff])
+            .collect();
+        let image = SoftwareImage(RgbaImage::from_raw(3, 3, bytes).unwrap());
+        let capture = image.capture();
+        assert_eq!(capture.get_pixel(0, 0).0, [0x20, 1, 0xff, 0xff]);
+        assert_eq!(capture.get_pixel(2, 2).0, [0x20, 9, 0xff, 0xff]);
         let mut buffer = [0; 12];
         copy_layer(&mut buffer, size, rect, (0, 0, 0, 0), Some(&image));
         assert_eq!(
@@ -784,7 +845,7 @@ mod tests {
             1.,
             size,
         );
-        let image = RgbaImage::new(1, 1);
+        let image = SoftwareImage(RgbaImage::new(1, 1));
         let mut buffer = [0; 2];
         copy_layer(&mut buffer, size, rect, (33, 34, 35, 255), Some(&image));
         assert_eq!(buffer, [0x212223; 2]);

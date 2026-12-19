@@ -9,16 +9,19 @@ use html5ever::{LocalName, Prefix};
 use js::rust::HandleObject;
 use stylo_dom::ElementState;
 
+use crate::dom::bindings::codegen::Bindings::SVGStopElementBinding::SVGStopElementMethods;
 use crate::dom::bindings::inheritance::Castable;
-use crate::dom::bindings::root::DomRoot;
+use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::document::Document;
 use crate::dom::node::Node;
 use crate::dom::node::virtualmethods::VirtualMethods;
+use crate::dom::svg::svganimatednumber::{NumberPart, SVGAnimatedNumber};
 use crate::dom::svg::svgelement::SVGElement;
 
 #[dom_struct]
 pub(crate) struct SVGStopElement {
     svgelement: SVGElement,
+    offset: MutNullableDom<SVGAnimatedNumber>,
 }
 
 impl SVGStopElement {
@@ -28,6 +31,7 @@ impl SVGStopElement {
         document: &Document,
     ) -> SVGStopElement {
         SVGStopElement {
+            offset: Default::default(),
             svgelement: SVGElement::new_inherited_with_state(
                 ElementState::empty(),
                 local_name,
@@ -56,5 +60,19 @@ impl SVGStopElement {
 impl VirtualMethods for SVGStopElement {
     fn super_type(&self) -> Option<&dyn VirtualMethods> {
         Some(self.upcast::<SVGElement>() as &dyn VirtualMethods)
+    }
+}
+
+impl SVGStopElementMethods<crate::DomTypeHolder> for SVGStopElement {
+    fn Offset(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedNumber> {
+        self.offset.or_init(|| {
+            SVGAnimatedNumber::new(
+                cx,
+                self.upcast(),
+                LocalName::from("offset"),
+                NumberPart::Offset,
+                0.0,
+            )
+        })
     }
 }

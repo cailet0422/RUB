@@ -5,6 +5,8 @@
 pub mod audio_decoder;
 pub mod audio_sink;
 pub mod audio_stream_reader;
+mod color;
+mod frame_cache;
 mod datachannel;
 pub mod media_stream;
 mod media_stream_source;

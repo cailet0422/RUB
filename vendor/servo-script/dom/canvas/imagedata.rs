@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::borrow::Cow;
 use std::vec::Vec;
 
 use dom_struct::dom_struct;
@@ -77,6 +76,35 @@ impl ImageData {
         } else {
             Self::Constructor(cx, global, None, width, height, &settings)
         }
+    }
+
+    /// Initialize a clipped read in the final JS buffer. Every pixel
+    /// outside the canvas must remain transparent black, on all four sides.
+    pub(crate) fn from_canvas_crop(
+        cx: &mut JSContext,
+        global: &GlobalScope,
+        size: Size2D<u32>,
+        destination: Rect<u32>,
+        snapshot: &Snapshot,
+    ) -> Fallible<DomRoot<ImageData>> {
+        let image = Self::new(cx, global, size.width, size.height, None)?;
+        // The new typed array is still private and no JS can run during the copy.
+        let mut array = image
+            .data
+            .get_typed_array()
+            .map_err(|_| Error::InvalidState(None))?;
+        let bytes = array
+            .as_mut_slice_safe(cx.no_gc())
+            .ok_or(Error::InvalidState(None))?;
+        pixels::copy_rgba8_image(
+            snapshot.size(),
+            Rect::from_size(snapshot.size()),
+            snapshot.as_raw_bytes(),
+            size,
+            destination,
+            bytes,
+        );
+        Ok(image)
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -173,20 +201,18 @@ impl ImageData {
         internal_data.as_slice_safe(no_gc).unwrap_or(&[])
     }
 
-    /// Nothing must change the array on the JS side while the slice is live.
-    pub(crate) fn get_rect<'a>(&'a self, no_gc: &'a NoGC, rect: Rect<u32>) -> Cow<'a, [u8]> {
-        pixels::rgba8_get_rect(self.as_slice(no_gc), self.get_size().to_u32(), rect)
-    }
-
-    pub(crate) fn get_snapshot_rect(&self, no_gc: &NoGC, rect: Rect<u32>) -> Snapshot {
-        Snapshot::from_vec(
-            rect.size,
-            SnapshotPixelFormat::RGBA,
-            SnapshotAlphaMode::Transparent {
-                premultiplied: false,
-            },
-            self.get_rect(no_gc, rect).into_owned(),
-        )
+    /// Validate the typed array without making any JS calls during the borrow.
+    pub(crate) fn checked_pixels<'a>(&'a self, no_gc: &'a NoGC) -> Fallible<&'a [u8]> {
+        let array = self
+            .data
+            .get_typed_array()
+            .map_err(|_| Error::InvalidState(None))?;
+        let bytes = array.as_slice_safe(no_gc).ok_or(Error::InvalidState(None))?;
+        let expected = self.get_size().to_u64().area().checked_mul(4);
+        if bytes.is_empty() || Some(bytes.len() as u64) != expected {
+            return Err(Error::InvalidState(None));
+        }
+        Ok(bytes)
     }
 
     pub(crate) fn get_snapshot(&self, no_gc: &NoGC) -> Snapshot {

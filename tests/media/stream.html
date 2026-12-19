@@ -41,7 +41,8 @@ function test(name) {
       video.pause();
       item.className = ok ? "pass" : "fail";
       item.textContent = label + (ok ? " PASS " : " FAIL ") + note;
-      resolve(ok);
+      resolve({name,ok,note,initial,position:video.currentTime,duration:video.duration,
+        ready:video.readyState,ended:video.ended,paused:video.paused});
     }
     video.ontimeupdate = async () => {
       if (initial || finished || video.currentTime < .25 || video.currentTime >= 3 ||
@@ -65,9 +66,9 @@ function test(name) {
 (async () => {
   const results = [];
   for (const name of ["av1", "hvc1", "vvc1"]) results.push(await test(name));
-  const result = results.every(Boolean) ? "pass" : "fail";
+  const result = results.every(row => row.ok) ? "pass" : "fail";
+  await fetch("/" + result, {method:"POST", body:JSON.stringify(results)});
   document.title = "RUB stream " + result.toUpperCase();
-  await fetch("/" + result, { method: "POST" });
 })();
 </script>
 </html>

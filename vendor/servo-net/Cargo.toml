@@ -228,6 +228,12 @@ version = "0.10"
 [dependencies.regex]
 version = "1.12"
 
+[dependencies.flate2]
+version = "1"
+
+[dependencies.svgtypes]
+version = "0.16.2"
+
 [dependencies.resvg]
 version = "0.50.0"
 

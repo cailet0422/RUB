@@ -4,12 +4,14 @@
 
 use std::rc::Rc;
 
+use crate::dom::bindings::codegen::Bindings::SVGLineElementBinding::SVGLineElementMethods;
+use crate::dom::svg::SVGAnimatedLength;
 use dom_struct::dom_struct;
 use html5ever::{LocalName, Prefix};
 use js::rust::HandleObject;
 
 use crate::dom::bindings::inheritance::Castable;
-use crate::dom::bindings::root::DomRoot;
+use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::document::Document;
 use crate::dom::node::Node;
 use crate::dom::node::virtualmethods::VirtualMethods;
@@ -18,6 +20,10 @@ use crate::dom::svg::svggeometryelement::SVGGeometryElement;
 #[dom_struct]
 pub(crate) struct SVGLineElement {
     svggeometryelement: SVGGeometryElement,
+    length_x1: MutNullableDom<SVGAnimatedLength>,
+    length_y1: MutNullableDom<SVGAnimatedLength>,
+    length_x2: MutNullableDom<SVGAnimatedLength>,
+    length_y2: MutNullableDom<SVGAnimatedLength>,
 }
 
 impl SVGLineElement {
@@ -27,6 +33,10 @@ impl SVGLineElement {
         document: &Document,
     ) -> SVGLineElement {
         SVGLineElement {
+            length_x1: Default::default(),
+            length_y1: Default::default(),
+            length_x2: Default::default(),
+            length_y2: Default::default(),
             svggeometryelement: SVGGeometryElement::new_inherited(local_name, prefix, document),
         }
     }
@@ -50,5 +60,27 @@ impl SVGLineElement {
 impl VirtualMethods for SVGLineElement {
     fn super_type(&self) -> Option<&dyn VirtualMethods> {
         Some(self.upcast::<SVGGeometryElement>() as &dyn VirtualMethods)
+    }
+}
+
+impl SVGLineElementMethods<crate::DomTypeHolder> for SVGLineElement {
+    fn X1(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedLength> {
+        self.length_x1
+            .or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "x1"))
+    }
+
+    fn Y1(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedLength> {
+        self.length_y1
+            .or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "y1"))
+    }
+
+    fn X2(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedLength> {
+        self.length_x2
+            .or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "x2"))
+    }
+
+    fn Y2(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedLength> {
+        self.length_y2
+            .or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "y2"))
     }
 }

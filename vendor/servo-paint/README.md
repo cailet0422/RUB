@@ -32,3 +32,8 @@ that layout has yet to acknowledge. Ordinary display lists keep their layout
 offsets and no longer allocate two temporary maps of scroll positions.
 [The regression test](../../tests/platform/scroll.html) changes both axes,
 resets a scroller to zero and exercises wheel input during repeated reflows.
+
+On Mesa llvmpipe and softpipe the upload path can use system memory
+directly. Avoid copying each CPU-backed video frame through a second
+pixel buffer on those software adapters. Retain the normal PBO path for
+hardware OpenGL.

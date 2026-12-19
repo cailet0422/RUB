@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Measure CSS layout, hit testing and the pixels presented by RUB or Chromium."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import threading
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from harness import isolated_display, launch
+
+FILES = {"/": ("text/html", "index.html"), "/layout.js": ("text/javascript", "layout.js"),
+         "/vertical.html": ("text/html", "vertical.html")}
+BLUE, GREEN, RED, ORANGE, BG = "1569d4", "18b875", "c42255", "fc8626", "f0f2f6"
+# Sample interiors far from antialiased edges. Each group is one visual assertion.
+PIXELS = {
+    "flex": [(40, 52, BLUE), (65, 52, BG), (105, 52, GREEN)],
+    "grid": [(110, 96, RED), (40, 140, BLUE), (71, 140, BG), (125, 140, GREEN)],
+    "subgrid": [(244, 354, BLUE), (270, 354, BG), (320, 354, ORANGE),
+                (382, 354, BG), (413, 354, GREEN)],
+    "overflow": [(222, 66, ORANGE), (260, 64, BLUE), (298, 62, BG)],
+    "rounded": [(352, 66, RED), (321, 35, BG)],
+    "clip-path": [(456, 66, GREEN), (428, 66, BG)],
+    "sticky": [(65, 198, RED), (65, 233, ORANGE)],
+    "stacking": [(254, 162, RED), (287, 182, BLUE)],
+    "fixed-transform": [(238, 249, BLUE), (274, 249, GREEN), (215, 249, BG)],
+    "css-zoom": [(360, 250, RED), (427, 273, RED), (455, 260, BG)],
+    "vertical-rl": [(535, 76, GREEN), (562, 76, BLUE)],
+    "vertical-document": [(627, 196, GREEN), (651, 196, BLUE)],
+}
+
+
+class Site(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path not in FILES:
+            return self.send_error(404)
+        mime, name = FILES[self.path]
+        body = (HERE / name).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if self.path != "/results" or self.headers.get("Origin") != self.server.origin:
+            return self.send_error(403)
+        size = self.headers.get("Content-Length", "")
+        if not size.isdecimal() or not 0 < int(size) < 65536:
+            return self.send_error(413)
+        try:
+            result = json.loads(self.rfile.read(int(size)))
+            if not isinstance(result, dict):
+                return self.send_error(400)
+        except ValueError:
+            return self.send_error(400)
+        resume = threading.Event()
+        self.server.steps.put((result, resume))
+        self.send_response(204 if resume.wait(15) else 408)
+        self.end_headers()
+
+
+def capture(browser, paint):
+    from PIL import ImageGrab
+
+    # The page waits for this capture (up to 15 s). Let software renderers
+    # finish a slow first frame without accepting an earlier stage's pixels.
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        browser.alive()
+        image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+        data = image.tobytes()
+        if image.mode != "RGB":
+            raise RuntimeError("Expected an RGB Xvfb screen")
+        if bytes.fromhex(paint) * 9 not in data:
+            time.sleep(0.08)
+            continue
+        anchors = []
+        for color in ("fe03f8", "0bf4d1", "eeb409"):
+            pos = data.find(bytes.fromhex(color) * 9)
+            if pos < 0 or pos % 3:
+                break
+            top, left = divmod(pos // 3, image.width)
+            anchors.append((left, top))
+        else:
+            (left, top), (right, _), (_, bottom) = anchors
+            sx, sy = (right - left) / 480, (bottom - top) / 300
+            return image, left - round(16 * sx), top - round(16 * sy), sx, sy
+        time.sleep(0.08)
+    raise RuntimeError("No window frame containing all three CSS reference marks")
+
+
+def inspect(browser, steps, report):
+    cases = report["cases"]
+    views = report["viewports"]
+
+    def check(name, actual, expected, ok):
+        cases.append(dict(id=name, actual=actual, expected=expected, ok=ok))
+
+    for name in ("initial", "narrow", "wide", "zoom", "reset", "done"):
+        try:
+            result, resume = steps.get(timeout=30)
+        except queue.Empty as exc:
+            browser.alive()
+            raise TimeoutError("No results for " + name) from exc
+        try:
+            if result.get("stage") != name:
+                raise RuntimeError(result)
+            if name == "done":
+                break
+            cases.extend(result["cases"])
+            width, height, dpr = result["viewport"]
+            image, left, top, sx, sy = capture(browser, result["paint"])
+            views[name] = dict(width=width, height=height, dpr=dpr, scale=[sx, sy])
+            if name != "initial":
+                target = 1.1 if name == "zoom" else 1
+                check("dpr." + name, dpr, target, abs(dpr - target) < 0.001)
+                check("scale." + name, [sx, sy], [target, target],
+                      all(abs(s - target) < 0.012 for s in (sx, sy)))
+            if name in ("zoom", "reset"):
+                target_width = views["wide"]["width"] / target
+                check("resize." + name, width, round(target_width, 2), abs(width - target_width) <= 1)
+            groups = PIXELS.copy() if name in ("initial", "zoom") else {}
+            changed = name in ("narrow", "zoom")
+            groups["has"] = [(49, 354, ORANGE if changed else BLUE), (156, 354, RED if changed else GREEN)]
+            groups["media"] = [(365, 153, ORANGE if name == "narrow" else BLUE),
+                               (445, 153, ORANGE if name == "narrow" else BG)]
+            if report["extended"]:
+                groups["subgrid-clamp"] = [(500, 354, BLUE if changed else ORANGE),
+                                           (590, 354, ORANGE if changed else BLUE)]
+                groups["flow-switch"] = [(652, 354, GREEN if changed else ORANGE),
+                                         (684, 354, ORANGE if changed else GREEN)]
+                if name in ("initial", "zoom"):
+                    groups["last-baseline"] = [(504, 408, ORANGE), (504, 436, RED)]
+            for label, points in groups.items():
+                actual = [image.getpixel((left + round(px * sx), top + round(py * sy)))
+                          for px, py, _ in points]
+                expected = [color for _, _, color in points]
+                ok = all(all(abs(a - b) <= 3 for a, b in zip(pixel, bytes.fromhex(color)))
+                         for pixel, color in zip(actual, expected))
+                check(f"pixel.{name}.{label}", [bytes(pixel).hex() for pixel in actual], expected, ok)
+            if name in ("initial", "narrow"):
+                size = ["760", "660"] if name == "initial" else ["1260", "800"]
+                subprocess.run(["xdotool", "windowsize", "--sync", browser.window, *size],
+                               timeout=5, check=True)
+            elif name == "wide":
+                subprocess.run(["xdotool", "windowfocus", "--sync", browser.window,
+                                "mousemove", str(left + 550), str(top + 100), "click", "1"], check=True, timeout=5)
+                browser.key("ctrl+equal")
+            elif name == "zoom":
+                browser.key("ctrl+0")
+        finally:
+            resume.set()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--chromium", action="store_true")
+    parser.add_argument("--extended", action="store_true",
+                        help="also check grid limits, baseline fallbacks and live writing modes")
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args()
+    try:
+        from PIL import features
+    except ImportError:
+        parser.error("Pillow with XCB support is required")
+    if not features.check_feature("xcb"):
+        parser.error("Pillow with XCB support is required")
+    isolated_display(parser)
+    report = {"binary": str(args.binary), "engine": "chromium" if args.chromium else "rub",
+              "extended": args.extended,
+              "cases": [], "viewports": {}}
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
+        server.origin = f"http://127.0.0.1:{server.server_port}"
+        server.steps = queue.Queue()
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            url = server.origin + ("/#extended" if args.extended else "/")
+            with launch(args.binary, url, chromium=args.chromium) as browser:
+                inspect(browser, server.steps, report)
+        finally:
+            server.shutdown()
+            worker.join()
+    failed = [row for row in report["cases"] if not row["ok"]]
+    report.update(passed=len(report["cases"]) - len(failed), failed=len(failed))
+    if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    for row in failed:
+        print(row["id"], "expected", row["expected"], "observed", row["actual"])
+    print(report["passed"], "passed,", report["failed"], "failed")
+    return bool(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

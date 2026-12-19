@@ -90,7 +90,14 @@ function play({ card, file, type, answer }) {
       if (!ok) player.pause();
       output.className = ok ? "pass" : "fail";
       output.textContent = (ok ? "PASS " : "FAIL ") + detail;
-      resolve({ file, answer, ok, detail });
+      const result = { file, answer, ok, detail };
+      if (!audio && player.getVideoPlaybackQuality) {
+        const info = player.getVideoPlaybackQuality();
+        result.total = info.totalVideoFrames;
+        result.dropped = info.droppedVideoFrames;
+        result.ended = player.ended && player.paused;
+      }
+      resolve(result);
     }
     output.className = "";
     output.textContent = "불러오는 중";

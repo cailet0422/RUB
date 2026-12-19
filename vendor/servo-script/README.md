@@ -11,6 +11,107 @@ same changes without patching a developer's Cargo cache.
 
 ## Local changes
 
+- Same-document SVG `use` can reference another SVG root by fragment
+  ID, including nested references and XLink. References do not cross
+  shadow trees or initiate external loads. Each root can collect up to
+  256 distinct references with 8192 nodes and 2 MiB of added XML. Each
+  source tracks up to 2048 consumers and 4 MiB of copied XML. Source
+  changes invalidate linked consumers through weak references. Cyclic
+  dependencies between sheets are detected before the SVG parser runs.
+  Paint is based on serialized SVG markup. External page styles and
+  inherited `currentColor` or `fill` can differ from the CSS computed style.
+  This path does not render HTML content inside `foreignObject`.
+- SVG matrix, point and rectangle factories use Servo's existing DOM
+  geometry types. `getCTM()` and `getScreenCTM()` combine SVG transform
+  attributes, viewBox alignment and the outer CSS content box. They are
+  limited to 128 ancestors and 128 KiB of transform data. CSS scaling
+  and rotation on the root or HTML ancestors can yield incorrect screen
+  coordinates. The content box also cannot describe perspective and 3D
+  transforms. Use the `--svg-coordinates` and
+  `--svg-sprites` probes in the [image suite](../../tests/compat/images/).
+- SVG `getBBox()` measures local geometry, including transformed descendants
+  and same-document `use` references. Curved paths use transformed cubic
+  extrema. Queries have a shared budget for subtree visits, path data,
+  expanded segments and nesting depth. Basic stroke bounds are supported
+  for straight segments and simple shapes. Complex strokes, markers,
+  clipping, text shaping, intrinsic image sizing, complex nested viewport sizing
+  and CSS geometry overrides are outside this subset.
+- Rectangles, circles, ellipses, lines, images, `use` and `svg` expose live
+  `SVGAnimatedLength` properties. The base value writes the attribute and
+  the animation value is read-only. `createSVGLength()` creates a detached
+  value. Unit conversion supports physical units, pixels and percentages
+  in explicitly sized SVG viewports. Font-relative conversion and CSS
+  expression evaluation are unavailable.
+- `SVGGeometryElement` measures local path length and returns a DOMPoint
+  at a clamped distance for paths, lines, polylines, polygons, circles,
+  ellipses and rectangles. The implementation approximates curves and
+  preserves complete segments before malformed commands. It reads
+  geometry attributes in user and physical units, plus percentages with
+  an explicit viewport. CSS overrides, font-relative units, layout-derived
+  viewports and animation are outside this implementation. Budget failures
+  raise `InvalidStateError`. Limits per query include 1 MiB of path data,
+  16,384 commands and 65,536 flattened lines.
+- SVG number and URL properties are live views of their content attributes.
+  Paired filter numbers preserve the other component on write. The SVG 2
+  `href` takes precedence over XLink, including an explicitly empty value.
+  Without SMIL, `animVal` reflects the base value. Descendant attribute,
+  child and text mutations invalidate the ancestor's cached SVG rendering.
+- Images expose the `decoding` hint and raw source candidate lists.
+  The image path recognizes AVIF, checks MIME types case-insensitively and
+  requests an origin-checked raster for SVG sources used by Canvas and
+  ImageBitmap. See the [image rendering tests](../../tests/compat/images/).
+- `Document.anchors` selects named anchors, including those without a link
+  target. `Document.links` continues to use `href`.
+- Body `marginwidth` and `marginheight` with `leftmargin` and `topmargin`
+  fallback, and image `border`, participate in the presentation hint cascade.
+  Attribute changes invalidate the affected element's hints. The
+  [legacy browser tests](../../tests/compat/legacy/) cover resulting layout,
+  live collections, attribute removal and author CSS overrides.
+- A document tracks the legacy `body link` color. It coalesces changes until
+  the next restyle and updates previously resolved link hints only when the
+  color changes. Ordinary links share a single declaration block, and links
+  with their own language hints retain separate combined declarations.
+  This code never queries history or changes `:visited`.
+- Script-created Web Animations use the document timeline and Stylo
+  animation values. The effect stack lives on the target. A weak list in
+  the document schedules ticking effects and leaves paused ones idle.
+  The layout bridge merges the sample at the animation cascade level,
+  preserving author `!important` and transition precedence. The
+  [animation tests](../../tests/compat/animations/) check computed values,
+  X11 pixels, promises, cancellation, tab disposal and restoration.
+  Pseudo-element effects, CSSAnimation handles and scroll timelines are
+  outside this implementation. The first frame establishes the play
+  start time. Each completed play retains its own promise recipients.
+  Observed finish, cancel and removal events use clock snapshots and
+  are dispatched after the frame's promise checkpoint. Sorting these
+  together with CSS animation and transition events is incomplete.
+  Keyframes containing container units keep the source declarations
+  for layout to evaluate against the target's current query container.
+  Other relative values are resolved when keyframes are supplied.
+- Document timelines share the current frame sample and apply their
+  individual origin offsets when queried. Changes in view throttling
+  update visibility for fully active documents without suspending media.
+  The [timeline test](../../tests/compat/animations/timeline.py) exercises
+  tab changes, iframe navigation and background playback.
+- `CSSStartingStyleRule` exposes Stylo's existing grouping rule to CSSOM.
+  Newly rendered elements can transition from `@starting-style` using
+  their matched rules. Existing rendered elements retain the ordinary
+  before-change style. This path does not cover pseudo-elements.
+- The stylesheet loader uses the link's charset or the document encoding as
+  the environment for external CSS. The cssparser and encoding_rs decoding
+  path matches Stylo 0.25 and retains the decoder's selected encoding for
+  nested `@import` loads. HTTP charset, BOM and CSS `@charset` inputs are
+  covered by the [byte fixtures](../../tests/compat/legacy/fixtures.py).
+- HTMLVideoElement.getVideoPlaybackQuality creates an immutable snapshot of
+  media output counters and the document's performance.now() timestamp.
+  Each media load owns new counters. Late callbacks from a detached player
+  cannot change its replacement's results. See the
+  [browser test](../../tests/media/quality.html) and
+  [counter scope](../servo-media-gstreamer/README.md#video-playback-quality).
+- At finite forward end of stream the media element publishes the exact
+  duration before dispatching pause and ended. A completed seek away from
+  the end makes playback possible again without resetting the counters.
+
 - `link_download.rs` handles generated `download` hyperlinks during the
   default action of a trusted primary click in an active HTTP(S) document.
   A native receiver verifies the active tab and consumes the pointer release.
@@ -100,3 +201,33 @@ limits and the isolated `inline_media_source` test.
 - After applying compositor scroll positions to layout, acknowledge the input
   on the display list channel. This allows [Paint](../servo-paint/README.md)
   to distinguish pending input from an authoritative layout change.
+
+Raw video snapshots share their immutable backing vector. Releasing a media
+source also releases the retained readback frame. Same-size replacements of
+a raw image key wait in the renderer's existing frame holder. The document
+tracks weak references and flushes only the latest image at the next render
+opportunity. A tab may defer this while throttled. Detached video remains
+available to drawImage, and reinsertion schedules an outstanding repaint.
+Keep the immediate path for external textures, new image keys and changes
+of dimensions. [Desktop pixel checks](../../tests/media/check-frames.py)
+compare canvas readback and visible playback through seek, hiding, DOM
+reinsertion, a blocked main thread, end of playback and a new source.
+
+### Style and geometry
+
+- CSS Typed OM reifies unit, keyword, unparsed, variable, image and transform
+  values. StylePropertyMapReadOnly and StylePropertyMap read snapshots from
+  Stylo without entering JS under a style lock. Math and transformation objects
+  retain their operands. Mutable CSSUnitValue fields are read at conversion or
+  serialization time. Numeric math limits depth to 64 and expanded graph size
+  to 8192 nodes. Conversion limits term expansion and variable fallback depth.
+  Tests are in [render](../../tests/compat/render/) and the
+  [Typed OM list](../../tests/compat/wpt/typed.txt).
+- The auto visibility observer tracks connected elements that requested
+  content-visibility:auto. The observer releases its records on unbind. It
+  uses a one-viewport look-ahead, remembers the visible content size and
+  handles synchronous geometry reads before the next rendering update.
+  Layout-only computed style copies keep query-time changes out of CSSOM.
+- The directionality update handles first strong characters, text changes,
+  shadow trees, bdi and telephone inputs. See the linked compatibility
+  suites for limitations in legacy and presentational DOM behavior.

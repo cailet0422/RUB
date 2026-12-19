@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Dynamic dataset fields on form inputs</title>
+<body>
+<input id="field">
+<script>
+"use strict";
+const rows = [];
+function check(name, test) {
+  try {
+    const result = test();
+    rows.push([name, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([name, 1, String(error)]);
+  }
+}
+const input = document.getElementById("field");
+const data = input.dataset;
+for (const [key, attribute] of [
+  ["userId", "data-user-id"],
+  ["row-1", "data-row-1"],
+  ["part-한글", "data-part-한글"],
+  ["a--1", "data-a--1"],
+  ["a-B", "data-a--b"],
+  ["끝-", "data-끝-"],
+  ["목록:1", "data-목록:1"],
+  [";field", "data-;field"]
+]) {
+  check("round trip " + key, () => {
+    data[key] = "갱신";
+    if (input.getAttribute(attribute) !== "갱신" || data[key] !== "갱신") return false;
+    return delete data[key] && !input.hasAttribute(attribute) && !(key in data);
+  });
+}
+check("unsupported key must not delete camel-case attribute", () => {
+  data.customerId = "A";
+  return delete data["customer-id"] && data.customerId === "A";
+});
+check("a run of hyphens cannot hide invalid lowercase suffixes", () => {
+  try { data["item--key"] = "X"; } catch (error) { return error.name === "SyntaxError"; }
+  return false;
+});
+check("reserved attribute characters still fail", () => {
+  for (const key of ["a b", "a/b", "a>b", "a=b", "a\0b"]) {
+    try { data[key] = "X"; return false; } catch (error) {
+      if (error.name !== "InvalidCharacterError") return false;
+    }
+  }
+  return true;
+});
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

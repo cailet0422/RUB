@@ -8,7 +8,9 @@ use app_units::Au;
 use euclid::{Rect, Vector2D};
 use js::context::JSContext;
 use layout_api::{AxesOverflow, ScrollContainerQueryFlags, WritingModeExt};
+use paint_api::scroll_snap::{ScrollIntent, scroll_margin, scroll_padding};
 use script_bindings::codegen::GenericBindings::WindowBinding::ScrollBehavior;
+use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use script_bindings::inheritance::Castable;
 use script_bindings::root::DomRoot;
 use style::logical_geometry::WritingMode;
@@ -173,17 +175,18 @@ impl ScrollingBox {
         cx: &mut JSContext,
         position: LayoutVector2D,
         behavior: ScrollBehavior,
+        intent: ScrollIntent,
     ) {
         match &self.target {
             ScrollingBoxSource::Element(element) => {
                 element
                     .owner_window()
-                    .scroll_an_element(cx, element, position.x, position.y, behavior);
+                    .scroll_an_element(cx, element, position.x, position.y, behavior, intent);
             },
             ScrollingBoxSource::Viewport(document) => {
                 document
                     .window()
-                    .scroll(cx, position.x, position.y, behavior);
+                    .scroll_with_intent(cx, position.x, position.y, behavior, intent);
             },
         }
     }
@@ -213,6 +216,7 @@ impl ScrollingBox {
         block: ScrollAxisState,
         inline: ScrollAxisState,
         target_rect: Rect<Au, CSSPixel>,
+        target: &Element,
     ) -> LayoutVector2D {
         let device_pixel_ratio = self.node().owner_window().device_pixel_ratio().get();
         let to_pixel = |value: Au| value.to_nearest_pixel(device_pixel_ratio);
@@ -253,20 +257,30 @@ impl ScrollingBox {
 
         let size = self.size(cx);
         let current_scroll_position = self.scroll_position(cx);
+
+        // Align the margin-expanded target to the optimal viewing region
+        // even when the scrolling ancestor has no snap points.
+        let style = match self.target() {
+            ScrollingBoxSource::Element(element) => element.style_without_reflow(),
+            ScrollingBoxSource::Viewport(document) => document.GetDocumentElement()
+                .and_then(|root| root.style_without_reflow()),
+        };
+        let padding = style.map(|s| scroll_padding(&s, size)).unwrap_or_default();
+        let margin = target.style_without_reflow().map(|s| scroll_margin(&s)).unwrap_or_default();
         Vector2D::new(
             Self::calculate_scroll_position_one_axis(
                 x_scroll_axis_state,
-                adjusted_element_top_left.x,
-                adjusted_element_bottom_right.x,
-                size.width,
+                adjusted_element_top_left.x - margin.left - padding.left,
+                adjusted_element_bottom_right.x + margin.right - padding.left,
+                (size.width - padding.left - padding.right).max(0.0),
                 current_scroll_position.x,
                 x_flipped,
             ),
             Self::calculate_scroll_position_one_axis(
                 y_scroll_axis_state,
-                adjusted_element_top_left.y,
-                adjusted_element_bottom_right.y,
-                size.height,
+                adjusted_element_top_left.y - margin.top - padding.top,
+                adjusted_element_bottom_right.y + margin.bottom - padding.top,
+                (size.height - padding.top - padding.bottom).max(0.0),
                 current_scroll_position.y,
                 y_flipped,
             ),

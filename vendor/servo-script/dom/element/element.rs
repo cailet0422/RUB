@@ -35,6 +35,7 @@ use layout_api::{
 };
 use net_traits::ReferrerPolicy;
 use net_traits::request::{CorsSettings, CredentialsMode};
+use paint_api::scroll_snap::ScrollIntent;
 use rustc_hash::FxBuildHasher;
 use script_bindings::callback::RootedCallback;
 use script_bindings::cell::{DomRefCell, Ref, RefMut};
@@ -89,8 +90,8 @@ use crate::dom::bindings::cell::AtomicSafeBorrowMut;
 use crate::dom::bindings::codegen::Bindings::AttrBinding::AttrMethods;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::ElementBinding::{
-    ElementMethods, FullscreenOptions, GetHTMLOptions, ScrollIntoViewContainer,
-    ScrollLogicalPosition, ShadowRootInit,
+    CheckVisibilityOptions, ElementMethods, FullscreenOptions, GetHTMLOptions,
+    ScrollIntoViewContainer, ScrollLogicalPosition, ShadowRootInit,
 };
 use crate::dom::bindings::codegen::Bindings::EventHandlerBinding::EventHandlerNonNull;
 use crate::dom::bindings::codegen::Bindings::FunctionBinding::Function;
@@ -197,7 +198,7 @@ use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory
 use crate::dom::validation::Validatable;
 use crate::dom::validitystate::ValidationFlags;
 use crate::dom::window::Window;
-use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollingBox};
+use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollingBox, ScrollingBoxSource};
 use crate::dom::{Promise, RootedPromise};
 use crate::event_loop::script_thread::ScriptThread;
 use crate::layout_dom::ServoDangerousStyleElement;
@@ -333,6 +334,10 @@ impl Element {
         prefix: Option<Prefix>,
         document: &Document,
     ) -> Element {
+        let mut state = state | ElementState::LTR;
+        if namespace == ns!(html) && local_name == local_name!("bdi") {
+            state |= ElementState::HAS_DIR_ATTR_LIKE_AUTO;
+        }
         Element {
             node: Node::new_inherited(document),
             local_name,
@@ -395,6 +400,59 @@ impl Element {
         self.style_data.borrow_mut().take();
     }
 
+    /// The regular snapshot traversal starts at the changed node. A :has()
+    /// anchor can be above or before it, and :nth-child(... of S) can change
+    /// on siblings whose own class and state did not change. Follow only the
+    /// search paths that Stylo marked while matching those selectors.
+    fn restyle_selector_relations(&self, no_gc: &NoGC, children_changed: bool) {
+        use ElementSelectorFlags as Flags;
+
+        let node = self.upcast::<Node>();
+        if !node.is_connected() {
+            return;
+        }
+        let mut direction = self.get_selector_flags();
+        // A child-list mutation is reported on the container itself. If
+        // it is the anchor in .card:has(:only-child) ~ .note, the new
+        // child cannot yet have any selector search flags.
+        let mut restyle_siblings =
+            children_changed && direction.intersects(Flags::ANCHORS_RELATIVE_SELECTOR_NON_SUBJECT);
+        for (depth, ancestor) in node.ancestors_unrooted(no_gc).enumerate() {
+            let Some(parent) = ancestor.downcast::<Element>() else {
+                break;
+            };
+            let flags = parent.get_selector_flags();
+            let siblings = restyle_siblings
+                || direction.intersects(Flags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING)
+                || (depth == 0 && flags.intersects(Flags::HAS_SLOW_SELECTOR_NTH_OF));
+            let search_up =
+                direction.intersects(Flags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR);
+            // The selector subject may be a descendant or following sibling
+            // of the anchor, for example .row:has(:checked) + .summary.
+            restyle_siblings =
+                search_up && flags.intersects(Flags::ANCHORS_RELATIVE_SELECTOR_NON_SUBJECT);
+            let anchor = search_up && flags.intersects(Flags::ANCHORS_RELATIVE_SELECTOR);
+            if siblings || anchor || restyle_siblings {
+                let hint = if siblings || restyle_siblings {
+                    RestyleHint::restyle_subtree()
+                } else {
+                    RestyleHint::RESTYLE_SELF
+                };
+                let document = self.owner_document_unrooted(no_gc);
+                let mut pending = document.ensure_pending_restyle(parent);
+                if !pending.hint.contains(hint) {
+                    pending.hint.insert(hint);
+                    drop(pending);
+                    document.note_dirty_element(no_gc, parent);
+                }
+            }
+            if !search_up && !restyle_siblings {
+                break;
+            }
+            direction = flags;
+        }
+    }
+
     pub(crate) fn restyle(&self, no_gc: &NoGC, damage: NodeDamage) {
         let doc = self.node.owner_document_unrooted(no_gc);
         let mut restyle = doc.ensure_pending_restyle(self);
@@ -406,6 +464,15 @@ impl Element {
         match damage {
             NodeDamage::Style => {},
             NodeDamage::ContentOrHeritage => {
+                // Existing children may change match after insertion or
+                // removal on either side of a sibling selector. Queue one
+                // subtree hint instead of walking siblings per mutation.
+                if self
+                    .get_selector_flags()
+                    .intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR)
+                {
+                    restyle.hint.insert(RestyleHint::restyle_subtree());
+                }
                 doc.note_dirty_element(no_gc, self);
                 restyle
                     .damage
@@ -845,12 +912,11 @@ impl Element {
 
     /// <https://html.spec.whatwg.org/multipage/#the-directionality>
     pub(crate) fn directionality(&self) -> String {
-        self.downcast::<HTMLElement>()
-            .and_then(|html_element| html_element.directionality())
-            .unwrap_or_else(|| {
-                let node = self.upcast::<Node>();
-                node.parent_directionality()
-            })
+        if self.state().contains(ElementState::RTL) {
+            "rtl".to_owned()
+        } else {
+            "ltr".to_owned()
+        }
     }
 
     pub(crate) fn is_root(&self) -> bool {
@@ -957,6 +1023,7 @@ impl Element {
 
         // Step 1: For each ancestor element or viewport that establishes a scrolling box `scrolling
         // box`, in order of innermost to outermost scrolling box, run these substeps:
+        let mut focused_area = None;
         let mut parent_scrolling_box = self.scrolling_box(cx, ScrollContainerQueryFlags::empty());
         while let Some(scrolling_box) = parent_scrolling_box {
             parent_scrolling_box = scrolling_box.parent(cx);
@@ -972,8 +1039,13 @@ impl Element {
             // behavior, `block` as the block flow position, `inline` as the inline base direction
             // position and `scrolling box` as the scrolling box.
             let target_rect = get_target_rect(cx);
-            let position =
-                scrolling_box.determine_scroll_into_view_position(cx, block, inline, target_rect);
+            let position = scrolling_box.determine_scroll_into_view_position(
+                cx,
+                block,
+                inline,
+                target_rect,
+                self,
+            );
 
             // Step 1.3: If `position` is not the same as `scrolling box`’s current scroll position, or
             // `scrolling box` has an ongoing smooth scroll,
@@ -990,7 +1062,42 @@ impl Element {
                 //    null otherwise.
                 //    Step 3: Perform a scroll of the viewport to `position`, with `root element`
                 //    as the associated element and `behavior` as the scroll behavior.
-                scrolling_box.scroll_to(cx, position, behavior);
+                let id = layout_api::combine_id_with_fragment_type(
+                    self.upcast::<Node>().to_opaque().id(),
+                    layout_api::FragmentType::FragmentBody,
+                );
+                scrolling_box.scroll_to(cx, position, behavior, ScrollIntent::Target(id));
+            } else if self.focus_state() {
+                // The focused target can already be visible alongside a
+                // second item at the same snap position. Remember the
+                // focused one before a resize separates the two positions.
+                let style = match scrolling_box.target() {
+                    ScrollingBoxSource::Element(element) => element.style_without_reflow(),
+                    ScrollingBoxSource::Viewport(document) => document
+                        .GetDocumentElement()
+                        .and_then(|root| root.style_without_reflow()),
+                };
+                if style.is_some_and(|style| {
+                    style.get_box().scroll_snap_type.strictness !=
+                        style::values::computed::ScrollSnapStrictness::None
+                }) {
+                    let candidate = focused_area.get_or_insert_with(|| {
+                        self.upcast::<Node>()
+                            .inclusive_ancestors(ShadowIncluding::Yes)
+                            .filter_map(DomRoot::downcast::<Element>)
+                            .find(|el| el.style_without_reflow().is_some_and(|style| {
+                                style.get_box().scroll_snap_align !=
+                                    style::values::computed::ScrollSnapAlign::none()
+                            }))
+                            .map(|el| layout_api::combine_id_with_fragment_type(
+                                el.upcast::<Node>().to_opaque().id(),
+                                layout_api::FragmentType::FragmentBody,
+                            ))
+                    });
+                    if let Some(id) = *candidate {
+                        scrolling_box.scroll_to(cx, position, behavior, ScrollIntent::Focus(id));
+                    }
+                }
             }
 
             // Step 1.4: If `container` is not null and either `scrolling box` is a shadow-including
@@ -1074,6 +1181,49 @@ impl Element {
             .borrow()
             .as_ref()
             .map(|data| data.element_data.borrow().styles.primary().clone())
+    }
+
+    /// The CSSOM caller already queried layout. Read the style from that
+    /// query to avoid an extra style flush on each geometry or scroll read.
+    fn zoom_after_layout(&self) -> f32 {
+        self.style_data
+            .borrow()
+            .as_ref()
+            .and_then(|data| {
+                data.element_data
+                    .borrow()
+                    .styles
+                    .primary
+                    .as_ref()
+                    .map(|style| style.effective_zoom.value())
+            })
+            .filter(|zoom| *zoom > 0.0 && zoom.is_finite())
+            .unwrap_or(1.0)
+    }
+
+    pub(crate) fn unzoom_pixels(&self, pixels: f64) -> i32 {
+        (pixels / f64::from(self.zoom_after_layout())).round() as i32
+    }
+
+    // Root and quirks-mode body dimensions already use viewport CSS pixels.
+    fn unzoom_dimension(&self, pixels: i32) -> i32 {
+        let zoom = self.zoom_after_layout();
+        if zoom == 1.0
+            || self.is_document_element()
+            || (self.local_name() == &local_name!("body")
+                && self.owner_document().quirks_mode() == QuirksMode::Quirks)
+        {
+            return pixels;
+        }
+        (f64::from(pixels) / f64::from(zoom)).round() as i32
+    }
+
+    /// Convert only web-facing element coordinates. Internal scroll-into-view
+    /// requests are computed from layout rects and already include CSS zoom.
+    fn zoomed_scroll_position(&self, x: f32, y: f32) -> (f32, f32) {
+        let zoom = self.zoom_after_layout();
+        let scale = |position: f32| (position * zoom).clamp(f32::MIN, f32::MAX);
+        (scale(x), scale(y))
     }
 
     pub(crate) fn is_styled(&self) -> bool {
@@ -1199,6 +1349,28 @@ pub(crate) fn get_attr_for_layout<'dom>(
 }
 
 impl<'dom> LayoutDom<'dom, Element> {
+    /// SAFETY: this layout-only borrow is a copy of scalar state. Its
+    /// owning rare data is only mutated between reflows, on script.
+    #[expect(unsafe_code)]
+    pub(crate) fn auto_visibility_for_layout(self) -> Option<crate::dom::document::autovisibility::AutoVisibility> {
+        let rare = unsafe { self.unsafe_get().rare_data.borrow_for_layout() };
+        rare.as_ref()?.auto_visibility.as_deref().copied()
+    }
+
+    /// Layout reads only an immutable sample. The DOM effect stack stays on
+    /// the script thread, as do all mutations to the rare data.
+    #[expect(unsafe_code)]
+    pub(crate) fn script_animation_rule(
+        &self,
+    ) -> Option<(
+        ServoArc<PropertyDeclarationBlock>,
+        Option<ServoArc<Vec<crate::dom::animation::SampleLayer>>>,
+    )> {
+        let rare = unsafe { self.unsafe_get().rare_data.borrow_for_layout() };
+        let stack = rare.as_ref()?.script_animations.as_ref()?;
+        Some((stack.rule.clone()?, stack.layers.clone()))
+    }
+
     #[inline]
     pub(crate) fn is_root(&self) -> bool {
         self.upcast::<Node>()
@@ -1339,6 +1511,22 @@ impl<'dom> LayoutDom<'dom, Element> {
         // TODO: Move HTML presentational hints handling into
         // HTMLElement::synthesize_presentational_hints_for_legacy_attributes
         let document = self.upcast::<Node>().owner_doc_for_layout();
+        let lang = self.get_lang_attr_val_for_layout();
+        // Servo matches :link without consulting history. Only links with
+        // their own language hint need a distinct declaration block.
+        let is_link = self.is_html_element()
+            && matches!(
+                self.local_name(),
+                &local_name!("a") | &local_name!("area") | &local_name!("link")
+            )
+            && self
+                .get_attr_for_layout(&ns!(), &local_name!("href"))
+                .is_some();
+        if is_link && lang.is_none() {
+            return document
+                .body_link_color()
+                .and_then(|_| document.body_link_rule());
+        }
         let mut property_declaration_block = None;
         let mut push = |declaration| {
             property_declaration_block
@@ -1348,7 +1536,7 @@ impl<'dom> LayoutDom<'dom, Element> {
 
         // TODO(xiaochengh): This is probably not enough. When the root element doesn't have a `lang`,
         // we should check the browser settings and system locale.
-        if let Some(lang) = self.get_lang_attr_val_for_layout() {
+        if let Some(lang) = lang {
             push(PropertyDeclaration::XLang(specified::XLang(Atom::from(
                 lang.to_owned(),
             ))));
@@ -1392,6 +1580,8 @@ impl<'dom> LayoutDom<'dom, Element> {
         } else if let Some(this) = self.downcast::<HTMLBodyElement>() {
             // https://html.spec.whatwg.org/multipage/#the-page:the-body-element-20
             this.get_color()
+        } else if is_link {
+            document.body_link_color()
         } else if let Some(this) = self.downcast::<HTMLHRElement>() {
             // https://html.spec.whatwg.org/multipage/#the-hr-element-2:presentational-hints-5
             this.get_color()
@@ -1521,6 +1711,56 @@ impl<'dom> LayoutDom<'dom, Element> {
                 specified::Size::LengthPercentage(NonNegative(value)),
             ));
         });
+
+        // https://html.spec.whatwg.org/multipage/rendering.html#the-page
+        // Body margins and image borders are presentation hints, so author
+        // style still wins, including a rule for just one side.
+        let legacy_px = |name: &LocalName| {
+            let raw = self.get_attr_val_for_layout(&ns!(), name)?;
+            style::attr::parse_unsigned_integer(raw.chars()).ok()
+        };
+        if self.is::<HTMLBodyElement>() {
+            let margin = |px: u32| {
+                specified::Margin::LengthPercentage(specified::LengthPercentage::Length(
+                    specified::NoCalcLength::from_px(px as f32),
+                ))
+            };
+            if let Some(width) = legacy_px(&local_name!("marginwidth"))
+                .or_else(|| legacy_px(&LocalName::from("leftmargin")))
+            {
+                push(PropertyDeclaration::MarginLeft(margin(width)));
+                push(PropertyDeclaration::MarginRight(margin(width)));
+            }
+            if let Some(height) = legacy_px(&local_name!("marginheight"))
+                .or_else(|| legacy_px(&LocalName::from("topmargin")))
+            {
+                push(PropertyDeclaration::MarginTop(margin(height)));
+                push(PropertyDeclaration::MarginBottom(margin(height)));
+            }
+        }
+
+        // https://html.spec.whatwg.org/multipage/rendering.html#embedded-content-rendering-rules
+        if self.is::<HTMLImageElement>()
+            && let Some(border) = legacy_px(&local_name!("border"))
+        {
+            let width = specified::BorderSideWidth::from_px(border as f32);
+            push(PropertyDeclaration::BorderTopWidth(width.clone()));
+            push(PropertyDeclaration::BorderRightWidth(width.clone()));
+            push(PropertyDeclaration::BorderBottomWidth(width.clone()));
+            push(PropertyDeclaration::BorderLeftWidth(width));
+            push(PropertyDeclaration::BorderTopStyle(
+                specified::BorderStyle::Solid,
+            ));
+            push(PropertyDeclaration::BorderRightStyle(
+                specified::BorderStyle::Solid,
+            ));
+            push(PropertyDeclaration::BorderBottomStyle(
+                specified::BorderStyle::Solid,
+            ));
+            push(PropertyDeclaration::BorderLeftStyle(
+                specified::BorderStyle::Solid,
+            ));
+        }
 
         let margin_right_left = if let Some(this) = self.downcast::<HTMLEmbedElement>() {
             this.margin_right_left()
@@ -2889,7 +3129,14 @@ impl Element {
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scroll>
-    pub(crate) fn scroll(&self, cx: &mut JSContext, x: f64, y: f64, behavior: ScrollBehavior) {
+    fn scroll(
+        &self,
+        cx: &mut JSContext,
+        x: f64,
+        y: f64,
+        behavior: ScrollBehavior,
+        intent: ScrollIntent,
+    ) {
         // Step 1.2. Normalize non-finite values for left and top dictionary members of
         // options, if present.
         // Step 1.3. Normalize non-finite values for x and y.
@@ -2930,7 +3177,7 @@ impl Element {
             // scroll() on window after the method is invoked with scrollX on window as
             // first argument and y as second argument, and abort the remaining steps.
             // TODO: Implement the promise and smooth scroll behavior.
-            window.scroll(cx, x, y, behavior);
+            window.scroll_with_intent(cx, x, y, behavior, intent);
             return;
         }
 
@@ -2943,7 +3190,7 @@ impl Element {
             document.quirks_mode() == QuirksMode::Quirks &&
             !self.is_potentially_scrollable_body(cx)
         {
-            window.scroll(cx, x, y, behavior);
+            window.scroll_with_intent(cx, x, y, behavior, intent);
             return;
         }
 
@@ -2962,7 +3209,8 @@ impl Element {
         // the behavior dictionary member of options. Let scrollPromise be the Promise
         // returned from this step.
         // TODO: Implement the promise and smooth scroll behavior.
-        window.scroll_an_element(cx, self, x, y, behavior);
+        let (x, y) = self.zoomed_scroll_position(x, y);
+        window.scroll_an_element(cx, self, x, y, behavior, intent);
 
         // Step 12. Return scrollPromise.
         // TODO: Implement the promise and smooth scroll behavior.
@@ -3654,6 +3902,91 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         HTMLCollection::by_class_name(cx, &window, self.upcast(), classes)
     }
 
+    /// <https://drafts.css-houdini.org/css-typed-om-1/#computed-styles>
+    fn ComputedStyleMap(
+        &self,
+        cx: &mut JSContext,
+    ) -> DomRoot<crate::dom::stylepropertymapreadonly::StylePropertyMapReadOnly> {
+        use crate::dom::cssstyledeclaration::{
+            CSSModificationAccess, CSSStyleDeclaration, CSSStyleOwner,
+        };
+        use crate::dom::stylepropertymapreadonly::StylePropertyMapReadOnly;
+        if let Some(cached) = self
+            .rare_data()
+            .as_ref()
+            .and_then(|d| d.computed_style_map.get())
+        {
+            return cached;
+        }
+        let window = self.owner_window();
+        let declaration = CSSStyleDeclaration::new(
+            cx,
+            &window,
+            CSSStyleOwner::Element(Dom::from_ref(self)),
+            None,
+            CSSModificationAccess::Readonly,
+        );
+        let map = StylePropertyMapReadOnly::computed(cx, window.upcast(), &declaration);
+        self.ensure_rare_data(cx.no_gc())
+            .computed_style_map
+            .set(Some(&*map));
+        map
+    }
+
+    /// <https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility>
+    fn CheckVisibility(&self, cx: &mut JSContext, options: &CheckVisibilityOptions) -> bool {
+        use style::properties::longhands::visibility::computed_value::T as Visibility;
+        use style::values::computed::ContentVisibility;
+        let node = self.upcast::<Node>();
+        if !node.is_connected_with_browsing_context(cx.no_gc()) {
+            return false;
+        }
+        // One layout query for the whole flat ancestor chain. A box with
+        // zero area still counts, unlike a display:contents element.
+        self.owner_window().layout_reflow(cx, QueryMsg::StyleQuery);
+        if !node.is_being_rendered(None) && !options.contentVisibilityAuto {
+            node.owner_doc().auto_visibility().expose_for_query(node, cx.no_gc());
+            self.owner_window().layout_reflow(cx, QueryMsg::StyleQuery);
+        }
+        if !node.is_being_rendered(None) {
+            return false;
+        }
+        let opacity = options.opacityProperty || options.checkOpacity;
+        let visibility = options.visibilityProperty || options.checkVisibilityCSS;
+        for (depth, ancestor) in node
+            .inclusive_ancestors_in_flat_tree_unrooted(cx.no_gc())
+            .enumerate()
+        {
+            let Some(element) = ancestor.downcast::<Element>() else {
+                continue;
+            };
+            let Some(style) = element.style_without_reflow() else {
+                return false;
+            };
+            if depth == 0
+                && visibility
+                && style.get_inherited_box().visibility != Visibility::Visible
+            {
+                // A visible descendant can override a hidden parent.
+                return false;
+            }
+            if depth != 0 && options.contentVisibilityAuto && element.is_auto_skipped() {
+                return false;
+            }
+            if opacity && style.get_effects().opacity == 0.0 {
+                return false;
+            }
+            if depth != 0 &&
+                *style.get_box().get_content_visibility() == ContentVisibility::Hidden &&
+                !style.get_box().display.is_inline_flow() &&
+                !style.get_box().display.is_contents()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     /// <https://drafts.csswg.org/cssom-view/#dom-element-getclientrects>
     fn GetClientRects(&self, cx: &mut JSContext) -> DomRoot<DOMRectList> {
         let win = self.owner_window();
@@ -3694,12 +4027,18 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         // Step 1
         let left = options.left.unwrap_or(self.ScrollLeft(cx));
         let top = options.top.unwrap_or(self.ScrollTop(cx));
-        self.scroll(cx, left, top, options.parent.behavior);
+        self.scroll(
+            cx,
+            left,
+            top,
+            options.parent.behavior,
+            ScrollIntent::Absolute,
+        );
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scroll>
     fn Scroll_(&self, cx: &mut JSContext, x: f64, y: f64) {
-        self.scroll(cx, x, y, ScrollBehavior::Auto);
+        self.scroll(cx, x, y, ScrollBehavior::Auto, ScrollIntent::Absolute);
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scrollto>
@@ -3724,14 +4063,23 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
             left + delta_left,
             top + delta_top,
             options.parent.behavior,
+            ScrollIntent::Relative,
         );
+        self.owner_document().mark_relative_scroll(Some(self));
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scrollby>
     fn ScrollBy_(&self, cx: &mut JSContext, x: f64, y: f64) {
         let left = self.ScrollLeft(cx);
         let top = self.ScrollTop(cx);
-        self.scroll(cx, left + x, top + y, ScrollBehavior::Auto);
+        self.scroll(
+            cx,
+            left + x,
+            top + y,
+            ScrollBehavior::Auto,
+            ScrollIntent::Relative,
+        );
+        self.owner_document().mark_relative_scroll(Some(self));
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scrolltop>
@@ -3784,7 +4132,7 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         // Step 9. Return the y-coordinate of the scrolling area at the alignment point
         // with the top of the padding edge of the element.
         let point = window.scroll_offset_query(cx, node);
-        point.y as f64
+        f64::from(point.y) / f64::from(self.zoom_after_layout())
     }
 
     // https://drafts.csswg.org/cssom-view/#dom-element-scrolltop
@@ -3849,7 +4197,8 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         // Step 11. Scroll the element to scrollLeft,y, with the scroll behavior being
         // "auto".
         let element_scroll_left = self.ScrollLeft(cx) as f32;
-        window.scroll_an_element(cx, self, element_scroll_left, y, behavior);
+        let (x, y) = self.zoomed_scroll_position(element_scroll_left, y);
+        window.scroll_an_element(cx, self, x, y, behavior, ScrollIntent::Absolute);
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scrollleft>
@@ -3901,7 +4250,7 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         // Step 9. Return the x-coordinate of the scrolling area at the alignment point
         // with the left of the padding edge of the element.
         let point = window.scroll_offset_query(cx, node);
-        point.x as f64
+        f64::from(point.x) / f64::from(self.zoom_after_layout())
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scrollleft>
@@ -3965,7 +4314,8 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         // Step 11. Scroll the element to x,scrollTop, with the scroll behavior being
         // "auto".
         let element_scroll_top = self.ScrollTop(cx) as f32;
-        window.scroll_an_element(cx, self, x, element_scroll_top, behavior);
+        let (x, y) = self.zoomed_scroll_position(x, element_scroll_top);
+        window.scroll_an_element(cx, self, x, y, behavior, ScrollIntent::Absolute);
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scrollintoview>
@@ -4023,32 +4373,32 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scrollwidth>
     fn ScrollWidth(&self, cx: &mut JSContext) -> i32 {
-        self.upcast::<Node>().scroll_area(cx).size.width
+        self.unzoom_dimension(self.upcast::<Node>().scroll_area(cx).size.width)
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-scrollheight>
     fn ScrollHeight(&self, cx: &mut JSContext) -> i32 {
-        self.upcast::<Node>().scroll_area(cx).size.height
+        self.unzoom_dimension(self.upcast::<Node>().scroll_area(cx).size.height)
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-clienttop>
     fn ClientTop(&self, cx: &mut JSContext) -> i32 {
-        self.client_rect(cx).origin.y
+        self.unzoom_pixels(f64::from(self.client_rect(cx).origin.y))
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-clientleft>
     fn ClientLeft(&self, cx: &mut JSContext) -> i32 {
-        self.client_rect(cx).origin.x
+        self.unzoom_pixels(f64::from(self.client_rect(cx).origin.x))
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-clientwidth>
     fn ClientWidth(&self, cx: &mut JSContext) -> i32 {
-        self.client_rect(cx).size.width
+        self.unzoom_dimension(self.client_rect(cx).size.width)
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-clientheight>
     fn ClientHeight(&self, cx: &mut JSContext) -> i32 {
-        self.client_rect(cx).size.height
+        self.unzoom_dimension(self.client_rect(cx).size.height)
     }
 
     // https://drafts.csswg.org/cssom-view/#dom-element-currentcsszoom
@@ -5202,65 +5552,41 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         cx: &mut JSContext,
         keyframes: *mut JSObject,
         options: UnrestrictedDoubleOrKeyframeAnimationOptions,
-    ) -> DomRoot<Animation> {
+    ) -> Fallible<DomRoot<Animation>> {
         let window = self.owner_window();
-
-        // Step 1. Let target be the object on which this method was called.
-        let target = self;
-
-        // Step 3. If options is a KeyframeAnimationOptions object, let timeline be the timeline member of
-        // options or, if timeline member of options is missing, the default document timeline of the node document
-        // of the element on which this method was called.
-        let timeline = match &options {
-            UnrestrictedDoubleOrKeyframeAnimationOptions::KeyframeAnimationOptions(opts) => opts
-                .timeline
-                .as_ref()
-                .and_then(|inner| inner.as_ref().map(Dom::as_rooted)),
-            _ => None,
-        };
-        let timeline = timeline.unwrap_or_else(|| {
-            let document = self.owner_document();
-            DomRoot::upcast(document.Timeline())
-        });
-
-        // Step 2. Construct a new KeyframeEffect object effect in the relevant Realm
-        // of target by using the same procedure as the KeyframeEffect(target, keyframes, options)
-        // constructor, passing target as the target argument, and the keyframes and options arguments
-        //  as supplied.
-        //
-        // If the above procedure causes an exception to be thrown, propagate the exception and
-        // abort this procedure.
-        let parent_options = match options {
-            UnrestrictedDoubleOrKeyframeAnimationOptions::UnrestrictedDouble(value) => {
-                UnrestrictedDoubleOrKeyframeEffectOptions::UnrestrictedDouble(value)
-            },
+        let (id, timeline, options) = match options {
+            UnrestrictedDoubleOrKeyframeAnimationOptions::UnrestrictedDouble(value) => (
+                DOMString::new(),
+                None,
+                UnrestrictedDoubleOrKeyframeEffectOptions::UnrestrictedDouble(value),
+            ),
             UnrestrictedDoubleOrKeyframeAnimationOptions::KeyframeAnimationOptions(options) => {
-                UnrestrictedDoubleOrKeyframeEffectOptions::KeyframeEffectOptions(
-                    options.into_inner().parent,
+                let options = options.into_inner();
+                let timeline = options
+                    .timeline
+                    .as_ref()
+                    .map(|t| t.as_ref().map(Dom::as_rooted));
+                (
+                    options.id,
+                    timeline,
+                    UnrestrictedDoubleOrKeyframeEffectOptions::KeyframeEffectOptions(
+                        options.parent,
+                    ),
                 )
             },
         };
         let effect =
-            KeyframeEffect::Constructor(cx, &window, None, Some(target), keyframes, parent_options);
-
-        // Step 4. Construct a new Animation object, animation, in the relevant Realm of target by using
-        // the same procedure as the Animation() constructor, passing effect and timeline as arguments of
-        // the same name.
+            KeyframeEffect::Constructor(cx, &window, None, Some(self), keyframes, options)?;
         let animation = Animation::Constructor(
             cx,
             &window,
             None,
             Some(effect.upcast()),
-            Some(Some(&timeline)),
+            timeline.as_ref().map(|t| t.as_deref()),
         );
-
-        // TODO: Step 5. If options is a KeyframeAnimationOptions object, assign the value of the id member of options
-        // to animation’s id attribute.
-
-        // TODO: Step 6. Run the procedure to play an animation for animation with the auto-rewind flag set to true.
-
-        // Step 7. Return animation.
-        animation
+        animation.SetId(id);
+        animation.Play(cx.no_gc())?;
+        Ok(animation)
     }
 }
 
@@ -5271,6 +5597,15 @@ impl VirtualMethods for Element {
 
     fn attribute_affects_presentational_hints(&self, attr: AttrRef<'_>) -> bool {
         // FIXME: This should be more fine-grained, not all elements care about these.
+        if attr.local_name() == &local_name!("href")
+            && self.is_html_element()
+            && matches!(
+                self.local_name(),
+                &local_name!("a") | &local_name!("area") | &local_name!("link")
+            )
+        {
+            return true;
+        }
         if attr.local_name() == &local_name!("lang") {
             return true;
         }
@@ -5289,6 +5624,7 @@ impl VirtualMethods for Element {
         self.super_type()
             .unwrap()
             .attribute_mutated(cx, attr, mutation);
+        self.restyle_selector_relations(cx.no_gc(), false);
 
         // <https://html.spec.whatwg.org/multipage/#dom-trees:explicitly-set-attr-element>
         // 1. If namespace is not null, then return.
@@ -5303,6 +5639,9 @@ impl VirtualMethods for Element {
 
         let node = self.upcast::<Node>();
         match *attr.local_name() {
+            local_name!("dir") if *attr.namespace() == ns!() && *self.namespace() == ns!(html) => {
+                self.dir_changed(cx.no_gc());
+            }
             // https://html.spec.whatwg.org/multipage/#event-handler-attributes:event-handler-content-attributes-3
             // Event handler content attributes are defined on `Element` rather than `HTMLElement`
             // so that other element types (such as SVG elements) activate them as well.
@@ -5496,6 +5835,12 @@ impl VirtualMethods for Element {
             s.bind_to_tree(cx, context);
         }
 
+        self.inherit_direction(cx.no_gc());
+        if self.is::<HTMLSlotElement>() && self.upcast::<Node>().is_in_a_shadow_tree() {
+            // During subtree insertion the slot may acquire its shadow host
+            // after a parent's initial dir=auto pass.
+            self.direction_children_changed(cx.no_gc());
+        }
         if let Some(f) = self.as_maybe_form_control() {
             f.bind_form_control_to_tree(cx);
         }
@@ -5513,6 +5858,12 @@ impl VirtualMethods for Element {
 
     fn unbind_from_tree(&self, cx: &mut JSContext, context: &UnbindContext) {
         self.super_type().unwrap().unbind_from_tree(cx, context);
+        if let Some(rare) = self.rare_data_mut().as_mut() &&
+            rare.auto_visibility.take().is_some() {
+            self.owner_document_unrooted(cx.no_gc()).auto_visibility().unbind(self);
+        }
+
+        self.inherit_direction(cx.no_gc());
 
         // These are the node removal steps from:
         // <https://html.spec.whatwg.org/multipage/#dom-trees:concept-node-remove-ext>.
@@ -5582,6 +5933,7 @@ impl VirtualMethods for Element {
             super_type.moving_steps(cx, context);
         }
 
+        self.inherit_direction(cx.no_gc());
         self.maybe_reset_focus_within_state(cx.no_gc(), context.old_ancestor.downcast::<Element>());
         if self.focus_state() {
             self.set_focus_within_state_for_inclusive_ancestors(cx.no_gc(), None, true);
@@ -5592,6 +5944,8 @@ impl VirtualMethods for Element {
         if let Some(s) = self.super_type() {
             s.children_changed(cx, mutation);
         }
+        self.direction_children_changed(cx.no_gc());
+        self.restyle_selector_relations(cx.no_gc(), true);
 
         let flags = self.get_selector_flags();
         if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR) {
@@ -5822,14 +6176,17 @@ impl Element {
 
     pub(crate) fn set_state(&self, no_gc: &NoGC, which: ElementState, value: bool) {
         let mut state = self.state.get();
-        let previous_state = state;
         if value {
             state.insert(which);
         } else {
             state.remove(which);
         }
 
-        if previous_state == state {
+        self.replace_state(no_gc, state);
+    }
+
+    pub(super) fn replace_state(&self, no_gc: &NoGC, state: ElementState) {
+        if self.state() == state {
             // Nothing to do
             return;
         }
@@ -5849,6 +6206,7 @@ impl Element {
         }
 
         self.state.set(state);
+        self.restyle_selector_relations(no_gc, false);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#concept-selector-active>
@@ -5870,6 +6228,11 @@ impl Element {
 
     pub(crate) fn set_focusring_state(&self, no_gc: &NoGC, value: bool) {
         self.set_state(no_gc, ElementState::FOCUSRING, value);
+    }
+
+    pub(crate) fn is_auto_skipped(&self) -> bool {
+        self.rare_data().as_ref().and_then(|d| d.auto_visibility.as_deref())
+            .is_some_and(|state| state.skipped)
     }
 
     pub(crate) fn focus_within_state(&self) -> bool {

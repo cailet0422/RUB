@@ -6,9 +6,14 @@ on:
     paths:
       - '.github/workflows/windows.yml'
       - 'packaging/windows/**'
-      - 'src/*win*.rs'
-      - 'src/setup.rs'
+      - 'src/**'
+      - 'vendor/**'
+      - 'ui/**'
+      - 'tests/**'
+      - 'packaging/media/**'
+      - 'build.rs'
       - 'Cargo.toml'
+      - 'Cargo.lock'
   workflow_dispatch:
 
 permissions:

@@ -27,11 +27,13 @@ use crate::dom::links::htmlhyperlinkelementutils::{HyperlinkElement, HyperlinkEl
 use crate::dom::links::relations::LinkRelations;
 use crate::dom::node::Node;
 use crate::dom::node::virtualmethods::VirtualMethods;
+use crate::dom::svg::svganimatedstring::SVGAnimatedString;
 use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
 
 #[dom_struct]
 pub(crate) struct SVGAElement {
     svggraphicselement: SVGGraphicsElement,
+    href: MutNullableDom<SVGAnimatedString>,
     rel_list: MutNullableDom<DOMTokenList>,
     #[no_trace]
     relations: Cell<LinkRelations>,
@@ -46,6 +48,7 @@ impl SVGAElement {
         document: &Document,
     ) -> SVGAElement {
         SVGAElement {
+            href: Default::default(),
             svggraphicselement: SVGGraphicsElement::new_inherited(local_name, prefix, document),
             rel_list: Default::default(),
             relations: Cell::new(LinkRelations::empty()),
@@ -107,13 +110,10 @@ impl SVGAElementMethods<crate::DomTypeHolder> for SVGAElement {
     // https://svgwg.org/svg2-draft/linking.html#__svg__SVGAElement__type
     make_setter!(SetType, "type");
 
-    /// <https://html.spec.whatwg.org/multipage/#dom-hyperlink-href>
-    fn Href(&self, no_gc: &NoGC) -> USVString {
-        self.get_href(no_gc)
+    fn Href(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedString> {
+        self.href
+            .or_init(|| SVGAnimatedString::href(cx, self.upcast()))
     }
-
-    // https://html.spec.whatwg.org/multipage/#dom-hyperlink-href
-    make_url_setter!(SetHref, "href");
 
     /// <https://html.spec.whatwg.org/multipage/#dom-hyperlink-origin>
     fn Origin(&self, no_gc: &NoGC) -> USVString {

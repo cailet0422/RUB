@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 extern crate servo_media_streams as streams;
@@ -101,7 +103,40 @@ pub enum StreamType {
     MediaSource(u64),
 }
 
+/// Cumulative video output events for a single player lifetime. The backend
+/// may reset its own statistics on pause, seek, rate change or stream flush.
+#[derive(Default)]
+pub struct VideoPlaybackCounters {
+    rendered: AtomicU64,
+    dropped: AtomicU64,
+}
+
+impl VideoPlaybackCounters {
+    pub fn record_rendered(&self) {
+        self.rendered.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_dropped(&self) {
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// WebIDL unsigned long counters, with drops included in the total.
+    pub fn snapshot(&self) -> (u32, u32) {
+        let dropped = self.dropped.load(Ordering::Relaxed);
+        let rendered = self.rendered.load(Ordering::Relaxed);
+        let limit = u64::from(u32::MAX);
+        (
+            rendered.saturating_add(dropped).min(limit) as u32,
+            dropped.min(limit) as u32,
+        )
+    }
+}
+
 pub trait Player: Send + MediaInstance + MallocSizeOf {
+    fn video_playback_counters(&self) -> Option<Arc<VideoPlaybackCounters>> {
+        None
+    }
+
     fn play(&self) -> Result<(), PlayerError>;
     fn pause(&self) -> Result<(), PlayerError>;
     fn paused(&self) -> bool;

@@ -5,6 +5,7 @@
 #[expect(clippy::module_inception, reason = "The interface name is CSS")]
 pub(crate) mod css;
 pub(crate) mod cssconditionrule;
+pub(crate) mod csscontainerrule;
 pub(crate) mod cssfontfacedescriptors;
 pub(crate) mod cssfontfacerule;
 pub(crate) mod cssfontfeaturevaluesmap;
@@ -18,13 +19,32 @@ pub(crate) mod csslayerstatementrule;
 pub(crate) mod cssmediarule;
 pub(crate) mod cssnamespacerule;
 pub(crate) mod cssnesteddeclarations;
+pub(crate) mod csspositiontryrule;
 pub(crate) mod csspropertyrule;
 pub(crate) mod cssrule;
 pub(crate) mod cssrulelist;
+pub(crate) mod cssstartingstylerule;
 pub(crate) mod cssstyledeclaration;
 pub(crate) mod cssstylerule;
 pub(crate) mod cssstylesheet;
 pub(crate) mod cssstylevalue;
+pub(crate) mod cssnumericvalue;
+pub(crate) mod cssimagevalue;
+pub(crate) mod csstransformvalue;
+pub(crate) use self::csstransformvalue::{
+    cssmatrixcomponent, cssperspective, cssrotate, cssscale, cssskew, cssskewx,
+    cssskewy, csstransformcomponent, csstranslate,
+};
+pub(crate) mod cssmathvalue;
+pub(crate) use self::cssmathvalue::{
+    cssmathclamp, cssmathinvert, cssmathmax, cssmathmin, cssmathnegate,
+    cssmathproduct, cssmathsum, cssnumericarray,
+};
+pub(crate) mod cssunitvalue;
+pub(crate) mod cssunparsedvalue;
+pub(crate) mod cssvariablereferencevalue;
+pub(crate) mod csskeywordvalue;
+pub(crate) mod stylepropertymap;
 pub(crate) mod csssupportsrule;
 pub(crate) mod fontface;
 pub(crate) mod fontfaceset;

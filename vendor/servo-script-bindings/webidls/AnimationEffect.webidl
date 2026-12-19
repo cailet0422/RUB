@@ -41,6 +41,7 @@ enum PlaybackDirection { "normal", "reverse", "alternate", "alternate-reverse" }
 
 // https://drafts.csswg.org/web-animations-1/#the-computedeffecttiming-dictionary
 dictionary ComputedEffectTiming : EffectTiming {
+  unrestricted double  startTime;
   unrestricted double  endTime;
   unrestricted double  activeDuration;
   double?              localTime;

@@ -1,0 +1,138 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Dynamic form controls and dataset properties</title>
+<iframe srcdoc="<!doctype html><body><form><input name=action></form><div data-to-string=frame></div>"></iframe>
+<form id="owner" action="/example">
+  <input name="field" id="first">
+  <input name="field" id="second">
+  <input name="label">
+</form>
+<input form="owner" name="field" id="third">
+<script>
+"use strict";
+addEventListener("load", () => {
+  const rows = [];
+  function check(name, test) {
+    try {
+      const result = test();
+      rows.push([name, result === true ? 0 : 1, result === true ? "" : String(result)]);
+    } catch (error) {
+      rows.push([name, 1, String(error)]);
+    }
+  }
+  const form = document.getElementById("owner");
+  const first = document.getElementById("first");
+  const second = document.getElementById("second");
+  const third = document.getElementById("third");
+  const label = form.label;
+  const data = first.dataset;
+  const proto = Object.getPrototypeOf(data);
+  check("dataset mirrors prototype names after warming", () => {
+    function read(x) { return x.toString; }
+    for (let i = 0; i < 3000; ++i) if (typeof read(data) !== "function") return false;
+    first.setAttribute("data-to-string", "문자");
+    if (read(data) !== "문자" || !Object.hasOwn(data, "toString")) return false;
+    const desc = Object.getOwnPropertyDescriptor(data, "toString");
+    if (!desc.writable || !desc.enumerable || !desc.configurable || desc.value !== "문자") return false;
+    first.removeAttribute("data-to-string");
+    return read(data) === Object.prototype.toString && !Object.hasOwn(data, "toString");
+  });
+  check("constructor shadow can be removed", () => {
+    data.constructor = "custom";
+    const ok = data.constructor === "custom" && first.getAttribute("data-constructor") === "custom";
+    delete data.constructor;
+    return ok && data.constructor === DOMStringMap;
+  });
+  check("dataset __proto__ is a string attribute", () => {
+    data.__proto__ = "state";
+    const ok = data.__proto__ === "state" && first.getAttribute("data-__proto__") === "state";
+    delete data.__proto__;
+    return ok && Object.getPrototypeOf(data) === proto && !first.hasAttribute("data-__proto__");
+  });
+  for (const key of ["x", "9"]) {
+    check("own dataset setter precedes inherited accessor " + key, () => {
+      const inherited = Object.create(proto);
+      Object.defineProperty(inherited, key, {
+        get() { return "base"; },
+        set() { throw new Error("inherited setter used"); }
+      });
+      Object.setPrototypeOf(data, inherited);
+      try {
+        if (data[key] !== "base") return false;
+        data[key] = "value";
+        if (data[key] !== "value" || first.getAttribute("data-" + key) !== "value") return false;
+        return delete data[key] && data[key] === "base";
+      } finally { Object.setPrototypeOf(data, proto); }
+    });
+  }
+  check("different receiver keeps dataset untouched", () => {
+    const obj = Object.create(data);
+    data.tag = "original";
+    return Reflect.set(data, "tag", "copy", obj) && obj.tag === "copy" &&
+      data.tag === "original" && Object.hasOwn(obj, "tag");
+  });
+  check("symbols remain user-defined", () => {
+    const key = Symbol("note");
+    data[key] = first;
+    return data[key] === first && delete data[key] && !(key in data);
+  });
+  check("form shadows built-ins after warmup and restores them", () => {
+    function read(x) { return x.submit; }
+    for (let i = 0; i < 3000; ++i) if (typeof read(form) !== "function") return false;
+    const control = document.createElement("input");
+    control.name = "submit";
+    form.append(control);
+    const ok = read(form) === control && Object.hasOwn(form, "submit") &&
+      Object.getOwnPropertyDescriptor(form, "submit").value === control;
+    control.remove();
+    return ok && read(form) === HTMLFormElement.prototype.submit && !Object.hasOwn(form, "submit");
+  });
+  check("past names disappear on form-owner change", () => {
+    label.name = "newLabel";
+    if (form.label !== label || form.newLabel !== label) return false;
+    label.setAttribute("form", "absent");
+    return form.label === undefined && form.newLabel === undefined;
+  });
+  check("read-only indices and supported names", () =>
+    !Reflect.set(form, "field", 5) && !Reflect.set(form, 0, 5) &&
+    !Reflect.defineProperty(form, "field", {value: 5}) &&
+    !Reflect.deleteProperty(form, "field") && !Reflect.deleteProperty(form, 0));
+  check("group stays live through mutations and interleaved reads", () => {
+    const group = Object.getOwnPropertyDescriptor(form, "field").value;
+    if (!(group instanceof RadioNodeList) || group.length !== 3 || group[2] !== third) return false;
+    first.id = second.id = "another";
+    const other = form.another;
+    if (group === other || other.length !== 2 || form.field !== group) return false;
+    third.name = "independent";
+    if (group.length !== 2 || group !== form.field) return false;
+    second.name = "independent";
+    return group.length === 1 && form.field === first && form.independent.length === 2;
+  });
+  check("form expando precedes a newly added matching control", () => {
+    form.earlier = 9;
+    const control = document.createElement("input");
+    control.name = "earlier";
+    form.append(control);
+    return form.earlier === 9 && delete form.earlier && form.earlier === control;
+  });
+  check("ordinary inherited receiver can shadow the control", () => {
+    const receiver = Object.create(form);
+    return Reflect.set(form, "field", "ordinary", receiver) &&
+      receiver.field === "ordinary" && form.field === first;
+  });
+  check("iframe uses its own DOM prototypes", () => {
+    const frame = document.querySelector("iframe").contentWindow;
+    const form = frame.document.querySelector("form");
+    const innerData = frame.document.querySelector("div").dataset;
+    return form.action === form.firstElementChild && form instanceof frame.HTMLFormElement &&
+      innerData.toString === "frame" && Object.getPrototypeOf(innerData) === frame.DOMStringMap.prototype;
+  });
+  check("iframe receiver does not invoke parent dataset setter", () => {
+    const frame = document.querySelector("iframe").contentWindow;
+    const receiver = new frame.Object();
+    return Reflect.set(data, "across", "value", receiver) && receiver.across === "value" &&
+      !first.hasAttribute("data-across");
+  });
+  parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+});
+</script>

@@ -25,7 +25,7 @@ use net_traits::request::CorsSettings;
 use net_traits::{FetchResponseMsg, Metadata, NetworkError};
 use paint_api::{CrossProcessPaintApi, ImageUpdate, SerializableImageData};
 use parking_lot::Mutex;
-use pixels::{CorsStatus, ImageFrame, ImageMetadata, PixelFormat, RasterImage, load_from_memory};
+use pixels::{CorsStatus, ImageFrame, ImageMetadata, PixelFormat, RasterImage, Snapshot, load_from_memory};
 use profile_traits::mem::{Report, ReportKind};
 use profile_traits::path;
 use resvg::tiny_skia;
@@ -40,6 +40,8 @@ use webrender_api::ImageKey as WebRenderImageKey;
 use webrender_api::units::DeviceIntSize;
 
 use crate::image_cache::KeyCacheState::PipelineClosed;
+
+mod gradient;
 
 const MAX_SVG_DEPTH: u32 = 500;
 
@@ -85,19 +87,64 @@ const MAX_SVG_PIXMAP_DIMENSION: u32 = 5000;
 // Helper functions.
 // ======================================================================
 
+// No image-cache lock is held and failed parse/render results are discarded.
+// The embedder's panic hook must not terminate the process for an error here.
+fn with_svg_panic_guard<T>(work: impl FnOnce() -> T) -> Option<T> {
+    let previous = SUPPRESS_ABORT_IN_PANIC_HOOK.replace(true);
+    let result = std::panic::catch_unwind(AssertUnwindSafe(work));
+    SUPPRESS_ABORT_IN_PANIC_HOOK.set(previous);
+    result.ok()
+}
+
 fn parse_svg_document_in_memory(
     bytes: &[u8],
     usvg_options: Arc<usvg::Options>,
-) -> Result<usvg::Tree, &'static str> {
-    usvg::Tree::from_data(bytes, &usvg_options)
-        .inspect_err(|error| {
-            warn!("Error when parsing SVG data: {error}");
-        })
-        .map_err(|_| "Not a valid SVG document")
+    cors_status: CorsStatus,
+) -> Option<VectorImageData> {
+    // Parse the same XML once with usvg's settings. Keep the root viewport
+    // mapping, which the converted tree no longer exposes.
+    use std::io::Read;
+
+    const MAX_SVG_BYTES: usize = 32 * 1024 * 1024;
+    if bytes.len() > MAX_SVG_BYTES {
+        return None;
+    }
+    let mut uncompressed = Vec::new();
+    let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
+        flate2::read::GzDecoder::new(bytes)
+            .take(MAX_SVG_BYTES as u64 + 1)
+            .read_to_end(&mut uncompressed).ok()?;
+        if uncompressed.len() > MAX_SVG_BYTES {
+            return None;
+        }
+        &uncompressed
+    } else {
+        bytes
+    };
+    let text = std::str::from_utf8(bytes).ok()?;
+    let xml = usvg::roxmltree::Document::parse_with_options(
+        text,
+        usvg::roxmltree::ParsingOptions {
+            allow_dtd: true,
+            nodes_limit: 1_000_000,
+            ..Default::default()
+        },
+    ).ok()?;
+    let viewport = SvgViewport::parse(xml.root_element());
+    let tree = with_svg_panic_guard(|| usvg::Tree::from_xmltree(&xml, &usvg_options))?
+        .inspect_err(|error| warn!("Error when parsing SVG data: {error}"))
+        .ok()?;
+    Some(VectorImageData {
+        svg_tree: Arc::new(tree),
+        viewport,
+        mask: false,
+        cors_status,
+    })
 }
 
 fn decode_bytes_sync(
     key: LoadKey,
+    mask: bool,
     bytes: &[u8],
     cors: CorsStatus,
     content_type: Option<Mime>,
@@ -112,32 +159,80 @@ fn decode_bytes_sync(
     });
 
     let image = if is_svg_document {
-        parse_svg_document_in_memory(bytes, usvg_options)
-            .ok()
-            .map(|svg_tree| {
-                DecodedImage::Vector(VectorImageData {
-                    svg_tree: Arc::new(svg_tree),
-                    cors_status: cors,
-                })
-            })
+        parse_svg_document_in_memory(bytes, usvg_options, cors).map(|mut vector| {
+            vector.mask = mask;
+            DecodedImage::Vector(vector)
+        })
     } else {
-        load_from_memory(bytes, cors).map(DecodedImage::Raster)
+        load_from_memory(bytes, cors)
+            .and_then(|image| prepare_image(image, mask))
+            .map(DecodedImage::Raster)
     };
 
     DecoderMsg { key, image }
+}
+
+// WebRender's image clips sample red, not the source image's alpha.
+// Extract alpha on the decoder/rasterizer worker, before taking the cache
+// lock. This replaces the source storage and reuses the normal async key.
+fn prepare_image(mut image: RasterImage, mask: bool) -> Option<RasterImage> {
+    if !mask {
+        return Some(image);
+    }
+    let frame = image.frames.first()?;
+    let count = (image.metadata.width as usize).checked_mul(image.metadata.height as usize)?;
+    if count == 0 || count > MaskBudget::MAX_PIXELS || image.cors_status != CorsStatus::Safe {
+        return None;
+    }
+    let source = image.bytes.get(frame.byte_range.clone())?;
+    let alpha = match image.format {
+        PixelFormat::RGBA8 | PixelFormat::BGRA8 => {
+            source.chunks_exact(4).map(|pixel| pixel[3]).collect::<Vec<_>>()
+        },
+        PixelFormat::K8 | PixelFormat::RGB8 => vec![255; count],
+        PixelFormat::KA8 => source.chunks_exact(2).map(|pixel| pixel[1]).collect(),
+    };
+    if alpha.len() != count {
+        return None;
+    }
+    image.format = PixelFormat::K8;
+    image.bytes = Arc::new(alpha);
+    image.frames.truncate(1);
+    let frame = image.frames.first_mut()?;
+    frame.byte_range = 0..count;
+    frame.delay = None;
+    image.loop_count = None;
+    Some(image)
 }
 
 fn set_webrender_image_key(
     paint_api: &CrossProcessPaintApi,
     image: &mut RasterImage,
     image_key: WebRenderImageKey,
+    mask: bool,
 ) {
     if image.id.is_some() {
         return;
     }
 
-    let (descriptor, ipc_shared_memory, should_be_cached) =
-        image.webrender_image_descriptor_and_data_for_frame(0);
+    let (descriptor, ipc_shared_memory, should_be_cached) = if mask {
+        debug_assert_eq!(image.format, PixelFormat::K8);
+        use servo_base::generic_channel::GenericSharedMemory;
+        use webrender_api::{ImageDescriptor, ImageDescriptorFlags, ImageFormat};
+        (
+            ImageDescriptor {
+                size: DeviceIntSize::new(image.metadata.width as i32, image.metadata.height as i32),
+                stride: None,
+                format: ImageFormat::R8,
+                offset: 0,
+                flags: ImageDescriptorFlags::empty(),
+            },
+            GenericSharedMemory::from_arc_vec(image.bytes.clone()),
+            false,
+        )
+    } else {
+        image.webrender_image_descriptor_and_data_for_frame(0)
+    };
     let data = SerializableImageData::Raw(ipc_shared_memory);
 
     paint_api.add_image(image_key, descriptor, data, should_be_cached);
@@ -149,7 +244,15 @@ fn set_webrender_image_key(
 // ======================================================================
 
 /// <https://html.spec.whatwg.org/multipage/#list-of-available-images>
-type ImageKey = (ServoUrl, ImmutableOrigin, Option<CorsSettings>);
+// A CSS mask requests anonymous CORS but carries a one-channel WebRender
+// texture. Never expose that texture to ordinary or Canvas image requests.
+#[derive(Clone, Copy, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
+enum Purpose {
+    Image(Option<CorsSettings>),
+    Mask,
+}
+
+type ImageKey = (ServoUrl, ImmutableOrigin, Purpose);
 
 // Represents all the currently pending loads/decodings. For
 // performance reasons, loads are indexed by a dedicated load key.
@@ -187,7 +290,7 @@ impl AllPendingLoads {
                 .remove(&(
                     pending_load.url.clone(),
                     pending_load.load_origin.clone(),
-                    pending_load.cors_setting,
+                    pending_load.purpose,
                 ))
                 .unwrap();
         })
@@ -197,11 +300,11 @@ impl AllPendingLoads {
         &mut self,
         url: ServoUrl,
         origin: &ImmutableOrigin,
-        cors_status: Option<CorsSettings>,
+        purpose: Purpose,
     ) -> CacheResult<'_> {
         match self
             .url_to_load_key
-            .entry((url.clone(), origin.clone(), cors_status))
+            .entry((url.clone(), origin.clone(), purpose))
         {
             Occupied(url_entry) => {
                 let load_key = url_entry.get();
@@ -211,7 +314,7 @@ impl AllPendingLoads {
                 let load_key = self.keygen.next();
                 url_entry.insert(load_key);
 
-                let pending_load = PendingLoad::new(url, origin.clone(), cors_status);
+                let pending_load = PendingLoad::new(url, origin.clone(), purpose);
                 match self.loads.entry(load_key) {
                     Occupied(_) => unreachable!(),
                     Vacant(load_entry) => {
@@ -252,12 +355,121 @@ impl CompletedLoad {
 struct VectorImageData {
     #[conditional_malloc_size_of]
     svg_tree: Arc<usvg::Tree>,
+    viewport: Option<SvgViewport>,
+    mask: bool,
     cors_status: CorsStatus,
 }
 
 impl std::fmt::Debug for VectorImageData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VectorImageData").finish()
+    }
+}
+
+// Tile rasters and Canvas snapshots share usvg's immutable, already-resolved
+// tree. No parsing, resource loading, or script callbacks during painting.
+impl VectorImageData {
+    fn transform(&self, target: tiny_skia::IntSize) -> tiny_skia::Transform {
+        let source = self.svg_tree.size();
+        let (w, h) = (target.width() as f32, target.height() as f32);
+        let stretch = tiny_skia::Transform::from_scale(w / source.width(), h / source.height());
+        let Some(viewport) = self.viewport else {
+            return stretch;
+        };
+
+        // usvg baked the viewBox fit for the natural viewport into the tree.
+        // Map that existing fit to the requested viewport. The viewBox origin
+        // cancels when composing the two transforms.
+        let fit = |w: f32, h: f32| {
+            let sx = w / viewport.width;
+            let sy = h / viewport.height;
+            if viewport.slice { sx.max(sy) } else { sx.min(sy) }
+        };
+        let scale = fit(w, h) / fit(source.width(), source.height());
+        let x = (w - source.width() * scale) * viewport.align_x;
+        let y = (h - source.height() * scale) * viewport.align_y;
+        if !scale.is_finite() || scale <= 0.0 || !x.is_finite() || !y.is_finite() {
+            return stretch;
+        }
+        tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, x, y)
+    }
+
+    fn render(&self, size: tiny_skia::IntSize) -> Option<RasterImage> {
+        let width = size.width();
+        let height = size.height();
+        let transform = self.transform(size);
+        if !transform.is_valid() || width.max(height) > MAX_SVG_PIXMAP_DIMENSION {
+            return None;
+        }
+        let bytes = width.checked_mul(height)?.checked_mul(4)? as usize;
+        let mut data = Vec::new();
+        data.try_reserve_exact(bytes).ok()?;
+        data.resize(bytes, 0);
+        let mut pixmap = tiny_skia::Pixmap::from_vec(data, size)?;
+        with_svg_panic_guard(|| {
+            resvg::render(&self.svg_tree, transform, &mut pixmap.as_mut());
+        })?;
+        let frame = ImageFrame {
+            delay: None,
+            byte_range: 0..bytes,
+            width,
+            height,
+        };
+        Some(RasterImage {
+            metadata: ImageMetadata { width, height },
+            format: PixelFormat::RGBA8,
+            frames: vec![frame],
+            bytes: Arc::new(pixmap.take()),
+            id: None,
+            cors_status: self.cors_status,
+            load_time: None,
+            is_opaque: false,
+            loop_count: None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, MallocSizeOf)]
+struct SvgViewport {
+    width: f32,
+    height: f32,
+    align_x: f32,
+    align_y: f32,
+    slice: bool,
+}
+
+impl SvgViewport {
+    fn parse(root: usvg::roxmltree::Node<'_, '_>) -> Option<Self> {
+        use svgtypes::{Align, AspectRatio, ViewBox};
+
+        let bounds = root.attribute("viewBox")?.parse::<ViewBox>().ok()?;
+        let (width, height) = (bounds.w as f32, bounds.h as f32);
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let ratio = root.attribute("preserveAspectRatio")
+            .and_then(|value| value.parse::<AspectRatio>().ok())
+            .unwrap_or_default();
+        if ratio.align == Align::None {
+            return None;
+        }
+        let align_x = match ratio.align {
+            Align::XMinYMin | Align::XMinYMid | Align::XMinYMax => 0.0,
+            Align::XMaxYMin | Align::XMaxYMid | Align::XMaxYMax => 1.0,
+            _ => 0.5,
+        };
+        let align_y = match ratio.align {
+            Align::XMinYMin | Align::XMidYMin | Align::XMaxYMin => 0.0,
+            Align::XMinYMax | Align::XMidYMax | Align::XMaxYMax => 1.0,
+            _ => 0.5,
+        };
+        Some(Self {
+            width,
+            height,
+            align_x,
+            align_y,
+            slice: ratio.slice,
+        })
     }
 }
 
@@ -367,8 +579,8 @@ struct PendingLoad {
     /// The origin that requested this load.
     load_origin: ImmutableOrigin,
 
-    /// The CORS attribute setting for the requesting
-    cors_setting: Option<CorsSettings>,
+    /// Cache representation and CORS setting of this request.
+    purpose: Purpose,
 
     /// The CORS status of this image response.
     cors_status: CorsStatus,
@@ -384,7 +596,7 @@ impl PendingLoad {
     fn new(
         url: ServoUrl,
         load_origin: ImmutableOrigin,
-        cors_setting: Option<CorsSettings>,
+        purpose: Purpose,
     ) -> PendingLoad {
         PendingLoad {
             bytes: ImageBytes::InProgress(vec![]),
@@ -395,7 +607,7 @@ impl PendingLoad {
             url,
             load_origin,
             final_url: None,
-            cors_setting,
+            purpose,
             cors_status: CorsStatus::Unsafe,
             content_type: None,
         }
@@ -408,6 +620,7 @@ impl PendingLoad {
 
 #[derive(Default, MallocSizeOf)]
 struct RasterizationTask {
+    gradient: bool,
     #[ignore_malloc_size_of = "Fn is difficult to measure"]
     listeners: Vec<(PipelineId, ImageCacheResponseCallback)>,
     result: Option<RasterImage>,
@@ -493,6 +706,55 @@ impl SvgRasterizationTaskStore {
     }
 }
 
+// Image keys can still be referenced by submitted display lists. Bound
+// admission instead of evicting a key while it may still be sampled.
+#[derive(Default, MallocSizeOf)]
+struct MaskBudget {
+    variants: FxHashMap<PendingImageId, Vec<DeviceIntSize>>,
+    pixels: usize,
+    entries: usize,
+}
+
+impl MaskBudget {
+    const MAX_PIXELS: usize = 16 * 1024 * 1024;
+
+    fn reserve(&mut self, count: usize) -> bool {
+        if self.entries >= 1024 || count > Self::MAX_PIXELS - self.pixels {
+            return false;
+        }
+        self.pixels += count;
+        self.entries += 1;
+        true
+    }
+
+    fn resolve(&mut self, id: PendingImageId, requested: DeviceIntSize) -> Option<DeviceIntSize> {
+        if !(1..=2048).contains(&requested.width) || !(1..=2048).contains(&requested.height) {
+            return None;
+        }
+        let mut same_ratio = None;
+        let mut full = false;
+        if let Some(sizes) = self.variants.get(&id) {
+            if sizes.contains(&requested) {
+                return Some(requested);
+            }
+            same_ratio = sizes.iter().copied()
+                .filter(|size| size.width * requested.height == requested.width * size.height)
+                .max_by_key(|size| size.width);
+            if let Some(size) = same_ratio && size.width >= requested.width {
+                return Some(size);
+            }
+            full = sizes.len() >= 8;
+        }
+        if full || !self.reserve(requested.width as usize * requested.height as usize) {
+            // Never stretch a different SVG aspect ratio. That would change
+            // the internal viewBox and preserveAspectRatio mapping.
+            return same_ratio;
+        }
+        self.variants.entry(id).or_default().push(requested);
+        Some(requested)
+    }
+}
+
 /// ## Image cache implementation.
 #[derive(MallocSizeOf)]
 struct ImageCacheStore {
@@ -511,6 +773,12 @@ struct ImageCacheStore {
     /// or completed. If completed, the `result` member of `RasterizationTask`
     /// contains the rasterized image.
     rasterized_vector_images: FxHashMap<(PendingImageId, DeviceIntSize), RasterizationTask>,
+
+    mask_budget: MaskBudget,
+    gradients: gradient::GradientCache,
+
+    /// Most recent natural-size SVG snapshot for synchronous Canvas APIs.
+    canvas_svg_snapshot: Option<(PendingImageId, Snapshot)>,
 
     /// Maps a pending image id to a set of sizes for which that image was requested
     svg_rasterization_task_store: SvgRasterizationTaskStore,
@@ -545,22 +813,27 @@ impl ImageCacheStore {
             PendingKey::RasterImage((pending_id, mut raster_image)) => {
                 // We can have concurrent sync and async loads for the same image, so if it's
                 // not pending anymore we early return since the async result will be ignored in that case.
-                if self.pending_loads.get_by_key_mut(&pending_id).is_none() {
+                let Some(load) = self.pending_loads.loads.get(&pending_id) else {
                     return;
-                }
-                set_webrender_image_key(&self.paint_api, &mut raster_image, image_key);
+                };
+                let mask = load.purpose == Purpose::Mask;
+                set_webrender_image_key(&self.paint_api, &mut raster_image, image_key, mask);
                 self.complete_load(pending_id, LoadResult::LoadedRasterImage(raster_image));
             },
             PendingKey::Svg((pending_id, mut raster_image, requested_size)) => {
                 // We can have concurrent sync and async loads for the same image, so if it's
                 // not pending anymore we early return since the async result will be ignored in that case.
-                if !self
-                    .rasterized_vector_images
-                    .contains_key(&(pending_id, requested_size))
-                {
+                let Some(task) = self.rasterized_vector_images.get(&(pending_id, requested_size)) else {
                     return;
-                }
-                set_webrender_image_key(&self.paint_api, &mut raster_image, image_key);
+                };
+                let mask = if task.gradient {
+                    true
+                } else if let Some(vector) = self.vector_images.get(&pending_id) {
+                    vector.mask
+                } else {
+                    return;
+                };
+                set_webrender_image_key(&self.paint_api, &mut raster_image, image_key, mask);
                 self.svg_rasterization_task_store
                     .remove_being_rasterized(pending_id, requested_size);
                 self.complete_load_svg(raster_image, pending_id, requested_size);
@@ -713,7 +986,7 @@ impl ImageCacheStore {
             (
                 pending_load.url,
                 pending_load.load_origin,
-                pending_load.cors_setting,
+                pending_load.purpose,
             ),
             completed_load,
         );
@@ -731,7 +1004,7 @@ impl ImageCacheStore {
     ) {
         if let Some(loaded_image) =
             self.completed_loads
-                .remove(&(url.clone(), origin.clone(), *cors_setting)) &&
+                .remove(&(url.clone(), origin.clone(), Purpose::Image(*cors_setting))) &&
             let ImageResponse::Loaded(Image::Raster(image), _) = loaded_image.image_response &&
             let Some(id) = image.id
         {
@@ -780,10 +1053,10 @@ impl ImageCacheStore {
         &self,
         url: ServoUrl,
         origin: ImmutableOrigin,
-        cors_setting: Option<CorsSettings>,
+        purpose: Purpose,
     ) -> Option<Result<(Image, ServoUrl), ()>> {
         self.completed_loads
-            .get(&(url, origin, cors_setting))
+            .get(&(url, origin, purpose))
             .map(|completed_load| match &completed_load.image_response {
                 ImageResponse::Loaded(image, url) => Ok((image.clone(), url.clone())),
                 ImageResponse::FailedToLoadOrDecode | ImageResponse::MetadataLoaded(_) => Err(()),
@@ -796,6 +1069,15 @@ impl ImageCacheStore {
         let image = match msg.image {
             None => LoadResult::FailedToLoadOrDecode,
             Some(DecodedImage::Raster(raster_image)) => {
+                let Some(load) = self.pending_loads.loads.get(&msg.key) else {
+                    return;
+                };
+                if load.purpose == Purpose::Mask &&
+                    !self.mask_budget.reserve(raster_image.bytes.len())
+                {
+                    self.complete_load(msg.key, LoadResult::FailedToLoadOrDecode);
+                    return;
+                }
                 self.load_image_with_keycache(PendingKey::RasterImage((msg.key, raster_image)));
                 return;
             },
@@ -863,6 +1145,9 @@ impl ImageCacheFactory for ImageCacheFactoryImpl {
                 completed_loads: HashMap::new(),
                 vector_images: FxHashMap::default(),
                 rasterized_vector_images: FxHashMap::default(),
+                mask_budget: MaskBudget::default(),
+                gradients: gradient::GradientCache::default(),
+                canvas_svg_snapshot: None,
                 broken_image_icon_image: OnceCell::new(),
                 paint_api: paint_api.clone(),
                 pipeline_id,
@@ -897,7 +1182,67 @@ pub struct ImageCacheImpl {
     usvg_font_resolver: Arc<dyn FontResolver>,
 }
 
+impl ImageCacheImpl {
+    fn image_status_for(
+        &self,
+        url: ServoUrl,
+        origin: &ImmutableOrigin,
+        purpose: Purpose,
+    ) -> ImageCacheResult {
+        let mut store = self.store.lock();
+        if let Some(result) =
+            store.get_completed_image_if_available(url.clone(), origin.clone(), purpose)
+        {
+            match result {
+                Ok((image, image_url)) => {
+                    debug!("{} is available", url);
+                    return ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable {
+                        image,
+                        url: image_url,
+                    });
+                },
+                Err(()) => {
+                    debug!("{} is not available", url);
+                    return ImageCacheResult::FailedToLoadOrDecode;
+                },
+            }
+        }
+
+        let result = store
+            .pending_loads
+            .get_cached(url.clone(), origin, purpose);
+        match result {
+            CacheResult::Hit(key, pl) => match (&pl.result, &pl.metadata) {
+                (&Some(Ok(_)), _) => ImageCacheResult::Pending(key),
+                (&None, Some(meta)) => {
+                    debug!("Metadata available for {} ({:?})", url, key);
+                    ImageCacheResult::Available(ImageOrMetadataAvailable::MetadataAvailable(
+                        *meta, key,
+                    ))
+                },
+                (&Some(Err(_)), _) | (&None, &None) => {
+                    debug!("{} ({:?}) is still pending", url, key);
+                    ImageCacheResult::Pending(key)
+                },
+            },
+            CacheResult::Miss(Some((key, _pl))) => {
+                debug!("Should be requesting {} ({:?})", url, key);
+                ImageCacheResult::ReadyForRequest(key)
+            },
+            CacheResult::Miss(None) => {
+                debug!("Couldn't find an entry for {}", url);
+                ImageCacheResult::FailedToLoadOrDecode
+            },
+        }
+    }
+}
+
 impl ImageCache for ImageCacheImpl {
+    fn requires_layout_cors(&self, id: PendingImageId) -> bool {
+        self.store.lock().pending_loads.loads.get(&id)
+            .is_none_or(|load| !matches!(load.purpose, Purpose::Image(None)))
+    }
+
     fn memory_reports(&self, prefix: &str, ops: &mut MallocSizeOfOps) -> Vec<Report> {
         let store_size = self.store.lock().size_of(ops);
         let fontdb_size = self.usvg_options.conditional_size_of(ops);
@@ -960,7 +1305,7 @@ impl ImageCache for ImageCacheImpl {
         cors_setting: Option<CorsSettings>,
     ) -> Option<Image> {
         let store = self.store.lock();
-        let result = store.get_completed_image_if_available(url, origin, cors_setting);
+        let result = store.get_completed_image_if_available(url, origin, Purpose::Image(cors_setting));
         match result {
             Some(Ok((img, _))) => Some(img),
             _ => None,
@@ -973,51 +1318,34 @@ impl ImageCache for ImageCacheImpl {
         origin: &ImmutableOrigin,
         cors_setting: Option<CorsSettings>,
     ) -> ImageCacheResult {
-        let mut store = self.store.lock();
-        if let Some(result) =
-            store.get_completed_image_if_available(url.clone(), origin.clone(), cors_setting)
-        {
-            match result {
-                Ok((image, image_url)) => {
-                    debug!("{} is available", url);
-                    return ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable {
-                        image,
-                        url: image_url,
-                    });
-                },
-                Err(()) => {
-                    debug!("{} is not available", url);
-                    return ImageCacheResult::FailedToLoadOrDecode;
-                },
-            }
-        }
+        self.image_status_for(url, origin, Purpose::Image(cors_setting))
+    }
 
-        let result = store
-            .pending_loads
-            .get_cached(url.clone(), origin, cors_setting);
-        match result {
-            CacheResult::Hit(key, pl) => match (&pl.result, &pl.metadata) {
-                (&Some(Ok(_)), _) => ImageCacheResult::Pending(key),
-                (&None, Some(meta)) => {
-                    debug!("Metadata available for {} ({:?})", url, key);
-                    ImageCacheResult::Available(ImageOrMetadataAvailable::MetadataAvailable(
-                        *meta, key,
-                    ))
-                },
-                (&Some(Err(_)), _) | (&None, &None) => {
-                    debug!("{} ({:?}) is still pending", url, key);
-                    ImageCacheResult::Pending(key)
-                },
-            },
-            CacheResult::Miss(Some((key, _pl))) => {
-                debug!("Should be requesting {} ({:?})", url, key);
-                ImageCacheResult::ReadyForRequest(key)
-            },
-            CacheResult::Miss(None) => {
-                debug!("Couldn't find an entry for {}", url);
-                ImageCacheResult::FailedToLoadOrDecode
-            },
+    fn get_cached_mask_status(
+        &self,
+        url: ServoUrl,
+        origin: &ImmutableOrigin,
+    ) -> ImageCacheResult {
+        self.image_status_for(url, origin, Purpose::Mask)
+    }
+
+    fn gradient_mask(
+        &self,
+        gradient: net_traits::image_cache::MaskGradient,
+    ) -> Option<(PendingImageId, Option<WebRenderImageKey>)> {
+        self.resolve_gradient_mask(gradient)
+    }
+
+    fn mask_raster_size(
+        &self,
+        image_id: PendingImageId,
+        requested: DeviceIntSize,
+    ) -> Option<DeviceIntSize> {
+        let mut store = self.store.lock();
+        if !store.vector_images.get(&image_id)?.mask {
+            return None;
         }
+        store.mask_budget.resolve(image_id, requested)
     }
 
     fn add_rasterization_complete_listener(
@@ -1030,7 +1358,9 @@ impl ImageCache for ImageCacheImpl {
         {
             let mut store = self.store.lock();
             let key = (image_id, requested_size);
-            if !store.vector_images.contains_key(&image_id) {
+            if !store.vector_images.contains_key(&image_id) &&
+                !store.rasterized_vector_images.get(&key).is_some_and(|task| task.gradient)
+            {
                 warn!("Unknown image requested for rasterization for key {key:?}");
                 return;
             };
@@ -1054,6 +1384,63 @@ impl ImageCache for ImageCacheImpl {
                 requested_size,
             },
         ));
+    }
+
+    fn snapshot_vector_image(
+        &self,
+        image: &VectorImage,
+        url: &ServoUrl,
+        origin: &ImmutableOrigin,
+        cors_setting: Option<CorsSettings>,
+    ) -> Option<Snapshot> {
+        // A load ID is local to a cache. An adopted HTMLImageElement must
+        // never pick up another document's SVG by numeric ID alone.
+        let key = (url.clone(), origin.clone(), Purpose::Image(cors_setting));
+        let id = image.id;
+        let (vector, size) = {
+            let store = self.store.lock();
+            if store.completed_loads.get(&key)?.id != id {
+                return None;
+            }
+            let vector = store.vector_images.get(&id)?;
+            if vector.cors_status != image.cors_status {
+                return None;
+            }
+            let size = vector.svg_tree.size().to_int_size();
+            if size.width() != image.metadata.width || size.height() != image.metadata.height {
+                return None;
+            }
+            // Bound the synchronous surface and the one cache slot to 16 MiB.
+            if size.width().max(size.height()) > MAX_SVG_PIXMAP_DIMENSION ||
+                size.width().checked_mul(size.height())? > 4_194_304
+            {
+                return None;
+            }
+            if let Some((cached_id, snapshot)) = &store.canvas_svg_snapshot &&
+                *cached_id == id
+            {
+                return Some(snapshot.clone());
+            }
+            let natural = DeviceIntSize::new(size.width() as i32, size.height() as i32);
+            if let Some(task) = store.rasterized_vector_images.get(&(id, natural)) &&
+                let Some(raster) = &task.result
+            {
+                return Some(raster.as_snapshot());
+            }
+            (vector.clone(), size)
+        };
+        // Canvas needs synchronous pixels. Never block on a worker, a paint
+        // key, or an event callback. Release the cache lock before rendering.
+        let result = vector.render(size);
+        let mut store = self.store.lock();
+        if !Arc::ptr_eq(&store.vector_images.get(&id)?.svg_tree, &vector.svg_tree) ||
+            store.completed_loads.get(&key)?.id != id
+        {
+            return None;
+        }
+        let snapshot = result?.as_snapshot();
+        store.canvas_svg_snapshot = Some((id, snapshot.clone()));
+        Some(snapshot)
     }
 
     fn rasterize_vector_image(
@@ -1134,59 +1521,10 @@ impl ImageCache for ImageCacheImpl {
 
         let store = self.store.clone();
         self.thread_pool.spawn(move || {
-            let transform = tiny_skia::Transform::from_scale(
-                tinyskia_requested_size.width() as f32 / natural_size.width() as f32,
-                tinyskia_requested_size.height() as f32 / natural_size.height() as f32,
-            );
-            let mut pixmap = tiny_skia::Pixmap::new(
-                tinyskia_requested_size.width(),
-                tinyskia_requested_size.height(),
-            )
-            .unwrap();
-
-            // Some SVG documents, primarily ones created by fuzzers, can cause resvg to fail
-            // assertions and panic. We catch any panics in `resvg::render` here so that we don't
-            // crash the whole engine for such cases. In case of a panic, the completion listeners
-            // added for this request will never get called.
-            //
-            // We also need to set `SUPPRESS_ABORT_IN_PANIC_HOOK` for the duration of the call
-            // because servoshell registers a custom hook that intercepts the panic and crashes
-            // the process when run in hard_fail mode.
-            //
-            // `AssertUnwindSafe` should be safe here since we will remove the `vector_image`
-            // from `store.vector_images` and won't use it again. This assumes `resvg::render`
-            // doesn't use internal global state that could become invalid after the panic.
-            SUPPRESS_ABORT_IN_PANIC_HOOK.set(true);
-            let resvg_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                resvg::render(&vector_image.svg_tree, transform, &mut pixmap.as_mut());
-
-                let bytes = pixmap.take();
-                let frame = ImageFrame {
-                    delay: None,
-                    byte_range: 0..bytes.len(),
-                    width: tinyskia_requested_size.width(),
-                    height: tinyskia_requested_size.height(),
-                };
-
-                RasterImage {
-                    metadata: ImageMetadata {
-                        width: tinyskia_requested_size.width(),
-                        height: tinyskia_requested_size.height(),
-                    },
-                    format: PixelFormat::RGBA8,
-                    frames: vec![frame],
-                    bytes: Arc::new(bytes),
-                    id: None,
-                    cors_status: vector_image.cors_status,
-                    load_time: None,
-                    is_opaque: false,
-                    loop_count: None,
-                }
-            }));
-            SUPPRESS_ABORT_IN_PANIC_HOOK.set(false);
-
-            match resvg_result {
-                Ok(rasterized_image) => {
+            match vector_image.render(tinyskia_requested_size)
+                .and_then(|image| prepare_image(image, vector_image.mask))
+            {
+                Some(rasterized_image) => {
                     let mut store = store.lock();
                     store.load_image_with_keycache(PendingKey::Svg((
                         image_id,
@@ -1194,8 +1532,8 @@ impl ImageCache for ImageCacheImpl {
                         requested_size,
                     )));
                 },
-                Err(_) => {
-                    warn!("resvg panicked while rasterizing SVG image {image_id:?} at {requested_size:?}");
+                None => {
+                    warn!("Could not rasterize SVG image {image_id:?} at {requested_size:?}");
                     let mut store = store.lock();
                     // Clean up data for this rasterization request.
                     store
@@ -1309,7 +1647,7 @@ impl ImageCache for ImageCacheImpl {
                 debug!("Received EOF for {:?}", key);
                 match result {
                     Ok(_) => {
-                        let (bytes, cors_status, content_type) = {
+                        let (bytes, cors_status, content_type, mask) = {
                             let mut store = self.store.lock();
                             if let Some(pending_load) = store.pending_loads.get_by_key_mut(&id) {
                                 pending_load.result = Some(Ok(()));
@@ -1321,6 +1659,7 @@ impl ImageCache for ImageCacheImpl {
                                     pending_load.bytes.mark_complete(),
                                     pending_load.cors_status,
                                     pending_load.content_type.clone(),
+                                    pending_load.purpose == Purpose::Mask,
                                 )
                             } else {
                                 debug!("Pending load for id {:?} already evicted from cache", id);
@@ -1333,6 +1672,7 @@ impl ImageCache for ImageCacheImpl {
                         self.thread_pool.spawn(move || {
                             let msg = decode_bytes_sync(
                                 key,
+                                mask,
                                 &bytes,
                                 cors_status,
                                 content_type,
@@ -1391,7 +1731,7 @@ impl ImageCache for ImageCacheImpl {
                     .paint_api
                     .generate_image_key_blocking(store.webview_id)
                     .expect("Could not generate image key for broken image icon");
-                set_webrender_image_key(&store.paint_api, &mut image, image_key);
+                set_webrender_image_key(&store.paint_api, &mut image, image_key, false);
                 Some(Arc::new(image))
             })
             .clone()
@@ -1434,6 +1774,9 @@ impl ImageCacheStore {
         self.completed_loads = Default::default();
         self.vector_images = Default::default();
         self.rasterized_vector_images = Default::default();
+        self.mask_budget = MaskBudget::default();
+        self.gradients = gradient::GradientCache::default();
+        self.canvas_svg_snapshot = None;
         self.svg_rasterization_task_store = Default::default();
         self.pending_loads = Default::default();
         self.key_cache = Default::default();

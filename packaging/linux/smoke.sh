@@ -18,9 +18,13 @@ node tests/update-ui.cjs
 node tests/tab-sleep.cjs
 node tests/youtube-adblock.cjs
 node tests/tools/sleep.cjs
+node --test tests/extensions/*.cjs
 python3 -B tests/tools/test_memory.py
+python3 -B tests/compat/check.py "$binary"
 python3 -B packaging/media/verify_runtime.py "$binary"
 xvfb-run -a -s "-screen 0 1400x900x24" python3 -B tests/platform/packaged.py "$binary"
+python3 -B tests/media/check-frames.py "$binary"
+python3 -B tests/extensions/integration.py "$binary"
 python3 -B tests/platform/smoke.py "$binary"
 python3 -B tests/platform/viewer.py "$binary"
 python3 -B tests/platform/cache.py "$binary"

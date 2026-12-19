@@ -61,6 +61,7 @@ use net_traits::image_cache::{
 use net_traits::request::{Origin, Referrer, RequestClient, UpgradeInsecureNavigations};
 use net_traits::{ResourceFetchTiming, ResourceThreads};
 use num_traits::ToPrimitive;
+use paint_api::scroll_snap::ScrollIntent;
 use paint_api::{CrossProcessPaintApi, PinchZoomInfos};
 use profile_traits::generic_channel as ProfiledGenericChannel;
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
@@ -2178,11 +2179,11 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         // Step 1.1: Let options be the argument.
         // Step 1.2: Let x be the value of the left dictionary member of options, if
         // present, or the viewport’s current scroll position on the x axis otherwise.
-        let x = options.left.unwrap_or(0.0) as f32;
+        let x = options.left.unwrap_or_else(|| self.scroll_offset(cx).x as f64) as f32;
 
         // Step 1.3: Let y be the value of the top dictionary member of options, if
         // present, or the viewport’s current scroll position on the y axis otherwise.
-        let y = options.top.unwrap_or(0.0) as f32;
+        let y = options.top.unwrap_or_else(|| self.scroll_offset(cx).y as f64) as f32;
 
         // The rest of the specification continues from `Self::scroll`.
         self.scroll(cx, x, y, options.parent.behavior);
@@ -2232,7 +2233,14 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         options.top.replace(y + self.ScrollY(cx) as f64);
 
         // Step 5: Act as if the scroll() method was invoked with options as the only argument.
-        self.Scroll(cx, &options)
+        self.scroll_with_intent(
+            cx,
+            options.left.unwrap_or_default() as f32,
+            options.top.unwrap_or_default() as f32,
+            options.parent.behavior,
+            ScrollIntent::Relative,
+        );
+        self.Document().mark_relative_scroll(None);
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-window-scrollby>
@@ -2617,6 +2625,17 @@ impl Window {
 
     /// <https://drafts.csswg.org/cssom-view/#dom-window-scroll>
     pub(crate) fn scroll(&self, cx: &mut JSContext, x: f32, y: f32, behavior: ScrollBehavior) {
+        self.scroll_with_intent(cx, x, y, behavior, ScrollIntent::Absolute);
+    }
+
+    pub(crate) fn scroll_with_intent(
+        &self,
+        cx: &mut JSContext,
+        x: f32,
+        y: f32,
+        behavior: ScrollBehavior,
+        intent: ScrollIntent,
+    ) {
         // Step 3: Normalize non-finite values for x and y.
         let xfinite = if x.is_finite() { x } else { 0.0 };
         let yfinite = if y.is_finite() { y } else { 0.0 };
@@ -2663,7 +2682,9 @@ impl Window {
         // Step 10: If position is the same as the viewport’s current scroll position, and
         // the viewport does not have an ongoing smooth scroll, abort these steps.
         let scroll_offset = self.scroll_offset(cx);
-        if x == scroll_offset.x && y == scroll_offset.y {
+        if x == scroll_offset.x && y == scroll_offset.y &&
+            !matches!(intent, ScrollIntent::Focus(_))
+        {
             return;
         }
 
@@ -2678,6 +2699,7 @@ impl Window {
             self.pipeline_id().root_scroll_id(),
             behavior,
             None,
+            intent,
         );
     }
 
@@ -2690,6 +2712,7 @@ impl Window {
         scroll_id: ExternalScrollId,
         _behavior: ScrollBehavior,
         element: Option<&Element>,
+        intent: ScrollIntent,
     ) {
         // Step 1. Abort any ongoing smooth scroll for box.
         // TODO: Implement this when we have smooth scrolling.
@@ -2716,7 +2739,7 @@ impl Window {
         // can properly process ScrollBehavior here.
         let (reflow_phases_run, _) = self.reflow(
             cx,
-            ReflowGoal::UpdateScrollNode(scroll_id, Vector2D::new(x, y)),
+            ReflowGoal::UpdateScrollNode(scroll_id, Vector2D::new(x, y), intent),
         );
         if reflow_phases_run.needs_frame() {
             self.paint_api()
@@ -2909,6 +2932,15 @@ impl Window {
         let Some(reflow_result) = self.layout.borrow_mut().reflow(reflow) else {
             return Default::default();
         };
+
+        // Resolve only scroll IDs from this synchronous layout before any
+        // post-reflow callback can run script. Actual events run later in
+        // the document's scroll steps and are coalesced with API scrolls.
+        for id in reflow_result.resnapped {
+            if id.pipeline_id() == pipeline_id.root_scroll_id().pipeline_id() {
+                document.event_handler().queue_scroll_event(id, false);
+            }
+        }
 
         self.handle_accessibility_actions(reflow_result.pending_accessibility_actions, cx);
 
@@ -3211,8 +3243,14 @@ impl Window {
         area: BoxAreaType,
         exclude_transform_and_inline: bool,
     ) -> Option<Rect<Au, CSSPixel>> {
+        node.owner_doc_unrooted(cx.no_gc()).auto_visibility().expose_for_query(node, cx.no_gc());
         self.layout_reflow(cx, QueryMsg::BoxArea);
-        self.box_area_query_without_reflow(node, area, exclude_transform_and_inline)
+        let result = self.box_area_query_without_reflow(node, area, exclude_transform_and_inline);
+        if result.is_none() && node.owner_doc_unrooted(cx.no_gc()).auto_visibility().materialize_missing_box(node, cx.no_gc()) {
+            self.layout_reflow(cx, QueryMsg::BoxArea);
+            return self.box_area_query_without_reflow(node, area, exclude_transform_and_inline);
+        }
+        result
     }
 
     pub(crate) fn box_areas_query(
@@ -3221,13 +3259,18 @@ impl Window {
         node: &Node,
         area: BoxAreaType,
     ) -> CSSPixelRectVec {
+        node.owner_doc_unrooted(cx.no_gc()).auto_visibility().expose_for_query(node, cx.no_gc());
         self.layout_reflow(cx, QueryMsg::BoxAreas);
-        self.layout
-            .borrow()
-            .query_box_areas(node.to_trusted_node_address(), area)
+        let result = self.layout.borrow().query_box_areas(node.to_trusted_node_address(), area);
+        if result.is_empty() && node.owner_doc_unrooted(cx.no_gc()).auto_visibility().materialize_missing_box(node, cx.no_gc()) {
+            self.layout_reflow(cx, QueryMsg::BoxAreas);
+            return self.layout.borrow().query_box_areas(node.to_trusted_node_address(), area);
+        }
+        result
     }
 
     pub(crate) fn client_rect_query(&self, cx: &mut JSContext, node: &Node) -> Rect<i32, CSSPixel> {
+        node.owner_doc_unrooted(cx.no_gc()).auto_visibility().expose_for_query(node, cx.no_gc());
         self.layout_reflow(cx, QueryMsg::ClientRectQuery);
         self.layout
             .borrow()
@@ -3301,6 +3344,7 @@ impl Window {
         x: f32,
         y: f32,
         behavior: ScrollBehavior,
+        intent: ScrollIntent,
     ) {
         let scroll_id = ExternalScrollId(
             combine_id_with_fragment_type(
@@ -3313,7 +3357,7 @@ impl Window {
         // Step 6.
         // > Perform a scroll of box to position, element as the associated element and behavior as
         // > the scroll behavior.
-        self.perform_a_scroll(cx, x, y, scroll_id, behavior, Some(element));
+        self.perform_a_scroll(cx, x, y, scroll_id, behavior, Some(element), intent);
     }
 
     pub(crate) fn resolved_style_query(
@@ -3365,6 +3409,7 @@ impl Window {
         cx: &mut JSContext,
         node: &Node,
     ) -> (Option<DomRoot<Element>>, Rect<Au, CSSPixel>) {
+        node.owner_doc_unrooted(cx.no_gc()).auto_visibility().expose_for_query(node, cx.no_gc());
         self.layout_reflow(cx, QueryMsg::OffsetParentQuery);
         let response = self
             .layout

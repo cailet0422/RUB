@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas web font memory</title>
+<script>
+"use strict";
+addEventListener("load", async () => {
+    const post = data => fetch("/results", {method: "POST", body: JSON.stringify(data)});
+    try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 128;
+        canvas.height = 32;
+        const ctx = canvas.getContext("2d", {willReadFrequently: true});
+        if (location.pathname === "/") {
+            // Warm up both canvas text operations before taking the baseline.
+            ctx.font = "24px sans-serif";
+            ctx.fillText("Test", 0, 24);
+            ctx.strokeText("a", 80, 24);
+            ctx.getImageData(0, 0, 128, 32);
+            await post({ready: true});
+            return;
+        }
+
+        const params = new URLSearchParams(location.search);
+        const draw = params.get("draw") === "1";
+        const round = Number(params.get("round"));
+        const bytes = await (await fetch("/font.ttf")).arrayBuffer();
+        const widths = [];
+        for (let i = 0; i < 16; ++i) {
+            const name = "Face" + i;
+            const face = new FontFace(name, bytes.slice(0));
+            await face.load();
+            document.fonts.add(face);
+            ctx.font = "24px " + name;
+            widths.push(ctx.measureText("Test").width);
+            if (draw) {
+                ctx.fillText("Test", 0, 24);
+                ctx.strokeText("a", 80, 24);
+            }
+        }
+        const sum = ctx.getImageData(0, 0, 128, 32).data.reduce((a, x) => a + x, 0);
+        await post({round, widths, sum});
+    } catch (error) {
+        await post({error: String(error)});
+    }
+});
+</script>

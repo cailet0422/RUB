@@ -1148,7 +1148,14 @@ impl HTMLLinkElementMethods<crate::DomTypeHolder> for HTMLLinkElement {
     make_setter!(SetType, "type");
 
     // https://html.spec.whatwg.org/multipage/#dom-link-imagesrcset
-    make_url_getter!(ImageSrcset, "imagesrcset");
+    fn ImageSrcset(&self) -> USVString {
+        // The attribute reflects a list of image candidates, not a single URL.
+        USVString(
+            self.upcast::<Element>()
+                .get_attribute_string_value(&local_name!("imagesrcset"))
+                .unwrap_or_default(),
+        )
+    }
 
     // https://html.spec.whatwg.org/multipage/#dom-link-imagesrcset
     make_url_setter!(SetImageSrcset, "imagesrcset");

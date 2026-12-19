@@ -33,6 +33,8 @@ install_docs() {
   install -m 644 README.md "$dest/"
   mkdir -p "$dest/docs"
   install -m 644 docs/*.md "$dest/docs/"
+  mkdir -p "$dest/docs/device"
+  install -m 644 docs/device/{README.md,RUB-check.html,serve.py} "$dest/docs/device/"
   mkdir -p "$dest/docs/benchmarks"
   install -m 644 docs/benchmarks/*.json "$dest/docs/benchmarks/"
   install -m 644 vendor/servo-paint/LICENSE "$dest/MPL-2.0.txt"

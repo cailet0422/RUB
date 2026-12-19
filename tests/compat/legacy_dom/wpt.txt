@@ -1,0 +1,2 @@
+html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-all.html
+html/infrastructure/common-dom-interfaces/collections/htmlallcollection.html

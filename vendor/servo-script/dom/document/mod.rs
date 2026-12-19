@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 pub(crate) mod accessibility_data;
+pub(crate) mod autovisibility;
 mod animation_manager;
 #[expect(clippy::module_inception, reason = "The interface name is Document")]
 pub(crate) mod document;

@@ -24,6 +24,9 @@ interface CSSStyleDeclaration {
   readonly attribute CSSRule? parentRule;
   [CEReactions, SetterThrows]
            attribute DOMString cssFloat;
+  // Stylo's property list excludes zoom because Gecko defaults it to chrome.
+  [Pref="stylo:layout.css.zoom.enabled", CEReactions, SetterThrows]
+           attribute [LegacyNullToEmptyString] DOMString zoom;
 };
 
 // Auto-generated in GlobalGen.py: accessors for each CSS property

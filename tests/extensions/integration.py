@@ -45,21 +45,32 @@ class Pages(harness["Site"]):
 
 def check(browser, settle):
     profile = browser.profile
-    ext_id = "a" * 32
+    stable_id = "a" * 32
     package = profile / "extensions" / "fixture"
-    registry = profile / "extensions.json"
-    approval = profile / "extension-permissions" / (ext_id + ".json")
+    stable_registry = profile / "extensions.json"
+    registry = profile / "extensions-servo.json"
     session = profile / "session.json"
     shutil.copytree(HERE / "fixture", package)
     # Start with the packaged test fixture disabled, as in an existing profile.
     # The host's genuine consent and keyboard handlers perform activation.
-    item = dict(servo_approved=False, id=ext_id, dir="fixture", source="local", name="RUB fixture",
+    item = dict(id=stable_id, dir="fixture", source="local", name="RUB fixture",
                 version="1.0", popup="popup.html", options="options.html", newtab="options.html",
                 installed=1, enabled=False)
-    registry.write_text(json.dumps({"items": [item]}))
-    browser.settings.update(default_asked=True, pinned_extensions=[ext_id], search_engine="custom",
+    original = json.dumps({"items": [item]}).encode()
+    stable_registry.write_bytes(original)
+    browser.settings.update(default_asked=True, pinned_extensions=[stable_id], search_engine="custom",
                             custom_search=browser.url("search/%s"))
     (profile / "settings.json").write_text(json.dumps(browser.settings))
+
+    def contents(root):
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    def check_stable():
+        pins = json.loads((profile / "settings.json").read_text())["pinned_extensions"]
+        if pins != [stable_id] or stable_registry.read_bytes() != original:
+            raise RuntimeError("Servo changed WebView2's disabled registration or pins")
+        if list(package.parent.iterdir()) != [package] or contents(package) != contents(HERE / "fixture"):
+            raise RuntimeError("Servo changed WebView2's package directory")
 
     def enabled():
         record = json.loads(registry.read_text())["items"][0]
@@ -94,6 +105,17 @@ def check(browser, settle):
 
     with browser.running("rub://extensions"):
         time.sleep(3 * settle)
+        migrated = json.loads(registry.read_text())
+        record, = migrated["items"]
+        ext_id = record["id"]
+        approval = profile / "extension-permissions" / (ext_id + ".json")
+        copied = profile / "extensions-servo" / record["dir"]
+        if (ext_id == stable_id or migrated["pinned"] != [ext_id] or record["enabled"]
+                or record["servo_approved"] or copied.is_symlink()
+                or copied.resolve().parent != profile.resolve() / "extensions-servo"
+                or contents(copied) != contents(package)):
+            raise RuntimeError("Legacy package did not become an independent disabled copy")
+        check_stable()
         click(484, 499)
         key("Escape", settle)
         if enabled() or approval.exists():
@@ -114,6 +136,7 @@ def check(browser, settle):
         visit("skip/excluded")
         expect_page(2, "none,none,undefined,undefined,undefined")
     expect_saved(2)
+    check_stable()
     print("Passed popup, new tab, cross-document storage updates and site restrictions", flush=True)
 
     with browser.running("rub://extensions"):
@@ -136,7 +159,8 @@ def check(browser, settle):
     tabs = json.loads(session.read_text())["windows"][0]["tabs"]
     if len(tabs) != 2 or any(t["url"] != "https://rub.invalid/extensions" for t in tabs):
         raise RuntimeError(f"Extension tab left active after disabling: {tabs}")
-    print("Passed disable and disposal of package documents")
+    check_stable()
+    print("Passed disable, disposal of package documents and WebView2 profile preservation")
 
 
 def main():

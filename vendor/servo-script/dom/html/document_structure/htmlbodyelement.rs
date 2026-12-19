@@ -23,7 +23,7 @@ use crate::dom::element::{AttributeMutation, Element};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::node::virtualmethods::VirtualMethods;
-use crate::dom::node::{BindContext, Node, NodeTraits};
+use crate::dom::node::{BindContext, Node, NodeTraits, UnbindContext};
 
 #[dom_struct]
 pub(crate) struct HTMLBodyElement {
@@ -70,6 +70,10 @@ impl HTMLBodyElementMethods<crate::DomTypeHolder> for HTMLBodyElement {
     // https://html.spec.whatwg.org/multipage/#dom-body-text
     make_legacy_color_setter!(SetText, "text");
 
+    // https://html.spec.whatwg.org/multipage/#dom-body-link
+    make_getter!(Link, "link");
+    make_setter!(SetLink, "link");
+
     // https://html.spec.whatwg.org/multipage/#dom-body-background
     make_getter!(Background, "background");
 
@@ -109,8 +113,12 @@ impl VirtualMethods for HTMLBodyElement {
     fn attribute_affects_presentational_hints(&self, attr: AttrRef<'_>) -> bool {
         if matches!(
             attr.local_name(),
-            &local_name!("bgcolor") | &local_name!("text")
-        ) {
+            &local_name!("bgcolor") |
+            &local_name!("text") |
+            &local_name!("link") |
+            &local_name!("marginwidth") |
+            &local_name!("marginheight")
+        ) || matches!(&**attr.local_name(), "leftmargin" | "topmargin") {
             return true;
         }
 
@@ -128,6 +136,7 @@ impl VirtualMethods for HTMLBodyElement {
             return;
         }
 
+        self.owner_document().body_link_changed();
         let window = self.owner_window();
         window.prevent_layout_until_load_event();
         if window.is_top_level() {
@@ -135,6 +144,13 @@ impl VirtualMethods for HTMLBodyElement {
                 window.webview_id(),
                 LoadStatus::HeadParsed,
             ));
+        }
+    }
+
+    fn unbind_from_tree(&self, cx: &mut JSContext, context: &UnbindContext) {
+        self.super_type().unwrap().unbind_from_tree(cx, context);
+        if context.tree_is_in_a_document_tree {
+            self.owner_document().body_link_changed();
         }
     }
 
@@ -156,6 +172,9 @@ impl VirtualMethods for HTMLBodyElement {
         attr: AttrRef<'_>,
         mutation: AttributeMutation,
     ) {
+        if attr.local_name() == &local_name!("link") && self.upcast::<Node>().is_connected() {
+            self.owner_document().body_link_changed();
+        }
         let do_super_mutate = match (attr.local_name(), mutation) {
             (name, AttributeMutation::Set(_)) if name.starts_with("on") => {
                 let document = self.owner_document();

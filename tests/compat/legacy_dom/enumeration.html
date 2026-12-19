@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>Large HTMLCollection key order and enumeration time</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+const container = document.createElement("div");
+const group = container.children;
+for (const count of [100, 400, 1000, 2000]) {
+  container.innerHTML = Array.from({length: count}, (_, n) =>
+    '<input id="항목_' + n + '" name="그룹_' + n + '">').join("");
+  const times = [];
+  let ordered = group.length === count;
+  for (let run = 0; run < 3; ++run) {
+    const start = performance.now();
+    const keys = Object.getOwnPropertyNames(group);
+    times.push(performance.now() - start);
+    ordered = ordered && keys.length === 3 * count;
+    for (let i = 0; i < count && ordered; ++i) {
+      ordered = keys[i] === String(i) && keys[count + 2 * i] === "항목_" + i &&
+        keys[count + 2 * i + 1] === "그룹_" + i;
+    }
+  }
+  const ok = ordered && Object.keys(group).length === count;
+  const medianMs = times.slice().sort((a, b) => a - b)[1];
+  rows.push(["enumerating " + count, ok ? 0 : 1, JSON.stringify({count, times, medianMs})]);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

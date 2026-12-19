@@ -2,6 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use super::cssstyledeclaration::CSSStyleDeclaration;
+use super::cssstylevalue::property_id;
+use crate::dom::bindings::codegen::Bindings::CSSStyleDeclarationBinding::CSSStyleDeclarationMethods;
+use crate::dom::bindings::codegen::UnionTypes::CSSStyleValueOrUndefined;
+use crate::dom::bindings::error::Fallible;
+use crate::dom::bindings::iterable::Iterable;
+use crate::dom::bindings::reflector::DomGlobal;
+use js::context::{JSContext, NoGC};
 use std::cmp::Ordering;
 use std::iter::Iterator;
 
@@ -22,6 +30,7 @@ use crate::dom::globalscope::GlobalScope;
 #[dom_struct]
 pub(crate) struct StylePropertyMapReadOnly {
     reflector: Reflector,
+    declaration: Option<Dom<CSSStyleDeclaration>>,
     entries: HashMapTracedValues<Atom, Dom<CSSStyleValue>, FxBuildHasher>,
 }
 
@@ -32,6 +41,7 @@ impl StylePropertyMapReadOnly {
     {
         StylePropertyMapReadOnly {
             reflector: Reflector::new(),
+            declaration: None,
             entries: HashMapTracedValues(entries.into_iter().collect()),
         }
     }
@@ -64,23 +74,102 @@ impl StylePropertyMapReadOnly {
     }
 }
 
-impl StylePropertyMapReadOnlyMethods<crate::DomTypeHolder> for StylePropertyMapReadOnly {
-    /// <https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-get>
-    fn Get(&self, property: DOMString) -> Option<DomRoot<CSSStyleValue>> {
-        // TODO: avoid constructing an Atom
-        self.entries
+impl StylePropertyMapReadOnly {
+    pub(super) fn declaration(&self) -> Option<&CSSStyleDeclaration> {
+        self.declaration.as_deref()
+    }
+
+    pub(super) fn for_declaration(decl: &CSSStyleDeclaration) -> Self {
+        let mut map = Self::new_inherited(std::iter::empty());
+        map.declaration = Some(Dom::from_ref(decl));
+        map
+    }
+    pub(crate) fn computed(
+        cx: &mut JSContext,
+        global: &GlobalScope,
+        decl: &CSSStyleDeclaration,
+    ) -> DomRoot<Self> {
+        reflect_dom_object(cx, Box::new(Self::for_declaration(decl)), global)
+    }
+    fn values(
+        &self,
+        cx: &mut JSContext,
+        property: DOMString,
+        first_only: bool,
+    ) -> Fallible<Vec<DomRoot<CSSStyleValue>>> {
+        if let Some(decl) = &self.declaration {
+            let name = property.str();
+            let id = property_id(&name)?;
+            return Ok(decl
+                .style_snapshot(cx, &id)
+                .map_or_else(Vec::new, |s| s.reify(cx, &self.global(), &name, first_only)));
+        }
+        Ok(self
+            .entries
             .get(&Atom::from(property))
-            .map(|value| DomRoot::from_ref(&**value))
+            .map(|v| DomRoot::from_ref(&**v))
+            .into_iter()
+            .collect())
     }
+}
 
-    /// <https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-has>
-    fn Has(&self, property: DOMString) -> bool {
-        // TODO: avoid constructing an Atom
-        self.entries.contains_key(&Atom::from(property))
+impl Iterable for StylePropertyMapReadOnly {
+    type Key = DOMString;
+    type Value = Vec<DomRoot<CSSStyleValue>>;
+    fn get_iterable_length(&self, cx: &mut JSContext) -> u32 {
+        self.Size(cx.no_gc())
     }
+    fn get_key_at_index(&self, cx: &mut JSContext, index: u32) -> DOMString {
+        if let Some(declaration) = &self.declaration {
+            return declaration.Item(cx.no_gc(), index);
+        }
+        self.GetProperties(cx.no_gc())
+            .into_iter()
+            .nth(index as usize)
+            .unwrap_or_default()
+    }
+    fn get_value_at_index(&self, cx: &mut JSContext, index: u32) -> Self::Value {
+        let name = self.get_key_at_index(cx, index);
+        self.GetAll(cx, name).unwrap_or_default()
+    }
+}
 
-    /// <https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-getproperties>
-    fn GetProperties(&self) -> Vec<DOMString> {
+impl StylePropertyMapReadOnlyMethods<crate::DomTypeHolder> for StylePropertyMapReadOnly {
+    fn Get(&self, cx: &mut JSContext, property: DOMString) -> Fallible<CSSStyleValueOrUndefined> {
+        Ok(self
+            .values(cx, property, true)?
+            .into_iter()
+            .next()
+            .map(CSSStyleValueOrUndefined::CSSStyleValue)
+            .unwrap_or(CSSStyleValueOrUndefined::Undefined(())))
+    }
+    fn GetAll(
+        &self,
+        cx: &mut JSContext,
+        property: DOMString,
+    ) -> Fallible<Vec<DomRoot<CSSStyleValue>>> {
+        self.values(cx, property, false)
+    }
+    fn Has(&self, cx: &mut JSContext, property: DOMString) -> Fallible<bool> {
+        if let Some(decl) = &self.declaration {
+            let id = property_id(&property.str())?;
+            return Ok(decl
+                .style_snapshot(cx, &id)
+                .is_some_and(|s| !s.text.is_empty() || s.typed.is_some()));
+        }
+        Ok(self.entries.contains_key(&Atom::from(property)))
+    }
+    fn Size(&self, no_gc: &NoGC) -> u32 {
+        self.declaration
+            .as_ref()
+            .map_or_else(|| self.entries.0.len() as u32, |d| d.Length(no_gc))
+    }
+    fn GetProperties(&self, no_gc: &NoGC) -> Vec<DOMString> {
+        if let Some(decl) = &self.declaration {
+            return (0..decl.Length(no_gc))
+                .map(|i| decl.Item(no_gc, i))
+                .collect();
+        }
         let mut result: Vec<DOMString> = self
             .entries
             .0

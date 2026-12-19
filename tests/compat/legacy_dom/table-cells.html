@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Table cell alignment after replacing children</title>
+<style>
+.case { width: 260px; height: 56px; overflow: auto; overflow-anchor: none; }
+table, .table { display: table; border-spacing: 0; width: 180px; }
+.row { display: table-row; }
+td, .cell { display: table-cell; padding: 0; height: 80px; }
+</style>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(test, actual, expected) {
+  const ok = Math.abs(actual - expected) < 0.5;
+  rows.push([test, ok ? 0 : 1, ok ? "" : "Expected " + expected + ", got " + actual]);
+}
+for (const kind of ["native", "css"]) {
+  for (const alignment of ["middle", "bottom", "top"]) {
+    const frame = document.createElement("div");
+    frame.className = "case";
+    frame.innerHTML = kind === "native"
+      ? '<table><tr><td></td></tr></table>'
+      : '<div class="table"><div class="row"><div class="cell"></div></div></div>';
+    const cell = frame.querySelector("td,.cell");
+    cell.style.verticalAlign = alignment;
+    cell.innerHTML = '<div style="height:20px"></div>';
+    document.body.append(frame);
+    function measure(step, height) {
+      const id = [kind, alignment, step].join(".");
+      const box = cell.getBoundingClientRect();
+      const content = cell.firstElementChild.getBoundingClientRect();
+      const free = Math.max(0, 80 - height);
+      check(id + ".height", box.height, Math.max(80, height));
+      check(id + ".offset", content.top - box.top,
+            alignment === "middle" ? free / 2 : alignment === "bottom" ? free : 0);
+    }
+    measure("initial", 20);
+    const replace = height => {
+      const child = document.createElement("div");
+      child.style.height = height + "px";
+      cell.replaceChildren(child);
+    };
+    replace(36);
+    measure("replace", 36);
+    frame.scrollTop = 12;
+    replace(120);
+    measure("grow", 120);
+    check(kind + "." + alignment + ".scroll-height", frame.scrollHeight, 120);
+    cell.innerHTML = '<div style="height:12px"></div>';
+    measure("shrink", 12);
+    check(kind + "." + alignment + ".scroll-position", frame.scrollTop, 12);
+    frame.remove();
+  }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

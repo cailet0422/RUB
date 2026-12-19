@@ -6,14 +6,18 @@ use dom_struct::dom_struct;
 use html5ever::{LocalName, Prefix};
 use stylo_dom::ElementState;
 
+use crate::dom::bindings::codegen::Bindings::SVGGradientElementBinding::SVGGradientElementMethods;
 use crate::dom::bindings::inheritance::Castable;
+use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::document::Document;
 use crate::dom::node::virtualmethods::VirtualMethods;
+use crate::dom::svg::svganimatedstring::SVGAnimatedString;
 use crate::dom::svg::svgelement::SVGElement;
 
 #[dom_struct]
 pub(crate) struct SVGGradientElement {
     svgelement: SVGElement,
+    href: MutNullableDom<SVGAnimatedString>,
 }
 
 impl SVGGradientElement {
@@ -37,6 +41,7 @@ impl SVGGradientElement {
         document: &Document,
     ) -> SVGGradientElement {
         SVGGradientElement {
+            href: Default::default(),
             svgelement: SVGElement::new_inherited_with_state(state, tag_name, prefix, document),
         }
     }
@@ -45,5 +50,12 @@ impl SVGGradientElement {
 impl VirtualMethods for SVGGradientElement {
     fn super_type(&self) -> Option<&dyn VirtualMethods> {
         Some(self.upcast::<SVGElement>() as &dyn VirtualMethods)
+    }
+}
+
+impl SVGGradientElementMethods<crate::DomTypeHolder> for SVGGradientElement {
+    fn Href(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedString> {
+        self.href
+            .or_init(|| SVGAnimatedString::href(cx, self.upcast()))
     }
 }

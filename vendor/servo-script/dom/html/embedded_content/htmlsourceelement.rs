@@ -16,7 +16,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{Dom, DomRoot, Root};
 use crate::dom::bindings::str::{DOMString, USVString};
 use crate::dom::document::Document;
-use crate::dom::element::AttributeMutation;
+use crate::dom::element::{AttributeMutation, Element};
 use crate::dom::element::attributes::storage::AttrRef;
 use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::html::htmlimageelement::HTMLImageElement;
@@ -24,7 +24,7 @@ use crate::dom::html::htmlmediaelement::HTMLMediaElement;
 use crate::dom::html::htmlpictureelement::HTMLPictureElement;
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{BindContext, Node, NodeDamage, UnbindContext};
-use crate::dom::{Element, MoveContext};
+use crate::dom::MoveContext;
 
 #[dom_struct]
 pub(crate) struct HTMLSourceElement {
@@ -241,7 +241,14 @@ impl HTMLSourceElementMethods<crate::DomTypeHolder> for HTMLSourceElement {
     make_setter!(SetType, "type");
 
     // https://html.spec.whatwg.org/multipage/#dom-source-srcset
-    make_url_getter!(Srcset, "srcset");
+    fn Srcset(&self) -> USVString {
+        // The attribute reflects a list of image candidates, not a single URL.
+        USVString(
+            self.upcast::<Element>()
+                .get_attribute_string_value(&local_name!("srcset"))
+                .unwrap_or_default(),
+        )
+    }
 
     // https://html.spec.whatwg.org/multipage/#dom-source-srcset
     make_url_setter!(SetSrcset, "srcset");

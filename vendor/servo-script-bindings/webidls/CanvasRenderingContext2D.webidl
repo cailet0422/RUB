@@ -194,7 +194,9 @@ interface mixin CanvasImageData {
   [Throws]
   ImageData getImageData([EnforceRange] long sx, [EnforceRange] long sy,
                          [EnforceRange] long sw, [EnforceRange] long sh);
+  [Throws]
   undefined putImageData(ImageData imagedata, [EnforceRange] long dx, [EnforceRange] long dy);
+  [Throws]
   undefined putImageData(ImageData imagedata, [EnforceRange] long dx, [EnforceRange] long dy,
                          [EnforceRange] long dirtyX, [EnforceRange] long dirtyY,
                          [EnforceRange] long dirtyWidth, [EnforceRange] long dirtyHeight);

@@ -88,6 +88,16 @@ fn hardware_rank(
 pub fn init(hardware_acceleration: bool) -> Result<(), String> {
     gst::init().map_err(|err| format!("GStreamer initialization failed: {err}"))?;
     let active = HARDWARE_ACCELERATION.get_or_init(|| {
+        // Windows ships the upstream plugin. On Linux many distributions
+        // include libdav1d but omit GStreamer's Rust plugin. Register the
+        // in-process copy only if the system hasn't already provided it.
+        #[cfg(target_os = "linux")]
+        if ElementFactory::find("dav1ddec").is_none() &&
+            let Err(error) = gstdav1d::plugin_register_static() &&
+            std::env::var_os("RUB_LOG").is_some()
+        {
+            eprintln!("RUB could not register the dav1d decoder: {error}");
+        }
         apply_registry_workarounds();
         let custom_ranks = std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_some();
         let decoders =

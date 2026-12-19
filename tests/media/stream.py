@@ -93,7 +93,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_POST(self):
-        if self.headers.get("Origin") != self.server.origin or self.headers.get("Content-Length", "0") != "0":
+        length = self.headers.get("Content-Length", "0")
+        if (self.headers.get("Origin") != self.server.origin or not length.isdecimal()
+                or len(length) > 4 or int(length) > 4096
+                or (self.path not in ("/pass", "/fail") and int(length) != 0)):
             self.send_error(403)
             return
         with self.server.lock:
@@ -101,6 +104,8 @@ class Handler(BaseHTTPRequestHandler):
         if not ready and self.path not in ("/pass", "/fail"):
             self.send_error(404)
             return
+        if int(length):
+            self.log_message('MP4 stream results %s', self.rfile.read(int(length)).decode(errors='replace'))
         self.send_response(204)
         self.end_headers()
         if ready:

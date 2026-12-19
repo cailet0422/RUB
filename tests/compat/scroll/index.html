@@ -1,0 +1,318 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scroll snap, DOM scrolling and wheel input</title>
+<style>
+  body { margin:0 }
+  #wheel { position:fixed; left:24px; top:18px; width:240px; height:160px;
+           overflow-y:scroll; scroll-snap-type:y mandatory }
+  #wheel div { height:160px; scroll-snap-align:start; scroll-snap-stop:always }
+  #wheel div:first-child { background:#f62ee0 }
+  #wheel div:nth-child(2) { background:#20a96e }
+  #wheel div:last-child { background:#2965ce }
+  #test { position:fixed; top:18px; left:310px; width:200px; height:160px;
+          overflow:hidden; scroll-snap-type:y mandatory }
+  .item { height:64px; margin-bottom:136px; scroll-snap-align:start; container-type:scroll-state }
+  .item span { display:block; width:4px }
+  @container scroll-state(snapped: block) { .item span { width:12px } }
+</style>
+<div id="wheel"><div></div><div></div><div></div></div>
+<div id="test"></div>
+<script>
+"use strict";
+const cases = [];
+const check = (id, actual, expected) => cases.push({id, actual, expected, ok: actual === expected});
+const send = (url, value) => fetch(url, {method:"POST", body:JSON.stringify(value)});
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const wheelBox = document.getElementById("wheel");
+const scroller = document.getElementById("test");
+
+function orthogonal(s) {
+  // Horizontal cards stack their own rows vertically. A vertical parent
+  // places the cards side by side and must fit the taller card.
+  s.style.cssText = "scroll-snap-type:none";
+  const panel = document.createElement("div");
+  panel.style.writingMode = "vertical-rl";
+  for (const rows of [[[24, 25], [52, 68]], [[42, 16], [32, 38]]]) {
+    const card = document.createElement("div");
+    card.style.cssText = "writing-mode:horizontal-tb;padding:3px";
+    for (const [width, height] of rows) {
+      const row = document.createElement("div");
+      row.style.cssText = "width:" + width + "px;height:" + height + "px";
+      card.append(row);
+    }
+    panel.append(card);
+  }
+  s.replaceChildren(panel);
+  check("cards.width", panel.offsetWidth, 52 + 42 + 12);
+  check("cards.height", panel.offsetHeight, 25 + 68 + 6);
+  const row = panel.lastChild.lastChild;
+  row.style.height = "104px";
+  check("cards.grow", panel.offsetHeight, 16 + 104 + 6);
+  row.style.height = "38px";
+  check("cards.restore", panel.offsetHeight, 25 + 68 + 6);
+
+  // Alternating axes must keep the physical dimensions of a single
+  // fixed-size descendant, even after the descendant changes width.
+  s.replaceChildren();
+  const chain = [];
+  let container = s;
+  for (let i = 0; i < 32; i++) {
+    const child = document.createElement("div");
+    child.style.writingMode = i % 2 ? "horizontal-tb" : "vertical-lr";
+    container.append(child);
+    chain.push(child);
+    container = child;
+  }
+  const leaf = document.createElement("div");
+  leaf.style.cssText = "width:24px;height:16px";
+  container.append(leaf);
+  const extent = () => [chain[0].offsetWidth, chain[0].offsetHeight].join(",");
+  check("chain.axes", chain.every(el => getComputedStyle(el).writingMode === el.style.writingMode), true);
+  check("chain.initial", extent(), "24,16");
+  leaf.style.width = "37px";
+  check("chain.resized", extent(), "37,16");
+  s.replaceChildren();
+}
+
+async function extended(s) {
+  s.style.cssText = "scroll-snap-type:none";
+  s.innerHTML = '<div></div><div class="item"><span></span></div><div style="height:600px"></div>';
+  s.scrollTop = 0;
+  s.style.scrollSnapType = "y mandatory";
+  const item = s.children[1];
+  await frame();
+  await frame();
+  const events = [];
+  const collect = event => events.push(event.type);
+  s.addEventListener("scroll", collect);
+  s.addEventListener("scrollend", collect);
+  s.firstChild.style.height = "18px";
+  check("events.adjusted", s.scrollTop, 18);
+  check("events.deferred", events.length, 0);
+  await frame();
+  await frame();
+  s.removeEventListener("scroll", collect);
+  s.removeEventListener("scrollend", collect);
+  check("events.order", events.join(","), "scroll,scrollend");
+  item.style.writingMode = "vertical-lr";
+  await frame();
+  await frame();
+  check("state.vertical", item.firstChild.offsetWidth, 4);
+  item.style.writingMode = "";
+  await frame();
+  await frame();
+  check("state.horizontal", item.firstChild.offsetWidth, 12);
+
+  // Separate orthogonal auto sizing from the scroll-state query itself.
+  item.style.width = "88px";
+  item.style.writingMode = "vertical-lr";
+  await frame();
+  await frame();
+  check("state.vertical.fixed", item.firstChild.offsetWidth, 4);
+  item.style.writingMode = "";
+  await frame();
+  await frame();
+  check("state.horizontal.fixed", item.firstChild.offsetWidth, 12);
+
+  // Two cards share an initial snap position. Moving one distinguishes
+  // the selected identity even if focusing a card did not scroll it.
+  s.innerHTML = [0, 100].map(x =>
+    '<div tabindex="-1" style="position:absolute;top:0;left:' + x +
+    'px;width:80px;height:80px;scroll-snap-align:start">' +
+    '<span tabindex="-1" style="display:block;width:20px;height:20px"></span></div>'
+  ).join("") + '<div style="height:560px"></div>';
+  const [left, right] = s.children;
+  check("focus.initial", s.scrollTop, 0);
+  right.firstChild.focus();
+  check("focus.visible", s.scrollTop, 0);
+  right.style.top = "66px";
+  check("focus.descendant", s.scrollTop, 66);
+  left.style.top = "66px";
+  void s.scrollTop;
+  left.focus();
+  left.style.top = "74px";
+  check("focus.direct", s.scrollTop, 74);
+
+  s.style.cssText = "scroll-snap-type:x mandatory;width:400px;height:100px";
+  s.innerHTML = '<div style="width:2000px;height:30px"></div>' +
+    [[0, 50], [400, 900], [900, 50]].map(([x, width]) =>
+      '<div style="position:absolute;top:0;left:' + x + 'px;width:' + width +
+      'px;height:50px;scroll-snap-align:start"></div>').join("");
+  s.lastChild.style.scrollSnapStop = "always";
+  s.scrollTo(0, 0);
+  s.scrollBy(600, 0);
+  check("nested-area.free-end", s.scrollLeft, 500);
+  s.scrollTo(0, 0);
+  s.scrollBy(800, 0);
+  check("nested-area.snap", s.scrollLeft, 900);
+
+  s.style.cssText = "scroll-snap-type:both mandatory;width:200px;height:200px";
+  s.innerHTML = '<div style="width:800px;height:800px"></div>' +
+    [[0, 0], [0, 300], [300, 0]].map(([x, y]) =>
+      '<div style="position:absolute;top:' + y + 'px;left:' + x +
+      'px;width:80px;height:80px;scroll-snap-align:start"></div>').join("");
+  s.scrollTo(180, 230);
+  check("conflict.y", [s.scrollLeft, s.scrollTop].join(","), "0,300");
+  s.scrollTo(230, 180);
+  check("conflict.x", [s.scrollLeft, s.scrollTop].join(","), "300,0");
+
+  // All positions in [5, 26] cover the port. Turning on snapping at
+  // the origin initially uses the closest one, even for inverted cards.
+  for (const align of ["start", "center", "end"]) {
+    for (const direction of ["ltr", "rtl"]) {
+      s.style.cssText = "scroll-snap-type:none;width:50px;height:50px";
+      s.innerHTML = '<div style="width:200px;height:200px"><div style="margin:5px;' +
+        'width:71px;height:71px;scroll-snap-align:' + align + ';direction:' +
+        direction + '"></div></div>';
+      s.scrollTo(0, 0);
+      s.style.scrollSnapType = "both mandatory";
+      check("oversize.initial." + align + "." + direction,
+            [s.scrollLeft, s.scrollTop].join(","), "5,5");
+    }
+  }
+  orthogonal(s);
+}
+
+async function run() {
+  const s = scroller;
+  const items = Array.from({length:5}, () => {
+    const item = document.createElement("div");
+    item.className = "item";
+    item.innerHTML = "<span></span>";
+    s.appendChild(item);
+    return item;
+  });
+  const target = items[1];
+  check("css.type", getComputedStyle(s).getPropertyValue("scroll-snap-type"), "y mandatory");
+  check("css.invalid", CSS.supports("scroll-snap-type","mandatory"), false);
+  check("css.logical", CSS.supports("scroll-padding-inline","10% auto"), true);
+  check("start.initial", s.scrollTop, 0);
+  s.scrollTop = 77;
+  check("absolute.nearest", s.scrollTop, 0);
+  s.scrollTo({top:159});
+  check("absolute.to", s.scrollTop, 200);
+  await frame();
+  await frame();
+  check("state.selected", target.firstChild.offsetWidth, 12);
+  check("state.other", items[0].firstChild.offsetWidth, 4);
+  s.scrollBy(0, 12);
+  check("relative.escape", s.scrollTop, 400);
+  target.style.scrollSnapStop = "always";
+  s.scrollBy({top:-390});
+  check("relative.stop", s.scrollTop, 200);
+  s.scrollTo(0, 395);
+  check("absolute.skip", s.scrollTop, 400);
+  s.scrollTo(0, 201);
+  items[0].style.height = "164px";
+  check("reflow.keep-target", s.scrollTop, 300);
+  items[0].style.height = "";
+  target.style.scrollSnapAlign = "center";
+  check("align.center", s.scrollTop, 152);
+  target.style.scrollSnapAlign = "end none";
+  check("align.end", s.scrollTop, 104);
+  target.style.scrollSnapAlign = "start none";
+  target.style.scrollMarginBlock = "12px 2px";
+  s.style.scrollPaddingBlockStart = "10%";
+  check("logical.padding-margin", s.scrollTop, 172);
+  target.style.transform = "translateY(7px)";
+  check("transform", s.scrollTop, 179);
+  target.style.transform = "";
+  s.style.scrollSnapType = "none";
+  s.scrollTop = 35;
+  check("disabled", s.scrollTop, 35);
+  target.scrollIntoView({block:"start"});
+  check("intoView.margin-padding", s.scrollTop, 172);
+  target.scrollIntoView({block:"end"});
+  check("intoView.end", s.scrollTop, 106);
+  target.scrollIntoView({block:"center"});
+  check("intoView.center", s.scrollTop, 139);
+  s.style.scrollPaddingBlockStart = "";
+  target.style.scrollMarginBlock = "";
+  s.style.scrollSnapType = "block proximity";
+  s.scrollTop = 88;
+  check("proximity.far", s.scrollTop, 88);
+  s.scrollTop = 184;
+  check("proximity.near", s.scrollTop, 200);
+  s.style.scrollSnapType = "y mandatory";
+  s.innerHTML = '<div style="height:95px"></div><div style="height:500px;scroll-snap-align:start"></div>';
+  check("oversize.reflow", s.scrollTop, 200);
+  s.scrollTop = 0;
+  check("oversize.edge", s.scrollTop, 95);
+  s.scrollTop = 260;
+  check("oversize.interior", s.scrollTop, 260);
+
+  s.style.cssText = "display:flex;scroll-snap-type:inline mandatory";
+  s.innerHTML = '<div style="flex:0 0 200px;scroll-snap-align:none start"></div>'.repeat(5);
+  s.scrollLeft = 316;
+  check("inline.x", s.scrollLeft, 400);
+  s.style.direction = "rtl";
+  s.scrollLeft = -155;
+  check("inline.rtl", s.scrollLeft, -200);
+  s.style.cssText = "writing-mode:vertical-rl;scroll-snap-type:block mandatory";
+  s.innerHTML = '<div style="width:200px;height:120px;scroll-snap-align:start none"></div>'.repeat(5);
+  s.scrollLeft = -155;
+  check("block.vertical-rl", s.scrollLeft, -200);
+
+  s.style.cssText = "scroll-snap-type:both mandatory";
+  s.innerHTML = '<div style="width:1000px;height:1000px"></div>' +
+    '<div style="position:absolute;left:280px;top:200px;width:80px;height:60px;scroll-snap-align:start end"></div>';
+  s.scrollTo(0, 0);
+  check("both.x", s.scrollLeft, 160);
+  check("both.y", s.scrollTop, 200);
+
+  s.style.cssText = "scroll-snap-type:y mandatory";
+  s.innerHTML = '<div style="height:80px"></div><div style="overflow:hidden;height:140px"><div style="scroll-snap-align:start;height:280px"></div></div><div style="height:460px"></div>';
+  s.scrollTop = 43;
+  check("nested.shield", s.scrollTop, 43);
+
+  s.innerHTML = '<div style="height:1400px;width:1200px"></div>' +
+    [0, 280, 500].map(y => '<div style="position:absolute;top:' + y + 'px;left:' +
+        (y === 280 ? 450 : 0) + 'px;width:60px;height:60px;scroll-snap-align:start"></div>').join("");
+  s.scrollTop = 300;
+  check("visibility.cross-axis", s.scrollTop, 500);
+  s.scrollTo({left:430, top:300});
+  check("visibility.revealed", s.scrollTop, 280);
+
+  // A long strip catches truncation and checks both directions after relayout.
+  s.innerHTML = '<div style="height:32px;scroll-snap-align:start"></div>'.repeat(2048);
+  s.scrollTop = 2000 * 32 + 9;
+  check("large.last", s.scrollTop, 2000 * 32);
+  s.scrollBy(0, -119);
+  check("large.back", s.scrollTop, 1996 * 32);
+  s.scrollTop = 999999;
+  check("large.clamp", s.scrollTop, s.scrollHeight - s.clientHeight);
+  s.replaceChildren();
+
+  if (location.hash === "#extended") await extended(s);
+  const root = document.documentElement;
+  document.body.insertAdjacentHTML("beforeend",
+      '<div style="height:160px"></div><div style="height:20px;scroll-snap-align:start"></div>' +
+      '<div style="height:420px"></div><div style="height:20px;scroll-snap-align:start"></div>' +
+      '<div style="height:150vh"></div>');
+  root.style.scrollSnapType = "y mandatory";
+  window.scrollTo(0, 0);
+  check("root.initial", window.scrollY, 160);
+  window.scrollTo({top: 534});
+  check("root.to", window.scrollY, 600);
+  root.style.scrollSnapType = "none";
+  window.scrollTo(0, 0);
+
+  await frame();
+  await frame();
+  let wheelTarget = false;
+  wheelBox.addEventListener("wheel", () => { wheelTarget = true }, {passive: true});
+  await send("/ready", {});
+  const start = performance.now();
+  let last = -1, stable = 0;
+  while (performance.now() - start < 5000 && stable < 8) {
+    await frame();
+    stable = wheelBox.scrollTop && wheelBox.scrollTop === last ? stable + 1 : 0;
+    last = wheelBox.scrollTop;
+  }
+  check("wheel.target", wheelTarget, true);
+  check("wheel.offset", wheelBox.scrollTop, 160);
+  check("wheel.hit", document.elementFromPoint(72, 26) === wheelBox.children[1], true);
+  await send("/results", cases);
+}
+run().catch(error => send("/results", {error:String(error), stack:error.stack}));
+</script>

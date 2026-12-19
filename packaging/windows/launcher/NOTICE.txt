@@ -2,9 +2,12 @@ RUB Browser for Windows x64
 
 RUB and modified Servo components
 https://github.com/cailet0422/RUB
-The Servo components and local patches under vendor/ are covered by the
+The Servo and Stylo components with their RUB changes are covered by the
 Mozilla Public License 2.0. See licenses/Servo-MPL.txt and the source
-corresponding to this RUB release.
+corresponding to this RUB release. Taffy is distributed under the MIT
+license. See licenses/render.txt for rendering and AVIF notices.
+
+Rust pixel conversion uses the yuv crate. See licenses/yuv.txt.
 
 Media runtime
 GStreamer 1.26.11, MSVC x86_64, and selected dependencies are distributed

@@ -7,6 +7,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
+use crate::scroll_snap::{ScrollIntent, SnapContainer};
 use bitflags::bitflags;
 use embedder_traits::ViewportDetails;
 use euclid::SideOffsets2D;
@@ -243,6 +244,9 @@ pub struct ScrollableNodeInfo {
     /// lock policy at pan-start.
     pub touch_action: TouchAction,
 
+    /// CSS snap areas, in unscrolled coordinates of this frame.
+    pub snap: Option<Box<SnapContainer>>,
+
     /// The current offset of this scroll node.
     pub offset: LayoutVector2D,
 
@@ -252,7 +256,8 @@ pub struct ScrollableNodeInfo {
 }
 
 impl ScrollableNodeInfo {
-    fn scroll_range(&self) -> (LayoutVector2D, LayoutVector2D) {
+    /// Minimum and maximum physical offsets, also used for CSS scroll-state.
+    pub fn scroll_range(&self) -> (LayoutVector2D, LayoutVector2D) {
         (
             (self.content_rect.min - self.clip_rect.min).min(LayoutVector2D::zero()),
             (self.content_rect.max - self.clip_rect.max).max(LayoutVector2D::zero()),
@@ -263,6 +268,7 @@ impl ScrollableNodeInfo {
         &mut self,
         new_offset: LayoutVector2D,
         context: ScrollType,
+        intent: ScrollIntent,
     ) -> Option<LayoutVector2D> {
         if !self.scroll_sensitivity.x.contains(context) &&
             !self.scroll_sensitivity.y.contains(context)
@@ -278,6 +284,23 @@ impl ScrollableNodeInfo {
 
         if min_scroll_range.y != max_scroll_range.y && self.scroll_sensitivity.y.contains(context) {
             self.offset.y = new_offset.y.clamp(min_scroll_range.y, max_scroll_range.y);
+        }
+
+        // Renderer updates include unchanged siblings. Avoid re-selecting
+        // targets on every scroll event elsewhere in the document.
+        if intent == ScrollIntent::Absolute && self.offset == original_layer_scroll_offset {
+            return None;
+        }
+        if let Some(snap) = &mut self.snap {
+            let offset = snap.snap(
+                original_layer_scroll_offset, self.offset, min_scroll_range, max_scroll_range, intent,
+            );
+            if self.scroll_sensitivity.x.contains(context) {
+                self.offset.x = offset.x;
+            }
+            if self.scroll_sensitivity.y.contains(context) {
+                self.offset.y = offset.y;
+            }
         }
 
         if self.offset != original_layer_scroll_offset {
@@ -300,33 +323,22 @@ impl ScrollableNodeInfo {
         }
 
         let (min_scroll_range, max_scroll_range) = self.scroll_range();
-        let delta = match scroll_location {
-            ScrollLocation::Delta(delta) => delta,
+        let mut destination = self.offset;
+        let intent = match scroll_location {
+            ScrollLocation::Delta(delta) => {
+                destination += delta;
+                ScrollIntent::Relative
+            },
             ScrollLocation::Start => {
-                let start = min_scroll_range.y;
-                if self.offset.y.round() <= start {
-                    // Nothing to do on this layer.
-                    return None;
-                }
-
-                self.offset.y = start;
-                self.offset_changed.set(true);
-                return Some(self.offset);
+                destination.y = min_scroll_range.y;
+                ScrollIntent::Absolute
             },
             ScrollLocation::End => {
-                let end = max_scroll_range.y;
-                if self.offset.y.round() >= end {
-                    // Nothing to do on this layer.
-                    return None;
-                }
-
-                self.offset.y = end;
-                self.offset_changed.set(true);
-                return Some(self.offset);
+                destination.y = max_scroll_range.y;
+                ScrollIntent::Absolute
             },
         };
-
-        self.scroll_to_offset(self.offset + delta, context)
+        self.scroll_to_offset(destination, context, intent)
     }
 }
 
@@ -528,6 +540,38 @@ impl ScrollTree {
         &self.nodes[id.index]
     }
 
+    /// The fragment's own scroll frame, or the viewport when querying
+    /// the root. Do not inherit scrollability from a parent scrollport.
+    pub fn container_scroll_info(
+        &self,
+        frame: Option<ScrollTreeNodeId>,
+        viewport: bool,
+    ) -> Option<&ScrollableNodeInfo> {
+        let node = if viewport {
+            self.nodes.iter().find(|node| matches!(
+                &node.info, SpatialTreeNodeInfo::Scroll(info) if info.external_id.0 == 0
+            ))?
+        } else {
+            self.nodes.get(frame?.index)?
+        };
+        if let SpatialTreeNodeInfo::Scroll(info) = &node.info {
+            Some(info)
+        } else {
+            None
+        }
+    }
+
+    /// Offset imposed by this sticky frame, excluding sticky ancestors.
+    pub fn own_sticky_offset(&self, frame: Option<ScrollTreeNodeId>) -> LayoutVector2D {
+        let Some(id) = frame else { return LayoutVector2D::zero() };
+        let Some(node) = self.nodes.get(id.index) else { return LayoutVector2D::zero() };
+        if !matches!(node.info, SpatialTreeNodeInfo::Sticky(_)) {
+            return LayoutVector2D::zero();
+        }
+        self.cumulative_sticky_offsets(id) -
+            node.parent.map(|parent| self.cumulative_sticky_offsets(parent)).unwrap_or_default()
+    }
+
     /// Get the WebRender [`SpatialId`] for the given [`ScrollNodeId`]. This will
     /// panic if [`ScrollTree::build_display_list`] has not been called yet.
     pub fn webrender_id(&self, id: ScrollTreeNodeId) -> SpatialId {
@@ -613,11 +657,21 @@ impl ScrollTree {
         offset: LayoutVector2D,
         context: ScrollType,
     ) -> Option<LayoutVector2D> {
+        self.scroll_to(external_scroll_id, offset, context, ScrollIntent::Absolute)
+    }
+
+    pub fn scroll_to(
+        &mut self,
+        external_scroll_id: ExternalScrollId,
+        offset: LayoutVector2D,
+        context: ScrollType,
+        intent: ScrollIntent,
+    ) -> Option<LayoutVector2D> {
         let result = self.nodes.iter_mut().find_map(|node| match node.info {
             SpatialTreeNodeInfo::Scroll(ref mut scroll_info)
                 if scroll_info.external_id == external_scroll_id =>
             {
-                scroll_info.scroll_to_offset(offset, context)
+                scroll_info.scroll_to_offset(offset, context, intent)
             },
             _ => None,
         });
@@ -642,7 +696,7 @@ impl ScrollTree {
             if let SpatialTreeNodeInfo::Scroll(ref mut scroll_info) = node.info &&
                 let Some(offset) = offsets.get(&scroll_info.external_id) &&
                 let Some(result_offset) =
-                    scroll_info.scroll_to_offset(*offset, ScrollType::Script)
+                    scroll_info.scroll_to_offset(*offset, ScrollType::Script, ScrollIntent::Absolute)
             {
                 result.insert(scroll_info.external_id, result_offset);
             }
@@ -655,11 +709,71 @@ impl ScrollTree {
         result
     }
 
+    /// Transfer offsets from the old tree, keeping each snap target when
+    /// possible. Initial layout and newly enabled snap containers also snap.
+    pub fn restore_scroll_offsets(
+        &mut self,
+        old: Option<&Self>,
+        resnapped: &mut FxHashMap<ExternalScrollId, LayoutVector2D>,
+    ) {
+        // Several container-query passes may rebuild the tree during one
+        // reflow. Preserve the original offsets but only report movement
+        // for frames still present in the final tree.
+        let earlier = std::mem::take(resnapped);
+        let mut previous = FxHashMap::default();
+        if let Some(old) = old {
+            for node in &old.nodes {
+                if let SpatialTreeNodeInfo::Scroll(info) = &node.info {
+                    previous.insert(info.external_id, info);
+                }
+            }
+        }
+        let mut changed = false;
+        for node in &mut self.nodes {
+            let SpatialTreeNodeInfo::Scroll(info) = &mut node.info else { continue };
+            let old = previous.get(&info.external_id);
+            if old.is_none() && info.snap.is_none() { continue; }
+            let requested = old.map_or_else(LayoutVector2D::zero, |old| old.offset);
+            let selected = old.and_then(|old| old.snap.as_ref())
+                .map_or([None; 2], |snap| snap.selected);
+            changed |= info.scroll_to_offset(
+                requested, ScrollType::Script, ScrollIntent::Layout(selected),
+            ).is_some();
+            if old.is_some() && let Some(snap) = &info.snap &&
+                snap.selected.iter().any(Option::is_some)
+            {
+                let before = earlier.get(&info.external_id).copied().unwrap_or(requested);
+                if before != info.offset {
+                    // Only forward IDs from this newly built layout tree.
+                    // IDs in previous snapshots never become event targets.
+                    resnapped.insert(info.external_id, before);
+                }
+            }
+        }
+        if changed {
+            self.invalidate_cached_transforms();
+        }
+    }
+
+    /// Active snap axes belong to the selected descendant, not its scrollport.
+    pub fn snapped_axes(&self, mut frame: ScrollTreeNodeId, target: u64) -> [bool; 2] {
+        loop {
+            let node = self.get_node(frame);
+            if let SpatialTreeNodeInfo::Scroll(info) = &node.info {
+                return info.snap.as_ref().map_or([false; 2], |snap| {
+                    snap.selected.map(|id| id == Some(target))
+                });
+            }
+            let Some(parent) = node.parent else { return [false; 2] };
+            frame = parent;
+        }
+    }
+
     /// Set the offsets of all scrolling nodes in this tree to 0.
     pub fn reset_all_scroll_offsets(&mut self) {
         for node in self.nodes.iter_mut() {
             if let SpatialTreeNodeInfo::Scroll(ref mut scroll_info) = node.info {
-                scroll_info.scroll_to_offset(LayoutVector2D::zero(), ScrollType::Script);
+                scroll_info.scroll_to_offset(LayoutVector2D::zero(), ScrollType::Script, ScrollIntent::Absolute);
             }
         }
 
@@ -1103,6 +1217,7 @@ impl PaintDisplayListInfo {
                 ),
                 scroll_sensitivity: viewport_scroll_sensitivity,
                 touch_action: TouchAction::Auto,
+                snap: None,
                 offset: LayoutVector2D::zero(),
                 offset_changed: Cell::new(false),
             }),

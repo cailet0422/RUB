@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>RUB image rendering checks</title>
+<style>
+* {box-sizing:border-box} body {background:white;color:#192d40;font:16px system-ui;margin:12px}
+#origin {width:32px;height:16px;background:linear-gradient(to right,#1d7bce 50%,#da318d 50%)}
+h1 {font-size:19px;margin:10px 0} #board {display:grid;grid-template-columns:repeat(7,80px);gap:12px}
+#board > * {display:block;width:80px;height:80px;object-fit:fill;background:#090b0d}
+#board .contain {object-fit:contain} #board .cover {object-fit:cover}
+#probes {position:absolute;left:0;top:400px;visibility:hidden}
+</style>
+<div id="origin"></div>
+<h1>Image rendering checks</h1>
+<div id="board">
+  <img id="normal" src="/quad.png">
+  <img id="contain" class="contain" src="/quad.png">
+  <img id="left" class="cover" style="object-position:left top" src="/quad.png">
+  <img id="right" class="cover" style="object-position:right top" src="/quad.png">
+  <img id="invert" style="filter:invert(1)" src="/quad.png">
+  <img id="gray" style="filter:grayscale(1)" src="/quad.png">
+  <img id="svg" src="/stretch.svg">
+  <img id="gif" src="/animate.gif">
+  <img id="apng" src="/animate.png">
+  <img id="webp" src="/animate.webp">
+  <img id="orient" src="/orient6.jpg">
+  <img id="avif" src="/quad.avif">
+  <svg id="use" viewBox="0 0 80 80">
+    <defs><rect id="swatch" width="40" height="80" fill="#20c060"/></defs>
+    <use href="#swatch" x="40"/>
+  </svg>
+  <svg id="filtered" viewBox="0 0 80 80">
+    <defs><filter id="green" color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0"/>
+    </filter></defs>
+    <rect width="80" height="80" fill="red" filter="url(#green)"/>
+  </svg>
+  <img id="meet" src="/quad.svg">
+  <img id="slice" src="/slice.svg">
+  <img id="bottom" src="/bottom.svg">
+  <img id="blend-svg" src="/alpha.svg">
+  <img id="blend" src="/alpha.png">
+  <div id="image-set" style="background-image:image-set(url('/quad.png') 1x,url('/invalid.png') 2x);background-size:100% 100%"></div>
+</div>
+<p id="status">Loading</p>
+<div id="probes"></div>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const cases = [];
+const observations = {};
+async function bound(promise) {
+  let timer;
+  const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("timeout")),12000)});
+  try { return await Promise.race([promise,timeout]); }
+  finally { clearTimeout(timer); }
+}
+function result(id, actual, expected, ok) {
+  // A late load must not replace a timeout or duplicate a completed case.
+  if (cases.some(entry=>entry.id===id)) return;
+  if (ok === undefined) ok = JSON.stringify(actual) === JSON.stringify(expected);
+  cases.push({id, ok:!!ok, actual, expected});
+}
+async function test(id, fn) {
+  try { await bound(fn()); }
+  catch (e) { result(id, String(e), "successful completion", false); }
+}
+function loaded(image, src) {
+  return new Promise((resolve,reject) => {
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(Error("image load failed"));
+    if (src) image.src = src;
+  });
+}
+const colors = [[224,32,64,255],[32,192,96,255],[32,64,224,255],[240,192,32,255]];
+function close(actual, expected, tolerance=8) {
+  return expected.every((n,i) => Math.abs(actual[i]-n)<=tolerance);
+}
+function read(image, width=64, height=32) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(image, 0, 0, width, height);
+  return [0,1,2,3].map(i => Array.from(ctx.getImageData(
+    (i%2+.5)*width/2,(Math.floor(i/2)+.5)*height/2,1,1).data));
+}
+async function format(file, size=[64,32], order="0123", solid=null) {
+  const image = await loaded(new Image(), "/" + file);
+  const actual = {size:[image.naturalWidth,image.naturalHeight], complete:image.complete};
+  const expected = {size, complete:true};
+  await image.decode();
+  actual.rgba = read(image, ...size);
+  if (!solid && file.startsWith("alpha")) solid=[240,64,32,128];
+  expected.rgba = solid ? Array(4).fill(solid) : [...order].map(n=>colors[n]);
+  result(file, actual, expected, actual.complete && actual.size.every((v,i)=>v===size[i]) &&
+    actual.rgba.every((color,i)=>close(color,expected.rgba[i])));
+}
+async function responsive(id, attributes, sources, expected) {
+  const picture = document.createElement("picture");
+  for (const attrs of sources) {
+    const source = document.createElement("source");
+    for (const [k,v] of Object.entries(attrs)) source.setAttribute(k,v);
+    picture.appendChild(source);
+  }
+  const image = new Image();
+  const wait = loaded(image);
+  for (const [k,v] of Object.entries(attributes)) image.setAttribute(k,v);
+  picture.appendChild(image);
+  byId("probes").appendChild(picture);
+  await wait;
+  result(id,[new URL(image.currentSrc).pathname,image.naturalWidth,image.naturalHeight],expected);
+}
+async function checks() {
+  const tasks = [];
+  const run = (id, fn) => tasks.push(()=>test(id, fn));
+  for (const file of ["quad.png","indexed.png","quad.bmp","icon.ico","quad.gif","quad.jpg",
+      "progressive.jpg","quad.webp","quad.avif","alpha.png","alpha.webp","alpha.avif","full.avif","quad.svg","alpha.svg"]) {
+    run(file, () => format(file, file==="icon.ico"?[32,32]:[64,32]));
+  }
+  // Four corners in display order per TIFF Orientation, independent of the decoder.
+  ["0123","1032","3210","2301","0213","2031","3120","1302"].forEach((order,i) => {
+    const file = "orient"+(i+1)+".jpg";
+    run(file,() => format(file, i<4?[64,32]:[32,64],order));
+  });
+  run("orient5.avif", () => format("orient5.avif",[32,64],"0213"));
+  run("orient6.avif", () => format("orient6.avif",[32,64],"2031"));
+  for (const filename of ["invalid.png","invalid.avif","invalid.svg"]) {
+    const id = "decode-reject-" + filename;
+    run(id, async()=>{
+      const image = new Image();
+      image.src="/" + filename;
+      let error="resolved";
+      try { await image.decode(); } catch (e) { error=e.name; }
+      result(id,[error,image.naturalWidth],["EncodingError",0]);
+    });
+  }
+  // Recovery from a partial, non-conforming image is codec-specific. Record
+  // success or error and any visible pixels separately from valid-image checks.
+  tasks.push(async()=>{
+    const image = new Image();
+    image.src="/truncated.avif";
+    const record = observations.truncatedAvif={};
+    try {
+      await bound(image.decode());
+      record.decode="resolved";
+      record.rgba=read(image);
+    } catch (e) {
+      record.error=e.name;
+    }
+    record.size=[image.naturalWidth,image.naturalHeight];
+  });
+  run("bitmap-avif", async()=>{
+    const blob = await (await fetch("/quad.avif")).blob();
+    const bitmap = await createImageBitmap(blob);
+    const actual = {size:[bitmap.width,bitmap.height],rgba:read(bitmap)};
+    result("bitmap-avif",actual,{size:[64,32],rgba:colors},
+      bitmap.width===64 && bitmap.height===32 && actual.rgba.every((color,i)=>close(color,colors[i])));
+    bitmap.close();
+  });
+  run("decode-ready",async()=>{
+    const image = new Image();
+    image.src="/quad.png";
+    await image.decode();
+    result("decode-ready",[image.complete,image.naturalWidth,image.naturalHeight],[true,64,32]);
+  });
+  run("decode-properties",async()=>{
+    const image = new Image();
+    const initial=image.decoding;
+    image.setAttribute("decoding","ASYNC");
+    const parsed=image.decoding;
+    image.decoding="invalid";
+    result("decode-properties",[initial,parsed,image.decoding],["auto","async","auto"]);
+  });
+  run("bitmap-crop",async()=>{
+    const blob = await (await fetch("/quad.png")).blob();
+    const bitmap = await createImageBitmap(blob,32,0,32,16);
+    const pixel = read(bitmap,32,16)[0];
+    result("bitmap-crop",[bitmap.width,bitmap.height,pixel],[32,16,colors[1]]);
+    bitmap.close();
+  });
+  run("svg-canvas-repeat", async()=>{
+    const source = await loaded(new Image(),"/cold.svg");
+    const canvas = document.createElement("canvas");
+    canvas.width=64; canvas.height=32;
+    const ctx=canvas.getContext("2d");
+    const rows=[];
+    for (let i=0;i<64;i++) {
+      ctx.clearRect(0,0,64,32);
+      ctx.drawImage(source,0,0);
+      if (!i || i===63) rows.push(read(canvas));
+    }
+    result("svg-canvas-repeat",rows,[colors,colors]);
+  });
+  run("svg-source-change", async()=>{
+    const source = new Image();
+    const actual=[];
+    for (const name of ["cold.svg","alpha.svg","cold.svg"]) {
+      await loaded(source,"/"+name);
+      actual.push(read(source)[0]);
+    }
+    const expected=[colors[0],[240,64,32,128],colors[0]];
+    result("svg-source-change",actual,expected,actual.every((pixel,i)=>close(pixel,expected[i])));
+  });
+  run("svg-pattern", async()=>{
+    const source = await loaded(new Image(),"/quad.svg");
+    const canvas = document.createElement("canvas");
+    canvas.width=128; canvas.height=32;
+    const ctx=canvas.getContext("2d");
+    ctx.fillStyle=ctx.createPattern(source,"repeat");
+    ctx.fillRect(0,0,128,32);
+    const actual=[16,48,80,112].map(x=>Array.from(ctx.getImageData(x,8,1,1).data));
+    result("svg-pattern",actual,[colors[0],colors[1],colors[0],colors[1]]);
+  });
+  run("svg-bitmap", async()=>{
+    const source = await loaded(new Image(),"/quad.svg");
+    const bitmap = await createImageBitmap(source);
+    result("svg-bitmap",[bitmap.width,bitmap.height,read(bitmap)],[64,32,colors]);
+    bitmap.close();
+  });
+  // The test harness substitutes a second loopback port, never an external host.
+  const otherOrigin = "__OTHER_ORIGIN__";
+  for (const ext of ["png","svg","avif"]) {
+    for (const allow of [true,false]) {
+      const id=(allow?"cors-allowed-":"tainted-canvas-")+ext;
+      run(id, async()=>{
+        const source = new Image();
+        if (allow) source.crossOrigin="anonymous";
+        await loaded(source,otherOrigin+(allow?"/allowed.":"/quad.")+ext);
+        const canvas = document.createElement("canvas");
+        canvas.width=64; canvas.height=32;
+        const ctx=canvas.getContext("2d");
+        ctx.drawImage(source,0,0);
+        let actual;
+        try { actual=Array.from(ctx.getImageData(16,8,1,1).data); }
+        catch (e) { actual=e.name; }
+        const expected=allow?colors[0]:"SecurityError";
+        result(id,actual,expected,allow?Array.isArray(actual)&&close(actual,expected):actual===expected);
+      });
+    }
+  }
+  run("canvas-flip",async()=>{
+    const source = await loaded(new Image(),"/quad.png");
+    const canvas = document.createElement("canvas");
+    canvas.width=64; canvas.height=32;
+    const ctx=canvas.getContext("2d");
+    ctx.translate(64,0);ctx.scale(-1,1);ctx.drawImage(source,0,0);
+    result("canvas-flip",read(canvas),[colors[1],colors[0],colors[3],colors[2]]);
+  });
+  for (const [tag,key] of [["img","srcset"],["source","srcset"],["link","imageSrcset"]]) {
+    const id = tag+"-srcset-reflect";
+    run(id,async()=>{
+      const element = document.createElement(tag);
+      const raw="quad.png 1x, wide.png 2x";
+      const initial=element[key];
+      element[key]=raw;
+      result(id,[initial,element[key],element.getAttribute(key)],["",raw,raw]);
+    });
+  }
+  const fallback={src:"/quad.png"};
+  const candidate=(id,attrs,sources,expected)=>run(id,()=>responsive(id,attrs,sources,expected));
+  candidate("density-2x",{srcset:"/wide.png 2x"},[],["/wide.png",64,32]);
+  candidate("sizes-width",{sizes:"128px",srcset:"/quad.png 64w, /wide.png 128w"},[],["/wide.png",128,64]);
+  candidate("picture-media",fallback,[{media:"(min-width: 9999px)",srcset:"/invalid.png"},
+    {media:"(min-width: 200px)",srcset:"/wide.png"}],["/wide.png",128,64]);
+  candidate("picture-type",fallback,[{type:"image/example",srcset:"/invalid.png"},
+    {type:"image/webp",srcset:"/quad.webp"}],["/quad.webp",64,32]);
+  candidate("picture-mime-case",fallback,[{type:"IMAGE/WEBP",srcset:"/quad.webp"}],["/quad.webp",64,32]);
+  candidate("picture-avif",fallback,[{type:"image/avif",srcset:"/quad.avif"}],["/quad.avif",64,32]);
+  /*bbox-checks*/
+  /*length-checks*/
+  /*mask-checks*/
+  /*mask-gradient-checks*/
+  /*coordinate-checks*/
+  /*sprite-checks*/
+  /*geometry-checks*/
+  /*shadow-checks*/
+  /*svg-dom-checks*/
+  // Limit simultaneous decodes so a slow image is visible as its own failure.
+  for (let i=0;i<tasks.length;i+=8) {
+    await Promise.all(tasks.slice(i,i+8).map(start=>start()));
+  }
+  const extra = /*extended-avif*/ [];
+  for (let i=0;i<extra.length;i+=8) {
+    await Promise.all(extra.slice(i,i+8).map(([name,size,order,solid])=>
+      test(name,()=>format(name,size,order,solid))));
+  }
+  const images = Array.from(document.querySelectorAll("#board img"));
+  await Promise.all(images.map(i=>bound(i.decode()).catch(()=>{})));
+  const origin=byId("origin").getBoundingClientRect();
+  const positions={};
+  for (const node of byId("board").children) {
+    const rect=node.getBoundingClientRect();
+    positions[node.id]=[rect.left-origin.left,rect.top-origin.top,rect.width,rect.height];
+  }
+  return {observations,cases:cases.sort((a,b)=>a.id.localeCompare(b.id)),positions,
+    dpr:devicePixelRatio,viewport:[innerWidth,innerHeight]};
+}
+checks().then(async report=>{
+  byId("status").textContent=report.cases.filter(item=>item.ok).length+" / "+report.cases.length+
+    " script checks passed. Capturing display pixels.";
+  await fetch("/results",{method:"POST",body:JSON.stringify(report)});
+}).catch(e=>fetch("/results",{method:"POST",body:JSON.stringify({error:String(e)})}));
+</script>
+</html>

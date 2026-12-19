@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::{Bytes, BytesMut};
 use cssparser::SourceLocation;
-use encoding_rs::UTF_8;
+use encoding_rs::{Encoding, UTF_8};
+use html5ever::local_name;
 use js::context::JSContext;
 use net_traits::mime_classifier::MimeClassifier;
 use net_traits::request::{CorsSettings, Destination, RequestId};
@@ -26,7 +27,8 @@ use style::media_queries::MediaList;
 use style::shared_lock::{Locked, SharedRwLock};
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::{
-    ImportRule, Origin, Stylesheet, StylesheetLoader as StyleStylesheetLoader, UrlExtraData,
+    AllowImportRules, ImportRule, Origin, Stylesheet, StylesheetLoader as StyleStylesheetLoader,
+    UrlExtraData,
 };
 use style::values::CssUrl;
 
@@ -88,7 +90,28 @@ pub(crate) trait StylesheetOwner {
 
 pub(crate) enum StylesheetContextSource {
     LinkElement,
-    Import(Arc<Locked<ImportRule>>),
+    Import(Arc<Locked<ImportRule>>, &'static Encoding),
+}
+
+// Stylo 0.25's Stylesheet::from_bytes discards the chosen encoding. Use the
+// same cssparser + encoding_rs pipeline here so @import sees the actual parent
+// encoding (including a BOM override), without decoding a stylesheet twice.
+struct CssEncoding;
+
+impl cssparser::EncodingSupport for CssEncoding {
+    type Encoding = &'static Encoding;
+
+    fn utf8() -> Self::Encoding {
+        UTF_8
+    }
+
+    fn is_utf16_be_or_le(encoding: &Self::Encoding) -> bool {
+        *encoding == encoding_rs::UTF_16LE || *encoding == encoding_rs::UTF_16BE
+    }
+
+    fn from_label(label: &[u8]) -> Option<Self::Encoding> {
+        Encoding::for_label(label)
+    }
 }
 
 /// The context required for asynchronously loading an external stylesheet.
@@ -102,6 +125,8 @@ struct StylesheetContext {
     media: Arc<Locked<MediaList>>,
     url: ServoUrl,
     metadata: Option<Metadata>,
+    /// Capture on the script thread. The CSS parser can run on a worker.
+    environment_encoding: &'static Encoding,
     /// The response body received to date.
     data: BytesMut,
     /// The node document for elem when the load was initiated.
@@ -171,7 +196,7 @@ impl StylesheetContext {
         quirks_mode: QuirksMode,
         shared_lock: SharedRwLock,
         css_error_reporter: &CSSErrorReporter,
-        loader: ElementStylesheetLoader<'_>,
+        mut loader: ElementStylesheetLoader<'_>,
     ) -> Arc<Stylesheet> {
         let metadata = self
             .metadata
@@ -179,22 +204,26 @@ impl StylesheetContext {
             .expect("Should never call parse without metadata.");
 
         let _span = profile_traits::trace_span!("ParseStylesheet").entered();
-        Arc::new(Stylesheet::from_bytes(
+        let fallback = cssparser::stylesheet_encoding::<CssEncoding>(
             &self.data,
+            metadata.charset.as_deref().map(str::as_bytes),
+            Some(self.environment_encoding),
+        );
+        let (css, used, _) = fallback.decode(&self.data);
+        match &mut loader {
+            ElementStylesheetLoader::Synchronous { encoding, .. } => *encoding = used,
+            ElementStylesheetLoader::Asynchronous(inner) => inner.encoding = used,
+        }
+        Arc::new(Stylesheet::from_str(
+            &css,
             UrlExtraData(metadata.final_url.get_arc()),
-            metadata.charset.as_deref(),
-            // The CSS environment encoding is the result of running the following steps: [CSSSYNTAX]
-            // If el has a charset attribute, get an encoding from that attribute's value. If that succeeds, return the resulting encoding. [ENCODING]
-            // Otherwise, return the document's character encoding. [DOM]
-            //
-            // TODO: Need to implement encoding http://dev.w3.org/csswg/css-syntax/#environment-encoding
-            Some(UTF_8),
             Origin::Author,
             self.media.clone(),
             shared_lock,
             Some(&loader),
             Some(css_error_reporter),
             quirks_mode,
+            AllowImportRules::Yes,
         ))
     }
 
@@ -302,7 +331,7 @@ impl StylesheetContext {
                 // That's why `set_stylesheet` also removes the previous stylesheet
                 link.set_stylesheet(cx.no_gc(), stylesheet);
             },
-            StylesheetContextSource::Import(import_rule) => {
+            StylesheetContextSource::Import(import_rule, _) => {
                 let mut guard = document.style_shared_author_lock().write();
                 import_rule.write_with(&mut guard).stylesheet = ImportSheet::Sheet(stylesheet);
             },
@@ -429,7 +458,7 @@ impl FetchResponseListener for StylesheetContext {
         let loader = if pref!(dom_parallel_css_parsing_enabled) {
             ElementStylesheetLoader::Asynchronous(AsynchronousStylesheetLoader::new(&element))
         } else {
-            ElementStylesheetLoader::Synchronous { element: &element }
+            ElementStylesheetLoader::new(&element)
         };
         loader.parse(self, &element, &document, cx);
     }
@@ -458,13 +487,13 @@ impl ResourceTimingListener for StylesheetContext {
 }
 
 pub(crate) enum ElementStylesheetLoader<'a> {
-    Synchronous { element: &'a HTMLElement },
+    Synchronous { element: &'a HTMLElement, encoding: &'static Encoding },
     Asynchronous(AsynchronousStylesheetLoader),
 }
 
 impl<'a> ElementStylesheetLoader<'a> {
     pub(crate) fn new(element: &'a HTMLElement) -> Self {
-        ElementStylesheetLoader::Synchronous { element }
+        ElementStylesheetLoader::Synchronous { element, encoding: element.owner_document().encoding() }
     }
 }
 
@@ -485,6 +514,17 @@ impl ElementStylesheetLoader<'_> {
         let generation = element
             .downcast::<HTMLLinkElement>()
             .map(HTMLLinkElement::get_request_generation_id);
+        // https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet
+        // Stylo still gives BOM, transport charset and @charset precedence.
+        // An imported stylesheet has a different environment (its parent sheet).
+        let environment_encoding = match &source {
+            StylesheetContextSource::LinkElement => element
+                .upcast::<Element>()
+                .get_attribute_string_ref(&local_name!("charset"))
+                .and_then(|label| Encoding::for_label(label.value().as_ref().as_bytes()))
+                .unwrap_or_else(|| document.encoding()),
+            StylesheetContextSource::Import(_, parent_encoding) => *parent_encoding,
+        };
         let mut context = StylesheetContext {
             id: StylesheetContextId::next(),
             element: Trusted::new(element),
@@ -492,6 +532,7 @@ impl ElementStylesheetLoader<'_> {
             media,
             url: url.clone(),
             metadata: None,
+            environment_encoding,
             data: BytesMut::new(),
             document: Trusted::new(&*document),
             shadow_root,
@@ -638,10 +679,14 @@ impl StyleStylesheetLoader for ElementStylesheetLoader<'_> {
 
         // TODO (mrnayak) : Whether we should use the original loader's CORS
         // setting? Fix this when spec has more details.
-        let source = StylesheetContextSource::Import(import_rule.clone());
+        let parent_encoding = match self {
+            ElementStylesheetLoader::Synchronous { encoding, .. } => *encoding,
+            ElementStylesheetLoader::Asynchronous(inner) => inner.encoding,
+        };
+        let source = StylesheetContextSource::Import(import_rule.clone(), parent_encoding);
 
         match self {
-            ElementStylesheetLoader::Synchronous { element } => {
+            ElementStylesheetLoader::Synchronous { element, .. } => {
                 // TODO: https://github.com/servo/servo/issues/44685
                 #[expect(unsafe_code)]
                 let mut cx = unsafe { script_bindings::script_runtime::temp_cx() };
@@ -658,6 +703,7 @@ impl StyleStylesheetLoader for ElementStylesheetLoader<'_> {
             ElementStylesheetLoader::Asynchronous(AsynchronousStylesheetLoader {
                 element,
                 task_source,
+                ..
             }) => {
                 let element = element.clone();
                 task_source.queue(task!(load_import_stylesheet_on_main_thread: move |cx| {
@@ -681,6 +727,7 @@ impl StyleStylesheetLoader for ElementStylesheetLoader<'_> {
 pub(crate) struct AsynchronousStylesheetLoader {
     element: Trusted<HTMLElement>,
     task_source: SendableTaskSource,
+    encoding: &'static Encoding,
 }
 
 impl AsynchronousStylesheetLoader {
@@ -688,6 +735,7 @@ impl AsynchronousStylesheetLoader {
         let window = element.owner_window();
         Self {
             element: Trusted::new(element),
+            encoding: element.owner_document().encoding(),
             task_source: window
                 .as_global_scope()
                 .task_manager()
