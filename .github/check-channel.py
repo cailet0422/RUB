@@ -104,6 +104,13 @@ def run(home):
         if target != hwnd and not win32gui.IsChild(hwnd, target):
             raise RuntimeError("Unexpected window over RUB")
         print("Click", x, y, win32gui.GetClassName(target))
+        if location[0] < win32api.GetSystemMetrics(0) and location[1] < win32api.GetSystemMetrics(1):
+            # Winit reacquires the actual cursor coordinates on button capture.
+            win32api.SetCursorPos(location)
+            time.sleep(.25)
+            if win32api.GetCursorPos() != location or win32gui.WindowFromPoint(location) != target:
+                raise RuntimeError("RUB no longer at expected position")
+            capture(hwnd, "hover-" + str(x))
         cx, cy = win32gui.ScreenToClient(target, location)
         lp = win32api.MAKELONG(cx, cy)
         for m, w in [(win32con.WM_MOUSEMOVE, 0), (win32con.WM_LBUTTONDOWN, 1), (win32con.WM_LBUTTONUP, 0)]:
@@ -146,7 +153,7 @@ def run(home):
         assert digest(exe) != expected
         before = exe.stat().st_ino
         xy = until("visible download control", lambda: primary(capture(hwnd, label + "-download")))
-        time.sleep(16)  # allow the 14 s notification to close before clicking
+        time.sleep(15)  # allow the 14 s notification to close before clicking
         xy = until("settled download control", lambda: primary(capture(hwnd, label + "-settled")))
         click(hwnd, *xy)
         time.sleep(3)
@@ -157,7 +164,7 @@ def run(home):
                 if digest(p) == expected:
                     return p.stat().st_ino
         try:
-            file_id = until("verified incoming " + target, staged, 150 if LIVE else 40)
+            file_id = until("verified incoming " + target, staged, 150 if LIVE else 25)
         except RuntimeError:
             print("Update files", [(p.name, p.stat().st_size) for p in home.glob(".rub-update-*/*")])
             capture(hwnd, label + "-timeout")
