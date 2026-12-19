@@ -1,5 +1,5 @@
 //! A popup is an on-demand overlay in its owning window's compositor.
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use crate::engine::{WebView, ViewSpec};
@@ -17,7 +17,10 @@ pub struct PopupWin {
     pub anchor: [f64; 4],
     pub align: String,
     pub seq: u64,
-    pub closed: Option<(String, Instant)>,
+    // A toolbar click can first dismiss its own overlay and then try to open
+    // it again. Consuming that second action must leave the idle timer armed.
+    closed_at: Option<Instant>,
+    closed_button: Option<String>,
     pub ready: bool,
     pub queue: Vec<String>,
 }
@@ -35,7 +38,8 @@ impl PopupWin {
             anchor: [0.0; 4],
             align: "left".into(),
             seq: 0,
-            closed: None,
+            closed_at: None,
+            closed_button: None,
             ready: false,
             queue: vec![],
         }
@@ -45,19 +49,48 @@ impl PopupWin {
     pub fn set_owner(&mut self, owner: isize) {
         if self.hwnd != owner {
             self.hide();
-            self.wv.take();
-            self.queue.clear();
-            self.ready = false;
+            self.release_view();
             self.hwnd = owner;
         }
     }
+
+    fn release_view(&mut self) {
+        debug_assert!(!self.visible);
+        self.wv.take();
+        self.queue.clear();
+        self.ready = false;
+        self.closed_at = None;
+        self.closed_button = None;
+    }
+
+    fn release_if_idle(&mut self, now: Instant) {
+        if !self.visible && self.kind.is_empty() &&
+            self.closed_at.is_some_and(|at| now.saturating_duration_since(at) >= Duration::from_secs(45)) {
+            self.release_view();
+        }
+    }
+
+    fn mark_closed(&mut self, now: Instant) {
+        self.closed_at = Some(now);
+        self.closed_button = toggles(&self.kind).then(|| self.kind.clone());
+    }
+
+    fn consume_toggle(&mut self, kind: &str, now: Instant) -> bool {
+        if self.closed_button.as_deref() == Some(kind) &&
+            self.closed_at.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(350)) {
+            self.closed_button = None;
+            return true;
+        }
+        false
+    }
+
     pub fn hide(&mut self) {
         if self.visible {
             if let Some(wv) = &self.wv {
                 let _ = wv.set_visible(false);
             }
             self.visible = false;
-            self.closed = Some((self.kind.clone(), Instant::now()));
+            self.mark_closed(Instant::now());
         }
     }
 }
@@ -114,13 +147,7 @@ impl App {
     }
 
     pub fn release_idle_popup(&mut self) {
-        if self.popup.kind.is_empty() && !self.popup.visible
-            && self.popup.closed.as_ref().is_some_and(|(_, t)| t.elapsed().as_secs() > 45) {
-            self.popup.wv.take();
-            self.popup.queue.clear();
-            self.popup.closed = None;
-            self.popup.ready = false;
-        }
+        self.popup.release_if_idle(Instant::now());
     }
 
     pub fn popup_eval(&mut self, js: &str) {
@@ -141,14 +168,12 @@ impl App {
 
     /// anchor: [left, top, right, bottom] in main-window logical coordinates.
     pub fn open_popup(&mut self, kind: &str, data: Value, anchor: [f64; 4], align: &str, noactivate: bool) {
-        if matches!(self.popup.kind.as_str(), "engine_control" | "ext_review") { self.hide_popup(); }
+        if matches!(self.popup.kind.as_str(), "engine_control" | "ext_review")
+            || (self.popup.kind == "capture_region" && kind != "capture_region") {
+            self.hide_popup();
+        }
         if toggles(kind) {
-            if let Some((k, t)) = &self.popup.closed {
-                if k == kind && t.elapsed().as_millis() < 350 {
-                    self.popup.closed = None;
-                    return;
-                }
-            }
+            if self.popup.consume_toggle(kind, Instant::now()) { return; }
             if self.popup.visible && self.popup.kind == kind && !self.popup.noactivate {
                 self.hide_popup();
                 return;
@@ -272,13 +297,12 @@ impl App {
         self.popup.queue.clear();
         let had_focus = !self.popup.noactivate;
         let was_visible = self.popup.visible;
-        let was_kind = std::mem::take(&mut self.popup.kind);
         if was_visible {
-            self.popup.kind = was_kind.clone();
             self.popup.hide();
-            self.popup.kind.clear();
+        } else {
+            self.popup.mark_closed(Instant::now());
         }
-        if !was_visible { self.popup.closed = Some((was_kind.clone(), Instant::now())); }
+        let was_kind = std::mem::take(&mut self.popup.kind);
         if was_kind == "engine_control" { self.dismiss_control(); }
         if was_kind == "ext_review" { self.cancel_extension_review(); }
         if was_kind == "find" {
@@ -293,11 +317,16 @@ impl App {
                 let _ = wv.focus();
             }
         }
-        self.popup_eval("P.hidden()");
         if was_kind == "capture_region" {
             if let Ok(mut c) = self.proto.capture.lock() {
                 *c = None;
             }
+            // Servo caches each decoded /api/capture?t=... image until the
+            // popup pipeline closes. Release it and the viewport-sized target
+            // now. A completed selection already owns the PNG for save/copy.
+            self.popup.release_view();
+        } else {
+            self.popup_eval("P.hidden()");
         }
     }
 
@@ -352,5 +381,62 @@ impl App {
 
     pub fn open_ext_popup(&mut self, id: &str, anchor: [f64; 4]) {
         self.open_extension_action(id, anchor);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_button_is_suppressed_once_and_idle_cleanup_still_runs() {
+        let mut popup = PopupWin::new(1);
+        popup.kind = "menu".into();
+        popup.ready = true;
+        let now = Instant::now();
+        popup.mark_closed(now);
+        popup.kind.clear();
+        let click = now + Duration::from_millis(100);
+        assert!(!popup.consume_toggle("history", click));
+        assert!(popup.consume_toggle("menu", click));
+        assert!(!popup.consume_toggle("menu", click));
+        popup.release_if_idle(now + Duration::from_secs(44));
+        assert!(popup.ready);
+        popup.release_if_idle(now + Duration::from_secs(45));
+        assert!(!popup.ready);
+        assert!(popup.closed_at.is_none());
+    }
+
+    #[test]
+    fn idle_cleanup_preserves_visible_and_measuring_popups() {
+        let mut popup = PopupWin::new(1);
+        popup.kind = "menu".into();
+        popup.ready = true;
+        let now = Instant::now();
+        popup.mark_closed(now);
+        let later = now + Duration::from_secs(60);
+        assert!(!popup.consume_toggle("menu", later));
+        popup.release_if_idle(later);
+        assert!(popup.ready);
+        popup.kind.clear();
+        popup.visible = true;
+        popup.release_if_idle(later);
+        assert!(popup.ready);
+    }
+
+    #[test]
+    fn retiring_the_capture_renderer_discards_stale_commands_and_readiness() {
+        let mut popup = PopupWin::new(1);
+        popup.kind = "capture_region".into();
+        popup.visible = true;
+        popup.ready = true;
+        popup.seq = 42;
+        popup.queue.push("P.show(...)".into());
+        popup.hide();
+        popup.kind.clear();
+        popup.release_view();
+        assert!(popup.queue.is_empty() && !popup.ready && !popup.visible);
+        assert!(popup.closed_at.is_none() && popup.closed_button.is_none());
+        assert_eq!(popup.seq, 42);
     }
 }
