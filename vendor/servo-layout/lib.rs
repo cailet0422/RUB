@@ -32,6 +32,7 @@ mod query;
 mod quotes;
 mod replaced;
 mod selection;
+mod shape_path;
 mod sizing;
 mod style_ext;
 pub mod table;
