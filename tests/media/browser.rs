@@ -60,6 +60,8 @@ fn run_browser_suite(script: &str, entry: &str) {
     assert!(origin.starts_with("http://127.0.0.1:"));
 
     super::init(false).unwrap();
+    assert!(super::last_video_output().is_none());
+    super::observe_video_output();
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let context = Rc::new(SoftwareRenderingContext::new(PhysicalSize::new(640, 640)).unwrap());
     context.make_current().unwrap();
@@ -147,6 +149,12 @@ fn run_browser_suite(script: &str, entry: &str) {
         println!("Changing frames sampled from AV1, HEVC, VVC: {frames:?}");
         assert!(frames.into_iter().all(|count| count > 2));
     }
+    let output = super::last_video_output().expect("No video decoder emitted a frame");
+    assert_eq!(output["source"], if phase == "mse" { "mse" } else { "media" });
+    assert_eq!(output["hardware"], false);
+    assert!(output["name"].as_str().is_some_and(|name| !name.is_empty()));
+    assert!(output["format"].as_str().is_some_and(|format| format != "unknown"));
+    println!("Last video decoder with output: {output}");
     // Give fetch("/pass") a chance to reach the server before closing the WebView.
     while start.elapsed() < Duration::from_secs(90) {
         servo.spin_event_loop();

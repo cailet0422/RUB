@@ -17,6 +17,17 @@ pub(crate) fn initialize() {
         // SAFETY: called once, before the app creates its worker pools.
         unsafe { libc::mallopt(libc::M_ARENA_MAX, arenas); }
     }
+    // A large transient HTTP body can raise glibc's adaptive mmap threshold
+    // for the life of the browser. Use independent mappings for large buffers
+    // so closing a media stream or evicting a cache entry returns its pages.
+    // Respect explicit allocator configuration from the user or distribution.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() &&
+        std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_none() &&
+        !std::env::var("GLIBC_TUNABLES").is_ok_and(|s| s.contains("glibc.malloc.")) {
+        // SAFETY: glibc accepts this size in bytes, set before worker creation.
+        unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 512 * 1024); }
+    }
 }
 
 pub(crate) fn request() { PENDING.set(Some(Instant::now())); }

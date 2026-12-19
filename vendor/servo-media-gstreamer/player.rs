@@ -520,11 +520,22 @@ fn ensure_download_directory() -> bool {
     }
 }
 
+type VideoOutputObserver = fn(&str, bool, &str, &'static str);
+static VIDEO_OUTPUT_OBSERVER: std::sync::OnceLock<VideoOutputObserver> = std::sync::OnceLock::new();
+
+/// Observe the decoder name, hardware flag, output format and player type
+/// once per decoder. No URL, frame or player reference escapes the pipeline.
+pub fn observe_video_output(observer: VideoOutputObserver) {
+    let _ = VIDEO_OUTPUT_OBSERVER.set(observer);
+}
+
 // Report the decoder which actually emitted a frame. A factory added by
 // decodebin may fail negotiation, so logging the element alone is misleading.
 // The probe drops itself after one buffer and never logs media URLs or bytes.
 fn trace_video_decoder(pipeline: &gstreamer::Element, source: &'static str) {
-    if std::env::var_os("RUB_LOG").is_none() {
+    let log = std::env::var_os("RUB_LOG").is_some();
+    let observer = VIDEO_OUTPUT_OBSERVER.get().copied();
+    if !log && observer.is_none() {
         return;
     }
     let Some(bin) = pipeline.downcast_ref::<gstreamer::Bin>() else {
@@ -545,10 +556,15 @@ fn trace_video_decoder(pipeline: &gstreamer::Element, source: &'static str) {
                 .and_then(|caps| caps.structure(0))
                 .and_then(|s| s.get::<&str>("format").ok())
                 .unwrap_or("unknown");
-            eprintln!(
-                "RUB media first frame pid={} source={source} decoder={decoder} hardware={hardware} format={format}",
-                std::process::id()
-            );
+            if let Some(observe) = observer {
+                observe(decoder.as_str(), hardware, format, source);
+            }
+            if log {
+                eprintln!(
+                    "RUB media first frame pid={} source={source} decoder={decoder} hardware={hardware} format={format}",
+                    std::process::id()
+                );
+            }
             gstreamer::PadProbeReturn::Remove
         });
     });

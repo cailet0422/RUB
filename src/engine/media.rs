@@ -1,7 +1,7 @@
 //! Configure the registry shared by Servo's HTML media elements and diagnostics.
 //! A factory in the registry is a candidate, not proof that a stream played.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use gst::prelude::*;
 use gstreamer::{self as gst, ElementFactory, ElementFactoryType as Kind, Rank};
@@ -9,6 +9,23 @@ use serde_json::{Value, json};
 use servo_media_gstreamer::{SupportsMediaType, apply_registry_workarounds, query_media_type};
 
 static HARDWARE_ACCELERATION: OnceLock<bool> = OnceLock::new();
+
+// One process-local diagnostic. Retaining stream addresses, frame data or
+// a history of decoder changes is unnecessary for verifying acceleration.
+static LAST_VIDEO_OUTPUT: Mutex<Option<Value>> = Mutex::new(None);
+
+pub(crate) fn observe_video_output() {
+    servo_media_gstreamer::player::observe_video_output(|name, hardware, format, source| {
+        let output = json!({
+            "name": name, "hardware": hardware, "format": format, "source": source,
+        });
+        *LAST_VIDEO_OUTPUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(output);
+    });
+}
+
+fn last_video_output() -> Option<Value> {
+    LAST_VIDEO_OUTPUT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 // Some hardware decoders only expose a device surface. An absent, wildcard
 // or dynamic template is inconclusive and must preserve the plugin's rank.
@@ -267,6 +284,7 @@ pub fn diagnostics() -> Value {
         "backend": "GStreamer",
         "version": format!("{major}.{minor}.{micro}"),
         "hardwareAcceleration": hardware_acceleration,
+        "lastVideoOutput": last_video_output(),
         "decoderPolicy": {
             "hardwareAllowed": hardware_acceleration,
             "hardwareVideoCandidateCount": hardware_video,

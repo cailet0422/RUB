@@ -42,7 +42,9 @@
       failed: text("연산 검증 실패", "Verification failed", "検証に失敗しました")
     };
     const state = !info.accelerated ? "off" : gpu?.status || (navigator.gpu ? "idle" : "unavailable");
-    byId("gpu-status").textContent = [labels[state], gpu?.result?.join(", "), gpu?.adapter, gpu?.reason].filter(Boolean).join(" · ");
+    const fallback = gpu?.fallback === true
+      ? text("대체 어댑터", "Fallback adapter", "フォールバックアダプター") : "";
+    byId("gpu-status").textContent = [labels[state], gpu?.result?.join(", "), gpu?.adapter, fallback, gpu?.reason].filter(Boolean).join(" · ");
     byId("gpu-test").disabled = ["off", "running", "unavailable"].includes(state);
     byId("gpu-test").textContent = text("연산 테스트", "Test compute", "計算テスト");
   }
@@ -80,6 +82,14 @@
       "These APIs were detected on this page. Support for individual features may vary.",
       "このページで検出した API です。各機能の対応範囲は異なります。");
     byId("codecs").replaceChildren();
+    const output = media.lastVideoOutput;
+    if (output?.name) {
+      const mode = output.hardware ? text("하드웨어", "Hardware", "ハードウェア")
+        : text("소프트웨어", "Software", "ソフトウェア");
+      const source = output.source === "mse" ? "MSE" : "";
+      row("codecs", text("최근 영상 출력", "Last video output", "直近の映像出力"),
+        [output.name, mode, output.format, source].filter(Boolean).join(" · "), true);
+    }
     for (const c of media.codecs || []) {
       const values = c.decoders.map(d => d.name + (d.hardware ? " (HW)" : ""));
       row("codecs", c.name, values.join(", ") || text("없음", "Unavailable", "未検出"), values.length > 0);
@@ -88,6 +98,14 @@
     showGPU();
     showAPIs();
   }
+  // Refresh on demand instead of polling or retaining a playback history.
+  async function refreshMedia() {
+    if (!info || document.hidden || !byId("codec-list").open) return;
+    const next = await BRRR.call("engine_info");
+    if (next?.media) { info = next; showEngine(); }
+  }
+  byId("codec-list").addEventListener("toggle", refreshMedia);
+  document.addEventListener("visibilitychange", refreshMedia);
   function render() {
     showEngine();
     const box = document.getElementById("features");

@@ -139,12 +139,23 @@ class Desktop(harness["Browser"]):
             check(report["title"].endswith(" passed") and report["detail"].startswith("Passed"), str(report))
             print(report["title"], flush=True)
 
+    def layout(self):
+        self.configure(default_asked=True, force_dark=False)
+        with self.running(self.url("/layout.html")):
+            report = until(lambda: self.alive() and Site.reports.get("/report/layout"), "CSS metrics")
+            print("CSS layout", report, flush=True)
+            check(report["ratio"] == [320, 180] and report["resized"] == [160, 90], "CSS aspect ratio")
+            check(report["narrow"][0] == 30 and report["wide"][0] == 90, "Variable font metrics")
+            self.page_color((255, 0, 0), x=800)
+            self.page_color((0, 255, 255), x=1110)
+            print("Passed CSS dimensions, font variations and backdrop compositing", flush=True)
+
     def platform(self):
         self.configure(default_asked=True, webrtc_data_channels=False)
         with self.running(self.url("/platform.html")):
             result = until(lambda: self.alive() and Site.reports.get("/report/web"), "web APIs", timeout=40)
             print(json.dumps(result, ensure_ascii=False), flush=True)
-            for key in ("storage", "idb", "wasm", "webcrypto", "worker", "offscreen", "audio"):
+            for key in ("storage", "idb", "wasm", "simd", "compression", "urlpattern", "webcrypto", "worker", "offscreen", "audio"):
                 check(result.get(key) is True, f"{key} failed {result.get(key)}")
             check(result["platform"]["WebGL 2"], "WebGL 2 readback failed")
             check(result["wgsl"].get("result") == [7, 14, 21, 28], "WebGPU compute failed")
@@ -160,7 +171,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--settle", type=float, default=1.2)
-    parser.add_argument("--only", choices=["platform", "documents", "tools", "theme"])
+    parser.add_argument("--only", choices=["platform", "documents", "tools", "theme", "layout"])
     parser.set_defaults(software=False)
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
@@ -168,7 +179,7 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for test in (["platform", "documents", "tools", "theme"] if not args.only else [args.only]):
+            for test in (["platform", "documents", "tools", "theme", "layout"] if not args.only else [args.only]):
                 with tempfile.TemporaryDirectory(prefix="rub-desktop-") as directory:
                     browser = Desktop(args, Path(directory), lambda path: f"http://127.0.0.1:{server.server_port}{path}")
                     getattr(browser, test)()

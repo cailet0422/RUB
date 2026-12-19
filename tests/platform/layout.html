@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RUB layout</title>
+<style>
+@font-face { font-family: AxisTest; src: url('/axis.ttf'); font-stretch: 50% 150%; }
+* { margin: 0; }
+#ratio { width: 320px; aspect-ratio: 16 / 9; }
+.glyph { font: 100px/1 AxisTest; display: inline-block; }
+#narrow { font-variation-settings: "wdth" 50; }
+#wide { font-variation-settings: "wdth" 150; }
+#solid { position: fixed; inset: 0 0 0 50%; background: rgb(255, 0, 0); }
+#filter { position: fixed; inset: 0 0 0 75%; backdrop-filter: invert(100%); }
+</style>
+<div id="ratio"></div>
+<div><span class="glyph" id="narrow">A</span><span class="glyph" id="wide">A</span></div>
+<div id="solid"></div><div id="filter"></div>
+<script>
+addEventListener("load", async () => {
+    const el = id => document.getElementById(id);
+    const box = id => [el(id).offsetWidth, el(id).offsetHeight];
+    const results = {ratio: box("ratio")};
+    el("ratio").style.width = "160px";
+    results.resized = box("ratio");
+    const style = getComputedStyle(el("filter"));
+    results.backdrop = style.getPropertyValue("backdrop-filter");
+    try {
+        await document.fonts.load("100px AxisTest", "A");
+        await document.fonts.ready;
+        results.narrow = box("narrow");
+        results.wide = box("wide");
+    } catch (ex) { results.fontError = String(ex); }
+    await fetch("/report/layout", {method:"POST", body:JSON.stringify(results)});
+});
+</script>

@@ -102,6 +102,9 @@ impl Env {
         if let Err(error) = media::init(accelerated) {
             eprintln!("GStreamer initialization failed: {error}");
         }
+        if !private {
+            media::observe_video_output();
+        }
         let (opts, prefs) = preferences::build(store, kind);
         crate::http_policy::install(&prefs);
         let user_agent = prefs.user_agent.clone();

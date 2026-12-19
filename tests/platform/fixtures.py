@@ -56,7 +56,7 @@ class Site(BaseHTTPRequestHandler):
     def do_POST(self):
         self.hits["POST", self.path] += 1
         data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        if self.path in ("/report/web", "/report/rtc", "/report/tools"):
+        if self.path in ("/report/web", "/report/rtc", "/report/tools", "/report/layout"):
             self.reports[self.path] = json.loads(data)
             self.send_response(204)
             self.end_headers()
@@ -101,6 +101,10 @@ box-sizing:border-box;background:white;color:navy;text-align:center;line-height:
                 </style><canvas width=200 height=200></canvas>
                 <script>const ctx=document.querySelector("canvas").getContext("2d");
                 ctx.fillStyle="#ff0000";ctx.fillRect(0,0,200,200)</script>""", "text/html")
+        elif self.path == "/layout.html":
+            self.reply(Path(__file__).with_name("layout.html").read_bytes(), "text/html")
+        elif self.path == "/axis.ttf":
+            self.reply(Path(__file__).with_name("axis.ttf").read_bytes(), "font/ttf")
         elif self.path == "/worker.js":
             self.reply(b"onmessage=e=>postMessage(e.data * 6)", "text/javascript")
         elif self.path == "/web-platform.js":
