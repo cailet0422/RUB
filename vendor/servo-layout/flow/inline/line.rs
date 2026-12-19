@@ -702,22 +702,26 @@ impl LineItemLayout<'_, '_> {
                 }
             };
 
-        // Since alignment of absolutes in inlines is currently always `start`, the size of
-        // of the static position rectangle does not matter.
+        // A block-level hypothetical child can occur after inline content.
+        // Its static rectangle still spans the block container's inline axis.
         let containing_block = self.containing_block();
+        let block_level = style.get_box().original_display.outside() != DisplayOutside::Inline;
         let containing_block_writing_mode = containing_block.style.writing_mode;
         let static_position_rect = LogicalRect {
             start_corner: initial_start_corner,
-            size: LogicalVec2::zero(),
+            size: LogicalVec2 {
+                inline: if block_level { containing_block.inline_size() } else { Au::zero() },
+                block: Au::zero(),
+            },
         };
 
         let hoisted_box = AbsolutelyPositionedBox::to_hoisted(
             absolute.absolutely_positioned_box.clone(),
             StaticPositionRect::new(static_position_rect, containing_block_writing_mode),
-            LogicalVec2 {
+            (!block_level).then_some(LogicalVec2 {
                 inline: AlignFlags::START,
                 block: AlignFlags::START,
-            },
+            }),
             containing_block_writing_mode,
         );
 

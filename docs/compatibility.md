@@ -22,9 +22,15 @@ python3 -B tests/compat/check.py target/release/rub --out /tmp/rub-core
 python3 -B tests/compat/check.py target/release/rub --full --out /tmp/rub-all
 ```
 
-첫 명령은 Linux 빌드에서 사용하는 기본 회귀 검사입니다. 두 번째는 도형, 스크롤, 이미지, 애니메이션과 미디어 검사를 추가합니다. FFmpeg에 AV1 인코더와 AVIF 출력 지원이 필요합니다. 결과 폴더의 `summary.json`에서 실행 파일 SHA-256과 모음별 통과·실패 수를 확인하세요. 구형 DOM 페이지에서는 스크립트 단언과 픽셀 비교 쌍을 각각 한 건으로 셉니다. 실행기 중단은 별도로 보고합니다.
+첫 명령은 기본 회귀 검사입니다. 두 번째는 도형, 스크롤, 이미지, 애니메이션과 미디어 검사를 추가합니다. [Linux 빌드](../.github/workflows/linux.yml)는 두 번째 명령을 실행하고 각 검사 결과를 `rub-linux-rendering`에 보관합니다. FFmpeg에 AV1 인코더와 AVIF 출력 지원이 필요합니다. 결과 폴더의 `summary.json`에서 실행 파일 SHA-256과 모음별 통과·실패 수를 확인하세요. 구형 DOM 페이지에서는 스크립트 단언과 픽셀 비교 쌍을 각각 한 건으로 셉니다. 실행기 중단은 별도로 보고합니다.
 
-Windows에서는 별도 프로필과 Windows 작업 개체로 포터블을 실행합니다. 키보드와 마우스 입력은 GitHub Actions의 일회용 Windows 호스팅 실행기에서만 허용합니다. Python 3.12에 Pillow, psutil, pywin32를 설치하고 FFmpeg가 있는 경로에서 `python -B tests/compat/check.py rub-beta.exe --full --out reports`를 실행합니다. X11이나 Chromium 전용 옵션은 사용하지 않습니다.
+Windows에서는 별도 프로필과 Windows 작업 개체로 포터블을 실행합니다. 키보드와 마우스 입력은 GitHub Actions의 일회용 Windows 호스팅 실행기에서만 허용합니다. Python 3.12에 Pillow, psutil, pywin32를 설치하고 FFmpeg가 있는 경로에서 `python -B tests/compat/check.py rub-beta.exe --full --out reports`를 실행합니다. X11이나 Chromium 전용 옵션은 사용하지 않습니다. [Windows 빌드](../.github/workflows/windows.yml)는 같은 실행에서 생성한 실행 파일의 체크섬을 검증하고 이 검사를 자동으로 수행합니다. 캡처 화면이 창보다 작으면 호스팅 실행기의 해상도를 일시적으로 늘립니다. 종료 시 기본 해상도로 복원하고 각 검사 결과를 `rub-windows-rendering`에 보관합니다.
+
+### 글꼴과 쓰기 방향
+
+Linux에서는 확장 가능한 글꼴의 글자 너비를 소수점 단위로 계산한 뒤 줄을 배치합니다. 비트맵 글꼴과 굵기를 합성한 글꼴에는 기존 계산 방식을 적용합니다. Arial, Courier New, Times New Roman 등이 설치되어 있지 않으면 `fonts-liberation`에서 폭이 비슷한 글꼴을 찾아 사용합니다. 실제 글꼴과 안티앨리어싱에 따라 픽셀 차이가 남을 수 있습니다.
+
+세로쓰기 블록의 자동 크기, 고정 크기 플렉스 컨테이너, 절대 위치 요소의 시작점과 정렬, 글자 크기가 0인 줄의 공백 처리를 검사합니다. 가로쓰기와 세로쓰기가 섞인 자동 크기 그리드 항목, 대체 요소와 폼 입력 등은 일부 경우 부모의 쓰기 방향을 따릅니다.
 
 ## 공개된 표준 테스트와 비교하기
 

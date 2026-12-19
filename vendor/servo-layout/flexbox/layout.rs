@@ -1025,7 +1025,7 @@ impl FlexContainer {
         let hoisted_box = AbsolutelyPositionedBox::to_hoisted(
             absolutely_positioned_box,
             StaticPositionRect::new(static_position_rect, self.style.writing_mode),
-            logical_alignment,
+            Some(logical_alignment),
             self.config.writing_mode,
         );
         let hoisted_fragment = hoisted_box.fragment.clone();
@@ -1662,22 +1662,22 @@ impl InitialFlexLineLayout<'_> {
                 // https://drafts.csswg.org/css-align/#valdef-justify-content-left
                 AlignFlags::LEFT if inline_axis_is_main_axis => {
                     if line_left_is_inline_start {
-                        AlignFlags::FLEX_START
+                        AlignFlags::START
                     } else {
-                        AlignFlags::FLEX_END
+                        AlignFlags::END
                     }
                 },
                 // https://drafts.csswg.org/css-align/#valdef-justify-content-right
                 AlignFlags::RIGHT if inline_axis_is_main_axis => {
                     if line_left_is_inline_start {
-                        AlignFlags::FLEX_END
+                        AlignFlags::END
                     } else {
-                        AlignFlags::FLEX_START
+                        AlignFlags::START
                     }
                 },
                 // On the block axis these keywords are not parallel with the
                 // left-right axis, so they behave as `start`.
-                AlignFlags::LEFT | AlignFlags::RIGHT => AlignFlags::FLEX_START,
+                AlignFlags::LEFT | AlignFlags::RIGHT => AlignFlags::START,
                 justify_content => justify_content,
             };
             let mut is_safe = justify_content_style.flags() == AlignFlags::SAFE;
@@ -1706,22 +1706,13 @@ impl InitialFlexLineLayout<'_> {
 
         // Implement "unsafe" alignment. "safe" alignment is handled by the fallback process above.
         let main_start_position = match resolved_justify_content {
-            AlignFlags::START => Au::zero(),
-            AlignFlags::FLEX_START => {
-                if flex_context.config.flex_direction_is_reversed {
-                    free_space_in_main_axis
-                } else {
-                    Au::zero()
-                }
-            },
-            AlignFlags::END => free_space_in_main_axis,
-            AlignFlags::FLEX_END => {
-                if flex_context.config.flex_direction_is_reversed {
-                    Au::zero()
-                } else {
-                    free_space_in_main_axis
-                }
-            },
+            // rect_to_flow_relative() already reflects the main axis.
+            // Only logical start/end need converting into flex coordinates.
+            AlignFlags::FLEX_START => Au::zero(),
+            AlignFlags::FLEX_END => free_space_in_main_axis,
+            AlignFlags::START if flex_context.config.flex_direction_is_reversed => free_space_in_main_axis,
+            AlignFlags::END if !flex_context.config.flex_direction_is_reversed => free_space_in_main_axis,
+            AlignFlags::START | AlignFlags::END => Au::zero(),
             AlignFlags::CENTER => free_space_in_main_axis / 2,
             AlignFlags::STRETCH => Au::zero(),
             AlignFlags::SPACE_BETWEEN => Au::zero(),

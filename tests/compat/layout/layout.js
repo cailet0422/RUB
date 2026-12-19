@@ -195,6 +195,129 @@ function extended() {
       }
     }
   }
+  // Non-square boxes reveal transposed physical constraints. A static
+  // position must also survive hoisting through a differently oriented
+  // flex container into the outer positioned block.
+  for (const mode of ["vertical-rl","vertical-lr"]) {
+    for (const display of ["flex","inline-flex"]) {
+      for (const direction of ["ltr","rtl"]) {
+        const startX = mode === "vertical-rl" ? 106 : 0;
+        const startY = direction === "ltr" ? 0 : 92;
+        const reversed = [106-startX,92-startY,20,12];
+        const start = [startX,startY,20,12];
+        sample(["logical.flex",display,mode,direction].join("."), [
+          mode,start,start,reversed,reversed,start,start
+        ], () => {
+          const host = box("position:relative;width:150px;height:120px",
+            '<div><div style="width:20px;height:12px"></div>' +
+            '<div style="position:absolute;width:20px;height:12px"></div></div>');
+          const flex = host.firstChild;
+          flex.style.cssText = "width:126px;height:104px;align-items:flex-start;display:" + display +
+            ";writing-mode:" + mode + ";direction:" + direction;
+          const output = [getComputedStyle(flex).writingMode];
+          const compare = () => {
+            output.push(metrics(flex.firstChild),metrics(flex.lastChild));
+          };
+          compare();
+          flex.style.alignItems = "flex-end";
+          flex.style.justifyContent = "flex-end";
+          compare();
+          flex.style.position = "relative";
+          flex.style.flexDirection = "column-reverse";
+          flex.style.alignItems = "flex-start";
+          compare();
+          return output;
+        });
+      }
+    }
+  }
+  // Both grid items with physical track sizes and floats with definite
+  // extents use their own axes for inner flex layout.
+  for (const context of ["grid","left","right"]) {
+    for (const mode of ["vertical-rl","vertical-lr"]) {
+      for (const direction of ["ltr","rtl"]) {
+        const start = [mode === "vertical-rl" ? 106 : 0,direction === "ltr" ? 0 : 92,20,12];
+        const end = [106-start[0],92-start[1],20,12];
+        sample(["logical.atomic",context,mode,direction].join("."), [
+          mode,[context === "right" ? 54 : 0,0,126,104],start,start,end,end
+        ], () => {
+          const host = box("position:relative;width:180px;height:120px;" +
+            (context === "grid" ? "display:grid;grid-template:104px / 126px" : "display:flow-root"),
+            '<div><div style="width:20px;height:12px"></div>' +
+            '<div style="position:absolute;width:20px;height:12px"></div></div>');
+          const flex = host.firstChild;
+          flex.style.cssText = "display:flex;position:relative;width:126px;height:104px;" +
+            "writing-mode:" + mode + ";direction:" + direction +
+            (context === "grid" ? "" : ";float:" + context);
+          const result = [getComputedStyle(flex).writingMode,metrics(flex),
+                          metrics(flex.firstChild),metrics(flex.lastChild)];
+          flex.style.flexDirection = "row-reverse";
+          flex.style.alignItems = "flex-end";
+          return result.concat([metrics(flex.firstChild),metrics(flex.lastChild)]);
+        });
+      }
+    }
+  }
+  // A cyclic percentage in the inline axis resolves against the final
+  // size. Its intrinsic contribution can still come from the other axis.
+  for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+    for (const ratio of [2, 0.5, 1]) {
+      for (const inline of ["auto", "100%"]) {
+        const horizontal = mode === "horizontal-tb";
+        const expected = size => {
+          const pair = horizontal
+            ? [(size - 40) * ratio, size - 40]
+            : [size - 30, (size - 30) / ratio];
+          return [...pair, ...pair];
+        };
+        sample(["logical.ratio",mode,ratio,inline].join("."), [expected(160),expected(180)], () => {
+          const host = box("position:relative;width:160px;height:160px","<div><div></div></div>");
+          const parent = host.firstChild;
+          const child = parent.firstChild;
+          parent.style.cssText = "position:absolute;inset:20px 15px;writing-mode:" + mode +
+            ";place-self:" + (horizontal ? "stretch start" : "start stretch");
+          child.style.cssText = "block-size:100%;min-width:5px;min-height:5px;inline-size:" +
+            inline + ";aspect-ratio:" + ratio;
+          const measure = () => [w(parent),h(parent),w(child),h(child)];
+          const initial = measure();
+          host.style.width = host.style.height = "180px";
+          return [initial,measure()];
+        });
+      }
+    }
+  }
+  sample("logical.absolute-static-center", [[49,-9,28,18],[49,31,28,18],[98,40,28,18]], () => {
+    const host = box("position:relative;width:126px;height:80px",
+      '<div style="position:absolute;place-self:center;width:28px;height:18px"></div>');
+    const child = host.firstChild;
+    const output = [metrics(child)];
+    const first = document.createElement("div");
+    first.style.height = "40px";
+    host.prepend(first);
+    output.push(metrics(child));
+    child.style.placeSelf = "start end";
+    output.push(metrics(child));
+    return output;
+  });
+  // Inter-element spaces at font-size:0 must not add a glyph advance
+  // or force an extra line when two atomic boxes fit exactly.
+  for (const mode of ["vertical-lr", "vertical-rl"]) {
+    const left = n => mode === "vertical-lr" ? n : 0;
+    sample("logical.zero-font." + mode, [
+      [36,60,left(24),0], [24,90,left(12),30], [24,120,left(12),0],
+      [12,150,0,120], [36,60,left(24),0]
+    ], () => {
+      const host = box("width:240px;height:60px", "<div></div>");
+      const item = host.firstChild;
+      item.style.cssText = "font:0/0 monospace;writing-mode:" + mode;
+      item.innerHTML =
+        '<i style="display:inline-block;vertical-align:top;width:12px;height:30px"></i> '.repeat(5);
+      return [60,90,120,180,60].map(height => {
+        host.style.height = height + "px";
+        return [w(item), h(item), x(item.lastElementChild), y(item.lastElementChild)];
+      });
+    });
+  }
   sample("logical.vertical-percentages", [[60,0,60,20],[60,0,60,25],[60,0,60,20]], () => {
     const root = box("width:120px;writing-mode:vertical-rl",
       '<div style="width:50%;height:25%"></div>');

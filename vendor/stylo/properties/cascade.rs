@@ -174,15 +174,23 @@ fn supports_flow_direction_change<E: TElement>(
     let definite = |size: &computed::Size| {
         matches!(size, computed::Size::LengthPercentage(value) if value.0.to_length().is_some())
     };
-    // Atomic inline flow boxes with definite physical extents already have
-    // a complete constraint on both axes. They use the same orthogonal flow
-    // layout as block-level flow roots, without intrinsic shrink-to-fit.
+    // Definite atomic flow and flex containers already have a complete
+    // constraint on both axes. Their inner layout can use their own axes
+    // without circular intrinsic sizing.
     let fixed = definite(style.get_width()) && definite(style.get_height());
     element.is_html_element()
         && (matches!(*style.get_display(), Display::Block | Display::FlowRoot)
-            || (fixed && *style.get_display() == Display::InlineBlock))
-        && !style.get_float().is_floating()
-        && !parent.get_display().is_item_container()
+            || (fixed && matches!(
+                *style.get_display(),
+                Display::InlineBlock | Display::Flex | Display::InlineFlex
+            )))
+        // Floats and atomic inlines use the same independent layout path.
+        // A horizontal grid passes its resolved physical area to the item.
+        // Leave intrinsic item sizing and flex-parent sizing on the fallback.
+        && (fixed || !style.get_float().is_floating())
+        && (!parent.get_display().is_item_container()
+            || (fixed && parent.writing_mode.is_horizontal()
+                && matches!(*parent.get_display(), Display::Grid | Display::InlineGrid)))
         && (fixed || supports_orthogonal_auto_size(element, style, parent))
         && (style.get_min_width().is_auto() || definite(style.get_min_width()))
         && (style.get_min_height().is_auto() || definite(style.get_min_height()))

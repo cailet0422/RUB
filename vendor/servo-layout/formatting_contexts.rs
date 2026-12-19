@@ -616,6 +616,31 @@ impl IndependentFormattingContext {
                 lazy_block_size,
                 Some(&self.base),
             ),
+            IndependentFormattingContextContents::Flex(fc)
+                if containing_block_for_children.style.writing_mode.is_vertical() !=
+                    containing_block.style.writing_mode.is_vertical() &&
+                    !self.style().get_width().is_auto() &&
+                    !self.style().get_height().is_auto() &&
+                    let Some(outer_block) = containing_block_for_children.block_size() =>
+            {
+                // Only the inner flex layout uses the child's axes. The
+                // principal box and its margins remain in the outer flow.
+                let outer_inline = containing_block_for_children.inline_size();
+                let inner = ContainingBlock {
+                    size: ContainingBlockSize::new(outer_block, SizeConstraint::Definite(outer_inline)),
+                    style: containing_block_for_children.style,
+                };
+                let mut result = fc.layout(
+                    layout_context,
+                    positioning_context,
+                    &inner,
+                    &LazySize::from(outer_inline),
+                );
+                result.content_block_size = outer_block;
+                result.baselines = Baselines::default();
+                result.depends_on_block_constraints = true;
+                result
+            },
             IndependentFormattingContextContents::Flex(fc) => fc.layout(
                 layout_context,
                 positioning_context,

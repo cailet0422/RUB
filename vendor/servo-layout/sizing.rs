@@ -224,6 +224,23 @@ pub(crate) fn outer_inline(
                 ConstraintSpace::new(block_size, containing_block.style, None)
             }
         };
+        // Transfer a definite block size to an automatic intrinsic inline
+        // contribution, including a percentage that is cyclic in this pass.
+        // Do this before measuring children and applying the min/max clamps.
+        // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-size-transfers
+        if !is_replaced && !is_table &&
+            content_box_sizes.inline.preferred.is_initial() &&
+            style.writing_mode.is_vertical() == containing_block.style.writing_mode.is_vertical() &&
+            !constraint_space.has_quirky_block_size.0 &&
+            let Some(ratio) = constraint_space.preferred_aspect_ratio &&
+            let Some(block) = constraint_space.maybe_quirky_block_size.to_definite()
+        {
+            let transferred = ratio.compute_dependent_size(LogicalAxis::Inline, block);
+            return InlineContentSizesResult {
+                sizes: transferred.max(Au::zero()).into(),
+                depends_on_block_constraints: true,
+            };
+        }
         get_inline_content_size(&constraint_space)
     });
     let resolve_non_initial = |inline_size, stretch_values| {

@@ -793,7 +793,7 @@ fn compute_inline_content_sizes_for_block_level_boxes(
                     false,               /* is_replaced */
                     !is_anonymous_block, /* establishes_containing_block */
                     skippable_for_block_percentage_quirk(layout_context, base, None),
-                    |_| None, /* TODO: support preferred aspect ratios on non-replaced boxes */
+                    |pb| base.style.preferred_aspect_ratio_for_non_replaced(pb),
                     |constraint_space| {
                         base.inline_content_sizes(layout_context, constraint_space, contents)
                     },
@@ -1227,10 +1227,7 @@ impl BlockLevelBox {
                     // until later, in PlacementState::place_fragment, and this value will be
                     // adjusted there
                     StaticPositionRect::default(),
-                    LogicalVec2 {
-                        inline: AlignFlags::START,
-                        block: AlignFlags::START,
-                    },
+                    None,
                     containing_block.style.writing_mode,
                 );
                 let hoisted_fragment = hoisted_box.fragment.clone();
@@ -2381,15 +2378,19 @@ impl<'container> PlacementState<'container> {
                 }
             },
             Fragment::AbsoluteOrFixedPositionedPlaceholder(fragment) => {
-                // The alignment of absolutes in block flow layout is always "start", so the size of
-                // the static position rectangle does not matter.
+                // A hypothetical block's static position spans the available
+                // inline extent, with zero thickness on the block axis.
+                // https://drafts.csswg.org/css-position-3/#staticpos-rect
                 let rect = LogicalRect {
                     start_corner: LogicalVec2 {
                         block: (self.current_margin.solve() +
                             self.current_block_direction_position),
                         inline: Au::zero(),
                     },
-                    size: LogicalVec2::zero(),
+                    size: LogicalVec2 {
+                        inline: self.containing_block.inline_size(),
+                        block: Au::zero(),
+                    },
                 };
                 fragment.borrow_mut().original_static_position_rect =
                     StaticPositionRect::new(rect, self.containing_block.style.writing_mode);

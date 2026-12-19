@@ -726,7 +726,7 @@ impl TaffyContainer {
                                 static_position_rect,
                                 container_style.writing_mode,
                             ),
-                            LogicalVec2 {
+                            Some(LogicalVec2 {
                                 inline: resolve_alignment(
                                     child.style.get_justify_self().0,
                                     justify_items.computed.0.0,
@@ -735,7 +735,7 @@ impl TaffyContainer {
                                     child.style.get_align_self().0,
                                     align_items.0,
                                 ),
-                            },
+                            }),
                             container_ctx.style.writing_mode,
                         );
                         let hoisted_fragment = hoisted_box.fragment.clone();

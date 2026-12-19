@@ -130,9 +130,10 @@ pub(crate) struct HoistedAbsolutelyPositionedBox {
     pub adjusted_static_position_rect: Option<StaticPositionRect>,
     /// The resolved alignment values used for aligning this absolutely positioned element
     /// if the "static-position rect" ends up being the "inset-modified containing block".
-    /// These values are dependent on the layout mode (currently only interesting for
-    /// flexbox).
-    pub resolved_alignment: LogicalVec2<AlignFlags>,
+    /// Flex/grid alignment comes from the original parent. For a block
+    /// in normal flow, defer the lookup until positioning so a change to
+    /// the child's own alignment also takes effect on incremental reflow.
+    pub resolved_alignment: Option<LogicalVec2<AlignFlags>>,
     /// This is the [`WritingMode`] of the original parent of the element that created this
     /// hoisted absolutely-positioned fragment. This helps to interpret the offset for
     /// static positioning. If the writing mode is right-to-left or bottom-to-top, the static
@@ -168,7 +169,7 @@ impl AbsolutelyPositionedBox {
     pub(crate) fn to_hoisted(
         absolutely_positioned_box: ArcRefCell<Self>,
         static_position_rect: StaticPositionRect,
-        resolved_alignment: LogicalVec2<AlignFlags>,
+        resolved_alignment: Option<LogicalVec2<AlignFlags>>,
         original_parent_writing_mode: WritingMode,
     ) -> HoistedAbsolutelyPositionedBox {
         HoistedAbsolutelyPositionedBox {
@@ -921,7 +922,7 @@ impl IndependentFormattingContext {
         static_position_rect: &LogicalRect<Au>,
         containing_block: &DefiniteContainingBlock,
         containing_block_origin: PhysicalVec<Au>,
-        resolved_alignment: LogicalVec2<AlignFlags>,
+        resolved_alignment: Option<LogicalVec2<AlignFlags>>,
         original_parent_writing_mode: WritingMode,
         used_style: Option<ServoArc<ComputedValues>>,
     ) -> (Arc<BoxFragment>, LogicalRect<Au>, PositioningContext) {
@@ -947,8 +948,21 @@ impl IndependentFormattingContext {
 
         let box_offset = style.box_offsets(containing_block.style.writing_mode);
 
-        // When the "static-position rect" doesn't come into play, we do not do any alignment
-        // in the inline axis.
+        // The original parent supplied the static position in its own
+        // writing mode. Convert its alignment together with the rectangle,
+        // including a possible reversal on either physical axis.
+        let resolved_alignment = resolved_alignment.unwrap_or_else(|| LogicalVec2 {
+            inline: style.get_justify_self().0,
+            block: style.get_align_self().0,
+        });
+        let resolved_alignment = LogicalVec2::from_physical_size(
+            &resolved_alignment.to_physical_size(original_parent_writing_mode),
+            containing_block_writing_mode,
+        );
+        let flip_anchor = |start| {
+            start != original_parent_writing_mode.inline_start_physical_side() &&
+                start != original_parent_writing_mode.block_start_physical_side()
+        };
         let inline_box_offsets = box_offset.inline_sides().percentages_relative_to(cbis);
         let inline_alignment = match inline_box_offsets.either_specified() {
             true => style.get_justify_self().0,
@@ -966,8 +980,7 @@ impl IndependentFormattingContext {
             box_offsets: inline_box_offsets,
             static_position_rect_axis: static_position_rect.get_axis(LogicalAxis::Inline),
             alignment: inline_alignment,
-            flip_anchor: original_parent_writing_mode.is_bidi_ltr()
-                != containing_block_writing_mode.is_bidi_ltr(),
+            flip_anchor: flip_anchor(containing_block_writing_mode.inline_start_physical_side()),
             is_table_or_replaced,
         };
 
@@ -989,7 +1002,7 @@ impl IndependentFormattingContext {
             box_offsets: block_box_offsets,
             static_position_rect_axis: static_position_rect.get_axis(LogicalAxis::Block),
             alignment: block_alignment,
-            flip_anchor: false,
+            flip_anchor: flip_anchor(containing_block_writing_mode.block_start_physical_side()),
             is_table_or_replaced,
         };
 
@@ -1313,8 +1326,18 @@ impl AbsoluteAxisSolver {
         // self-start and self-end use the subject's edge along this physical
         // axis. An orthogonal subject's block axis can be the container's
         // inline axis and vice versa. Direction alone is insufficient.
+        let alignment_axis = if alignment_container_writing_mode.is_vertical() ==
+            containing_block_writing_mode.is_vertical()
+        {
+            self.axis
+        } else {
+            match self.axis {
+                LogicalAxis::Inline => LogicalAxis::Block,
+                LogicalAxis::Block => LogicalAxis::Inline,
+            }
+        };
         let self_value_matches_container = || {
-            let start = match self.axis {
+            let start = match alignment_axis {
                 LogicalAxis::Inline => alignment_container_writing_mode.inline_start_physical_side(),
                 LogicalAxis::Block => alignment_container_writing_mode.block_start_physical_side(),
             };
@@ -1345,7 +1368,7 @@ impl AbsoluteAxisSolver {
             //   physical edge. `left` is the block-start edge in `vertical-lr`
             //   and the block-end edge in `vertical-rl`; `right` is the reverse.
             // https://drafts.csswg.org/css-align/#valdef-justify-content-left
-            AlignFlags::LEFT if self.axis == LogicalAxis::Block => {
+            AlignFlags::LEFT if alignment_axis == LogicalAxis::Block => {
                 if alignment_container_writing_mode.is_horizontal()
                     || alignment_container_writing_mode.block_start_physical_side()
                         == PhysicalSide::Left
@@ -1356,7 +1379,7 @@ impl AbsoluteAxisSolver {
                 }
             }
             // https://drafts.csswg.org/css-align/#valdef-justify-content-right
-            AlignFlags::RIGHT if self.axis == LogicalAxis::Block => {
+            AlignFlags::RIGHT if alignment_axis == LogicalAxis::Block => {
                 if alignment_container_writing_mode.is_horizontal()
                     || alignment_container_writing_mode.block_start_physical_side()
                         == PhysicalSide::Right
@@ -1385,18 +1408,20 @@ impl AbsoluteAxisSolver {
             _ => AlignFlags::START,
         };
 
-        let alignment = match alignment {
-            AlignFlags::START if flip_anchor => AlignFlags::END,
-            AlignFlags::END if flip_anchor => AlignFlags::START,
-            alignment => alignment,
-        };
-
         let free_space = alignment_container.length - size;
         let flags = self.alignment.flags();
         let alignment = if flags == AlignFlags::SAFE && free_space < Au::zero() {
             AlignFlags::START
         } else {
             alignment
+        };
+
+        // Safe overflow uses the alignment container's start edge. Only
+        // then map that edge to the absolute containing block's coordinates.
+        let alignment = match alignment {
+            AlignFlags::START if flip_anchor => AlignFlags::END,
+            AlignFlags::END if flip_anchor => AlignFlags::START,
+            alignment => alignment,
         };
 
         let origin = match alignment {
@@ -1472,7 +1497,7 @@ pub(crate) struct LayoutRootLayoutInputs {
     fully_adjusted_static_position_rect: LogicalRect<Au>,
     /// The resolved alignment to use when laying out the absolute. This comes from the
     /// original box.
-    resolved_alignment: LogicalVec2<AlignFlags>,
+    resolved_alignment: Option<LogicalVec2<AlignFlags>>,
     /// This is the containing block size of the absolute's containing block. This is
     /// stored here because it's easier to access than the parent box.
     containing_block_size: LogicalVec2<Au>,
