@@ -94,6 +94,7 @@ pub(super) struct Input {
     modifiers: Modifiers,
     shortcuts: Vec<PhysicalKey>,
     ime: Option<EmbedderControlId>,
+    ime_session: bool,
     composition: Composition,
 }
 
@@ -105,7 +106,11 @@ impl Input {
         }
     }
 
-    pub(super) fn window_event(&mut self, owner: &Compositor, event: &WindowEvent) {
+    pub(super) fn window_event(
+        &mut self,
+        owner: &Compositor,
+        event: &WindowEvent,
+    ) -> Option<(Src, &'static str)> {
         match event {
             WindowEvent::Focused(active) => self.window_focus(owner, *active),
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -120,10 +125,7 @@ impl Input {
                     && self.active
                     && let Some(view) = self.keyboard_target(owner)
                 {
-                    if self.composition == Composition::Cleared {
-                        self.end_composition(&view);
-                    }
-                    self.key(&view, event);
+                    return self.key(&view, event).map(|action| (view.src, action));
                 }
             }
             WindowEvent::Ime(event) => {
@@ -131,6 +133,11 @@ impl Input {
                     && self.ime.is_some()
                     && let Some(view) = self.focused.and_then(|id| owner.layer(id))
                 {
+                    match event {
+                        Ime::Enabled => self.ime_session = true,
+                        Ime::Disabled => self.ime_session = false,
+                        _ => {}
+                    }
                     self.composition
                         .handle(event, |event| view.send(InputEvent::Ime(event)));
                 }
@@ -178,6 +185,7 @@ impl Input {
             WindowEvent::Touch(touch) => self.touch(owner, touch),
             _ => {}
         }
+        None
     }
 
     fn keyboard_target(&mut self, owner: &Compositor) -> Option<Rc<Layer>> {
@@ -495,6 +503,7 @@ impl Input {
     }
 
     fn end_composition(&mut self, layer: &Layer) {
+        self.ime_session = false;
         self.composition
             .handle(&Ime::Disabled, |event| layer.send(InputEvent::Ime(event)));
     }

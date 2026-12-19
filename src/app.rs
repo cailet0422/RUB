@@ -915,7 +915,14 @@ impl App {
             },
             Event::WindowEvent { window_id, event, .. } => {
                 if let Some(wid) = self.wins.iter().find(|w| w.window.id() == window_id).map(|w| w.id) {
-                    if let Some(win) = self.win(wid) { win.compositor.window_event(&event); }
+                    // Release the input borrow before dispatching a shortcut. Ctrl+L and
+                    // Ctrl+T must move focus before the next native key reaches the page,
+                    // even when several key presses arrive in one event-loop batch.
+                    let shortcut = self.win(wid).and_then(|win| win.compositor.window_event(&event));
+                    if let Some((src, action)) = shortcut {
+                        self.focus_from(src);
+                        self.on_action(action, src);
+                    }
                     match event {
                         WindowEvent::Focused(false) if self.popup_win == wid => self.hide_popups(),
                         WindowEvent::DroppedFile(path) => { self.cur = wid; self.open_file(&path); }

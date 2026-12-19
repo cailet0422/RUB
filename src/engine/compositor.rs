@@ -278,7 +278,7 @@ impl Compositor {
             && self.find(|layer| layer.view.animating()).is_some()
     }
 
-    pub(crate) fn window_event(&self, event: &WindowEvent) {
+    pub(crate) fn window_event(&self, event: &WindowEvent) -> Option<(Src, &'static str)> {
         match event {
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::Resized(size) => self.resize(*size, self.window.scale_factor()),
@@ -291,8 +291,9 @@ impl Compositor {
                     self.window.request_redraw();
                 }
             }
-            _ => self.input.borrow_mut().window_event(self, event),
+            _ => return self.input.borrow_mut().window_event(self, event),
         }
+        None
     }
 
     fn resize(&self, size: Size, scale: f64) {

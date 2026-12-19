@@ -442,21 +442,28 @@
 
   // ------------------------------------------------------------ address bar
   let addrJustFocused = false;
+  function focusAddr() {
+    addr.focus();
+    addrJustFocused = false;
+  }
   addr.addEventListener("focus", () => {
     omni.classList.add("focus");
     addrJustFocused = true;
-    setTimeout(() => addr.select(), 0);
+    // A timer here could reselect the first characters typed after Ctrl+L/T.
+    addr.select();
   });
   addr.addEventListener("mouseup", (e) => {
     if (addrJustFocused) {
       addrJustFocused = false;
       e.preventDefault();
+      // Mouse down can move the caret after focus. Preserve a dragged range.
+      if (addr.selectionStart === addr.selectionEnd) addr.select();
     }
   });
   addr.addEventListener("blur", () => {
+    addrJustFocused = false;
     if (S.addrMenuOpen) return;
     omni.classList.remove("focus");
-    addrJustFocused = false;
     S.editing = false;
     S.omniTabId = 0;
     const tab = activeTab();
@@ -467,7 +474,7 @@
     e.preventDefault();
     e.stopPropagation();
     if (document.activeElement !== addr) {
-      addr.focus();
+      focusAddr();
       addr.select();
     }
     const value = addr.value || "";
@@ -487,6 +494,7 @@
     BRRR.send("omni_input", { text: addr.value, rect: rectOf(omni) });
   });
   addr.addEventListener("keydown", (e) => {
+    addrJustFocused = false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       BRRR.send("omni_key", { dir: e.key === "ArrowDown" ? "down" : "up" });
@@ -759,7 +767,7 @@
   BRRR.on("win", (w) => setMax(w.maximized));
   BRRR.on("focus_address", () => {
     if (!S.editing) addr.value = activeTab()?.url || "";
-    addr.focus();
+    focusAddr();
     addr.select();
   });
   BRRR.on("open_menu", () => popup("menu", $(S.state.webApp ? "appmenu" : "menu"), "right"));
@@ -788,19 +796,19 @@
     }
     const ctx = S.addrCtx || { value: addr.value || "", start: addr.selectionStart || 0, end: addr.selectionEnd || 0 };
     if (d.action === "focus") {
-      addr.focus();
+      focusAddr();
       addr.setSelectionRange(ctx.start, ctx.end);
       return;
     }
     if (d.action === "select_all") {
-      addr.focus();
+      focusAddr();
       addr.select();
       return;
     }
     if (d.action === "paste") {
       const txt = d.text || "";
       const next = ctx.value.slice(0, ctx.start) + txt + ctx.value.slice(ctx.end);
-      addr.focus();
+      focusAddr();
       addr.value = next;
       const pos = ctx.start + txt.length;
       addr.setSelectionRange(pos, pos);
@@ -809,7 +817,7 @@
       BRRR.send("omni_input", { text: next, rect: rectOf(omni) });
     } else if (d.action === "cut" || d.action === "delete") {
       const next = ctx.value.slice(0, ctx.start) + ctx.value.slice(ctx.end);
-      addr.focus();
+      focusAddr();
       addr.value = next;
       addr.setSelectionRange(ctx.start, ctx.start);
       S.editing = true;

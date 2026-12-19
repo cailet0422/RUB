@@ -1,22 +1,44 @@
 //! Keep physical codes (games and shortcuts) separate from the text generated
 //! by the current keyboard layout. Both enums follow the UI Events key names.
 
-use servo::{Code, InputEvent, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
+use servo::{
+    Code, ImeEvent, InputEvent, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey,
+};
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{
-    Key as WinitKey, KeyCode, KeyLocation, NamedKey as WinitNamedKey, PhysicalKey,
+    Key as WinitKey, KeyCode, KeyLocation, NamedKey as WinitNamedKey, NativeKey, PhysicalKey,
 };
 
 use super::{Composition, Input, Layer};
 use crate::hooks::{Src, map_key};
 
 impl Input {
-    pub(super) fn key(&mut self, layer: &Layer, event: &KeyEvent) {
+    pub(super) fn key(&mut self, layer: &Layer, event: &KeyEvent) -> Option<&'static str> {
+        // A Unicode packet's scan code carries text, not a physical key.
+        // Handle it before shortcut matching and never create a key gesture.
+        match unicode_packet(
+            &event.logical_key,
+            event.text.as_deref(),
+            event.state,
+            event.repeat,
+            self.modifiers,
+            self.ime_session || self.composition != Composition::Idle,
+        ) {
+            Packet::Text(text) => {
+                layer.send(InputEvent::Ime(ImeEvent::Commit(text.to_owned())));
+                return None;
+            }
+            Packet::Ignore => return None,
+            Packet::Other => {}
+        }
+        if self.composition == Composition::Cleared {
+            self.end_composition(layer);
+        }
         let pressed = event.state == ElementState::Pressed;
         let physical = event.physical_key;
         if !pressed && let Some(i) = self.shortcuts.iter().position(|&code| code == physical) {
             self.shortcuts.swap_remove(i);
-            return;
+            return None;
         }
 
         let code = dom_code(physical);
@@ -26,9 +48,9 @@ impl Input {
                 self.shortcuts.push(physical);
             }
             if !event.repeat || matches!(action, "zoom_in" | "zoom_out" | "next_tab" | "prev_tab") {
-                layer.action(action);
+                return Some(action);
             }
-            return;
+            return None;
         }
         let location = match event.location {
             KeyLocation::Standard => Location::Standard,
@@ -49,6 +71,51 @@ impl Input {
             event.repeat,
             self.composition == Composition::Active,
         )));
+        None
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Packet<'a> {
+    Other,
+    Ignore,
+    Text(&'a str),
+}
+
+// Winit 0.30 exposes VK_PACKET as Unidentified even when WM_CHAR supplied
+// valid UTF-16. Only accept one complete Unicode scalar from that exact key.
+// Invalid and unpaired surrogates are already None at winit's UTF-8 boundary.
+fn unicode_packet<'a>(
+    key: &WinitKey,
+    text: Option<&'a str>,
+    state: ElementState,
+    repeat: bool,
+    modifiers: Modifiers,
+    composing: bool,
+) -> Packet<'a> {
+    const VK_PACKET: u16 = 0xE7;
+    if !matches!(key, WinitKey::Unidentified(NativeKey::Windows(VK_PACKET))) {
+        return Packet::Other;
+    }
+    if state != ElementState::Pressed
+        || repeat
+        || composing
+        || !(modifiers - Modifiers::SHIFT).is_empty()
+    {
+        return Packet::Ignore;
+    }
+    let Some(text) = text else {
+        return Packet::Ignore;
+    };
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None)
+            if !ch.is_control()
+                && !matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffd}'..='\u{ffff}') =>
+        {
+            Packet::Text(text)
+        }
+        _ => Packet::Ignore,
     }
 }
 
@@ -224,6 +291,86 @@ fn dom_key(key: &WinitKey) -> Key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_unicode_packets_accept_one_complete_character() {
+        let key = WinitKey::Unidentified(NativeKey::Windows(0xe7));
+        for text in ["한", "글", "A", " ", "中", "🙂"] {
+            let units: Vec<_> = text.encode_utf16().collect();
+            let decoded = String::from_utf16(&units).ok();
+            assert_eq!(
+                unicode_packet(
+                    &key,
+                    decoded.as_deref(),
+                    ElementState::Pressed,
+                    false,
+                    Modifiers::empty(),
+                    false
+                ),
+                Packet::Text(text)
+            );
+        }
+        for units in [vec![0xd800], vec![0xdfff], vec![0xdfff, 0xd800]] {
+            let invalid = String::from_utf16(&units).ok();
+            assert_eq!(
+                unicode_packet(
+                    &key,
+                    invalid.as_deref(),
+                    ElementState::Pressed,
+                    false,
+                    Modifiers::empty(),
+                    false
+                ),
+                Packet::Ignore
+            );
+        }
+        for text in ["", "ab", "\0", "\r", "\t", "\x1b", "\u{2028}", "\u{fffd}"] {
+            assert_eq!(
+                unicode_packet(
+                    &key,
+                    Some(text),
+                    ElementState::Pressed,
+                    false,
+                    Modifiers::empty(),
+                    false
+                ),
+                Packet::Ignore
+            );
+        }
+    }
+
+    #[test]
+    fn packets_do_not_trigger_shortcuts_repeats_or_extra_ime_commits() {
+        let key = WinitKey::Unidentified(NativeKey::Windows(0xe7));
+        let once = |key: &WinitKey, state, repeat, mods, ime| {
+            unicode_packet(key, Some("L"), state, repeat, mods, ime)
+        };
+        use ElementState::{Pressed, Released};
+        let none = Modifiers::empty();
+        assert_eq!(
+            once(&key, Pressed, false, Modifiers::SHIFT, false),
+            Packet::Text("L")
+        );
+        assert_eq!(once(&key, Released, false, none, false), Packet::Ignore);
+        assert_eq!(once(&key, Pressed, true, none, false), Packet::Ignore);
+        assert_eq!(once(&key, Pressed, false, none, true), Packet::Ignore);
+        for mods in [
+            Modifiers::CONTROL,
+            Modifiers::ALT,
+            Modifiers::ALT_GRAPH,
+            Modifiers::META,
+        ] {
+            assert_eq!(once(&key, Pressed, false, mods, false), Packet::Ignore);
+        }
+        for key in [
+            WinitKey::Unidentified(NativeKey::Windows(0xe5)), // VK_PROCESSKEY
+            WinitKey::Unidentified(NativeKey::Xkb(0xe7)),
+            WinitKey::Named(WinitNamedKey::Process),
+            WinitKey::Character("L".into()),
+        ] {
+            assert_eq!(once(&key, Pressed, false, none, false), Packet::Other);
+        }
+    }
 
     #[test]
     fn physical_and_logical_keys_remain_distinct() {
