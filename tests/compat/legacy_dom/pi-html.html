@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HTML processing instruction insertion, streaming and serialization</title>
+<section id="host"><?Entry_1 key="서랍"?><!--?note?--></section>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+check("parsing the document distinguishes instructions from similar comments", () => {
+  const section = document.querySelector("#host");
+  equal(section.firstChild.target, "Entry_1");
+  equal(section.firstChild.getAttribute("key"), "서랍");
+  equal(section.lastChild.nodeType, Node.COMMENT_NODE);
+  equal(section.lastChild.data, "?note?");
+});
+check("the templated and foreign insertion locations preserve document order", () => {
+  const template = document.createElement("template");
+  template.innerHTML = "<table><?row key='1'?><tr><td>one</table><svg><?mark x='3'?></svg>";
+  equal(template.content.firstChild.firstChild.target, "row");
+  equal(template.content.firstChild.lastChild.localName, "tbody");
+  equal(template.content.lastChild.firstChild.target, "mark");
+});
+check("XML declarations and invalid targets retain their complete comment payload", () => {
+  const host = document.createElement("div");
+  for (const target of ["XmL", "xml-sTyLeShEeT", "-dash", "1a", "a.b", "a:b", "한글", "ha="]) {
+    host.innerHTML = "<?" + target + " p='1'?>";
+    equal(host.firstChild.nodeType, Node.COMMENT_NODE);
+    equal(host.firstChild.data, "?" + target + " p='1'?");
+  }
+});
+check("script, raw text and RCDATA do not create instructions", () => {
+  for (const name of ["script", "style", "textarea", "title"]) {
+    const source = "<?word test?>";
+    const host = document.createElement(name);
+    host.innerHTML = source;
+    equal(host.firstChild.nodeType, Node.TEXT_NODE);
+    equal(host.textContent, source);
+  }
+});
+check("only the final question mark delimits data", () => {
+  const host = document.createElement("div");
+  host.innerHTML = "<?_x   ?key?value???><?two>tail";
+  equal(host.firstChild.data, "?key?value??");
+  equal(host.innerHTML, "<?_x ?key?value???><?two ?>tail");
+  host.innerHTML = host.innerHTML;
+  equal(host.childNodes.length, 3);
+  equal(host.childNodes[1].target, "two");
+});
+check("each split of a streamed instruction yields the same node", () => {
+  const source = "<?sel-2  \r\nkey='x&amp;y'\r\n?>";
+  for (let i = 1; i < source.length; ++i) {
+    const doc = document.implementation.createHTMLDocument();
+    doc.open();
+    doc.write(source.slice(0, i));
+    doc.write(source.slice(i));
+    doc.close();
+    equal(doc.firstChild.target, "sel-2");
+    equal(doc.firstChild.data, "key='x&amp;y'\n");
+    equal(doc.firstChild.getAttribute("key"), "x&y");
+  }
+});
+check("unfinished instructions are discarded while malformed ones become comments", () => {
+  const host = document.createElement("div");
+  host.innerHTML = "lead<?valid pending?";
+  equal(host.childNodes.length, 1);
+  equal(host.textContent, "lead");
+  host.innerHTML = "lead<?1broken";
+  equal(host.lastChild.nodeType, Node.COMMENT_NODE);
+  equal(host.lastChild.data, "?1broken");
+});
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>

@@ -1,0 +1,2 @@
+html/syntax/parsing/processing-instruction-parsing.html
+html/syntax/serializing-html-fragments/processing-instructions.html

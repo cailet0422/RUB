@@ -40,6 +40,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/pi.txt \
   --json /tmp/legacy-pi.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/pi-html.txt \
+  --json /tmp/legacy-pi-html.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -68,6 +71,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `font-query.html` | `document.fonts.check()`와 `load()`의 글꼴 이름과 유니코드 범위 일치 여부, 선택되지 않은 글꼴과 실패한 글꼴의 처리 |
 | `radio-groups.html` | 같은 ID를 다시 설정했을 때의 폼 소유권, 변경 관찰자 및 반복된 이름, 연결되지 않은 트리와 문서에 삽입한 뒤의 라디오 그룹 |
 | `processing-instruction.html` | 처리 명령 생성과 XML 가상 속성의 유효성 검사, 문자 참조와 순서, 변경 관찰자 및 복제 |
+| `pi-html.html` | 문서와 HTML 조각의 처리 명령, 잘못된 대상의 주석 변환, 스트리밍과 직렬화 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -91,10 +95,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `pi-wpt.txt`는 [DOM 처리 명령](https://dom.spec.whatwg.org/#interface-processinginstruction)의 속성 읽기와 쓰기, 유효성 검사, 복제 및 범위 변경을 확인합니다. 단독 UTF-16 서로게이트는 엔진의 문자열 변환 단계에서 U+FFFD로 대체되므로 처리 명령에서 이를 거부하는 항목은 실패할 수 있습니다.
 
+`pi-html-wpt.txt`는 [HTML 파서](https://html.spec.whatwg.org/multipage/parsing.html#processing-instruction-open-state)의 처리 명령 인식, 줄 바꿈과 종료 문자, 직렬화를 확인합니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"
