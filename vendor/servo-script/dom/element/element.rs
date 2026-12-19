@@ -3325,11 +3325,15 @@ impl Element {
     }
 
     pub(crate) fn explicitly_set_tab_index(&self) -> Option<i32> {
-        if self.has_attribute(&local_name!("tabindex")) {
-            Some(self.get_int_attribute(&local_name!("tabindex"), 0))
-        } else {
-            None
-        }
+        self.with_attribute(&ns!(), &local_name!("tabindex"), |attr| {
+            // The cached integer uses -1 for parse failures. Distinguish those
+            // from a valid negative tabindex without scanning the attributes twice.
+            match &*attr.value() {
+                AttrValue::Int(_, value) if *value != -1 => Some(*value),
+                value => style::attr::parse_integer(value.chars()).ok(),
+            }
+        })
+        .flatten()
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-tabindex>
@@ -3344,10 +3348,13 @@ impl Element {
         }
 
         // > 3. Return 0 if this is an a, area, button, frame, iframe, input, object, select, textarea,
-        // > or SVG a element, or is a summary element that is a summary for its parent details;
-        // > otherwise -1.
-        //
-        // Note: We do not currently support SVG `a` elements.
+        // > an a element in the SVG or MathML namespace, or a summary element
+        // > that is a summary for its parent details; otherwise -1.
+        if *self.local_name() == local_name!("a") &&
+            matches!(*self.namespace(), ns!(svg) | ns!(mathml))
+        {
+            return 0;
+        }
         if matches!(
             self.upcast::<Node>().type_id(),
             NodeTypeId::Element(ElementTypeId::HTMLElement(

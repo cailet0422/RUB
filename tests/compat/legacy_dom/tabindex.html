@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cross-namespace tab index reflection</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+for (const [ns, tag, initial] of [
+  ["http://www.w3.org/1999/xhtml", "a", 0],
+  ["http://www.w3.org/1999/xhtml", "button", 0],
+  ["http://www.w3.org/1999/xhtml", "div", -1],
+  ["http://www.w3.org/2000/svg", "a", 0],
+  ["http://www.w3.org/2000/svg", "g", -1],
+  ["http://www.w3.org/1998/Math/MathML", "a", 0],
+  ["http://www.w3.org/1998/Math/MathML", "mi", -1]
+]) {
+  check(ns + " " + tag + " follows the parsed index or its element default", () => {
+    const element = document.createElementNS(ns, tag);
+    equal(element.tabIndex, initial);
+    for (const raw of ["", "invalid", "2147483648", "-2147483649", " --1"]) {
+      element.setAttribute("tabindex", raw);
+      equal(element.tabIndex, initial);
+      equal(element.getAttribute("tabindex"), raw);
+    }
+    for (const [raw, value] of [["-1", -1], [" -1comment", -1], ["\t+43px", 43],
+                                 ["-2147483648", -2147483648], ["2147483647", 2147483647]]) {
+      element.setAttribute("tabindex", raw);
+      equal(element.tabIndex, value);
+    }
+    element.tabIndex = 17;
+    equal(element.getAttribute("tabindex"), "17");
+    element.removeAttribute("tabindex");
+    equal(element.tabIndex, initial);
+  });
+}
+check("summary follows the first summary of its details after reordering", () => {
+  const details = document.createElement("details");
+  details.innerHTML = "<summary tabindex='x'>먼저</summary><summary tabindex='x'>다음</summary>";
+  const [first, second] = details.children;
+  equal(first.tabIndex, 0);
+  equal(second.tabIndex, -1);
+  details.append(first);
+  equal(second.tabIndex, 0);
+  equal(first.tabIndex, -1);
+});
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>
