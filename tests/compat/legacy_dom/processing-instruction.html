@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>XML pseudo-attributes on processing instructions</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+function failInvalid(fn) {
+  let caught;
+  try { fn(); } catch (error) { caught = error.name; }
+  equal(caught, "InvalidCharacterError");
+}
+check("constructors honor XML target syntax, owner document and subclassing", () => {
+  class Note extends ProcessingInstruction {}
+  const note = new Note("주문");
+  equal(note instanceof Note, true);
+  equal(note.ownerDocument, document);
+  equal(note.nodeType, Node.PROCESSING_INSTRUCTION_NODE);
+  equal(note.target, "주문");
+  equal(note.data, "");
+  failInvalid(() => new ProcessingInstruction("1bad"));
+  failInvalid(() => new ProcessingInstruction("ok", "x?>y"));
+});
+check("XML references decode once without evaluating arbitrary entities", () => {
+  const pi = document.createProcessingInstruction("note",
+    "언어='한국어' amount='&#x31;0' literal='&amp;lt;' emoji='&#128512;'");
+  equal(pi.getAttributeNames().join(), "언어,amount,literal,emoji");
+  equal(pi.getAttribute("언어"), "한국어");
+  equal(pi.getAttribute("amount"), "10");
+  equal(pi.getAttribute("literal"), "&lt;");
+  equal(pi.getAttribute("emoji"), "😀");
+});
+for (const data of [
+  "x='1' x='2'", "x='1' y=bad", "x='1'y='2'", "x='1' y='&unknown;'",
+  "x='1' y='&#x110000;'", "x='1' y='&#xD800;'", "x='1' y='<'", "x='1' y='&amp'"
+]) {
+  check("a malformed list is preserved and has no attributes: " + data, () => {
+    const pi = document.createProcessingInstruction("note", data);
+    equal(pi.hasAttributes(), false);
+    equal(pi.getAttribute("x"), null);
+    pi.removeAttribute("x");
+    equal(pi.toggleAttribute("x", false), false);
+    equal(pi.data, data);
+  });
+}
+check("mutations use characterData records and preserve insertion order", () => {
+  const raw = " a = '첫째'  b = '둘째' ";
+  const pi = document.createProcessingInstruction("note", raw);
+  const observer = new MutationObserver(() => {});
+  observer.observe(pi, {attributes:true, characterData:true, characterDataOldValue:true});
+  pi.toggleAttribute("a", true);
+  equal(observer.takeRecords().length, 0);
+  pi.setAttribute("a", 'A&"<>');
+  equal(pi.data, 'a="A&amp;&quot;&lt;&gt;" b="둘째"');
+  const records = observer.takeRecords();
+  equal(records.length, 1);
+  equal(records[0].type, "characterData");
+  equal(records[0].oldValue, raw);
+  pi.removeAttribute("a");
+  pi.setAttribute("a", "new");
+  equal(pi.getAttributeNames().join(), "b,a");
+  observer.disconnect();
+});
+check("direct text operations invalidate parsed keys, including on clones", () => {
+  const pi = document.createProcessingInstruction("note", "x='1'");
+  equal(pi.getAttribute("x"), "1");
+  pi.replaceData(0, 1, "y");
+  equal(pi.getAttribute("x"), null);
+  equal(pi.getAttribute("y"), "1");
+  pi.appendData(" z='3'");
+  equal(pi.getAttribute("z"), "3");
+  const clone = pi.cloneNode(false);
+  clone.nodeValue = "k='4'";
+  equal(clone.getAttributeNames().join(), "k");
+  equal(pi.getAttributeNames().join(), "y,z");
+  clone.textContent = "";
+  equal(clone.hasAttributes(), false);
+});
+check("an invalid setter preserves the last valid state", () => {
+  const pi = document.createProcessingInstruction("note", "okay='1'");
+  failInvalid(() => pi.setAttribute("bad key", "value"));
+  failInvalid(() => pi.toggleAttribute("5bad"));
+  failInvalid(() => pi.setAttribute("okay", "a\u0000b"));
+  equal(pi.getAttribute("okay"), "1");
+  equal(pi.data, "okay='1'");
+});
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>

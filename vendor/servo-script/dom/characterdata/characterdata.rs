@@ -94,6 +94,8 @@ impl CharacterData {
         {
             let mutation = ChildrenMutation::ChangeText;
             vtable_for(&parent_node).children_changed(cx, &mutation);
+        } else if let Some(pi) = self.downcast::<ProcessingInstruction>() {
+            pi.invalidate_attributes();
         }
     }
 
