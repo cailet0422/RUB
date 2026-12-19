@@ -1,8 +1,8 @@
 //! Installer and uninstaller (Windows).
 //!
 //! A copy of rub.exe whose file name contains "setup"
-//! (the release asset `RUB-Setup-....exe`) or one started with `--install`
-//! opens the setup window and copies itself to `<folder>\rub.exe`.
+//! or one started with `--install` deploys the program and its paired
+//! ANGLE libraries. The GStreamer runtime must already be installed.
 //! `rub.exe --uninstall` (Apps & features) removes it again.
 
 use std::path::{Path, PathBuf};
@@ -196,24 +196,14 @@ fn install(dir: &Path, desktop: bool) -> Result<PathBuf, String> {
         msg("이 폴더에 설치할 수 없어요 (권한이 없을 수 있어요): ", "Can't install to this folder (no permission?): ", "このフォルダーにはインストールできません(権限がない可能性があります): ") + &e.to_string()
     })?;
     let target = dir.join("rub.exe");
-    let same = std::fs::canonicalize(&src).ok() == std::fs::canonicalize(&target).ok();
-    if !same {
-        let old = dir.join("rub.exe.old");
-        let _ = std::fs::remove_file(&old);
-        if target.exists() {
-            std::fs::rename(&target, &old).map_err(|e| e.to_string())?;
-        }
-        if let Err(e) = std::fs::copy(&src, &target) {
-            let _ = std::fs::rename(&old, &target);
-            return Err(msg("파일을 복사하지 못했어요: ", "Couldn't copy the program: ", "ファイルをコピーできませんでした: ") + &e.to_string());
-        }
-        let _ = std::fs::remove_file(&old);
-    }
+    let size = crate::distribution::install_set(&src, dir).map_err(|error| {
+        msg("프로그램과 그래픽 라이브러리를 복사하지 못했어요. ", "Couldn't install the program and graphics libraries. ", "プログラムとグラフィックライブラリをインストールできませんでした。") + &error.to_string()
+    })?;
     // A portable marker would send this copy's data into the install folder.
     let _ = std::fs::remove_file(dir.join(util::PORTABLE_MARKER));
 
     let exe = target.to_string_lossy().to_string();
-    let size_kb = std::fs::metadata(&target).map(|m| (m.len() / 1024) as u32).unwrap_or(5000);
+    let size_kb = size.div_ceil(1024).min(u32::MAX as u64) as u32;
     let date = util::local_stamp().chars().take(8).collect::<String>();
     reg::set_str(UNINSTALL_KEY, Some("DisplayName"), APP_NAME)?;
     reg::set_str(UNINSTALL_KEY, Some("DisplayVersion"), updater::VERSION)?;
@@ -321,8 +311,8 @@ fn uninstall(quiet: bool, wipe_data: bool) {
 
     // The running exe can't delete itself: a hidden cmd removes our files, then the folder if empty.
     let q = |p: PathBuf| format!("\"{}\"", p.to_string_lossy());
-    let files = ["rub.exe", "rub.exe.old", "rub.exe.new", "rub.exe.part", util::PORTABLE_MARKER]
-        .iter()
+    let files = crate::distribution::PROGRAM_FILES.into_iter()
+        .chain(["rub.exe.old", "rub.exe.new", "rub.exe.part", util::PORTABLE_MARKER])
         .map(|f| q(dir.join(f)))
         .collect::<Vec<_>>()
         .join(" ");
