@@ -25,7 +25,7 @@ use crate::peniko_conversions::with_canvas_font;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
-    /// A newly allocated pixmap is already transparent.
+    /// Transparent. The next draw may reuse the previous allocation.
     Blank,
     /// Pending commands either replace the old pixels or draw on top of them.
     Drawing(CompositeMode),
@@ -34,22 +34,35 @@ enum State {
 }
 
 pub(crate) struct VelloCPUDrawTarget {
-    /// Because this is stateful context
-    /// caller cannot assume anything about transform, paint, stroke,
-    /// so it should provide it's own used by each command
-    /// but it can assume paint_transform to be identity
-    /// and fill rule to be `peniko::Fill::NonZero`
-    ///
-    /// This is because paint_transform is rarely set,
-    /// so it's cheaper to always reset it after use.
-    ctx: vello_cpu::RenderContext,
-    resources: vello_cpu::Resources,
-    pixmap: vello_cpu::Pixmap,
-    clips: Vec<(Path, kurbo::Affine, peniko::Fill)>,
+    size: Size2D<u16>,
     state: State,
+    // Blank canvases need neither a backing buffer nor a Vello worker pool.
+    // Direct pixel transfers only need the backing buffer.
+    pixmap: Option<vello_cpu::Pixmap>,
+    rasterizer: Option<Box<Rasterizer>>,
 }
 
-impl VelloCPUDrawTarget {
+struct Rasterizer {
+    // Each command establishes its own transform, paint and stroke. Restore
+    // the identity paint transform and nonzero fill rule after use.
+    ctx: vello_cpu::RenderContext,
+    resources: vello_cpu::Resources,
+    clips: Vec<(Path, kurbo::Affine, peniko::Fill)>,
+}
+
+impl Rasterizer {
+    fn new(size: Size2D<u16>) -> Self {
+        let settings = RenderSettings {
+            num_threads: worker_thread_count(&size),
+            ..Default::default()
+        };
+        Self {
+            ctx: vello_cpu::RenderContext::new_with(size.width, size.height, settings),
+            resources: vello_cpu::Resources::new(),
+            clips: Vec::new(),
+        }
+    }
+
     fn with_composition(
         &mut self,
         composition_operation: CompositionOrBlending,
@@ -80,23 +93,44 @@ impl VelloCPUDrawTarget {
         }
         self.ctx.set_fill_rule(peniko::Fill::NonZero);
     }
+}
 
-    fn ensure_drawing(&mut self) {
-        self.state = match self.state {
-            State::Drawing(_) => return,
-            State::Blank => State::Drawing(CompositeMode::Replace),
-            // Vello can initialize its raster strips from the destination.
-            // This avoids cloning and painting the entire previous frame.
-            State::Rendered => State::Drawing(CompositeMode::SrcOver),
-        };
+impl VelloCPUDrawTarget {
+    fn rasterizer(&mut self) -> &mut Rasterizer {
+        let size = self.size;
+        self.rasterizer
+            .get_or_insert_with(|| Box::new(Rasterizer::new(size)))
     }
 
-    fn pixmap(&mut self) -> &[u8] {
+    fn ensure_drawing(&mut self) -> &mut Rasterizer {
+        self.state = match self.state {
+            State::Drawing(_) => self.state,
+            State::Blank => State::Drawing(CompositeMode::Replace),
+            // Vello initializes raster strips from the destination, without
+            // cloning and painting the entire previous frame.
+            State::Rendered => State::Drawing(CompositeMode::SrcOver),
+        };
+        self.rasterizer()
+    }
+
+    fn pixmap(&mut self) -> &mut vello_cpu::Pixmap {
+        // A partial putImageData after a full clear must not expose old pixels.
+        // A normal clear/draw sequence instead reuses the allocation in Replace mode.
+        if self.state == State::Blank {
+            self.pixmap = None;
+        }
+        let size = self.size;
+        let pixmap = self.pixmap.get_or_insert_with(|| {
+            // Use zero-initialized bytes so sparse writes need not touch every page.
+            let bytes = vec![0u8; size.to_usize().area() * 4];
+            vello_cpu::Pixmap::from_parts(bytemuck::cast_vec(bytes), size.width, size.height)
+        });
         if let State::Drawing(composite_mode) = self.state {
-            self.ignore_clips(|target| {
+            let rasterizer = self.rasterizer.as_mut().expect("pending canvas commands");
+            rasterizer.ignore_clips(|target| {
                 target.ctx.flush();
                 target.ctx.render_with(
-                    &mut target.pixmap,
+                    &mut *pixmap,
                     &mut target.resources,
                     RasterizerSettings {
                         composite_mode,
@@ -104,21 +138,23 @@ impl VelloCPUDrawTarget {
                     },
                 );
                 target.ctx.reset();
-                target.state = State::Rendered;
             });
         }
-
-        self.pixmap.data_as_u8_slice()
+        self.state = State::Rendered;
+        pixmap
     }
 
     fn size(&self) -> Size2D<u32> {
-        Size2D::new(self.ctx.width(), self.ctx.height()).cast()
+        self.size.cast()
     }
 
     fn is_viewport_cleared(&self, rect: &Rect<f32>, transform: Transform2D<f64>) -> bool {
         // A clip can have holes, and a rotated or skewed rectangle can miss
         // corners even if its bounding box covers the entire viewport.
-        if !self.clips.is_empty() || transform.m12 != 0.0 || transform.m21 != 0.0 {
+        if self.rasterizer.as_ref().is_some_and(|r| !r.clips.is_empty()) ||
+            transform.m12 != 0.0 ||
+            transform.m21 != 0.0
+        {
             return false;
         }
         let viewport: Rect<f64> = Rect::from_size(self.get_size().cast());
@@ -145,18 +181,11 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
     type SourceSurface = Arc<vello_cpu::Pixmap>;
 
     fn new(size: Size2D<u32>) -> Self {
-        let size = size.cast();
-        let settings = RenderSettings {
-            num_threads: worker_thread_count(&size),
-            ..Default::default()
-        };
-        let ctx = vello_cpu::RenderContext::new_with(size.width, size.height, settings);
         Self {
-            ctx,
-            resources: vello_cpu::Resources::new(),
-            pixmap: vello_cpu::Pixmap::new(size.width, size.height),
-            clips: Vec::new(),
+            size: size.cast(),
             state: State::Blank,
+            pixmap: None,
+            rasterizer: None,
         }
     }
 
@@ -166,7 +195,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
     ) -> Option<Vec<CanvasStoreSizesPerType>> {
         Some(vec![CanvasStoreSizesPerType {
             name: "backing-buffer",
-            size: self.pixmap.size_of(ops),
+            size: self.pixmap.as_ref().map_or(0, |pixmap| pixmap.size_of(ops)),
             kind: ReportKind::ExplicitJemallocHeapSize,
         }])
     }
@@ -176,16 +205,18 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
             return;
         }
         if self.is_viewport_cleared(rect, transform) {
-            self.ctx.reset();
-            self.state = State::Drawing(CompositeMode::Replace);
+            if matches!(self.state, State::Drawing(_)) {
+                self.rasterizer().ctx.reset();
+            }
+            self.state = State::Blank;
             return;
         }
-        let transform_before_clear = *self.ctx.transform();
-        let fill_before_clear = *self.ctx.fill_rule();
-        self.ensure_drawing();
+        let rasterizer = self.ensure_drawing();
+        let transform_before_clear = *rasterizer.ctx.transform();
+        let fill_before_clear = *rasterizer.ctx.fill_rule();
         // A clip layer isolates its contents. To erase previously drawn pixels,
         // apply the same paths as masks on the underlying scene for this command.
-        self.ignore_clips(|target| {
+        rasterizer.ignore_clips(|target| {
             for (path, affine, fill) in &target.clips {
                 target.ctx.set_transform(*affine);
                 target.ctx.set_fill_rule(*fill);
@@ -206,8 +237,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
                 target.ctx.pop_clip_path();
             }
         });
-        self.ctx.set_transform(transform_before_clear);
-        self.ctx.set_fill_rule(fill_before_clear);
+        rasterizer.ctx.set_transform(transform_before_clear);
+        rasterizer.ctx.set_fill_rule(fill_before_clear);
     }
 
     fn copy_surface(
@@ -221,31 +252,33 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         // replacement, discard pending draws and adopt the converted pixels.
         if source == canvas &&
             destination == canvas.origin &&
-            surface.width() == self.pixmap.width() &&
-            surface.height() == self.pixmap.height() &&
-            let Some(replacement) = Arc::get_mut(&mut surface)
+            surface.width() == self.size.width &&
+            surface.height() == self.size.height
         {
-            if matches!(self.state, State::Drawing(_)) {
-                self.ignore_clips(|target| target.ctx.reset());
-            }
-            std::mem::swap(&mut self.pixmap, replacement);
-            self.state = State::Rendered;
-            return;
+            surface = match Arc::try_unwrap(surface) {
+                Ok(replacement) => {
+                    if let State::Drawing(_) = self.state {
+                        self.rasterizer().ignore_clips(|target| target.ctx.reset());
+                    }
+                    self.pixmap = Some(replacement);
+                    self.state = State::Rendered;
+                    return;
+                },
+                Err(shared) => shared,
+            };
         }
         let Some(dest) = Rect::new(destination, source.size).intersection(&canvas) else {
             return;
         };
         let source_origin = source.origin + (dest.origin - destination);
-        self.pixmap(); // sync pixmap
         pixels::copy_rgba8_image(
             Size2D::new(surface.width(), surface.height()).cast(),
             Rect::new(source_origin, dest.size).to_u32(),
             surface.data_as_u8_slice(),
             self.size(),
             dest.to_u32(),
-            self.pixmap.data_as_u8_slice_mut(),
+            self.pixmap().data_as_u8_slice_mut(),
         );
-        self.state = State::Rendered;
     }
 
     fn create_similar_draw_target(&self, size: &Size2D<i32>) -> Self {
@@ -261,14 +294,14 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        self.ensure_drawing();
+        let rasterizer = self.ensure_drawing();
         let scale_up = dest.size.width > source.size.width || dest.size.height > source.size.height;
         if composition_options.alpha != 1.0 {
             Arc::get_mut(&mut surface)
                 .expect("surface should be owned")
                 .multiply_alpha((composition_options.alpha * 255.0) as u8);
         }
-        self.with_composition(composition_options.composition_operation, move |self_| {
+        rasterizer.with_composition(composition_options.composition_operation, move |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_paint(vello_cpu::Image {
                 image: vello_cpu::ImageSource::Pixmap(surface),
@@ -303,14 +336,14 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        self.ensure_drawing();
-        self.with_composition(composition_options.composition_operation, |self_| {
+        let rasterizer = self.ensure_drawing();
+        rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_fill_rule(fill_rule.convert());
             self_.ctx.set_paint(paint(style, composition_options.alpha));
             self_.ctx.fill_path(&path.0);
         });
-        self.ctx.set_fill_rule(peniko::Fill::NonZero);
+        rasterizer.ctx.set_fill_rule(peniko::Fill::NonZero);
     }
 
     fn fill_text(
@@ -320,10 +353,12 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        self.ensure_drawing();
-        self.ctx.set_paint(paint(style, composition_options.alpha));
-        self.ctx.set_transform(transform.cast().into());
-        self.with_composition(composition_options.composition_operation, |self_| {
+        let rasterizer = self.ensure_drawing();
+        rasterizer
+            .ctx
+            .set_paint(paint(style, composition_options.alpha));
+        rasterizer.ctx.set_transform(transform.cast().into());
+        rasterizer.with_composition(composition_options.composition_operation, |self_| {
             for text_run in text_runs.iter() {
                 with_canvas_font(&text_run.font, |font| {
                     self_
@@ -349,8 +384,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        self.ensure_drawing();
-        self.with_composition(composition_options.composition_operation, |self_| {
+        let rasterizer = self.ensure_drawing();
+        rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_paint(paint(style, composition_options.alpha));
             self_.ctx.fill_rect(&rect.cast().into());
@@ -362,19 +397,22 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
     }
 
     fn pop_clip(&mut self) {
-        if self.clips.pop().is_some() {
-            self.ctx.pop_layer();
+        if let Some(rasterizer) = &mut self.rasterizer &&
+            rasterizer.clips.pop().is_some()
+        {
+            rasterizer.ctx.pop_layer();
         }
     }
 
     fn push_clip(&mut self, path: &Path, fill_rule: FillRule, transform: Transform2D<f64>) {
+        let rasterizer = self.rasterizer();
         let affine = transform.cast().into();
         let fill = fill_rule.convert();
-        self.ctx.set_transform(affine);
-        self.ctx.set_fill_rule(fill);
-        self.ctx.push_clip_layer(&path.0);
-        self.clips.push((path.clone(), affine, fill));
-        self.ctx.set_fill_rule(peniko::Fill::NonZero);
+        rasterizer.ctx.set_transform(affine);
+        rasterizer.ctx.set_fill_rule(fill);
+        rasterizer.ctx.push_clip_layer(&path.0);
+        rasterizer.clips.push((path.clone(), affine, fill));
+        rasterizer.ctx.set_fill_rule(peniko::Fill::NonZero);
     }
 
     fn push_clip_rect(&mut self, rect: &Rect<i32>) {
@@ -397,8 +435,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        self.ensure_drawing();
-        self.with_composition(composition_options.composition_operation, |self_| {
+        let rasterizer = self.ensure_drawing();
+        rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_paint(paint(style, composition_options.alpha));
             self_.ctx.set_stroke(line_options.convert());
@@ -414,11 +452,13 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        self.ensure_drawing();
-        self.ctx.set_paint(paint(style, composition_options.alpha));
-        self.ctx.set_stroke(line_options.convert());
-        self.ctx.set_transform(transform.cast().into());
-        self.with_composition(composition_options.composition_operation, |self_| {
+        let rasterizer = self.ensure_drawing();
+        rasterizer
+            .ctx
+            .set_paint(paint(style, composition_options.alpha));
+        rasterizer.ctx.set_stroke(line_options.convert());
+        rasterizer.ctx.set_transform(transform.cast().into());
+        rasterizer.with_composition(composition_options.composition_operation, |self_| {
             for text_run in text_runs.iter() {
                 with_canvas_font(&text_run.font, |font| {
                     self_
@@ -445,8 +485,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        self.ensure_drawing();
-        self.with_composition(composition_options.composition_operation, |self_| {
+        let rasterizer = self.ensure_drawing();
+        rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_paint(paint(style, composition_options.alpha));
             self_.ctx.set_stroke(line_options.convert());
@@ -464,22 +504,37 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
             offset: 0,
             flags: ImageDescriptorFlags::empty(),
         };
-        let data = SerializableImageData::Raw(GenericSharedMemory::from_bytes(self.pixmap()));
-        (image_desc, data)
+        // Preserve the real image dimensions, including WebRender's tiling
+        // decision, while avoiding a full-size copy from a blank backing store.
+        let bytes = if self.state == State::Blank {
+            self.pixmap = None;
+            GenericSharedMemory::from_byte(0, self.size.to_usize().area() * 4)
+        } else {
+            GenericSharedMemory::from_bytes(self.pixmap().data_as_u8_slice())
+        };
+        (image_desc, SerializableImageData::Raw(bytes))
     }
 
     fn snapshot(&mut self) -> pixels::Snapshot {
+        if self.state == State::Blank {
+            self.pixmap = None;
+            return Snapshot::cleared(self.size());
+        }
         Snapshot::from_vec(
             self.size().cast(),
             SnapshotPixelFormat::RGBA,
             SnapshotAlphaMode::Transparent {
                 premultiplied: true,
             },
-            self.pixmap().to_vec(),
+            self.pixmap().data_as_u8_slice().to_vec(),
         )
     }
 
     fn snapshot_rect(&mut self, rect: Rect<u32>) -> Snapshot {
+        if self.state == State::Blank {
+            self.pixmap = None;
+            return Snapshot::cleared(rect.size);
+        }
         // pixmap() flushes pending commands. Copy only the requested pixels,
         // even for a one-pixel sample of a large canvas.
         let size = self.size();
@@ -489,7 +544,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
             SnapshotAlphaMode::Transparent {
                 premultiplied: true,
             },
-            pixels::rgba8_get_rect(self.pixmap(), size, rect).into_owned(),
+            pixels::rgba8_get_rect(self.pixmap().data_as_u8_slice(), size, rect).into_owned(),
         )
     }
 

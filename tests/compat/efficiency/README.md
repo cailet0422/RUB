@@ -84,6 +84,26 @@ Inspect the missing paths in the JSON separately from script assertions.
 python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas.txt --json wpt-canvas.json
 ```
 
+## Canvas backing stores
+
+```sh
+python3 -B tests/compat/efficiency/canvas_memory.py target/release/rub
+```
+
+The Linux probe uses Pillow and Xvfb to check both canvas readbacks and
+the displayed pixels while keeping 12 canvases of 1280 × 720 alive.
+It alternates between HTML and offscreen canvases and shows the first
+HTML canvas. Use `--count` to choose a different number of contexts.
+
+After warming up both types, the test measures blank contexts, one-pixel
+writes, a first full draw, complete clears, sparse writes after a clear,
+clipped redraws, width changes and a final draw. Each step reports
+anonymous memory, PSS, total process threads, cumulative minor faults
+and elapsed JavaScript time. Compare each memory sample with the
+`before` reading in that run. Some work moves to the first draw when
+the canvas defers allocating its backing store. Timing excludes the
+subsequent screenshot and resource sampling.
+
 ## Canvas web font retention
 
 ```sh

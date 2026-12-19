@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas backing stores</title>
+<style>
+  body { margin: 0; background: #16283b }
+  header { height: 32px; background: #b13b92 }
+  canvas { display: block; width: 100%; height: 120px }
+</style>
+<header></header>
+<script>
+const query = new URLSearchParams(location.search);
+const count = Number(query.get('count'));
+const width = 1280, height = 720;
+const stores = [];
+function check(ctx, x, y, expected) {
+  const actual = Array.from(ctx.getImageData(x, y, 1, 1).data);
+  if (String(actual) !== String(expected)) {
+    throw Error(`Expected ${expected} at ${x},${y}, got ${actual}`);
+  }
+}
+async function step(name, action) {
+  const start = performance.now();
+  action();
+  const elapsed = performance.now() - start;
+  // Leave the contexts alive until the harness has sampled the process.
+  const response = await fetch('/sample/' + name + '?ms=' + elapsed, {cache: 'no-store'});
+  if (!response.ok) throw Error('sampling ' + name);
+}
+async function run() {
+  const blank = [0, 0, 0, 0];
+  const red = [212, 53, 16, 255];
+  const green = [21, 186, 119, 255];
+  // Resolve first-use work before taking the baseline for the larger contexts.
+  for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(1, 1)]) {
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgb(212,53,16)';
+    ctx.fillRect(0, 0, 1, 1);
+    check(ctx, 0, 0, red);
+  }
+  await step('before', () => {});
+  await step('blank', () => {
+    for (let i = 0; i < count; i++) {
+      const canvas = i % 2 ? new OffscreenCanvas(width, height) : document.createElement('canvas');
+      if (!(i % 2)) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      if (!i) document.body.append(canvas);
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, width, height);
+      check(ctx, width - 1, height - 1, blank);
+      stores.push(ctx);
+    }
+  });
+  await step('patch', () => {
+    const pixel = new ImageData(new Uint8ClampedArray(red), 1, 1);
+    for (const ctx of stores) {
+      ctx.putImageData(pixel, 0, 0);
+      check(ctx, 0, 0, red);
+      check(ctx, 1, 0, blank);
+    }
+  });
+  await step('draw', () => {
+    for (const ctx of stores) {
+      ctx.fillStyle = 'rgb(212,53,16)';
+      ctx.fillRect(0, 0, width, height);
+      check(ctx, width - 1, height - 1, red);
+    }
+  });
+  await step('clear', () => {
+    for (const ctx of stores) {
+      ctx.clearRect(0, 0, width, height);
+      check(ctx, 0, 0, blank);
+      check(ctx, width - 1, height - 1, blank);
+    }
+  });
+  await step('sparse', () => {
+    const pixel = new ImageData(new Uint8ClampedArray(green), 1, 1);
+    for (const ctx of stores) {
+      ctx.fillRect(0, 0, width, height);
+      check(ctx, 0, 0, red);
+      ctx.clearRect(0, 0, width, height);
+      ctx.putImageData(pixel, width - 1, height - 1);
+      check(ctx, 0, 0, blank);
+      check(ctx, width - 1, height - 1, green);
+      ctx.clearRect(0, 0, width, height);
+    }
+  });
+  await step('redraw', () => {
+    for (const ctx of stores) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(width / 4, height / 4, width / 2, height / 2);
+      ctx.clip();
+      ctx.fillStyle = 'rgb(21,186,119)';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+      check(ctx, width / 2, height / 2, green);
+      check(ctx, 0, 0, blank);
+    }
+  });
+  await step('resize', () => {
+    for (const ctx of stores) {
+      ctx.canvas.width = width + 1;
+      check(ctx, width / 2, height / 2, blank);
+      check(ctx, width, 0, blank);
+    }
+  });
+  await step('final', () => {
+    const ctx = stores[0];
+    ctx.fillStyle = 'rgb(212,53,16)';
+    ctx.fillRect(0, 0, width + 1, height);
+    check(ctx, width, height - 1, red);
+  });
+}
+run().catch(error => fetch('/failure?' + encodeURIComponent(String(error))));
+</script>
