@@ -96,6 +96,19 @@ python3 tests/compat/scroll/run.py target/debug/rub --geometry --json /tmp/rub-g
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --geometry --json /tmp/chromium-geometry.json
 ```
 
+## Same-document history
+
+`--history` clicks a real fragment link and checks the order of `popstate`,
+scroll restoration and `hashchange`. It then checks manual and automatic
+restoration for duplicate URLs, replacement of a middle entry, back and
+forward jumps, pruning after a new branch and rejected cross-origin URLs.
+The fixture uses a temporary browser profile.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --history --json /tmp/rub-history.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --history --json /tmp/chromium-history.json
+```
+
 ## Layout timings
 
 `--measure` times repeated changes to the last row of a 64- or 1,024-row
@@ -124,6 +137,7 @@ python3 tests/compat/wpt/run.py target/debug/rub --root /path/to/wpt \
 
 The second command covers five overscroll parsing and logical-axis pages,
 32 pages for smooth scrolling, snap changes and scroll completion,
-57 scroll anchoring pages and 17 CSSOM View offset geometry pages.
+57 scroll anchoring pages, 17 CSSOM View offset geometry pages and
+42 history and navigation pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.

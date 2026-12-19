@@ -104,6 +104,7 @@ gst-plugin-dav1d = { version = "=0.15.4", features = ["static"] }
 html5ever = { path = "vendor/html5ever" }
 servo-fonts = { path = "vendor/servo-fonts" }
 servo-canvas = { path = "vendor/servo-canvas" }
+servo-constellation = { path = "vendor/servo-constellation" }
 taffy = { path = "vendor/taffy" }
 stylo = { path = "vendor/stylo" }
 servo-net-traits = { path = "vendor/servo-net-traits" }

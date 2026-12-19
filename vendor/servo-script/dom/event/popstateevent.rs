@@ -28,22 +28,16 @@ pub(crate) struct PopStateEvent {
     event: Event,
     #[ignore_malloc_size_of = "Defined in rust-mozjs"]
     state: Heap<JSVal>,
+    has_ua_visual_transition: bool,
 }
 
 impl PopStateEvent {
-    fn new_inherited() -> PopStateEvent {
+    fn new_inherited(has_ua_visual_transition: bool) -> PopStateEvent {
         PopStateEvent {
             event: Event::new_inherited(),
             state: Heap::default(),
+            has_ua_visual_transition,
         }
-    }
-
-    fn new_uninitialized(
-        cx: &mut JSContext,
-        window: &Window,
-        proto: Option<HandleObject>,
-    ) -> DomRoot<PopStateEvent> {
-        reflect_dom_object_with_proto(cx, Box::new(PopStateEvent::new_inherited()), window, proto)
     }
 
     fn new(
@@ -54,8 +48,14 @@ impl PopStateEvent {
         bubbles: bool,
         cancelable: bool,
         state: HandleValue,
+        has_ua_visual_transition: bool,
     ) -> DomRoot<PopStateEvent> {
-        let ev = PopStateEvent::new_uninitialized(cx, window, proto);
+        let ev = reflect_dom_object_with_proto(
+            cx,
+            Box::new(PopStateEvent::new_inherited(has_ua_visual_transition)),
+            window,
+            proto,
+        );
         ev.state.set(state.get());
         {
             let event = ev.upcast::<Event>();
@@ -70,7 +70,16 @@ impl PopStateEvent {
         window: &Window,
         state: HandleValue,
     ) {
-        let event = PopStateEvent::new(cx, window, None, atom!("popstate"), false, false, state);
+        let event = PopStateEvent::new(
+            cx,
+            window,
+            None,
+            atom!("popstate"),
+            false,
+            false,
+            state,
+            false,
+        );
         event.upcast::<Event>().fire(cx, target);
     }
 }
@@ -92,12 +101,18 @@ impl PopStateEventMethods<crate::DomTypeHolder> for PopStateEvent {
             init.parent.bubbles,
             init.parent.cancelable,
             init.state.as_handle_value(),
+            init.hasUAVisualTransition,
         ))
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-popstateevent-state>
     fn State(&self, mut retval: MutableHandleValue) {
         retval.set(self.state.get())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-popstateevent-hasuavisualtransition>
+    fn HasUAVisualTransition(&self) -> bool {
+        self.has_ua_visual_transition
     }
 
     /// <https://dom.spec.whatwg.org/#dom-event-istrusted>

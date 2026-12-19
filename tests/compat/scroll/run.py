@@ -70,7 +70,13 @@ def inspect(browser, messages, args):
         return data
     if path != "/ready":
         raise RuntimeError(data)
-    x, y = wait_until(marker, "the wheel scroller")
+    x, y = wait_until(marker, "the fragment link" if args.history else "the wheel scroller")
+    if args.history:
+        pointer(browser, x + 20, y + 20)
+        path, data = messages.get(timeout=45)
+        if path != "/results" or not isinstance(data, list) or not data:
+            raise RuntimeError(data)
+        return data
     if args.chain:
         count = 0
         while path == "/ready":
@@ -114,6 +120,7 @@ def main():
     modes.add_argument("--chain", action="store_true", help="test overscroll with wheel and keyboard input")
     modes.add_argument("--lookup", action="store_true", help="time offset and transform queries on sibling frames")
     modes.add_argument("--smooth", action="store_true", help="check smooth scrolling, cancellation and events")
+    modes.add_argument("--history", action="store_true", help="check same-document history and scroll restoration")
     modes.add_argument("--anchor", action="store_true", help="check scroll anchoring and its suppression")
     modes.add_argument("--geometry", action="store_true", help="check offset parents and CSSOM geometry")
     modes.add_argument("--measure", action="store_true", help="time anchoring and inline offset queries")
@@ -121,7 +128,7 @@ def main():
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"
-        server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain")
+        server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain", "history")
                             if getattr(args, name)), "index.html")
         server.messages = queue.Queue()
         worker = threading.Thread(target=server.serve_forever, daemon=True)

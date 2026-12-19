@@ -327,7 +327,6 @@ fn navigate_to_fragment(
     url: &ServoUrl,
     history_handling: NavigationHistoryBehavior,
 ) {
-    let doc = window.Document();
     // Step 1. Let navigation be navigable's active window's navigation API.
     // TODO
     // Step 2. Let destinationNavigationAPIState be navigable's active session history entry's navigation API state.
@@ -343,28 +342,10 @@ fn navigate_to_fragment(
     // Step 5. If continue is false, then return.
     // TODO
 
-    // Step 6. Let historyEntry be a new session history entry, with
-    // Step 7. Let entryToReplace be navigable's active session history entry if historyHandling is "replace", otherwise null.
-    // Step 8. Let history be navigable's active document's history object.
-    // Step 9. Let scriptHistoryIndex be history's index.
-    // Step 10. Let scriptHistoryLength be history's length.
-    // Step 11. If historyHandling is "push", then:
-    // Step 13. Set navigable's active session history entry to historyEntry.
-    window.send_to_constellation(ScriptToConstellationMessage::NavigatedToFragment(
-        url.clone(),
-        history_handling,
-    ));
-    // Step 12. Set navigable's active document's URL to url.
-    let old_url = doc.url();
-    doc.set_url(url.clone());
-    // Step 14. Update document for history step application given navigable's active document,
-    // historyEntry, true, scriptHistoryIndex, scriptHistoryLength, and historyHandling.
-    doc.update_document_for_history_step_application(&old_url, url);
-    // Step 15. Scroll to the fragment given navigable's active document.
-    let Some(fragment) = url.fragment() else {
-        unreachable!("Must always have a fragment");
-    };
-    doc.scroll_to_the_fragment(cx, fragment);
+    // Steps 6–15. Create or replace the session history entry, update
+    // the active document and dispatch popstate before fragment scrolling.
+    let history = window.History(cx);
+    history.navigate_to_fragment(cx, url, history_handling == NavigationHistoryBehavior::Replace);
     // Step 16. Let traversable be navigable's traversable navigable.
     // TODO
     // Step 17. Append the following session history synchronous navigation steps involving navigable to traversable:

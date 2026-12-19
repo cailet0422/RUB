@@ -1,0 +1,119 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Session history and same-document scrolling</title>
+<style>
+  body { margin:0; height:6000px; width:6000px }
+  #go { position:fixed; left:30px; top:12px; width:150px; height:60px; background:#f62ee0 }
+  #target { position:absolute; top:860px; left:200px }
+</style>
+<a id="go" href="#target" aria-label="Visit the target"></a>
+<div id="target">Target</div>
+<script>
+"use strict";
+const rows = [], events = [];
+const send = (path, data) => fetch("/" + path, {method:"POST", body:JSON.stringify(data)});
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const coords = () => [scrollX, scrollY];
+function check(id, actual, expected) {
+  rows.push({id, actual:actual ?? null, expected, ok:JSON.stringify(actual) === JSON.stringify(expected)});
+}
+function snapshot() {
+  return [location.hash, history.state?.id ?? null, history.scrollRestoration, ...coords()];
+}
+function waitFor(type, test = () => true) {
+  return new Promise(resolve => {
+    function finish(event) {
+      if (event && !test(event)) return;
+      clearTimeout(timer);
+      removeEventListener(type, finish);
+      resolve(event);
+    }
+    const timer = setTimeout(finish, 2500);
+    addEventListener(type, finish);
+  });
+}
+async function navigate(id, delta, expected, changesHash = true) {
+  const before = coords();
+  const done = waitFor(changesHash ? "hashchange" : "popstate");
+  events.length = 0;
+  history.go(delta);
+  await done;
+  await frame();
+  check(id + ".events", events.map(e => e.type), changesHash ? ["popstate","hashchange"] : ["popstate"]);
+  check(id + ".popstate", events[0]?.current, [...expected.slice(0, 3), ...before]);
+  check(id + ".position", snapshot(), expected);
+  if (changesHash) check(id + ".hashchange", events[1]?.current, expected);
+}
+for (const type of ["popstate", "hashchange"]) {
+  addEventListener(type, e => events.push({type, current:snapshot(), visual:e.hasUAVisualTransition}));
+}
+async function run() {
+  check("default", history.scrollRestoration, "auto");
+  history.scrollRestoration = "invalid";
+  check("invalid", history.scrollRestoration, "auto");
+  history.scrollRestoration = "manual";
+  history.replaceState({id:"entry"}, "", "#entry");
+  const length = history.length;
+  scrollTo(20, 140);
+  document.getElementById("go").onclick = e => check("link.trusted", e.isTrusted, true);
+  // The native driver waits for the link's first painted frame. Its own
+  // timeout covers that wait, including on a busy software renderer.
+  const clicked = new Promise(resolve => addEventListener("hashchange", resolve, {once:true}));
+  await send("ready", {});
+  await clicked;
+  check("link.events", events.map(e => e.type), ["popstate","hashchange"]);
+  check("link.popstate", events[0]?.current, ["#target",null,"manual",20,140]);
+  check("link.visual", events[0]?.visual, false);
+  check("link.position", snapshot(), ["#target",null,"manual",20,860]);
+  check("link.length", history.length, length + 1);
+
+  // A fragment navigation and a pushState can share a URL, but not a position or mode.
+  history.scrollRestoration = "auto";
+  scrollTo(130, 375);
+  history.pushState({id:"duplicate"}, "", "#target");
+  scrollTo(177, 520);
+  history.scrollRestoration = "manual";
+  history.pushState(null, "", "#temporary");
+  history.replaceState({id:"edited"}, "", "#edited");
+  check("replace.inherits", history.scrollRestoration, "manual");
+  check("replace.length", history.length, length + 3);
+  scrollTo(301, 680);
+  await navigate("back.manual", -1, ["#target","duplicate","manual",301,680]);
+  await navigate("back.sameURL", -1, ["#target",null,"auto",130,375], false);
+  await navigate("forward.sameURL", 1, ["#target","duplicate","manual",130,375], false);
+  await navigate("forward.replaced", 1, ["#edited","edited","manual",130,375]);
+  await navigate("skip", -3, ["#entry","entry","manual",130,375]);
+  await navigate("forward.target", 1, ["#target",null,"auto",130,375]);
+
+  // A replacement in the middle of the history updates both adjacent transitions.
+  history.replaceState({id:"middle"}, "", "#middle");
+  scrollTo(223, 440);
+  await navigate("replaced.next", 1, ["#target","duplicate","manual",223,440]);
+  scrollTo(312, 789);
+  await navigate("replaced.previous", -1, ["#middle","middle","auto",223,440]);
+  history.pushState({id:"branch"}, "", "#branch");
+  check("branch.length", history.length, length + 2);
+  history.replaceState({id:"kept"}, "", "");
+  check("emptyURL", snapshot(), ["#branch","kept","auto",223,440]);
+  for (const method of ["pushState", "replaceState"]) {
+    let error = "";
+    try { history[method](42, "", "https://invalid.example/#rejected"); }
+    catch (e) { error = e.name; }
+    check(method + ".security", error, "SecurityError");
+    check(method + ".unchanged", snapshot(), ["#branch","kept","auto",223,440]);
+  }
+
+  const last = waitFor("hashchange", e => e.newURL.endsWith("#second"));
+  events.length = 0;
+  location.hash = "first";
+  location.hash = "second";
+  check("hash.sync", events.map(e => e.type), ["popstate","popstate"]);
+  await last;
+  check("hash.all", events.map(e => e.type), ["popstate","popstate","hashchange","hashchange"]);
+  check("hash.length", history.length, length + 4);
+  check("constructor", new PopStateEvent("popstate", {hasUAVisualTransition:true}).hasUAVisualTransition, true);
+}
+window.onload = () => {
+  run().catch(e => check("exception", String(e), "none")).finally(() => send("results", rows));
+};
+</script>
