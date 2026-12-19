@@ -5,3 +5,12 @@ mathml/relations/css-styling/attribute-mapping-001.html
 mathml/relations/css-styling/attribute-mapping-002.html
 html/interaction/focus/sequential-focus-navigation-and-the-tabindex-attribute/tabindex-getter.html
 html/interaction/focus/sequential-focus-navigation-and-the-tabindex-attribute/focus-tabindex-default-value.html
+mathml/relations/css-styling/parsing/math-depth-valid.html
+mathml/relations/css-styling/parsing/math-depth-invalid.html
+mathml/relations/css-styling/parsing/math-depth-computed.html
+mathml/relations/css-styling/parsing/math-style-valid.html
+mathml/relations/css-styling/parsing/math-style-invalid.html
+mathml/relations/css-styling/parsing/math-style-computed.html
+mathml/relations/css-styling/default-properties-on-semantics-and-maction.html
+mathml/relations/css-styling/default-properties-on-the-math-root.html
+mathml/relations/css-styling/mathvariant-auto-selection.html

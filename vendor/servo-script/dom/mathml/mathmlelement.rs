@@ -14,7 +14,7 @@ use script_bindings::str::DOMString;
 use style::parser::ParserContext;
 use style::properties::{PropertyDeclaration, longhands};
 use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
-use style::values::specified::FontSize;
+use style::values::specified::{FontSize, Integer, MathDepth, MathStyle, TextTransform};
 use style_traits::ParsingMode;
 use stylo_dom::ElementState;
 
@@ -110,8 +110,10 @@ impl VirtualMethods for MathMLElement {
     }
 
     fn attribute_affects_presentational_hints(&self, attr: AttrRef<'_>) -> bool {
-        // TODO(tannal) Add `displaystyle` and `scriptlevel`.
         match attr.local_name() {
+            &local_name!("displaystyle") |
+            &local_name!("scriptlevel") |
+            &local_name!("mathvariant") |
             &local_name!("mathcolor") |
             &local_name!("mathbackground") |
             &local_name!("mathsize") |
@@ -133,6 +135,40 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         document: LayoutDom<'dom, Document>,
         push: &mut impl FnMut(PropertyDeclaration),
     ) {
+        // <https://w3c.github.io/mathml-core/#dfn-displaystyle>
+        let element = self.upcast::<Element>();
+        if let Some(value) = element.get_attr_val_for_layout(&ns!(), &local_name!("displaystyle")) {
+            if value.eq_ignore_ascii_case("true") {
+                push(PropertyDeclaration::MathStyle(MathStyle::Normal));
+            } else if value.eq_ignore_ascii_case("false") {
+                push(PropertyDeclaration::MathStyle(MathStyle::Compact));
+            }
+        }
+
+        // <https://w3c.github.io/mathml-core/#dfn-mathvariant>
+        if *element.local_name() == local_name!("mi") &&
+            element
+                .get_attr_val_for_layout(&ns!(), &local_name!("mathvariant"))
+                .is_some_and(|value| value.eq_ignore_ascii_case("normal"))
+        {
+            push(PropertyDeclaration::TextTransform(TextTransform::none()));
+        }
+
+        // A sign means an increment relative to the inherited depth, including
+        // for +0 and -0. Do not accept CSS syntax or trailing characters here.
+        // <https://w3c.github.io/mathml-core/#dfn-scriptlevel>
+        if let Some(value) = element.get_attr_val_for_layout(&ns!(), &local_name!("scriptlevel")) &&
+            let Ok(level) = value.parse::<i32>()
+        {
+            let level = Integer::new(level);
+            let depth = if value.starts_with(['+', '-']) {
+                MathDepth::Add(level)
+            } else {
+                MathDepth::Absolute(level)
+            };
+            push(PropertyDeclaration::MathDepth(depth));
+        }
+
         let url_data = UrlExtraData(document.url_for_layout().get_arc());
         let parsing_mode =
             ParsingMode::ALLOW_UNITLESS_LENGTH | ParsingMode::ALLOW_ALL_NUMERIC_VALUES;
@@ -150,7 +186,6 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         );
 
         // Standard MathML Core presentational hints
-        // TODO(tannal) Add `displaystyle` and `scriptlevel`.
         // https://w3c.github.io/mathml-core/#dfn-mathcolor
         // https://w3c.github.io/mathml-core/#dfn-mathbackground
         // > In that case, the user agent is expected to treat
@@ -158,13 +193,13 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         // > color and background-color properties to the corresponding values.
         self.parse_mathml_attribute(
             &parser_context,
-            "mathcolor",
+            local_name!("mathcolor"),
             longhands::color::parse_declared,
             push,
         );
         self.parse_mathml_attribute(
             &parser_context,
-            "mathbackground",
+            local_name!("mathbackground"),
             longhands::background_color::parse_declared,
             push,
         );
@@ -176,7 +211,7 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         // We should only accept <length-percentage> value.
         self.parse_mathml_attribute_matching(
             &parser_context,
-            "mathsize",
+            local_name!("mathsize"),
             |decl| {
                 matches!(
                     decl,
@@ -194,7 +229,7 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         // > direction property to the corresponding value.
         self.parse_mathml_attribute(
             &parser_context,
-            "dir",
+            local_name!("dir"),
             longhands::direction::parse_declared,
             push,
         );
@@ -203,7 +238,7 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
     fn parse_mathml_attribute<F>(
         self,
         parser_context: &ParserContext,
-        attr_name: &str,
+        attr_name: LocalName,
         parse: F,
         push: &mut impl FnMut(PropertyDeclaration),
     ) where
@@ -218,7 +253,7 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
     fn parse_mathml_attribute_matching<P, F>(
         self,
         parser_context: &ParserContext,
-        attr_name: &str,
+        attr_name: LocalName,
         predicate: P,
         parse: F,
         push: &mut impl FnMut(PropertyDeclaration),
@@ -230,7 +265,7 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         ) -> Result<PropertyDeclaration, style_traits::ParseError>,
     {
         let element = self.upcast::<Element>();
-        if let Some(value) = element.get_attr_val_for_layout(&ns!(), &LocalName::from(attr_name)) {
+        if let Some(value) = element.get_attr_val_for_layout(&ns!(), &attr_name) {
             let mut parser = cssparser::Parser::new(value);
             if let Ok(property) =
                 parser.parse_entirely(|parse_input| parse(parser_context, parse_input)) &&

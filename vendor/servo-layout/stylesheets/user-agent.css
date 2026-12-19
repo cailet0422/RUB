@@ -1,4 +1,5 @@
 @namespace url(http://www.w3.org/1999/xhtml);
+@namespace math url(http://www.w3.org/1998/Math/MathML);
 
 /* https://html.spec.whatwg.org/multipage#hidden-elements */
 area, base, basefont, datalist, head, link, meta, noembed,
@@ -488,4 +489,85 @@ input:is(
 )
 {
   user-select: none;
+}
+
+/* MathML Core, Appendix A. Scope the defaults to the MathML namespace so
+   that same-named custom or foreign elements keep their own presentation. */
+math|* {
+  writing-mode: horizontal-tb !important;
+}
+
+math|math {
+  direction: ltr;
+  text-indent: 0;
+  letter-spacing: normal;
+  word-spacing: normal;
+  line-height: normal;
+  font-style: normal;
+  font-weight: normal;
+  math-style: compact;
+  math-depth: 0;
+}
+
+math|math[display="block" i] {
+  display: block;
+  math-style: normal;
+}
+
+math|mi {
+  text-transform: math-auto;
+}
+
+math|merror {
+  border: 1px solid red;
+  background-color: lightyellow;
+}
+
+math|mphantom {
+  visibility: hidden;
+}
+
+math|semantics > *|*:nth-child(n+2),
+math|maction > *|*:nth-child(n+2) {
+  display: none;
+}
+
+math|mtable {
+  display: inline-table;
+  math-style: compact;
+}
+
+math|mtr {
+  display: table-row;
+}
+
+math|mtd {
+  display: table-cell;
+  text-align: center;
+  padding: 0.5ex 0.4em;
+}
+
+math|mfrac {
+  padding-inline: 1px;
+}
+
+math|mfrac > math|* {
+  math-depth: auto-add;
+  math-style: compact;
+}
+
+math|mroot > math|*:nth-child(n+2) {
+  math-depth: add(2);
+  math-style: compact;
+}
+
+math|msub > math|*:nth-child(n+2),
+math|msup > math|*:nth-child(n+2),
+math|msubsup > math|*:nth-child(n+2),
+math|mmultiscripts > math|*:nth-child(n+2),
+math|munder > math|*:nth-child(n+2),
+math|mover > math|*:nth-child(n+2),
+math|munderover > math|*:nth-child(n+2) {
+  math-depth: add(1);
+  math-style: compact;
 }

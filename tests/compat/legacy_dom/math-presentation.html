@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MathML Core presentation attributes, defaults and CSS precedence</title>
+<math id="m">
+ <mrow id="row" scriptlevel="3"><mi id="symbol">x</mi><mo>+</mo><mn>2</mn></mrow>
+ <mfrac id="frac"><mi>a</mi><mi>b</mi></mfrac>
+ <msup id="power"><mi>c</mi><mn>2</mn></msup>
+ <mroot id="root"><mi>d</mi><mn>3</mn></mroot>
+ <merror id="error"><mtext>오류</mtext></merror>
+ <mphantom id="hidden"><mi>m</mi></mphantom>
+ <semantics id="sem"><mi>q</mi><annotation>notes</annotation></semantics>
+</math>
+<script>
+"use strict";
+const rows = [];
+const get = id => document.getElementById(id);
+const computed = (el, prop) => getComputedStyle(el).getPropertyValue(prop);
+const depth = el => computed(el, "math-depth");
+const mode = el => computed(el, "math-style");
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+check("math-style reflects display and displaystyle changes with CSS priority", () => {
+  const m = get("m");
+  equal(mode(m), "compact");
+  m.setAttribute("display", "bLoCk");
+  equal(mode(m), "normal");
+  m.setAttribute("displaystyle", "FaLsE");
+  equal(mode(m), "compact");
+  m.style.setProperty("math-style", "normal");
+  equal(mode(m), "normal");
+  m.style.removeProperty("math-style");
+  m.setAttribute("displaystyle", "false!");
+  equal(mode(m), "normal");
+});
+check("signed levels are relative even when the magnitude is zero", () => {
+  const symbol = get("symbol");
+  for (const [raw, expected] of [
+    ["0", "0"], ["+0", "3"], ["-0", "3"], ["+2", "5"], ["-4", "-1"],
+    ["+ 2", "3"], ["1.2", "3"], ["add(8)", "3"], ["2px", "3"], ["-1x", "3"]
+  ]) {
+    symbol.setAttribute("scriptlevel", raw);
+    equal(depth(symbol), expected);
+  }
+  symbol.removeAttribute("scriptlevel");
+});
+check("relative depth follows a new parent and yields to author CSS", () => {
+  const child = get("symbol").cloneNode();
+  child.setAttribute("scriptlevel", "+1");
+  get("row").append(child);
+  equal(depth(child), "4");
+  get("m").append(child);
+  equal(depth(child), "1");
+  child.style.setProperty("math-depth", "add(6)");
+  equal(depth(child), "6");
+  child.remove();
+});
+check("automatic fraction depth follows the math-style of the parent", () => {
+  const frac = get("frac");
+  frac.setAttribute("displaystyle", "true");
+  equal(depth(frac.firstElementChild), "0");
+  frac.setAttribute("displaystyle", "false");
+  equal(depth(frac.firstElementChild), "1");
+  equal(mode(frac.lastElementChild), "compact");
+});
+check("the base, exponent and root index have distinct default depths", () => {
+  equal(depth(get("power").firstElementChild), "0");
+  equal(depth(get("power").lastElementChild), "1");
+  equal(depth(get("root").lastElementChild), "2");
+});
+check("mathvariant normal is a presentation hint on mi", () => {
+  const symbol = get("symbol");
+  equal(computed(symbol, "text-transform"), "math-auto");
+  symbol.setAttribute("mathvariant", "NoRmAl");
+  equal(computed(symbol, "text-transform"), "none");
+  symbol.style.textTransform = "uppercase";
+  equal(computed(symbol, "text-transform"), "uppercase");
+  symbol.removeAttribute("style");
+  symbol.removeAttribute("mathvariant");
+  equal(computed(symbol, "text-transform"), "math-auto");
+});
+check("error, phantom and annotations have their MathML defaults", () => {
+  equal(computed(get("error"), "background-color"), "rgb(255, 255, 224)");
+  equal(computed(get("hidden"), "visibility"), "hidden");
+  equal(computed(get("sem").lastElementChild, "display"), "none");
+});
+check("same-named HTML elements keep HTML styles", () => {
+  const normal = document.createElement("merror");
+  document.body.append(normal);
+  equal(computed(normal, "background-color"), "rgba(0, 0, 0, 0)");
+  normal.remove();
+});
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>

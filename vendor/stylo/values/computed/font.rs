@@ -1168,7 +1168,7 @@ impl ToComputedValue for specified::MathDepth {
             },
             specified::MathDepth::Absolute(abs) => abs.to_computed_value(cx),
         };
-        std::cmp::min(int, i8::MAX as i32) as i8
+        int.clamp(i8::MIN as i32, i8::MAX as i32) as i8
     }
 
     fn from_computed_value(other: &i8) -> Self {
