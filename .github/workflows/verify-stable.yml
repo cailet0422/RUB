@@ -1,0 +1,83 @@
+name: Check public Windows stable update
+on:
+  push:
+    branches: [release/rub-stage]
+    paths: ['.github/workflows/verify-stable.yml']
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Locate WebView2 or install Microsoft's signed Evergreen runtime on this runner
+        shell: pwsh
+        run: |
+          function Get-RubWebViewRuntime {
+            $base = [Environment]::GetFolderPath('ProgramFilesX86')
+            Get-ChildItem -Path "$base\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -File -ErrorAction SilentlyContinue |
+              Sort-Object -Property { [version]$_.Directory.Name } -Descending | Select-Object -First 1
+          }
+          $runtime = Get-RubWebViewRuntime
+          if (-not $runtime) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature -FilePath $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation(,|$)') {
+              throw "Invalid WebView2 bootstrapper signature"
+            }
+            $process = Start-Process -FilePath $installer -ArgumentList @('/silent','/install') -PassThru -Wait
+            $runtime = Get-RubWebViewRuntime
+            if (-not $runtime) { throw "WebView2 unavailable after setup exit $($process.ExitCode)" }
+          }
+          "WEBVIEW2_VERSION=$($runtime.Directory.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Verify a fresh Windows v0.4.6 profile only receives v0.4.7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $temp = Join-Path $env:RUNNER_TEMP "rub-channel"
+          New-Item -ItemType Directory -Path $temp | Out-Null
+          Set-Location $temp
+          $old = "4c6e1404c086f2909589c4878e75cc4be610102548d0c30e8edbb0710c9b9a13"
+          $current = "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa"
+          $env:RUB_UPDATE_TEST = "1"
+          $env:RUB_LOG = "1"
+          foreach ($v in @("0.4.6","0.4.7")) {
+            $dir = Join-Path $temp $v
+            $env:RUB_DATA_DIR = Join-Path $dir 'profile'
+            New-Item -ItemType Directory -Path $env:RUB_DATA_DIR -Force | Out-Null
+            $settings = Join-Path $env:RUB_DATA_DIR "settings.json"
+            '{"language":"en","default_asked":true,"auto_update":true,"hw_accel":false,"ad_blocking":false,"search_suggest":false,"proxy_mode":"direct"}' | Set-Content $settings -Encoding utf8
+            $exe = Join-Path $dir "rub.exe"
+            Invoke-WebRequest -Uri "https://github.com/cailet0422/RUB/releases/download/v$v/rub.exe" -OutFile $exe
+            $expected = if ($v -eq "0.4.6") { $old } else { $current }
+            if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $expected) {throw "Unexpected release hash"}
+            if ($v -eq "0.4.7") { $env:RUB_FAKE_VERSION="0.4.6" }
+            $process = Start-Process -FilePath $exe -WorkingDirectory $dir -ArgumentList 'rub://settings#system' -PassThru
+            try {
+              $deadline = [DateTime]::UtcNow.AddSeconds(130)
+              do {
+                Start-Sleep -Seconds 1
+                $process.Refresh()
+                if ($process.HasExited) {throw "RUB $v exited during automatic check, code $($process.ExitCode)"}
+                $candidates = @(Get-ChildItem $dir -Recurse -Force -File -Filter "rub.exe*" | Where-Object {
+                  $_.FullName -eq "$exe.new" -or ($_.Name -eq "rub.exe" -and $_.Directory.Name.StartsWith(".rub-update-"))
+                })
+                $ready = @($candidates | Where-Object { $_.Length -eq 10804224 -and (Get-FileHash $_.FullName -Algorithm SHA256).Hash -eq $current })
+              } until ($ready.Count -eq 1 -or [DateTime]::UtcNow -ge $deadline)
+              if ($ready.Count -ne 1) { throw "RUB $v did not stage verified v0.4.7" }
+              if ((Get-Content $settings -Raw | ConvertFrom-Json).update_channel -eq "beta") {throw "Unexpected opt-in"}
+              Write-Host "Passed RUB v$v automatic stable download, $current"
+              Start-Sleep -Seconds 4
+            } finally {
+              if (-not $process.HasExited) {
+                [void]$process.CloseMainWindow()
+                if (!$process.WaitForExit(15000)) { $process.Kill(); throw "Test window did not close" }
+              }
+            }
+            if ($v -eq "0.4.7") {
+              $check = Start-Process -FilePath $exe -ArgumentList @('--rub-update-probe','0.4.7') -PassThru -Wait
+              if ($check.ExitCode -ne 73) { throw "Stable probe exit code $($check.ExitCode)" }
+              Write-Host "New stable probe is healthy"
+            }
+          }
