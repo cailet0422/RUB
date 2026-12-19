@@ -174,12 +174,16 @@ fn supports_flow_direction_change<E: TElement>(
     let definite = |size: &computed::Size| {
         matches!(size, computed::Size::LengthPercentage(value) if value.0.to_length().is_some())
     };
+    // Atomic inline flow boxes with definite physical extents already have
+    // a complete constraint on both axes. They use the same orthogonal flow
+    // layout as block-level flow roots, without intrinsic shrink-to-fit.
+    let fixed = definite(style.get_width()) && definite(style.get_height());
     element.is_html_element()
-        && (*style.get_display() == Display::Block || *style.get_display() == Display::FlowRoot)
+        && (matches!(*style.get_display(), Display::Block | Display::FlowRoot)
+            || (fixed && *style.get_display() == Display::InlineBlock))
         && !style.get_float().is_floating()
         && !parent.get_display().is_item_container()
-        && ((definite(style.get_width()) && definite(style.get_height()))
-            || supports_orthogonal_auto_size(element, style, parent))
+        && (fixed || supports_orthogonal_auto_size(element, style, parent))
         && (style.get_min_width().is_auto() || definite(style.get_min_width()))
         && (style.get_min_height().is_auto() || definite(style.get_min_height()))
         && matches!(style.get_max_width(), computed::MaxSize::None)
@@ -207,15 +211,21 @@ fn supports_orthogonal_auto_size<E: TElement>(
     } else {
         parent.get_height()
     };
-    style.writing_mode.is_vertical() != parent.writing_mode.is_vertical()
-        // A shrink-to-fit parent also needs the child's block extent
-        // during intrinsic sizing, before the child is laid out.
-        && (*parent.get_display() == Display::Block || *parent.get_display() == Display::FlowRoot)
-        && supported(parent_inline)
-        && (!parent_inline.is_auto()
-            || (!parent.get_float().is_floating()
-                && !parent.get_box().get_position().is_absolutely_positioned()))
-        && !box_style.get_position().is_absolutely_positioned()
+    // An out-of-flow box makes no contribution to its parent's intrinsic
+    // size. Its containing block is definite when the inset solver runs.
+    let absolute = box_style.get_position().is_absolutely_positioned();
+    let supported_parent = if absolute {
+        matches!(*parent.get_display(), Display::Block | Display::FlowRoot | Display::InlineBlock)
+    } else {
+        // A shrink-to-fit parent needs the child's block extent before layout.
+        style.writing_mode.is_vertical() != parent.writing_mode.is_vertical()
+            && matches!(*parent.get_display(), Display::Block | Display::FlowRoot)
+            && supported(parent_inline)
+            && (!parent_inline.is_auto()
+                || (!parent.get_float().is_floating()
+                    && !parent.get_box().get_position().is_absolutely_positioned()))
+    };
+    supported_parent
         && supported(style.get_width())
         && supported(style.get_height())
         && style.get_min_width().is_auto()

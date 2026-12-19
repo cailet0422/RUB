@@ -1310,11 +1310,16 @@ impl AbsoluteAxisSolver {
             }
         };
 
-        // TODO: https://drafts.csswg.org/css-writing-modes/#orthogonal-flows
-
+        // self-start and self-end use the subject's edge along this physical
+        // axis. An orthogonal subject's block axis can be the container's
+        // inline axis and vice versa. Direction alone is insufficient.
         let self_value_matches_container = || {
-            self.axis == LogicalAxis::Block
-                || self_writing_mode.is_bidi_ltr() == alignment_container_writing_mode.is_bidi_ltr()
+            let start = match self.axis {
+                LogicalAxis::Inline => alignment_container_writing_mode.inline_start_physical_side(),
+                LogicalAxis::Block => alignment_container_writing_mode.block_start_physical_side(),
+            };
+            start == self_writing_mode.inline_start_physical_side()
+                || start == self_writing_mode.block_start_physical_side()
         };
 
         // Here we resolve the alignment to either start, center, or end.

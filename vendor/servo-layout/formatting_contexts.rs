@@ -480,12 +480,26 @@ impl IndependentFormattingContext {
 
     /// Resolve auto dimensions on the child's own axes. For orthogonal
     /// blocks these are the opposite of the containing block's axes.
-    fn auto_size_axes(&self) -> LogicalVec2<bool> {
+    fn auto_size_axes(&self, parent: &ContainingBlock) -> LogicalVec2<bool> {
+        use style::values::specified::align::AlignFlags;
         let style = self.style();
-        LogicalVec2::from_physical_size(
+        let mut auto = LogicalVec2::from_physical_size(
             &crate::geom::PhysicalSize::new(style.get_width().is_auto(), style.get_height().is_auto()),
             style.writing_mode,
-        )
+        );
+        // A positioned flow box with two explicit insets can receive a
+        // definite size from the containing block. Do not replace that size
+        // with its children's extent. The solvers operate in the parent's
+        // axes, which are exchanged at this orthogonal boundary.
+        if style.get_box().get_position().is_absolutely_positioned() {
+            let stretches = |align: AlignFlags| {
+                matches!(align.value(), AlignFlags::STRETCH | AlignFlags::NORMAL | AlignFlags::AUTO)
+            };
+            let offsets = style.box_offsets(parent.style.writing_mode);
+            auto.inline &= offsets.block_sides().either_auto() || !stretches(style.get_align_self().0);
+            auto.block &= offsets.inline_sides().either_auto() || !stretches(style.get_justify_self().0);
+        }
+        auto
     }
 
     #[servo_tracing::instrument(
@@ -549,7 +563,7 @@ impl IndependentFormattingContext {
                 let outer_inline = containing_block_for_children.inline_size();
                 let outer_block = containing_block_for_children.block_size().unwrap();
                 // Measure the child block extent once using its own BFC.
-                let auto_block = self.auto_size_axes().block;
+                let auto_block = self.auto_size_axes(containing_block).block;
                 let (constraint, lazy_inner_block) = if auto_block {
                     (SizeConstraint::default(), LazySize::intrinsic())
                 } else {
@@ -575,7 +589,7 @@ impl IndependentFormattingContext {
                 // their inline extents. Use the already placed children, never
                 // a second recursive layout of the same subtree.
                 result.content_block_size = outer_block;
-                if self.auto_size_axes().inline && !result.fragments.is_empty() {
+                if self.auto_size_axes(containing_block).inline && !result.fragments.is_empty() {
                     let vertical = self.style().writing_mode.is_vertical();
                     let extent = result.fragments.fragments().try_fold(Au(0), |max, child| {
                         let crate::fragment_tree::Fragment::Box(child) = child else {
@@ -638,13 +652,13 @@ impl IndependentFormattingContext {
         let adjusted;
         let vertical = containing_block_for_children.style.writing_mode.is_vertical();
         let containing_block_for_children = if vertical != containing_block.style.writing_mode.is_vertical() &&
-            self.auto_size_axes().inline &&
+            self.auto_size_axes(containing_block).inline &&
             matches!(&self.contents, IndependentFormattingContextContents::Flow(_)) &&
             !self.base.base_fragment_info.flags.intersects(
                 FragmentFlags::IS_ROOT_ELEMENT | FragmentFlags::IS_BODY_ELEMENT_OF_HTML_ELEMENT_ROOT,
             )
         {
-            let block = if self.auto_size_axes().block {
+            let block = if self.auto_size_axes(containing_block).block {
                 SizeConstraint::default()
             } else {
                 SizeConstraint::Definite(containing_block_for_children.inline_size())

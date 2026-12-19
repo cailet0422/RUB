@@ -163,6 +163,38 @@ function extended() {
         });
       });
   }
+  const modes = ["horizontal-tb","vertical-rl","vertical-lr"];
+  for (const parentMode of modes) {
+    for (const childMode of modes) {
+      for (const direction of ["ltr","rtl"]) {
+        const horizontal = childMode === "horizontal-tb";
+        const left = horizontal ? direction === "ltr" : childMode === "vertical-lr";
+        const top = horizontal || direction === "ltr";
+        const key = [parentMode,childMode,direction].join(".");
+        // The containing rectangle is 102 x 84 after the four unequal insets.
+        // Both self edges must track the subject when the two axes differ.
+        sample("logical.absolute." + key, [
+          parentMode, childMode,
+          [left ? 14 : 86,top ? 8 : 74,30,18],
+          [left ? 86 : 14,top ? 74 : 8,30,18],
+          [50,41,30,18],[14,8,102,84],
+        ], () => {
+          const root = box("position:relative;display:inline-block;width:126px;height:104px;" +
+              "direction:rtl;writing-mode:" + parentMode,
+            '<div style="position:absolute;inset:8px 10px 12px 14px">' +
+            '<div style="width:30px;height:18px"></div></div>');
+          const child = root.firstChild;
+          child.style.writingMode = childMode;
+          child.style.direction = direction;
+          return [getComputedStyle(root).writingMode, getComputedStyle(child).writingMode,
+            ...["self-start","self-end","center","stretch"].map(value => {
+              child.style.placeSelf = value;
+              return metrics(child);
+            })];
+        });
+      }
+    }
+  }
   sample("logical.vertical-percentages", [[60,0,60,20],[60,0,60,25],[60,0,60,20]], () => {
     const root = box("width:120px;writing-mode:vertical-rl",
       '<div style="width:50%;height:25%"></div>');
