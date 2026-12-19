@@ -2390,6 +2390,10 @@ impl DocumentEventHandler {
     pub(crate) fn queue_scroll_event(&self, scrolled_node: ExternalScrollId, relative: bool) {
         // If it is a viewport scroll.
         let document = self.window.Document();
+        if relative {
+            // Direct user input takes over an active scripted scroll.
+            self.window.cancel_smooth_scroll(scrolled_node);
+        }
         if scrolled_node.is_root() {
             if relative {
                 document.mark_relative_scroll(None);

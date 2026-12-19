@@ -1797,59 +1797,26 @@ impl Document {
         }
     }
 
+    pub(crate) fn queue_scroll_end(&self, target: &EventTarget) {
+        let mut pending = self.pending_scroll_events.borrow_mut();
+        let event = "scrollend".into();
+        if !pending.iter().any(|existing| existing.equivalent(target, &event)) {
+            pending.push(PendingScrollEvent { target: Dom::from_ref(target), event });
+        }
+    }
+
     /// <https://drafts.csswg.org/cssom-view/#document-run-the-scroll-steps>
     pub(crate) fn run_the_scroll_steps(&self, cx: &mut JSContext) {
-        // Step 1: For each scrolling box `box` that was scrolled:
-        //
-        // Note: Since scrolling is currently synchronous (no scroll animations /
-        // smooth scrolling), we consider any box event target that had a scroll
-        // event to be a box that scrolled. Once scrolling is asynchronous this
-        // should reflect scrolling targets which have finished their scroll
-        // animation.
-        let boxes_that_were_scrolled: Vec<_> = self
-            .pending_scroll_events
-            .borrow()
-            .iter()
-            .filter_map(|pending_event| {
-                if &*pending_event.event == "scroll" {
-                    Some(pending_event.target.as_rooted())
-                } else {
-                    None
-                }
+        // Queue scrollend once after the final movement, including viewport
+        // scrolls. Intermediate smooth positions only dispatch scroll.
+        let completed: Vec<_> = self.pending_scroll_events.borrow().iter()
+            .filter(|pending| {
+                &*pending.event == "scroll" && !self.window().is_smooth_scrolling(&pending.target)
             })
+            .map(|pending| pending.target.as_rooted())
             .collect();
-
-        for target in boxes_that_were_scrolled.into_iter() {
-            // Step 1.1: If box belongs to a viewport, let doc be the viewport’s associated
-            // Document and target be the viewport. If box belongs to a VisualViewport,
-            // let doc be the VisualViewport’s associated document and target be the
-            // VisualViewport. Otherwise, box belongs to an element and let doc be the
-            // element’s node document and target be the element.
-            let Some(element) = target.downcast::<Element>() else {
-                continue;
-            };
-            let document = element.owner_document();
-
-            // Step 1.2: If box belongs to a snap container, snapcontainer, run the
-            // update scrollsnapchange targets steps for snapcontainer.
-            // TODO: Implement this.
-
-            // Step 1.3: If (target, "scrollend") is already in doc’s pending scroll
-            // events, abort these steps.
-            let mut pending_scroll_events = document.pending_scroll_events.borrow_mut();
-            let event = "scrollend".into();
-            if pending_scroll_events
-                .iter()
-                .any(|existing| existing.equivalent(&target, &event))
-            {
-                continue;
-            }
-
-            // > Step 1.4: Append (target, "scrollend") to doc’s pending scroll events.
-            pending_scroll_events.push(PendingScrollEvent {
-                target: target.as_traced(),
-                event: "scrollend".into(),
-            });
+        for target in completed {
+            self.queue_scroll_end(&target);
         }
 
         // Step 2: For each item (target, type) in doc’s pending scroll events, in
@@ -2126,7 +2093,17 @@ impl Document {
     /// Whether or not this `Document` has any active requestAnimationFrame callbacks
     /// registered.
     pub(crate) fn has_active_request_animation_frame_callbacks(&self) -> bool {
-        !self.animation_frame_list.borrow().is_empty()
+        !self.animation_frame_list.borrow().is_empty() || self.window().has_smooth_scrolls()
+    }
+
+    pub(crate) fn notify_smooth_scroll_started(&self) {
+        if !self.running_animation_callbacks.get() && self.animation_frame_list.borrow().is_empty() {
+            self.window().send_to_constellation(
+                ScriptToConstellationMessage::ChangeRunningAnimationsState(
+                    AnimationState::AnimationCallbacksPresent,
+                ),
+            );
+        }
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-window-requestanimationframe>
@@ -2170,6 +2147,7 @@ impl Document {
         self.running_animation_callbacks.set(true);
         // Both steps in update-the-rendering receive the same frame timestamp.
         let timing = self.timeline.upcast::<AnimationTimeline>().current_time_ms();
+        self.window().tick_smooth_scrolls(cx, timing);
 
         let num_callbacks = self.animation_frame_list.borrow().len();
         for _ in 0..num_callbacks {
@@ -2185,7 +2163,7 @@ impl Document {
         }
         self.running_animation_callbacks.set(false);
 
-        if self.animation_frame_list.borrow().is_empty() {
+        if !self.has_active_request_animation_frame_callbacks() {
             self.window().send_to_constellation(
                 ScriptToConstellationMessage::ChangeRunningAnimationsState(
                     AnimationState::AnimationCallbacksAbsent,

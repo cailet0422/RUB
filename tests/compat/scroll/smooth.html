@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS and DOM smooth scrolling</title>
+<style>
+  body { margin:0; height:2600px }
+  .box { position:fixed; top:20px; left:20px; width:160px; height:120px; overflow:auto }
+  .card { height:120px; background:#21747e; scroll-snap-align:start }
+  .card:nth-child(odd) { background:#efa73c }
+  #b { left:230px }
+</style>
+<div class="box" id="a"></div>
+<div class="box" id="b"></div>
+<script>
+"use strict";
+const a = document.getElementById("a");
+const b = document.getElementById("b");
+a.innerHTML = b.innerHTML = '<div class="card"></div>'.repeat(8);
+const cases = [];
+const send = value => fetch("/results", {method:"POST", body:JSON.stringify(value)});
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+function check(id, actual, expected) {
+  cases.push({id, actual:actual ?? null, expected, ok:actual === expected});
+}
+const position = target => target === document ? window.scrollY : target.scrollTop;
+async function watch(name, target, invoke, destination) {
+  const from = position(target);
+  const samples = [], ends = [];
+  const move = () => samples.push(position(target));
+  const end = () => ends.push(position(target));
+  target.addEventListener("scroll", move);
+  target.addEventListener("scrollend", end);
+  invoke();
+  check(name + ".initial", position(target), from);
+  const time = performance.now();
+  while (!ends.length && performance.now() - time < 6000) await frame();
+  await frame();
+  await frame();
+  target.removeEventListener("scroll", move);
+  target.removeEventListener("scrollend", end);
+  check(name + ".last", position(target), destination);
+  check(name + ".end", ends.join(","), String(destination));
+  check(name + ".progress", samples.some(v => v > Math.min(from, destination) &&
+                                                v < Math.max(from, destination)), true);
+}
+async function run() {
+  await frame();
+  await frame();
+  a.style.scrollBehavior = "smooth";
+  check("css.computed", getComputedStyle(a).scrollBehavior, "smooth");
+  await watch("css.auto", a, () => a.scrollTo(0, 550), 550);
+  a.scrollTo({top:0, behavior:"instant"});
+  check("css.instant", a.scrollTop, 0);
+  await frame();
+  await frame();
+  a.style.scrollBehavior = "auto";
+  await watch("dom.by", a, () => a.scrollBy({top:390, behavior:"smooth"}), 390);
+  await watch("dom.intoView", a, () => a.children[1].scrollIntoView({behavior:"smooth"}), 120);
+  await watch("dom.clamp", a, () => a.scrollTo({top:99999, behavior:"smooth"}), 840);
+  await watch("dom.replace", a, () => {
+    a.addEventListener("scroll", () => a.scrollTo({top:360, behavior:"smooth"}), {once:true});
+    a.scrollTo({top:0, behavior:"smooth"});
+  }, 360);
+  await watch("dom.parallel", a, () => {
+    a.scrollTo({top:0, behavior:"smooth"});
+    b.scrollTo({top:180, behavior:"smooth"});
+  }, 0);
+  check("dom.other", b.scrollTop, 180);
+
+  a.style.scrollSnapType = "y mandatory";
+  await frame();
+  await watch("snap.absolute", a, () => a.scrollTo({top:582, behavior:"smooth"}), 600);
+  for (const card of a.children) card.style.scrollSnapStop = "always";
+  await watch("snap.relative", a, () => a.scrollBy({top:-520, behavior:"smooth"}), 480);
+  a.style.scrollSnapType = "none";
+  await watch("root", document, () => window.scrollTo({top:570, behavior:"smooth"}), 570);
+  a.scrollTo({top:0, behavior:"smooth"});
+  a.scrollTo({top:80, behavior:"instant"});
+  await watch("root.reverse", document, () => window.scrollTo({top:0, behavior:"smooth"}), 0);
+  check("dom.abort", a.scrollTop, 80);
+  await send(cases);
+}
+window.addEventListener("load", () => {
+  run().catch(error => send({error:String(error), stack:error.stack}));
+});
+</script>

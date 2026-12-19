@@ -59,12 +59,13 @@ def inspect(browser, messages, args):
         y, x = divmod(offset // 3, image.width)
         return x, y
 
-    path, data = messages.get(timeout=60 if args.lookup else 30)
-    if args.lookup:
+    path, data = messages.get(timeout=100 if args.smooth else 60 if args.lookup else 30)
+    if args.smooth or args.lookup:
         if path != "/results" or not isinstance(data, list) or not data:
             raise RuntimeError(data)
-        for row in data:
-            print(f"{row['id']:18} {row['iterations']:5} iterations  {row['ms']:.3f} ms")
+        if args.lookup:
+            for row in data:
+                print(f"{row['id']:18} {row['iterations']:5} iterations  {row['ms']:.3f} ms")
         return data
     if path != "/ready":
         raise RuntimeError(data)
@@ -72,11 +73,16 @@ def inspect(browser, messages, args):
     if args.chain:
         count = 0
         while path == "/ready":
-            if data not in ("wheel", "space") or count >= 40:
+            if not isinstance(data, dict) or data.get("key") not in ("wheel", "space") or count >= 40:
                 raise RuntimeError(data)
+            # A DOM reset may precede the compositor's next frame. Wait for
+            # the actual child under the cursor before injecting any event.
+            xy = x + 65 + count, y + 75
+            color = "20a96e" if data.get("frame") else "2965ce"
+            wait_until(lambda: bytes(capture().getpixel(xy)).hex() == color, "the input target")
             # Move on every step, including between two consecutive wheel events.
-            pointer(browser, x + 65 + count, y + 75, wheel=data == "wheel")
-            if data == "space":
+            pointer(browser, *xy, wheel=data["key"] == "wheel")
+            if data["key"] == "space":
                 if os.name == "nt":
                     browser.key("space")
                 else:
@@ -106,11 +112,13 @@ def main():
     modes.add_argument("--extended", action="store_true", help="also check resnap events and competing targets")
     modes.add_argument("--chain", action="store_true", help="test overscroll with wheel and keyboard input")
     modes.add_argument("--lookup", action="store_true", help="time offset and transform queries on sibling frames")
+    modes.add_argument("--smooth", action="store_true", help="check smooth scrolling, cancellation and events")
     args = parser.parse_args()
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"
-        server.page = "lookup.html" if args.lookup else "chain.html" if args.chain else "index.html"
+        server.page = next((name + ".html" for name in ("lookup", "chain", "smooth")
+                            if getattr(args, name)), "index.html")
         server.messages = queue.Queue()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()

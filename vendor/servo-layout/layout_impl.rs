@@ -803,6 +803,16 @@ impl Layout for LayoutThread {
             .and_then(|tree| tree.paint_info.scroll_tree.scroll_offset(id))
     }
 
+    fn scroll_destination(
+        &self,
+        id: ExternalScrollId,
+        requested: LayoutVector2D,
+        intent: paint_api::scroll_snap::ScrollIntent,
+    ) -> Option<(LayoutVector2D, LayoutVector2D)> {
+        self.stacking_context_tree.borrow().as_ref()?
+            .paint_info.scroll_tree.scroll_destination(id, requested, intent)
+    }
+
     fn needs_new_display_list(&self) -> bool {
         self.need_new_display_list.get()
     }

@@ -3731,7 +3731,6 @@ initial = "computed::TopLayer::None"
 
 [scroll-behavior]
 struct = "box"
-servo_pref = "layout.css.scroll-behavior.enabled"
 spec = "https://drafts.csswg.org/cssom-view/#propdef-scroll-behavior"
 animation_type = "discrete"
 affects = ""

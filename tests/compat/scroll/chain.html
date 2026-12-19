@@ -34,17 +34,23 @@ async function input(id, key, receiver, local, expected) {
   const type = key === "wheel" ? "wheel" : "keydown";
   let delivered = false, received = 0;
   function receive(event) {
-    received = performance.now();
-    delivered = event.isTrusted && (type === "wheel" ? event.deltaY > 0 : event.key === " ");
+    if (event.isTrusted && (type === "wheel" ? event.deltaY > 0 : event.key === " ")) {
+      received = performance.now();
+      delivered = true;
+    }
   }
   receiver.addEventListener(type, receive, {passive:true});
-  await send("/ready", key);
+  await send("/ready", {key, frame:receiver !== inner});
   let stable = 0, last;
   const now = performance.now();
   // Consecutive wheel events can belong to a single latched gesture even
   // after the offset is stable. Let that gesture finish before retargeting.
   const gesture = key === "wheel" ? 680 : 220;
-  while (performance.now() - now < 10000 && (stable < 12 || performance.now() - received < gesture)) {
+  // Browser startup and the initial desktop capture precede delivery. Give
+  // the compositor its own interval for presenting the resulting movement.
+  while (!delivered && performance.now() - now < 15000) await frame();
+  while (delivered && performance.now() - received < 8000 &&
+         (stable < 12 || performance.now() - received < gesture)) {
     await frame();
     const position = [outer.scrollTop, local()].join();
     const moved = expected === "contained" || outer.scrollTop > 0 || local() !== start;

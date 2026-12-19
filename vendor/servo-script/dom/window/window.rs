@@ -101,6 +101,7 @@ use storage_traits::webstorage_thread::WebStorageType;
 use style::dom::OpaqueNode;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
 use style::properties::PropertyId;
+use style::queries::values::PrefersReducedMotion;
 use style::properties::style_structs::Font;
 use style::selector_parser::{PseudoElement, SelectorParser};
 use style::str::HTML_SPACE_CHARACTERS;
@@ -109,7 +110,7 @@ use style_traits::CSSPixel;
 use stylo_atoms::Atom;
 use time::Duration as TimeDuration;
 use webrender_api::ExternalScrollId;
-use webrender_api::units::{DeviceIntSize, DevicePixel, LayoutPixel, LayoutPoint};
+use webrender_api::units::{DeviceIntSize, DevicePixel, LayoutPixel, LayoutPoint, LayoutVector2D};
 
 use crate::dom::StatelessWorkletThreadPool;
 use crate::dom::bindings::callback::RootedCallback;
@@ -297,6 +298,24 @@ struct PendingLayoutImageAncillaryData {
     destination: LayoutImageDestination,
 }
 
+/// One animation per scrolling box, driven by the document's frame clock.
+/// Keep the destination and initial offset fixed across animation frames.
+#[derive(JSTraceable, MallocSizeOf)]
+struct SmoothScroll {
+    element: Option<Dom<Element>>,
+    #[no_trace]
+    start: LayoutVector2D,
+    #[no_trace]
+    destination: LayoutVector2D,
+    #[no_trace]
+    previous: LayoutVector2D,
+    #[no_trace]
+    #[ignore_malloc_size_of = "ScrollIntent holds only enum tags and integer ids"]
+    intent: ScrollIntent,
+    started_ms: Option<f64>,
+    duration_ms: f64,
+}
+
 #[dom_struct]
 pub(crate) struct Window {
     globalscope: GlobalScope,
@@ -336,6 +355,9 @@ pub(crate) struct Window {
     /// The start of something resembling
     /// <https://html.spec.whatwg.org/multipage/#ongoing-navigation>
     ongoing_navigation: Cell<OngoingNavigation>,
+
+    /// Keys are external scroll ids local to this window's pipeline.
+    smooth_scrolls: DomRefCell<FxHashMap<u64, SmoothScroll>>,
 
     /// <https://w3c.github.io/ServiceWorker/#global-caches-attribute>
     caches: MutNullableDom<CacheStorage>,
@@ -2683,6 +2705,7 @@ impl Window {
         // the viewport does not have an ongoing smooth scroll, abort these steps.
         let scroll_offset = self.scroll_offset(cx);
         if x == scroll_offset.x && y == scroll_offset.y &&
+            !self.smooth_scrolls.borrow().contains_key(&self.pipeline_id().root_scroll_id().0) &&
             !matches!(intent, ScrollIntent::Focus(_))
         {
             return;
@@ -2710,58 +2733,170 @@ impl Window {
         x: f32,
         y: f32,
         scroll_id: ExternalScrollId,
-        _behavior: ScrollBehavior,
+        behavior: ScrollBehavior,
         element: Option<&Element>,
         intent: ScrollIntent,
     ) {
-        // Step 1. Abort any ongoing smooth scroll for box.
-        // TODO: Implement this when we have smooth scrolling.
+        let smooth = match behavior {
+            ScrollBehavior::Instant => false,
+            ScrollBehavior::Smooth => true,
+            ScrollBehavior::Auto => {
+                let style = match element {
+                    Some(element) => element.style_without_reflow(),
+                    None => self.Document().GetDocumentElement()
+                        .and_then(|root| root.style_without_reflow()),
+                };
+                style.is_some_and(|style| {
+                    style.get_box().scroll_behavior == style::values::computed::ScrollBehavior::Smooth
+                })
+            },
+        };
 
-        // Step 2. Resolve all pending scroll Promises whose scroll container is box with
-        // an interrupted scroll result.
-        // TODO: Implement this when we have smooth scrolling.
-
-        // Step 3. Let scrollPromise be a new Promise.
-        // TODO: Implement this when we have smooth scrolling.
-
-        // Step 4. Return scrollPromise, and run the remaining steps in parallel.
-        // TODO: Implement this when we have smooth scrolling.
-
-        // Step 5. If the user agent honors the scroll-behavior property and one of the
-        // following is true:
-        // * behavior is "auto" and element is not null and its computed value of the
-        //   scroll-behavior property is smooth, or
-        // * behavior is smooth
-        // then perform a smooth scroll of box to position; otherwise, perform an instant
-        // scroll of box to position.
-        //
-        // TODO(mrobinson, #18709): Add smooth scrolling support to WebRender so that we
-        // can properly process ScrollBehavior here.
-        let (reflow_phases_run, _) = self.reflow(
-            cx,
-            ReflowGoal::UpdateScrollNode(scroll_id, Vector2D::new(x, y), intent),
-        );
-        if reflow_phases_run.needs_frame() {
-            self.paint_api()
-                .generate_frame(vec![self.webview_id().into()]);
+        let requested = LayoutVector2D::new(x, y);
+        if smooth && !matches!(intent, ScrollIntent::Focus(_)) &&
+            self.layout().device().reduced_motion() != PrefersReducedMotion::Reduce
+        {
+            let destination = self.layout().scroll_destination(scroll_id, requested, intent);
+            if let Some((start, destination)) = destination && start != destination {
+                let first = {
+                    let mut active = self.smooth_scrolls.borrow_mut();
+                    // Repeating the same request from a timer must not restart
+                    // the animation before it ever advances.
+                    if active.get(&scroll_id.0).is_some_and(|s| s.destination == destination) {
+                        return;
+                    }
+                    let first = active.is_empty();
+                    let distance = (destination - start).length();
+                    active.insert(scroll_id.0, SmoothScroll {
+                        element: element.map(Dom::from_ref),
+                        start,
+                        destination,
+                        previous: start,
+                        intent,
+                        started_ms: None,
+                        duration_ms: (110. + 8. * f64::from(distance).sqrt()).clamp(140., 450.),
+                    });
+                    first
+                };
+                if first {
+                    self.Document().notify_smooth_scroll_started();
+                }
+                return;
+            }
         }
 
-        // Step 6. Wait until either the position has finished updating, or scrollPromise
-        // has been resolved.
-        // TODO: Implement this when we have smooth scrolling.
+        let interrupted = self.cancel_smooth_scroll(scroll_id);
+        let moved = self.apply_scroll_offset(cx, scroll_id, requested, element, intent);
+        if interrupted && !moved {
+            self.queue_scroll_end(element);
+        }
+    }
 
-        // Step 7. If scrollPromise is still in the pending state:
-        // Step 7.1. If the scroll position changed as a result of this call, emit the
-        // scrollend event.
-        if reflow_phases_run.contains(ReflowPhasesRun::UpdatedScrollNodeOffset) {
-            match element {
-                Some(element) if !scroll_id.is_root() => element.handle_scroll_event(),
-                _ => self.Document().handle_viewport_scroll_event(),
+    pub(crate) fn has_smooth_scrolls(&self) -> bool {
+        !self.smooth_scrolls.borrow().is_empty()
+    }
+
+    pub(crate) fn is_smooth_scrolling(&self, target: &EventTarget) -> bool {
+        let active = self.smooth_scrolls.borrow();
+        if active.is_empty() {
+            return false;
+        }
+        let id = if let Some(element) = target.downcast::<Element>() {
+            combine_id_with_fragment_type(element.upcast::<Node>().to_opaque().id(), FragmentType::FragmentBody)
+        } else if target.is::<Document>() {
+            self.pipeline_id().root_scroll_id().0
+        } else {
+            return false;
+        };
+        active.contains_key(&id)
+    }
+
+    /// Returns whether an interrupted animation had already moved.
+    pub(crate) fn cancel_smooth_scroll(&self, id: ExternalScrollId) -> bool {
+        self.smooth_scrolls.borrow_mut().remove(&id.0)
+            .is_some_and(|s| s.previous != s.start)
+    }
+
+    fn queue_scroll_end(&self, element: Option<&Element>) {
+        let document = self.Document();
+        let target = match element {
+            Some(element) => element.upcast::<EventTarget>(),
+            None => document.upcast::<EventTarget>(),
+        };
+        document.queue_scroll_end(target);
+    }
+
+    /// Sample once per rendering opportunity, immediately before author rAFs.
+    /// No timers, JS callbacks or background wakeups are needed between frames.
+    pub(crate) fn tick_smooth_scrolls(&self, cx: &mut JSContext, now_ms: f64) {
+        if !self.has_smooth_scrolls() {
+            return;
+        }
+        let reduced_motion = self.layout().device().reduced_motion() == PrefersReducedMotion::Reduce;
+        let ids: Vec<_> = self.smooth_scrolls.borrow().keys().copied().collect();
+        for id in ids {
+            let scroll_id = ExternalScrollId(id, self.pipeline_id().into());
+            let (element, offset, intent, finished, moved_before) = {
+                let mut active = self.smooth_scrolls.borrow_mut();
+                let Some(scroll) = active.get_mut(&id) else { continue };
+                let element = scroll.element.as_ref().map(|target| target.as_rooted());
+                if element.as_ref().is_some_and(|target| {
+                    !target.upcast::<Node>().is_connected() ||
+                        !std::ptr::eq(&*target.owner_window(), self)
+                }) {
+                    active.remove(&id);
+                    continue;
+                }
+                let started = *scroll.started_ms.get_or_insert(now_ms);
+                let progress = ((now_ms - started) / scroll.duration_ms).clamp(0., 1.) as f32;
+                let finished = reduced_motion || progress >= 1.;
+                let moved_before = scroll.previous != scroll.start;
+                let (offset, intent) = if finished {
+                    (scroll.destination, scroll.intent)
+                } else {
+                    let ease = progress * progress * (3. - 2. * progress);
+                    let offset = scroll.start + (scroll.destination - scroll.start) * ease;
+                    if scroll.previous == offset {
+                        continue;
+                    }
+                    (offset, ScrollIntent::Interpolate)
+                };
+                scroll.previous = offset;
+                if finished {
+                    active.remove(&id);
+                }
+                (element, offset, intent, finished, moved_before)
             };
-        }
 
-        // Step 7.2. Resolve scrollPromise with a non-interrupted scroll result.
-        // TODO: Implement this when we have smooth scrolling.
+            // Release the animation map before layout. The element stays rooted
+            // even if this update triggers layout or runs garbage collection.
+            let moved = self.apply_scroll_offset(cx, scroll_id, offset, element.as_deref(), intent);
+            if finished && !moved && moved_before {
+                self.queue_scroll_end(element.as_deref());
+            }
+        }
+    }
+
+    fn apply_scroll_offset(
+        &self,
+        cx: &mut JSContext,
+        scroll_id: ExternalScrollId,
+        offset: LayoutVector2D,
+        element: Option<&Element>,
+        intent: ScrollIntent,
+    ) -> bool {
+        let (phases, _) = self.reflow(cx, ReflowGoal::UpdateScrollNode(scroll_id, offset, intent));
+        if phases.needs_frame() {
+            self.paint_api().generate_frame(vec![self.webview_id().into()]);
+        }
+        if !phases.contains(ReflowPhasesRun::UpdatedScrollNodeOffset) {
+            return false;
+        }
+        match element {
+            Some(element) if !scroll_id.is_root() => element.handle_scroll_event(),
+            _ => self.Document().handle_viewport_scroll_event(),
+        }
+        true
     }
 
     pub(crate) fn device_pixel_ratio(&self) -> Scale<f32, CSSPixel, DevicePixel> {
@@ -4305,6 +4440,7 @@ impl Window {
             ),
             caches: Default::default(),
             ongoing_navigation: Default::default(),
+            smooth_scrolls: Default::default(),
             script_chan,
             layout: RefCell::new(layout),
             image_cache_sender,

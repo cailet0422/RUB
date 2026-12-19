@@ -1006,10 +1006,13 @@ impl Painter {
 
         let Some(offset) = pipeline_details
             .scroll_tree
-            .set_scroll_offset_for_node_with_external_scroll_id(
+            // Layout has already resolved scroll snapping. Reapplying it
+            // would jump straight to a target on each interpolated frame.
+            .scroll_to(
                 external_scroll_id,
                 offset,
                 ScrollType::Script,
+                paint_api::scroll_snap::ScrollIntent::Resolved,
             )
         else {
             // The renderer should be fully up-to-date with script at this point and script

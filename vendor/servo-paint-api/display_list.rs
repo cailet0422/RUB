@@ -333,10 +333,12 @@ impl ScrollableNodeInfo {
 
         // Renderer updates include unchanged siblings. Avoid re-selecting
         // targets on every scroll event elsewhere in the document.
-        if intent == ScrollIntent::Absolute && self.offset == original_layer_scroll_offset {
+        if intent == ScrollIntent::Absolute && self.offset == original_layer_scroll_offset &&
+            !self.snap.as_ref().is_some_and(|snap| snap.interpolating)
+        {
             return None;
         }
-        if let Some(snap) = &mut self.snap {
+        if intent != ScrollIntent::Resolved && let Some(snap) = &mut self.snap {
             let offset = snap.snap(
                 original_layer_scroll_offset, self.offset, min_scroll_range, max_scroll_range, intent,
             );
@@ -725,6 +727,7 @@ impl ScrollTree {
         for index in 0..self.nodes.len() {
             if let SpatialTreeNodeInfo::Scroll(info) = &mut self.nodes[index].info &&
                 let Some(offset) = offsets.get(&info.external_id) &&
+                *offset != info.offset &&
                 let Some(actual) = info.scroll_to_offset(*offset, ScrollType::Script, ScrollIntent::Absolute)
             {
                 result.insert(info.external_id, actual);
@@ -750,11 +753,12 @@ impl ScrollTree {
             let old = old.and_then(|tree| tree.scroll_info(info.external_id));
             if old.is_none() && info.snap.is_none() { continue; }
             let requested = old.map_or_else(LayoutVector2D::zero, |old| old.offset);
-            let selected = old.and_then(|old| old.snap.as_ref())
-                .map_or([None; 2], |snap| snap.selected);
-            let changed = info.scroll_to_offset(
-                requested, ScrollType::Script, ScrollIntent::Layout(selected),
-            ).is_some();
+            let intent = match old.and_then(|old| old.snap.as_ref()) {
+                Some(snap) if snap.interpolating => ScrollIntent::Interpolate,
+                Some(snap) => ScrollIntent::Layout(snap.selected),
+                None => ScrollIntent::Layout([None; 2]),
+            };
+            let changed = info.scroll_to_offset(requested, ScrollType::Script, intent).is_some();
             if old.is_some() && let Some(snap) = &info.snap &&
                 snap.selected.iter().any(Option::is_some)
             {
@@ -810,7 +814,38 @@ impl ScrollTree {
     /// Get the scroll offset for the given [`ExternalScrollId`] or `None` if that node cannot
     /// be found in the tree.
     pub fn scroll_offset(&self, id: ExternalScrollId) -> Option<LayoutVector2D> {
+        // Keep small trees and viewport reads on the direct, allocation-free
+        // path. Both are common in event handlers.
+        if self.nodes.len() <= 32 || id.0 == 0 {
+            return self.nodes.iter().find_map(|node| match &node.info {
+                SpatialTreeNodeInfo::Scroll(info) if info.external_id == id => Some(info.offset),
+                _ => None,
+            });
+        }
         self.scroll_info(id).map(|info| info.offset)
+    }
+
+    /// Resolve a script scroll against the physical range and snap areas
+    /// without moving the frame or firing any events.
+    pub fn scroll_destination(
+        &self,
+        id: ExternalScrollId,
+        requested: LayoutVector2D,
+        intent: ScrollIntent,
+    ) -> Option<(LayoutVector2D, LayoutVector2D)> {
+        let info = self.scroll_info(id)?;
+        let (min, max) = info.scroll_range();
+        let mut destination = requested.max(min).min(max);
+        if !info.scroll_sensitivity.x.contains(ScrollType::Script) {
+            destination.x = info.offset.x;
+        }
+        if !info.scroll_sensitivity.y.contains(ScrollType::Script) {
+            destination.y = info.offset.y;
+        }
+        if let Some(snap) = &info.snap && destination != info.offset {
+            destination = snap.resolve(info.offset, destination, min, max, intent).0;
+        }
+        Some((info.offset, destination))
     }
 
     /// Find a transformation that can convert a point in the node coordinate system to a

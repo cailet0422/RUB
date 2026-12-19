@@ -55,7 +55,20 @@ and have no pass threshold.
 python3 tests/compat/scroll/run.py target/debug/rub --lookup --json /tmp/rub-lookup.json
 ```
 
-## Pinned scroll snap tests
+## Smooth scrolling
+
+`--smooth` exercises the CSS default and explicit DOM behaviors for the
+viewport and elements. It checks intermediate offsets, exact endpoints,
+independent animations, interruption by an instant or a replacement scroll,
+clamping, mandatory snap targets and the number of `scrollend` events.
+Run this mode with reduced motion disabled to check the animation path.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --smooth --json /tmp/rub-smooth.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --smooth --json /tmp/chromium-smooth.json
+```
+
+## Pinned web-platform tests
 
 The pinned WPT runner can exercise the wider snap suite. Pass the matching WPT
 checkout or the existing verified fixture database as `--root`.
@@ -63,4 +76,11 @@ checkout or the existing verified fixture database as `--root`.
 ```sh
 python3 tests/compat/wpt/run.py target/debug/rub --root /path/to/wpt \
   --match '(css-scroll-snap/|snapped)' --batch-size 25 --json /tmp/snap-wpt.json
+python3 tests/compat/wpt/run.py target/debug/rub --root /path/to/wpt \
+  --suite tests/compat/scroll/wpt.txt --batch-size 10 --json /tmp/scroll-wpt.json
 ```
+
+The second command covers five overscroll parsing and logical-axis pages
+and 32 pages for smooth scrolling, snap changes, and scroll completion.
+The local input fixture exercises real wheel and keyboard effects that the
+script-only harness cannot synthesize.

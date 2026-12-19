@@ -20,6 +20,10 @@ use webrender_api::units::{LayoutPixel, LayoutRect, LayoutSize, LayoutVector2D};
 pub enum ScrollIntent {
     Absolute,
     Relative,
+    /// An in-progress smooth scroll. Snap at its destination only.
+    Interpolate,
+    /// A layout-resolved position mirrored into the compositor.
+    Resolved,
     /// Fragment selected by scrollIntoView or focus navigation.
     Target(u64),
     /// Keep the offset but break ties in favour of a focused snap area.
@@ -130,6 +134,7 @@ pub struct SnapContainer {
     reversed: [bool; 2],
     areas: Vec<SnapArea>,
     pub(crate) selected: [Option<u64>; 2],
+    pub(crate) interpolating: bool,
 }
 
 fn reversed(wm: WritingMode) -> [bool; 2] {
@@ -166,6 +171,7 @@ impl SnapContainer {
             reversed: reversed(style.writing_mode),
             areas: vec![],
             selected: [None; 2],
+            interpolating: false,
         }))
     }
 
@@ -237,12 +243,33 @@ impl SnapContainer {
         max: LayoutVector2D,
         intent: ScrollIntent,
     ) -> LayoutVector2D {
+        self.interpolating = intent == ScrollIntent::Interpolate;
+        if self.interpolating {
+            self.selected = [None; 2];
+            return desired;
+        }
+        let (position, selected) = self.resolve(current, desired, min, max, intent);
+        self.selected = selected;
+        position
+    }
+
+    /// Preview a destination without changing the selected targets or
+    /// copying the snap areas. Intermediate frames reuse this endpoint.
+    pub(crate) fn resolve(
+        &self,
+        current: LayoutVector2D,
+        desired: LayoutVector2D,
+        min: LayoutVector2D,
+        max: LayoutVector2D,
+        intent: ScrollIntent,
+    ) -> (LayoutVector2D, [Option<u64>; 2]) {
         let current = current.to_array();
         let desired = desired.to_array();
         let min = min.to_array();
         let max = max.to_array();
         let port = [self.port.width(), self.port.height()];
         if let ScrollIntent::Focus(id) = intent {
+            let mut selected = self.selected;
             for area in self.areas.iter().filter(|area| area.id == id) {
                 for i in 0..2 {
                     if self.selected[i].is_some()
@@ -250,11 +277,11 @@ impl SnapContainer {
                         && area.bounds[i].position(current[i], intent, None)
                             .is_some_and(|p| p.clamp(min[i], max[i]) == current[i])
                     {
-                        self.selected[i] = Some(id);
+                        selected[i] = Some(id);
                     }
                 }
             }
-            return LayoutVector2D::new(current[0], current[1]);
+            return (LayoutVector2D::new(current[0], current[1]), selected);
         }
         let mut result = desired;
         let mut selected = [None; 2];
@@ -372,7 +399,6 @@ impl SnapContainer {
                 break;
             }
         }
-        self.selected = selected;
-        LayoutVector2D::new(result[0], result[1])
+        (LayoutVector2D::new(result[0], result[1]), selected)
     }
 }

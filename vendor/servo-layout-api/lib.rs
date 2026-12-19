@@ -349,6 +349,14 @@ pub trait Layout {
     /// not exist in the tree.
     fn scroll_offset(&self, id: ExternalScrollId) -> Option<LayoutVector2D>;
 
+    /// Current position and clamped, snapped endpoint for a smooth scroll.
+    fn scroll_destination(
+        &self,
+        id: ExternalScrollId,
+        requested: LayoutVector2D,
+        intent: paint_api::scroll_snap::ScrollIntent,
+    ) -> Option<(LayoutVector2D, LayoutVector2D)>;
+
     /// Returns true if this layout needs to produce a new display list for rendering updates.
     fn needs_new_display_list(&self) -> bool;
 
