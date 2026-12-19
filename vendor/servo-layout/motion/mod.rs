@@ -107,7 +107,23 @@ pub(crate) fn transform(
             };
             (p, angle)
         }
-        Some(OffsetPathFunction::Url(_)) => return None,
+        Some(OffsetPathFunction::Url(_)) => {
+            let mut path = distance::Path::default();
+            if let Some(data) = fragment.rare_data.get() &&
+                let Some(geometry) = &data.borrow().svg.motion
+            {
+                let scale = kurbo::Affine::scale(style.effective_zoom.value() as f64);
+                if let Some(kurbo::PathEl::MoveTo(p)) = geometry.path.elements().first() {
+                    path.move_to(scale * *p);
+                }
+                for segment in geometry.path.segments() {
+                    path.push(scale * segment)?;
+                }
+                path.closed = matches!(geometry.path.elements().last(), Some(kurbo::PathEl::ClosePath));
+            }
+            // An unresolved URL acts as a zero-length path at the origin.
+            geometry::follow(path, distance)?
+        }
         None => {
             let mut path = distance::Path::default();
             let shapes = reference

@@ -93,6 +93,20 @@
   #baseline { left:480px; top:400px; display:grid; grid-template:44px/80px; background:#fc8626 }
   #baseline i { height:16px; background:#c42255; align-self:last baseline }
 </style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <defs>
+  <path id="motion-curve" d="M10 20h100"/>
+  <polyline id="motion-line" points="60 80 90 80 90 120"/>
+  <rect id="motion-rect" x="10" y="15" width="120" height="60"/>
+  <circle id="motion-circle" cx="110" cy="80" r="20"/>
+  <clipPath id="clip-relative" clipPathUnits="objectBoundingBox">
+   <rect id="clip-rect" x="0" y="0" width=".5" height="1"/>
+  </clipPath>
+  <clipPath id="clip-local" transform="translate(8 0)">
+   <path clip-rule="evenodd" d="M-8 0H56V64H-8Z M8 16H40V48H8Z"/>
+  </clipPath>
+ </defs>
+</svg>
 <div id="probe"></div>
 <div id="origin"></div><div id="axisX"></div><div id="axisY"></div><div id="phase"></div>
 <div id="board">

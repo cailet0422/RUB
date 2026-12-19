@@ -143,6 +143,7 @@ pub struct LayoutThread {
 
     /// The URL of the pipeline that we belong to.
     url: ServoUrl,
+    svg_references: crate::svg_paths::References,
 
     /// Performs CSS selector matching and style resolution.
     stylist: Stylist,
@@ -926,6 +927,7 @@ impl LayoutThread {
             id: config.id,
             webview_id: config.webview_id,
             url: config.url,
+            svg_references: Default::default(),
             is_iframe: config.is_iframe,
             time_profiler_chan: config.time_profiler_chan,
             embedder_chan: config.embedder_chan.clone(),
@@ -1200,6 +1202,13 @@ impl LayoutThread {
         if reflow_request.restyle.is_some() {
             let mut ran_layout = reflow_phases_run.contains(ReflowPhasesRun::RanLayout);
             for pass in 0..=MAX_CONTAINER_PASSES {
+                if let Some(tree) = self.fragment_tree.borrow().as_ref() &&
+                    self.svg_references.update(tree, ran_layout, document, self.url.as_url())
+                {
+                    tree.clear_scrollable_overflow();
+                    self.need_new_stacking_context_tree.set(true);
+                    self.need_new_display_list.set(true);
+                }
                 let allow_restyle = pass < MAX_CONTAINER_PASSES;
                 let resized = Self::refresh_container_sizes(document, root_element, ran_layout, allow_restyle);
                 // Resolve scroll state against the same spatial tree that
@@ -1682,6 +1691,9 @@ impl LayoutThread {
             }
 
             dirty_root = driver::traverse_dom(&recalc_style_traversal, token, rayon_pool).as_node();
+            if recalc_style_traversal.saw_svg_path.load(std::sync::atomic::Ordering::Relaxed) {
+                self.svg_references.dirty.set(true);
+            }
         }
 
         let root_node = root_element.as_node();

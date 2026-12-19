@@ -35,6 +35,7 @@ mod replaced;
 mod scroll_anchoring;
 mod selection;
 mod shape_path;
+mod svg_paths;
 mod sizing;
 mod style_ext;
 pub mod table;

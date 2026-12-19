@@ -13,7 +13,7 @@ python3 -B tests/compat/layout/run.py target/release/rub --extended --json /tmp/
 ```
 
 The default suite has 130 checks. Pass `--extended` to either browser to
-include 211 more geometry, hit and mutation checks and 42 more screenshot checks.
+include 227 more geometry, hit and mutation checks and 52 more screenshot checks.
 The local metrics.ttf fixture has distinct x and cap heights, Latin and
 ideographic advances. The font-size-adjust checks measure rendered advances
 and font-relative units as the metric, scale and inheritance change. Three
@@ -26,6 +26,14 @@ viewport, zoom and path coordinates. The same interior points are checked via
 `elementFromPoint()` and via captured pixels, including clipped descendants.
 The motion path checks exercise curve length, tangent direction, disconnected
 subpaths, anchors, transform order, hit testing, animation and scroll overflow.
+SVG tests resolve paths, circles, rectangles and polylines by fragment ID.
+The motion URL cases position the moving box away from its origin to
+distinguish coordinates relative to a containing block from coordinates
+relative to the box itself. Chrome 159 adds the box offset and also retains
+the old geometry on the live path mutation in this fixture. The reference
+for the former follows WPT `css/motion/offset-path-url-008.html` through
+`010.html`. The clip tests exercise both objectBoundingBox and userSpaceOnUse,
+including transforms, a hole with even-odd winding and a moving rectangle.
 These cover subgrid line limits and alignment, large gaps, the last-baseline
 fallback for a single item, `:has()` with an ancestor outside the subject,
 writing-mode changes and percentage sizing inside an orthogonal block.

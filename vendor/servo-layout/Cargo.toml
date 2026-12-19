@@ -145,6 +145,9 @@ package = "servo-paint-api"
 version = "0.12"
 features = ["serde"]
 
+[dependencies.percent-encoding]
+version = "2.3"
+
 [dependencies.phf]
 version = "0.14"
 features = ["macros"]
@@ -214,6 +217,9 @@ version = "0.25.0"
 
 [dependencies.stylo_traits]
 version = "0.25.0"
+
+[dependencies.svgtypes]
+version = "0.16"
 
 [dependencies.taffy]
 version = "0.16.1"

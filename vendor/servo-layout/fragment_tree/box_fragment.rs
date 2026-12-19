@@ -80,6 +80,7 @@ pub(crate) struct BlockLevelLayoutInfo {
 
 #[derive(Clone, Default, MallocSizeOf)]
 pub(crate) struct BoxFragmentRareData {
+    pub(crate) svg: crate::svg_paths::Resources,
     /// The resolved box insets if this box is `position: sticky`. These are calculated
     /// during `StackingContextTree` construction because they rely on the size of the
     /// scroll container.
@@ -107,6 +108,7 @@ impl BoxFragmentRareData {
         specific_layout_info
             .map(|info| {
                 OnceBox::with_value(Box::new(AtomicRefCell::new(BoxFragmentRareData {
+                    svg: Default::default(),
                     resolved_sticky_insets: None,
                     specific_layout_info: Some(info),
                     generated_clip_id: None,

@@ -108,11 +108,7 @@ pub(crate) fn visit(
                     ControlReference::End => end,
                     ControlReference::Origin => Point::ORIGIN,
                 };
-                origin
-                    + Vec2::new(
-                        px(d.coord.x.resolve(w).px()),
-                        px(d.coord.y.resolve(h).px()),
-                    )
+                origin + Vec2::new(px(d.coord.x.resolve(w).px()), px(d.coord.y.resolve(h).px()))
             }
         };
         match command {
@@ -187,4 +183,56 @@ pub(crate) fn visit(
         current = end;
     }
     Some(())
+}
+
+/// Convert an outline, optionally closing open contours during a fill.
+pub(crate) fn append(
+    value: &PathOrShapeFunction,
+    rect: LayoutRect,
+    zoom: f32,
+    limit: usize,
+    close_contours: bool,
+    path: &mut kurbo::BezPath,
+) -> Option<()> {
+    let close = |path: &mut kurbo::BezPath| {
+        if !matches!(
+            path.elements().last(),
+            None | Some(kurbo::PathEl::ClosePath)
+        ) {
+            path.close_path();
+        }
+    };
+    visit(value, rect, zoom, limit, |_, end, cmd| {
+        if path.elements().len() >= limit {
+            return None;
+        }
+        match cmd {
+            Segment::Move => {
+                if close_contours {
+                    close(path);
+                }
+                path.move_to(end);
+            }
+            Segment::Line => path.line_to(end),
+            Segment::Quad(q) => path.quad_to(q.p1, q.p2),
+            Segment::Cubic(c) => path.curve_to(c.p1, c.p2, c.p3),
+            Segment::Arc(a) => {
+                if !a.center.is_finite()
+                    || !a.radii.is_finite()
+                    || !a.sweep_angle.is_finite()
+                    || a.radii.x.abs().max(a.radii.y.abs()) > 1.0e9
+                {
+                    return None;
+                }
+                for el in a.append_iter(0.01) {
+                    if path.elements().len() >= limit {
+                        return None;
+                    }
+                    path.push(el);
+                }
+            }
+            Segment::Close => close(path),
+        }
+        Some(())
+    })
 }

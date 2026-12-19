@@ -106,6 +106,20 @@ function motionPaths() {
   const measure = (value, distance, style = "", parent = "") =>
     metrics(target("offset-path:" + value + ";offset-distance:" + distance + ";" + style, parent));
   sample("motion.path", [90,60,20,10], () => measure(path, "50%"));
+  for (const [id, at, expected] of [
+    ["curve","50%",[60,20,20,10]], ["line","50%",[80,85,10,20]],
+    ["rect","50%",[120,75,10,20]], ["circle","0%",[120,80,10,20]],
+    ["missing","20%",[0,0,20,10]],
+  ]) {
+    sample("motion.svg-" + id, expected, () => measure("url(#motion-" + id + ")", at));
+  }
+  sample("motion.svg-live", [60,100,60], () => {
+    const el = target("offset-path:url(#motion-curve);offset-distance:50%");
+    return [100,180,100].map(width => {
+      byId("motion-curve").setAttribute("d", "M10 20h" + width);
+      return x(el);
+    });
+  });
   for (const zoom of [1.5, 2]) {
     const scaled = a => a.map(v => v * zoom);
     for (const [kind, data, expected] of [
@@ -273,6 +287,7 @@ async function fontSizeAdjust() {
 
 function clipPaths(stage, changed) {
   const samples = [[8,22],[56,22],[24,28],[28,55]];
+  byId("clip-rect").setAttribute("x",changed ? "0.5" : "0");
   const boxes = [
     ["polygon",changed ? "polygon(0 0,100% 0,100% 100%)" : "polygon(0 0,100% 0,0 100%)",
       changed ? "0100" : "1010"],
@@ -285,9 +300,11 @@ function clipPaths(stage, changed) {
       changed ? "1011" : "1010"],
     ["empty",changed ? "polygon(0 0,100% 0,100% 100%,0 100%)" : "polygon(0 0,0 0,0 0)",
       changed ? "1111" : "0000"],
+    ["svg-relative","url(#clip-relative)",changed ? "0100" : "1011"],
+    ["svg-local","url(#clip-local)","1101"],
   ];
   boxes.forEach(([id, path, expected], index) => {
-    const left = 24 + index * 76;
+    const left = 24 + index * 76 + (index >= 6 ? 96 : 0);
     let el = byId("clip-" + id);
     if (!el) {
       const wrapper = document.createElement("div");

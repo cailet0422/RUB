@@ -143,11 +143,13 @@ def inspect(browser, steps, report):
                     ("shape", "1011"), ("subpaths", "1100"),
                     ("nested", "1011" if changed else "1010"),
                     ("empty", "1111" if changed else "0000"),
+                    ("svg-relative", "0100" if changed else "1011"),
+                    ("svg-local", "1101"),
                 ]
                 for n, (kind, mask) in enumerate(clip_masks):
                     points = [(8, 22), (56, 22), (24, 28), (28, 55)]
                     groups["clip-" + kind] = [
-                        (24 + 76 * n + u, 392 + v, GREEN if bit == "1" else BG)
+                        (24 + 76 * n + (96 if n >= 6 else 0) + u, 392 + v, GREEN if bit == "1" else BG)
                         for (u, v), bit in zip(points, mask, strict=True)
                     ]
                 if name in ("initial", "zoom"):

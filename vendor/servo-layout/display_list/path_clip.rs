@@ -15,7 +15,7 @@ use style::values::generics::basic_shape::FillRule;
 use webrender_api::units::{LayoutPoint, LayoutRect};
 
 use super::clip::{ClipId, StackingContextTreeClipStore};
-use crate::shape_path::{self, Segment};
+use crate::shape_path;
 
 const MAX_ELEMENTS: usize = 4096;
 const MAX_FRAME_ELEMENTS: usize = 65536;
@@ -40,7 +40,12 @@ fn close(path: &mut BezPath) {
 }
 
 impl Outline {
-    pub(super) fn resolve(shape: &BasicShape, rect: LayoutRect, zoom: f32, budget: usize) -> Option<Self> {
+    pub(super) fn resolve(
+        shape: &BasicShape,
+        rect: LayoutRect,
+        zoom: f32,
+        budget: usize,
+    ) -> Option<Self> {
         let limit = MAX_ELEMENTS.min(budget);
         let mut path = BezPath::new();
         let fill = match shape {
@@ -61,38 +66,7 @@ impl Outline {
                 poly.fill
             }
             BasicShape::PathOrShape(value) => {
-                shape_path::visit(value, rect, zoom, limit, |_, end, cmd| {
-                    if path.elements().len() >= limit {
-                        return None;
-                    }
-                    match cmd {
-                        Segment::Move => {
-                            // Open subpaths are implicitly closed for filling.
-                            close(&mut path);
-                            path.move_to(end);
-                        }
-                        Segment::Line => path.line_to(end),
-                        Segment::Quad(q) => path.quad_to(q.p1, q.p2),
-                        Segment::Cubic(c) => path.curve_to(c.p1, c.p2, c.p3),
-                        Segment::Arc(a) => {
-                            if !a.center.is_finite()
-                                || !a.radii.is_finite()
-                                || !a.sweep_angle.is_finite()
-                                || a.radii.x.abs().max(a.radii.y.abs()) > 1.0e9
-                            {
-                                return None;
-                            }
-                            for el in a.append_iter(0.01) {
-                                if path.elements().len() >= limit {
-                                    return None;
-                                }
-                                path.push(el);
-                            }
-                        }
-                        Segment::Close => close(&mut path),
-                    }
-                    Some(())
-                })?;
+                shape_path::append(value, rect, zoom, limit, true, &mut path)?;
                 match value {
                     PathOrShapeFunction::Path(p) => p.fill,
                     PathOrShapeFunction::Shape(s) => s.fill,
@@ -101,6 +75,10 @@ impl Outline {
             _ => return None,
         };
         close(&mut path);
+        Self::finish(path, fill == FillRule::Evenodd, limit)
+    }
+
+    fn finish(path: BezPath, even_odd: bool, limit: usize) -> Option<Self> {
         if path.elements().len() > limit || !path.is_finite() {
             return None;
         }
@@ -116,7 +94,7 @@ impl Outline {
         Some(Self {
             path: Arc::new(path),
             bounds,
-            even_odd: fill == FillRule::Evenodd,
+            even_odd,
         })
     }
 
@@ -146,7 +124,12 @@ impl Outline {
 }
 
 impl StackingContextTreeClipStore {
-    pub(super) fn resolve_path(&self, shape: &BasicShape, rect: LayoutRect, zoom: f32) -> Option<Outline> {
+    pub(super) fn resolve_path(
+        &self,
+        shape: &BasicShape,
+        rect: LayoutRect,
+        zoom: f32,
+    ) -> Option<Outline> {
         if self.outlines.len() >= super::path_mask::MAX_KEYS {
             return None;
         }
@@ -156,6 +139,30 @@ impl StackingContextTreeClipStore {
             zoom,
             MAX_FRAME_ELEMENTS.saturating_sub(self.path_elements),
         )
+    }
+
+    pub(super) fn resolve_svg(
+        &self,
+        geometry: &crate::svg_paths::Geometry,
+        rect: LayoutRect,
+        zoom: f32,
+    ) -> Option<Outline> {
+        let limit = MAX_FRAME_ELEMENTS
+            .saturating_sub(self.path_elements)
+            .min(MAX_ELEMENTS);
+        if self.outlines.len() >= super::path_mask::MAX_KEYS
+            || geometry.path.elements().len() > limit
+        {
+            return None;
+        }
+        let transform = if geometry.relative {
+            kurbo::Affine::scale_non_uniform(rect.width() as f64, rect.height() as f64)
+        } else {
+            kurbo::Affine::scale(zoom as f64)
+        };
+        let mut path = geometry.path.clone();
+        path.apply_affine(transform);
+        Outline::finish(path, geometry.even_odd, limit)
     }
 
     pub(super) fn remember_path(&mut self, id: ClipId, outline: Outline) {

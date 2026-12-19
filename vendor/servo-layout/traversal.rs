@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use layout_api::{
     DangerousStyleElement, DangerousStyleNode, LayoutDamage, LayoutElement, LayoutNode,
@@ -19,12 +20,13 @@ use crate::dom::{DOMLayoutData, NodeExt};
 use crate::layout_root::LayoutRoot;
 
 pub struct RecalcStyle<'a> {
+    pub(crate) saw_svg_path: AtomicBool,
     context: &'a LayoutContext<'a>,
 }
 
 impl<'a> RecalcStyle<'a> {
     pub(crate) fn new(context: &'a LayoutContext<'a>) -> Self {
-        RecalcStyle { context }
+        RecalcStyle { context, saw_svg_path: AtomicBool::new(false) }
     }
 
     pub(crate) fn context(&self) -> &LayoutContext<'a> {
@@ -66,6 +68,9 @@ where
             &mut element_data,
             note_child,
         );
+        if element_data.styles.primary.as_ref().is_some_and(|s| crate::svg_paths::uses_resource(s)) {
+            self.saw_svg_path.store(true, Ordering::Relaxed);
+        }
     }
 
     #[inline]

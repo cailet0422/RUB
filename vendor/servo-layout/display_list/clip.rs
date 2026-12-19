@@ -63,8 +63,8 @@ pub(crate) struct StackingContextTreeClipStore {
     pub(super) path_elements: usize,
 }
 
-/// Insets use the original reference box. Percentages in the rounding
-/// radii use the remaining rectangle. Oversized opposite insets collapse
+/// Resolve all percentages, including radii, against the reference
+/// box before normalization. Oversized opposite insets collapse
 /// proportionally to a line, without producing inverted rectangles.
 pub(crate) fn resolve_inset(inset: &InsetRect, rect: LayoutRect) -> (LayoutRect, BorderRadius) {
     let axis = |a: &LengthPercentage, b: &LengthPercentage, size: f32| {
@@ -85,8 +85,8 @@ pub(crate) fn resolve_inset(inset: &InsetRect, rect: LayoutRect) -> (LayoutRect,
     );
     let corner = |r: &style::values::computed::BorderCornerRadius| {
         LayoutSize::new(
-            r.0.width.0.resolve(Length::new(area.width())).px(),
-            r.0.height.0.resolve(Length::new(area.height())).px(),
+            r.0.width.0.resolve(Length::new(rect.width())).px(),
+            r.0.height.0.resolve(Length::new(rect.height())).px(),
         )
     };
     let radii = BorderRadius {
@@ -130,6 +130,7 @@ impl StackingContextTreeClipStore {
         containing_block_origin: PhysicalPoint<Au>,
     ) -> Option<ClipId> {
         let geometry_box = match clip_path {
+            ClipPath::Url(_) => ShapeBox::BorderBox,
             ClipPath::Shape(_, ShapeGeometryBox::ShapeBox(shape_box)) => *shape_box,
             ClipPath::Shape(_, ShapeGeometryBox::ElementDependent) => ShapeBox::BorderBox,
             ClipPath::Box(ShapeGeometryBox::ShapeBox(shape_box)) => *shape_box,
@@ -143,6 +144,21 @@ impl StackingContextTreeClipStore {
             ShapeBox::PaddingBox => *fragment_builder.padding_rect(),
             ShapeBox::MarginBox => *fragment_builder.margin_rect(),
         };
+        let zoom = box_fragment.style().effective_zoom.value();
+        let add_path = |store: &mut Self, outline: Option<super::path_clip::Outline>| {
+            let rect = outline.as_ref().map_or_else(LayoutRect::zero,
+                |path| path.mask_rect(layout_rect.min));
+            let id = store.add(BorderRadius::zero(), rect, parent_scroll_node_id, parent_clip_chain_id);
+            if let Some(path) = outline {
+                store.remember_path(id, path);
+            }
+            Some(id)
+        };
+        if let ClipPath::Url(_) = clip_path {
+            let data = box_fragment.rare_data.get()?.borrow();
+            let resource = data.svg.clip.as_ref()?;
+            return add_path(self, self.resolve_svg(resource, layout_rect, zoom));
+        }
         if let ClipPath::Shape(shape, _) = clip_path {
             match **shape {
                 BasicShape::Circle(_) | BasicShape::Ellipse(_) | BasicShape::Rect(_) => self
@@ -153,14 +169,7 @@ impl StackingContextTreeClipStore {
                         parent_clip_chain_id,
                     ),
                 BasicShape::Polygon(_) | BasicShape::PathOrShape(_) => {
-                    let outline = self.resolve_path(shape, layout_rect, box_fragment.style().effective_zoom.value());
-                    let rect = outline.as_ref().map_or_else(LayoutRect::zero,
-                        |path| path.mask_rect(layout_rect.min));
-                    let id = self.add(BorderRadius::zero(), rect, parent_scroll_node_id, parent_clip_chain_id);
-                    if let Some(path) = outline {
-                        self.remember_path(id, path);
-                    }
-                    Some(id)
+                    add_path(self, self.resolve_path(shape, layout_rect, zoom))
                 },
             }
         } else {
