@@ -704,6 +704,50 @@ impl FontContext {
             .any(|known_web_font| ServoArc::ptr_eq(&known_web_font.font_face_rule_entry, web_font))
     }
 
+    /// Record the outcome of the existing stylesheet load for its DOM FontFace.
+    /// A replaced rule must never receive the result of its predecessor.
+    fn record_stylesheet_font_completion(
+        &self,
+        rule: &ServoArc<FontFaceRuleInfo>,
+        result: Option<(LowercaseFontFamilyName, FontTemplate)>,
+    ) {
+        let Some(family) = rule.descriptors.font_family.as_ref() else {
+            return;
+        };
+        let mut rules = self.known_font_face_rules.lock();
+        let Some(entry) = rules.contents.get_mut(&family.name).and_then(|entries| {
+            entries
+                .iter_mut()
+                .find(|entry| ServoArc::ptr_eq(&entry.font_face_rule_entry, rule))
+        }) else {
+            return;
+        };
+        entry.completion = Some(result.map(Box::new).ok_or(()));
+        rules.has_completions = true;
+    }
+
+    /// Drain completed CSS loads on the script thread. The lock never spans a
+    /// promise resolution, which can invoke author-defined JavaScript.
+    pub fn take_stylesheet_font_completions(
+        &self,
+    ) -> Vec<(ServoArc<FontFaceRuleInfo>, Option<(LowercaseFontFamilyName, FontTemplate)>)> {
+        let mut rules = self.known_font_face_rules.lock();
+        if !std::mem::take(&mut rules.has_completions) {
+            return Vec::new();
+        }
+        rules.contents
+            .values_mut()
+            .flatten()
+            .filter_map(|entry| {
+                let result = entry.completion.take()?;
+                Some((
+                    entry.font_face_rule_entry.clone(),
+                    result.ok().map(|template| *template),
+                ))
+            })
+            .collect()
+    }
+
     pub(crate) fn skrifa_font_cache(&self) -> &SkrifaFontCache {
         &self.skrifa_font_cache
     }
@@ -766,9 +810,13 @@ impl WebFontDownloadState {
                 self.font_context
                     .web_fonts
                     .write()
-                    .add_new_template(family_name, new_template);
+                    .add_new_template(family_name.clone(), new_template.clone());
                 self.font_context
                     .invalidate_font_groups_after_web_font_load();
+                self.font_context.record_stylesheet_font_completion(
+                    &initiator.font_face_rule,
+                    Some((family_name, new_template)),
+                );
 
                 // Note: We intentionally do not call decrement_count_of_loading_fonts_by_one here.
                 // That is handled in the callback, which avoids document.fonts.ready being resolved
@@ -787,16 +835,11 @@ impl WebFontDownloadState {
         let family_name = self.css_font_face_descriptors.family_name.clone();
         match self.initiator {
             WebFontLoadInitiator::Stylesheet(initiator) => {
-                if self
-                    .font_context
-                    .number_of_loading_web_fonts
-                    .fetch_sub(1, Ordering::SeqCst) ==
-                    1
-                {
-                    // This was the last loading font - we must inform the script thread that the load
-                    // has finished because this an opportunity to resolve document.fonts.ready.
-                    (initiator.callback)(WebFontLoadEvent::UnblockedFontReadyPromise);
-                }
+                self.font_context
+                    .record_stylesheet_font_completion(&initiator.font_face_rule, None);
+                self.font_context.decrement_count_of_loading_fonts_by_one();
+                // An individual FontFace can fail while other faces are still loading.
+                (initiator.callback)(WebFontLoadEvent::UnblockedFontReadyPromise);
             },
             WebFontLoadInitiator::Script(callback) => {
                 self.font_context.decrement_count_of_loading_fonts_by_one();
@@ -1586,12 +1629,15 @@ struct KnownFontFaceRules {
     /// Maps from a font family name to a list of `@font-face` rules declaring fonts
     /// that belong to said family.
     contents: HashMap<Atom, Vec<KnownFontFaceRule>>,
+    has_completions: bool,
 }
 
 #[derive(MallocSizeOf)]
 struct KnownFontFaceRule {
     #[conditional_malloc_size_of]
     font_face_rule_entry: ServoArc<FontFaceRuleInfo>,
+    // One result per active rule. Removing a rule also drops any undelivered result.
+    completion: Option<Result<Box<(LowercaseFontFamilyName, FontTemplate)>, ()>>,
     generation: bool,
 }
 
@@ -1729,6 +1775,7 @@ impl KnownFontFaceRules {
                     .push(font_face_rule_entry.clone());
                 known_font_faces_for_family.push(KnownFontFaceRule {
                     font_face_rule_entry,
+                    completion: None,
                     generation: self.generation,
                 });
             }

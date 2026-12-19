@@ -376,6 +376,8 @@ impl FontFace {
         let descriptors = serialize_parsed_descriptors(&font_face_rule.descriptors);
 
         let font_status_promise = Promise::new(cx, global);
+        // CSS may initiate loads without script ever observing this promise.
+        font_status_promise.set_promise_is_handled(cx);
         Some(reflect_dom_object_with_proto(
             cx,
             Box::new(Self::new_inherited_for_web_font(
@@ -393,8 +395,39 @@ impl FontFace {
     /// Mark this font face as *not* [css-connected].
     ///
     /// [css-connected]: https://drafts.csswg.org/css-font-loading/#css-connected
-    pub(crate) fn disconnect_from_css(&self) {
+    pub(crate) fn disconnect_from_css(&self, cx: &mut JSContext) {
         *self.css_font_face_rule.borrow_mut() = None;
+        if self.status.get() == FontFaceLoadStatus::Loading {
+            // Removing the stylesheet cancels this load in the font context.
+            self.status.set(FontFaceLoadStatus::Error);
+            self.font_status_promise.reject_error(cx, Error::Abort(None));
+        }
+    }
+
+    /// Settle the same promise returned by both loaded and load(). Layout has
+    /// already installed successful CSS fonts, so no second request is needed.
+    pub(super) fn complete_stylesheet_load(
+        &self,
+        cx: &mut JSContext,
+        result: Option<(LowercaseFontFamilyName, FontTemplate)>,
+    ) {
+        if self.status.get() != FontFaceLoadStatus::Loading || !self.is_css_connected() {
+            return;
+        }
+        if let Some((family, mut template)) = result {
+            // The standalone template is used only if script re-adds this
+            // face after its rule is removed.
+            template.font_face_rule = None;
+            *self.template.borrow_mut() = Some((family, template));
+            self.status.set(FontFaceLoadStatus::Loaded);
+            self.font_status_promise.resolve_native(cx, &self);
+        } else {
+            self.status.set(FontFaceLoadStatus::Error);
+            self.font_status_promise.reject_error(
+                cx,
+                Error::Network(Some("Failed to load font data".into())),
+            );
+        }
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#css-connected>
@@ -662,12 +695,12 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
         // Step 2. If font face’s [[Urls]] slot is null, or its status attribute is anything
         // other than "unloaded", return font face’s [[FontStatusPromise]] and abort these
         // steps.
-        let Some(sources) = self.urls.safe_borrow_mut(cx.no_gc()).take() else {
-            return self.font_status_promise.root(cx);
-        };
         if self.status.get() != FontFaceLoadStatus::Unloaded {
             return self.font_status_promise.root(cx);
         }
+        let Some(sources) = self.urls.safe_borrow_mut(cx.no_gc()).take() else {
+            return self.font_status_promise.root(cx);
+        };
 
         let global = self.global();
         let trusted = Trusted::new(self);

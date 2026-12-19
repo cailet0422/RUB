@@ -187,8 +187,39 @@ impl FontFaceSet {
         }
     }
 
+    /// Respond to CSS loads after layout has registered the matching DOM objects.
+    /// Snapshot the targets before resolving promises so no borrow spans script.
+    pub(crate) fn complete_stylesheet_loads(&self, cx: &mut JSContext) {
+        let results = self.global().font_context().take_stylesheet_font_completions();
+        if results.is_empty() {
+            return;
+        }
+        let entries = self.set_entries.borrow();
+        let targets: Vec<_> = results
+            .into_iter()
+            .filter_map(|(rule, result)| {
+                let face = entries
+                    .iter()
+                    .find(|face| face.is_connected_to_font_face_rule(&rule))?;
+                Some((face.as_rooted(), result))
+            })
+            .collect();
+        drop(entries);
+        for (face, result) in targets {
+            let list = if result.is_some() {
+                &self.loaded_fonts
+            } else {
+                &self.failed_fonts
+            };
+            list.safe_borrow_mut(cx.no_gc()).push(Dom::from_ref(&face));
+            face.complete_stylesheet_load(cx, result);
+        }
+    }
+
     /// Fulfill the font ready promise, returning true if it was not already fulfilled beforehand.
     pub(crate) fn fulfill_ready_promise_if_needed(&self, cx: &mut JSContext) -> bool {
+        // A synchronous failure can unblock ready before its notification arrives.
+        self.complete_stylesheet_loads(cx);
         let promise = self.promise.borrow();
         if promise.is_fulfilled() {
             return false;
@@ -326,25 +357,23 @@ impl FontFaceSet {
     /// [css-connected]: https://drafts.csswg.org/css-font-loading/#css-connected
     pub(crate) fn notify_font_face_rules_removed(
         &self,
+        cx: &mut JSContext,
         removed_font_face_rules: &[ServoArc<FontFaceRuleInfo>],
     ) {
-        let entries = self.set_entries.borrow_mut();
-        for removed_font_face_rule in removed_font_face_rules {
-            let Some(matching_font_face_object) = entries
-                .iter()
-                .find(|entry| entry.is_connected_to_font_face_rule(removed_font_face_rule))
-            else {
-                if cfg!(debug_assertions) {
-                    unreachable!("Removed @font-face that was not previously present");
-                }
-                log::warn!("Removed @font-face that was not previously present");
-                continue;
-            };
-
-            // https://drafts.csswg.org/css-font-loading/#font-face-css-connection:
-            // > If a @font-face rule is removed from the document, its corresponding FontFace object is no longer CSS-connected.
-            // > The connection is not restorable by any means.
-            matching_font_face_object.disconnect_from_css();
+        let removed: Vec<_> = self
+            .set_entries
+            .safe_borrow_mut(cx.no_gc())
+            .extract_if(.., |face| {
+                removed_font_face_rules
+                    .iter()
+                    .any(|rule| face.is_connected_to_font_face_rule(rule))
+            })
+            .map(|face| face.as_rooted())
+            .collect();
+        // https://drafts.csswg.org/css-font-loading/#font-face-css-connection
+        // Re-adding a rule must create a fresh CSS-connected FontFace.
+        for face in removed {
+            face.disconnect_from_css(cx);
         }
     }
 
@@ -522,9 +551,10 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
 
         // Step 1. Remove all non-CSS-connected items from the FontFaceSet’s set entries,
         // its [[LoadedFonts]] list, and its [[FailedFonts]] list.
-        self.set_entries.safe_borrow_mut(cx.no_gc()).clear();
-        self.loaded_fonts.safe_borrow_mut(cx.no_gc()).clear();
-        self.failed_fonts.safe_borrow_mut(cx.no_gc()).clear();
+        for list in [&self.set_entries, &self.loaded_fonts, &self.failed_fonts] {
+            list.safe_borrow_mut(cx.no_gc())
+                .retain(|face| face.is_css_connected());
+        }
 
         // Step 2. If the FontFaceSet’s [[LoadingFonts]] list is non-empty, remove all items from it,
         // then switch the FontFaceSet to loaded.

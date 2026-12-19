@@ -4121,7 +4121,7 @@ impl Window {
         let document = self.Document();
         let fonts = document.Fonts(cx);
         if !changed_web_fonts.removed_font_faces.is_empty() {
-            fonts.notify_font_face_rules_removed(&changed_web_fonts.removed_font_faces);
+            fonts.notify_font_face_rules_removed(cx, &changed_web_fonts.removed_font_faces);
         }
 
         if !changed_web_fonts.removed_font_faces.is_empty() ||

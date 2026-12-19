@@ -1881,11 +1881,12 @@ impl ScriptThread {
                 self.handle_webdriver_msg(cx, pipeline_id, msg)
             },
             ScriptThreadMessage::WebFontLoadFinished(pipeline_id, event) => {
-                // If the font load did not succeed then this message only serves to bump the script thread
-                // so it attempts to resolve the document.fonts.ready promise. This happens as a result
-                // of processing this message, so there's nothing more to do.
                 if event == WebFontLoadEvent::LoadedSuccessfully {
-                    self.handle_web_font_loaded(cx.no_gc(), pipeline_id)
+                    self.handle_web_font_loaded(cx.no_gc(), pipeline_id);
+                }
+                let document = self.documents.borrow().find_document(pipeline_id);
+                if let Some(document) = document {
+                    document.Fonts(cx).complete_stylesheet_loads(cx);
                 }
             },
             ScriptThreadMessage::IFrameLoadFinished {

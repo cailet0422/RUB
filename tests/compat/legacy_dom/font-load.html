@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS-connected font load promises and events</title>
+<body>
+<div style="font: 20px GoodSquare">X</div>
+<div style="font: 20px BrokenSquare">X</div>
+<script>
+"use strict";
+// Original test font. Its X is a 500 by 650 unit rectangle on a 1000 unit em.
+const good = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBETGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhyR+Bl8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQC/+wTSAAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const bad = "url(data:font/woff;base64,AAECAwQ=)";
+const rows = [];
+function check(label, ok, message = "") {
+  rows.push([label, ok ? 0 : 1, message]);
+}
+function timeout(ms) {
+  return new Promise(resolve => setTimeout(() => resolve(null), ms));
+}
+async function run() {
+  const fonts = document.fonts;
+  await fonts.ready;
+  const done = [], errors = [];
+  fonts.addEventListener("loadingdone", e => done.push(...e.fontfaces));
+  fonts.addEventListener("loadingerror", e => errors.push(...e.fontfaces));
+  const sheet = document.createElement("style");
+  sheet.textContent =
+    "@font-face{font-family:GoodSquare;src:" + good + "}" +
+    "@font-face{font-family:BrokenSquare;src:" + bad + "}";
+  document.head.append(sheet);
+  document.body.offsetWidth;
+  const all = [...fonts];
+  const a = all.find(f => f.family === "GoodSquare");
+  const b = all.find(f => f.family === "BrokenSquare");
+  check("both faces are observable after a style flush", a && b && a !== b);
+  const started = performance.now();
+  const promises = [a, b].map(face => face.load());
+  check("load and loaded return a stable promise",
+    a.loaded === promises[0] && a.load() === promises[0] &&
+    b.loaded === promises[1] && b.load() === promises[1]);
+  const outcomes = await Promise.race([Promise.allSettled(promises), timeout(4000)]);
+  check("success and failure settle without extra requests", outcomes,
+    JSON.stringify({elapsedMs: performance.now() - started}));
+  check("valid data resolves to the original face",
+    outcomes?.[0].status === "fulfilled" && outcomes[0].value === a && a.status === "loaded");
+  check("malformed data rejects with NetworkError",
+    outcomes?.[1].status === "rejected" && outcomes[1].reason.name === "NetworkError" &&
+    b.status === "error");
+  await Promise.race([fonts.ready, timeout(1000)]);
+  await timeout(75);
+  check("the set finishes after mixed outcomes", fonts.status === "loaded");
+  check("loadingdone contains the CSS face that succeeded",
+    done.filter(face => face === a).length === 1 && !done.includes(b));
+  check("loadingerror contains the CSS face that failed",
+    errors.filter(face => face === b).length === 1 && !errors.includes(a));
+  fonts.clear();
+  check("clear retains CSS-connected entries", fonts.has(a) && fonts.has(b));
+  check("individual CSS-connected entries cannot be deleted", !fonts.delete(a));
+  sheet.remove();
+  document.body.offsetWidth;
+  check("removing the rule disconnects the original faces", !fonts.has(a) && !fonts.has(b));
+  check("settled promises survive disconnection", a.loaded === promises[0] &&
+    b.loaded === promises[1] && a.status === "loaded" && b.status === "error");
+  sheet.textContent = "@font-face{font-family:GoodSquare;src:" + good + "}";
+  document.head.append(sheet);
+  const fresh = [...fonts].find(face => face.family === "GoodSquare");
+  check("reinsertion creates a fresh face", fresh && fresh !== a);
+  const loaded = await Promise.race([fresh.load().catch(e => String(e)), timeout(3500)]);
+  check("the replacement face settles independently", loaded === fresh && fresh.status === "loaded", String(loaded) + " " + fresh.status);
+}
+run().catch(e => check("completed without an unexpected exception", false, String(e)))
+  .finally(() => parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin));
+</script>
