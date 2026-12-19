@@ -14,6 +14,7 @@ use webrender_api::BorderRadius;
 use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSize};
 
 use super::distance::{LIMIT, Path};
+use crate::display_list::corners;
 use crate::display_list::{
     compute_shape_radius_for_circle, compute_shape_radius_for_ellipse, normalize_radii,
 };
@@ -102,7 +103,12 @@ fn ellipse(path: &mut Path, center: Point, size: LayoutSize) -> Option<()> {
 }
 
 /// Start to the right of the upper-left corner and walk clockwise.
-pub(super) fn rectangle(path: &mut Path, rect: LayoutRect, mut radii: BorderRadius) -> Option<()> {
+pub(super) fn rectangle(
+    path: &mut Path,
+    rect: LayoutRect,
+    mut radii: BorderRadius,
+    shapes: corners::Shapes,
+) -> Option<()> {
     normalize_radii(&rect, &mut radii);
     let x0 = rect.min.x as f64;
     let y0 = rect.min.y as f64;
@@ -111,23 +117,45 @@ pub(super) fn rectangle(path: &mut Path, rect: LayoutRect, mut radii: BorderRadi
     if x0 > x1 || y0 > y1 {
         return None;
     }
-    let start = Point::new(x0 + radii.top_left.width as f64, y0);
+    let start = if shapes[0] >= 12. || radii.top_left.height <= 0. {
+        Point::new(x0, y0)
+    } else {
+        Point::new(x0 + radii.top_left.width as f64, y0)
+    };
     path.move_to(start);
-    for (at, size, sx, sy, rotation) in [
-        (Point::new(x1, y0), radii.top_right, -1., 1., -FRAC_PI_2),
-        (Point::new(x1, y1), radii.bottom_right, -1., -1., 0.),
-        (Point::new(x0, y1), radii.bottom_left, 1., -1., FRAC_PI_2),
-        (Point::new(x0, y0), radii.top_left, 1., 1., PI),
+    for (at, size, sx, sy, rotation, i) in [
+        (Point::new(x1, y0), radii.top_right, -1., 1., -FRAC_PI_2, 1),
+        (Point::new(x1, y1), radii.bottom_right, -1., -1., 0., 2),
+        (Point::new(x0, y1), radii.bottom_left, 1., -1., FRAC_PI_2, 3),
+        (Point::new(x0, y0), radii.top_left, 1., 1., PI, 0),
     ] {
-        if size.width <= 0. || size.height <= 0. {
+        let k = shapes[i];
+        if size.width <= 0. || size.height <= 0. || k >= 12. {
             path.line_to(at)?;
             continue;
         }
         let r = Vec2::new(size.width as f64, size.height as f64);
-        let center = at + Vec2::new(sx * r.x, sy * r.y);
-        let arc = Arc::new(center, r, rotation, FRAC_PI_2, 0.);
-        path.line_to(arc.eval(0.))?;
-        path.arc(arc)?;
+        let delta = Vec2::new(sx * r.x, sy * r.y);
+        let corner_point = |(x, y): (f32, f32)| {
+            let (dx, dy) = if i % 2 == 0 { (x, y) } else { (y, x) };
+            at + Vec2::new(delta.x * dx as f64, delta.y * dy as f64)
+        };
+        path.line_to(corner_point((0., 1.)))?;
+        match k {
+            1. => path.arc(Arc::new(at + delta, r, rotation, FRAC_PI_2, 0.))?,
+            -1. => path.arc(Arc::new(at, r, rotation - FRAC_PI_2, -FRAC_PI_2, 0.))?,
+            0. => path.line_to(corner_point((1., 0.)))?,
+            _ if k <= -12. => {
+                path.line_to(at + delta)?;
+                path.line_to(corner_point((1., 0.)))?;
+            }
+            _ => {
+                // Match the superellipse used for clipping and hit testing.
+                for step in 1..=corners::SEGMENTS {
+                    path.line_to(corner_point(corners::sample(k, step)))?;
+                }
+            }
+        }
     }
     path.line_to(start)?;
     path.closed = true;
@@ -207,6 +235,7 @@ pub(super) fn outline(
                     bottom_left: corner(&inset.round.bottom_left),
                     bottom_right: corner(&inset.round.bottom_right),
                 },
+                [1.; 4],
             )?;
         }
         BasicShape::PathOrShape(value) => {

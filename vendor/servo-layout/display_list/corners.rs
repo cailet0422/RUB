@@ -13,12 +13,12 @@ use webrender_api::{
 use super::clip::{Clip, ClipId, StackingContextTreeClipStore, StoredCorners};
 use super::{BoxFragment, DisplayListBuilder};
 
-pub(super) type Shapes = [f32; 4];
+pub(crate) type Shapes = [f32; 4];
 const MAX_PIECES: usize = 4096;
-const SEGMENTS: usize = 16;
+pub(crate) const SEGMENTS: usize = 16;
 
 #[inline]
-fn custom_shapes(style: &ComputedValues) -> Option<Shapes> {
+pub(crate) fn custom_shapes(style: &ComputedValues) -> Option<Shapes> {
     let b = style.get_border();
     let shapes = [
         b.corner_top_left_shape.k,
@@ -124,7 +124,7 @@ impl StackingContextTreeClipStore {
 // Parameterize a quadrant by intersecting a ray with its unit superellipse.
 // Dividing by the larger component avoids underflow for near-square shapes.
 // Negative K reflects the positive corner, as in CSS Borders Level 4.
-fn sample(k: f32, step: usize) -> (f32, f32) {
+pub(crate) fn sample(k: f32, step: usize) -> (f32, f32) {
     let t = step as f32 / SEGMENTS as f32;
     let (a, b) = (1.0 - t, t);
     let n = k.abs().exp2();

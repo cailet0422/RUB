@@ -110,7 +110,11 @@ pub(crate) fn transform(
         Some(OffsetPathFunction::Url(_)) => return None,
         None => {
             let mut path = distance::Path::default();
-            geometry::rectangle(&mut path, local, reference.radii(rect))?;
+            let shapes = reference
+                .parent
+                .and_then(|p| crate::display_list::corners::custom_shapes(&p.style()))
+                .unwrap_or([1.; 4]);
+            geometry::rectangle(&mut path, local, reference.radii(rect), shapes)?;
             geometry::follow(path, distance)?
         }
     };

@@ -13,7 +13,7 @@ python3 -B tests/compat/layout/run.py target/release/rub --extended --json /tmp/
 ```
 
 The default suite has 130 checks. Pass `--extended` to either browser to
-include 144 more geometry and mutation checks and 12 more screenshot checks.
+include 149 more geometry and mutation checks and 12 more screenshot checks.
 The motion path checks exercise curve length, tangent direction, disconnected
 subpaths, anchors, transform order, hit testing, animation and scroll overflow.
 These cover subgrid line limits and alignment, large gaps, the last-baseline

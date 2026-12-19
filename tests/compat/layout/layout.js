@@ -145,6 +145,16 @@ function motionPaths() {
     sample("motion." + name, [expected,expected - 130,10,20], () =>
       measure(name,"50%","","border:4px solid;padding:6px"));
   }
+  for (const [shape, expected] of [
+    ["bevel",[70,20,10,10]], ["square",[45,-5,10,10]],
+    ["scoop",[95 - 50*Math.SQRT1_2,-5 + 50*Math.SQRT1_2,10,10]],
+    ["round",[45 + 50*Math.SQRT1_2,45 - 50*Math.SQRT1_2,10,10]],
+    ["notch",[45,45,10,10]],
+  ]) {
+    sample("motion.corner-" + shape, expected, () => measure("border-box","12.5%",
+      "width:10px;offset-rotate:0deg;offset-anchor:center",
+      "width:100px;height:100px;border-radius:50px;corner-shape:" + shape));
+  }
   sample("motion.transform-order", [63,204,10,40], () =>
     measure("path('M0 0H100')","50%","translate:43px 24px;rotate:90deg;scale:2 1;transform:translateX(20px)"));
   sample("motion.dynamic-distance", [40,130,40], () => {

@@ -74,7 +74,7 @@ mod background;
 mod clip;
 pub(crate) use clip::{compute_shape_radius_for_circle, compute_shape_radius_for_ellipse};
 mod conversions;
-mod corners;
+pub(crate) mod corners;
 mod gradient;
 mod hit_test;
 mod mask;
