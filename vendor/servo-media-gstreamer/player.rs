@@ -125,6 +125,8 @@ impl AsRef<[f32]> for GStreamerAudioChunk {
 enum PlayerSource {
     Seekable(ServoSrc),
     Stream(ServoMediaStreamSrc),
+    #[cfg(feature = "mse")]
+    MediaSource(crate::mse::Source),
 }
 
 impl MallocSizeOf for PlayerSource {
@@ -142,6 +144,9 @@ struct PlayerInner {
     signal_adapter: gstreamer_play::PlaySignalAdapter,
     #[ignore_malloc_size_of = "GLib main context supplied by GstPlay"]
     play_context: Option<mpsc::Receiver<glib::MainContext>>,
+    #[cfg(feature = "mse")]
+    #[ignore_malloc_size_of = "Volume filter owned by playbin"]
+    mse_volume: Option<gstreamer::Element>,
     source: Option<PlayerSource>,
     #[ignore_malloc_size_of = "External Type"]
     video_sink: gstreamer_app::AppSink,
@@ -193,6 +198,11 @@ impl PlayerInner {
         }
 
         self.muted.set(muted);
+        #[cfg(feature = "mse")]
+        if let Some(filter) = &self.mse_volume {
+            filter.set_property("mute", muted);
+            return Ok(());
+        }
         self.player.set_mute(muted);
         Ok(())
     }
@@ -202,7 +212,7 @@ impl PlayerInner {
     }
 
     pub fn set_playback_rate(&mut self, playback_rate: f64) -> Result<(), PlayerError> {
-        if self.stream_type != StreamType::Seekable {
+        if self.stream_type == StreamType::Stream {
             return Err(PlayerError::NonSeekableStream);
         }
 
@@ -282,7 +292,7 @@ impl PlayerInner {
     }
 
     pub fn seek(&mut self, time: f64) -> Result<(), PlayerError> {
-        if self.stream_type != StreamType::Seekable {
+        if self.stream_type == StreamType::Stream {
             return Err(PlayerError::NonSeekableStream);
         }
         if let Some(ref metadata) = self.last_metadata &&
@@ -305,6 +315,11 @@ impl PlayerInner {
         }
 
         self.volume.set(volume);
+        #[cfg(feature = "mse")]
+        if let Some(filter) = &self.mse_volume {
+            filter.set_property("volume", volume);
+            return Ok(());
+        }
         self.player.set_volume(volume);
         Ok(())
     }
@@ -601,6 +616,30 @@ impl GStreamerPlayer {
             pipeline.set_property_from_value("flags", &flags);
         }
 
+        // The two appsrc streaming threads can negotiate independently.
+        // With playbin's built-in soft volume, its playsink notification
+        // and GstPlay's stream selection can lock playsink and playbin in
+        // opposite order during initial preroll. Use a dedicated volume
+        // element and the existing MSE queues for these streams.
+        #[cfg(feature = "mse")]
+        let mse_volume = if matches!(self.stream_type, StreamType::MediaSource(_)) {
+            let flags = pipeline.property_value("flags");
+            if let Some(class) = glib::FlagsClass::with_type(flags.type_())
+                && let Ok(flags) = class.unset_by_nick(flags, "soft-volume")
+                && let Ok(flags) = class.unset_by_nick(flags, "buffering")
+            {
+                pipeline.set_property_from_value("flags", &flags);
+            } else {
+                return Err(PlayerError::Backend("Cannot configure MediaSource playback".into()));
+            }
+            let filter = gstreamer::ElementFactory::make("volume")
+                .build().map_err(|e| PlayerError::Backend(e.to_string()))?;
+            pipeline.set_property("audio-filter", &filter);
+            Some(filter)
+        } else {
+            None
+        };
+
         // Set max size for the player buffer.
         pipeline.set_property("buffer-size", MAX_BUFFER_SIZE);
         pipeline.set_property("buffer-duration", BUFFER_DURATION_NS);
@@ -674,6 +713,8 @@ impl GStreamerPlayer {
         // The estimated version for the fix is 1.14.5 / 1.15.1.
         // https://github.com/servo/servo/issues/22010#issuecomment-432599657
         let uri = match self.stream_type {
+            #[cfg(feature = "mse")]
+            StreamType::MediaSource(_) => "rubmse://stream".to_value(),
             StreamType::Stream => {
                 register_servo_media_stream_src().map_err(|error| {
                     PlayerError::Backend(format!(
@@ -700,6 +741,8 @@ impl GStreamerPlayer {
             player,
             signal_adapter: signal_adapter.clone(),
             play_context: Some(play_context),
+            #[cfg(feature = "mse")]
+            mse_volume,
             source: None,
             video_sink,
             input_size: 0,
@@ -931,6 +974,18 @@ impl GStreamerPlayer {
                 let inner_clone = weak_inner.upgrade()?;
                 let mut inner = inner_clone.lock().unwrap();
                 let source = match inner.stream_type {
+                    #[cfg(feature = "mse")]
+                    StreamType::MediaSource(id) => {
+                        let sender = sender.clone();
+                        let bound = crate::mse::MediaSource::bind(id, source);
+                        is_ready_clone.call_once(|| {
+                            let result = bound.as_ref().map(|_| ()).map_err(|e| {
+                                PlayerError::Backend(format!("Media source setup failed: {e:?}"))
+                            });
+                            let _ = notify!(sender, result);
+                        });
+                        PlayerSource::MediaSource(bound.ok()?)
+                    },
                     StreamType::Seekable => {
                         let servosrc = source
                             .dynamic_cast::<ServoSrc>()

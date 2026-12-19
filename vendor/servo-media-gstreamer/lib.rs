@@ -8,6 +8,8 @@ pub mod audio_stream_reader;
 mod datachannel;
 pub mod media_stream;
 mod media_stream_source;
+#[cfg(feature = "mse")]
+pub mod mse;
 pub mod player;
 mod registry_scanner;
 mod render;

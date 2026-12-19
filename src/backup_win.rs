@@ -108,7 +108,7 @@ impl App {
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let job_path = dir.join("job.json");
         fs::write(&job_path, serde_json::to_vec(&job).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        let mut child = Command::new(crate::util::app_exe().map_err(|e| e.to_string())?)
             .arg("--profile-backup-job").arg(&job_path).spawn().map_err(|e| e.to_string())?;
         let deadline = Instant::now() + Duration::from_secs(8);
         while !dir.join("ready").is_file() {
@@ -199,7 +199,7 @@ pub fn run_helper(args: &[String]) -> bool {
     let _ = fs::remove_file(&path);
     let _ = fs::remove_file(dir.join("ready"));
     let _ = fs::remove_dir(dir);
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = crate::util::app_exe() {
         if let Ok(mut browser) = Command::new(&exe).arg("--restore").spawn() {
             let deadline = Instant::now() + Duration::from_secs(30);
             while instance::owner_for(&job.profile) != Some(browser.id()) {

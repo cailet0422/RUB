@@ -13,6 +13,7 @@ rub --media-info --no-hw-accel
 
 Windows에서 콘솔 출력이 보이지 않으면 PowerShell에서 `.\rub.exe --media-info --output media.json`으로 저장한 뒤 `Get-Content .\media.json`으로 확인하세요. 이미 있는 파일을 덮어쓰지 않으므로 새 파일 이름을 지정합니다. 이 명령은 저장된 설정을 바꾸지 않습니다. 앱의 하드웨어 가속 설정을 바꾸면 모든 RUB 창을 닫고 다시 실행하세요.
 
+- `optionalFeatures.mediaSource`와 `optionalFeatures.webCodecs`는 컴파일된 웹 API를 표시합니다. 특정 사이트나 미디어 파일의 재생 성공 여부는 별도로 확인하세요.
 - `version`은 GStreamer 런타임 버전입니다. `missingElements`에 표시된 구성 요소가 없으면 해당 형식의 재생이 실패할 수 있습니다.
 - `codecs[].decoders`에는 등록된 디코더, 플러그인 이름, 하드웨어 분류와 우선순위가 표시됩니다. `parsers`는 비트스트림을 분석하는 후보 목록입니다.
 - `types[].canPlayType`은 실제 웹뷰와 같은 MIME 검사의 결과입니다. `probably`는 해당 형식의 디코더와 필요한 컨테이너 처리가 등록된 경우, `maybe`는 코덱을 지정하지 않은 형식을 인식한 경우에 표시됩니다. 빈 문자열은 해당 형식을 지원한다고 응답할 수 없다는 뜻입니다. 파일의 프로필·비트 심도·해상도와 드라이버 작동 여부는 실제 재생으로 확인해야 합니다.
@@ -82,6 +83,26 @@ cargo test inline_hls_vod_and_request_policy -- --ignored --nocapture
 샘플은 [generate.sh](../tests/media/generate.sh)로 합성한 영상과 440 Hz 테스트 음입니다. 재생에는 인코더가 필요 없습니다. 다시 만들 때는 FFmpeg의 libaom, libx264, libx265, libvpx, libopus, libvorbis, libmp3lame과 VVenC의 `vvencapp`이 필요합니다.
 
 Linux에서 `python3 tests/media/stream_memory.py target/debug/rub`를 실행하면 별도 프로필과 Xvfb에서 64 Mbit/s의 9초짜리 합성 MP4를 재생합니다. FFmpeg의 libx264, Xvfb, xauth, xdotool과 `/proc` 읽기 권한이 필요합니다. 영상 전송 중 약 150 ms 간격으로 RUB 프로세스와 자식 프로세스의 메모리를 합산합니다. PSS는 공유 영역을 사용하는 프로세스 간에 분배하며 RSS 합계에는 중복이 있을 수 있습니다. 같은 환경과 빌드 설정을 사용해 비교하세요.
+
+## Media Source Extensions 실험 기능
+
+현재 베타 빌드는 `mse`와 `webcodecs` 기능을 기본으로 켭니다. 두 API를 제외하려면 `cargo build --no-default-features`를, WebCodecs만 포함하려면 `cargo build --no-default-features --features webcodecs`를 사용하세요.
+
+`mse` 기능이 있는 빌드에서는 창의 JavaScript에서 `MediaSource`, `SourceBuffer`, `SourceBufferList`를 사용할 수 있습니다. 네이티브 GStreamer 디먹서가 압축된 영상과 음성 샘플을 추출합니다. Rust 코드가 샘플의 시간과 메모리를 관리하고 기존 플레이어의 같은 시계에 맞춰 재생합니다. 별도 `gstreamer-mse` 라이브러리는 필요 없습니다.
+
+Windows와 Linux에서 GStreamer 전체 설치와 FFmpeg 7.1 이상, Python 3을 준비하세요. `gst-inspect-1.0 volume`, `gst-inspect-1.0 appsrc`, `gst-inspect-1.0 qtdemux`, `gst-inspect-1.0 matroskademux`가 모두 성공해야 합니다. 위의 설치 검사 스크립트는 RUB의 선택 기능에 맞춰 추가 플러그인도 검사합니다.
+
+```sh
+cargo build --features mse
+cargo test --features mse inline_media_source -- --ignored --nocapture
+```
+
+직접 검사하려면 `python3 -B tests/media/mse.py --once`를 실행하고 이 기능을 켠 RUB에서 [MediaSource 검사](http://127.0.0.1:8768/)를 엽니다. 이 페이지는 기존 Blob URL 읽기와 객체 URL 취소, 부분 입력, 버퍼 중단 및 제거, 시간 오프셋과 입력 구간, AV1 영상과 별도 AAC 음성, HEVC와 VVC의 분할 MP4, VP9·Opus WebM, 탐색 및 페이지의 `media-src` 차단 정책을 검사합니다. 성공하면 제목이 `RUB MSE PASS`로 바뀝니다.
+
+- 이 기능은 같은 문서의 객체 URL 또는 `srcObject`로 연결한 암호화되지 않은 분할 MP4와 WebM을 대상으로 합니다. JavaScript가 미디어 조각을 요청하며 네트워크에는 기존 Fetch 정책이 적용됩니다. 전용 워커 생성, 다른 문서로 핸들 전달, DRM, 자동 화질 선택은 구현하지 않았습니다.
+- 한 번에 하나의 영상 트랙과 하나의 음성 트랙을 처리합니다. 첫 초기화 조각을 보내기 전에 필요한 소스 버퍼를 모두 추가하세요. 플레이어가 트랙을 연결한 뒤에는 이 소스에서 다른 버퍼를 추가할 수 없습니다. `abort()` 또는 `changeType()` 다음에는 초기화 조각부터 다시 보내세요. 재생 중 코덱을 바꾸는 경우, 이미 디코더에 전달된 구간을 제거하는 경우, 스트림이 끝난 뒤 다시 데이터를 추가하는 경우에는 동작이 제한될 수 있습니다.
+- 한 번의 입력은 최대 16 MiB입니다. 연결된 소스 한 개당 압축 샘플 메모리 48 MiB, 샘플 65,536개, 소스 버퍼 2개로 제한합니다. 동시에 연결할 수 있는 소스는 프로세스당 8개입니다. 긴 방송에서는 재생이 끝난 구간을 `SourceBuffer.remove()`로 해제해야 할 수 있습니다. 디코더와 화면 버퍼는 이 용량에 포함되지 않습니다.
+- 하드웨어 가속과 Windows용 플러그인은 실제 장치에서 따로 확인해야 합니다. 이 검사는 암호화된 스트리밍 서비스나 모든 MPEG-DASH 플레이어의 호환성을 보장하지 않습니다.
 
 ## 지원 범위
 

@@ -5,7 +5,11 @@
 // https://html.spec.whatwg.org/multipage/#htmlmediaelement
 
 enum CanPlayTypeResult { "" /* empty string */, "maybe", "probably" };
-typedef (MediaStream /*or MediaSource */ or Blob) MediaProvider;
+typedef (MediaStream
+    // skip-unless CARGO_FEATURE_MSE begin
+    or MediaSource
+    // skip-unless CARGO_FEATURE_MSE end
+    or Blob) MediaProvider;
 
 [Exposed=Window, Abstract]
 interface HTMLMediaElement : HTMLElement {

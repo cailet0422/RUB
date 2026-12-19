@@ -824,32 +824,122 @@
   }
 
   let UP = null, DEF = null, sysCard = null;
+  function downloadStatus(u) {
+    const percent = Math.round(Math.max(0, Math.min(1, u.progress || 0)) * 100);
+    return t("up_downloading") + " · " + percent + "%";
+  }
+
+  function updateRows(card, u) {
+    // Build identity and the selected update feed can legitimately differ.
+    const build = u.buildChannel || "beta";
+    const channel = u.channel || S.update_channel || build;
+    const switching = build !== channel;
+    const pending = u.state === "downloading" || u.state === "ready";
+    const keywords = "update version channel stable beta servo 업데이트 버전 채널 안정판 베타 更新 チャンネル 安定版 ベータ";
+    const current = [t("up_current"), "v" + (u.current || ST.version || ""), t("up_" + build)].join(" · ");
+    if (ST.private) {
+      const note = document.createElement("div");
+      note.className = "set-row update-row";
+      note.dataset.kw = keywords;
+      note.innerHTML = '<div class="lbl"><b></b><small></small></div>';
+      note.querySelector("b").textContent = current;
+      note.querySelector("small").textContent = t("up_private");
+      card.append(note);
+      return;
+    }
+    const channelRow = document.createElement("div");
+    channelRow.className = "set-row update-row";
+    channelRow.dataset.kw = keywords;
+    channelRow.innerHTML = `<div class="lbl"><b></b><small id="channel-hint"></small></div><div class="seg" role="group"></div>`;
+    channelRow.querySelector("b").textContent = t("up_channel");
+    const hint = channelRow.querySelector("small");
+    const engine = ST.os === "windows" ? "WebView2" : "WebKitGTK";
+    if (channel === "beta") {
+      hint.textContent = t("up_beta_hint") + " " + t("up_profile_hint", { engine });
+    } else {
+      hint.textContent = t(switching ? "up_switch_stable" : "up_stable_hint");
+    }
+    if (!u.installing) {
+      if (switching && u.state === "ready") {
+        hint.textContent += " " + t("up_switch_ready", { action: t("up_restart_" + channel) });
+      } else if (switching && u.state === "available") {
+        hint.textContent += " " + t("up_switch_download");
+      }
+      if (pending) hint.textContent += " " + t("up_switch_cancel");
+    }
+    const group = channelRow.querySelector(".seg");
+    group.setAttribute("aria-label", t("up_channel"));
+    for (const target of ["stable", "beta"]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = t("up_" + target);
+      button.classList.toggle("on", target === channel);
+      button.setAttribute("aria-pressed", String(target === channel));
+      button.setAttribute("aria-describedby", "channel-hint");
+      button.dataset.channel = target;
+      button.disabled = !!u.installing;
+      button.onclick = () => {
+        if (target === channel || u.installing) return;
+        // Drop the previous feed's action immediately. The host checks the
+        // chosen channel and publishes its status through the update event.
+        UP = { current: u.current, buildChannel: build, channel: target, state: "checking", enabled: u.enabled };
+        set({ update_channel: target });
+        system(card);
+        applySearch();
+      };
+      group.append(button);
+    }
+    card.append(channelRow);
+
+    const version = document.createElement("div");
+    version.className = "set-row update-row update-version";
+    version.dataset.kw = keywords;
+    version.innerHTML = `<div class="lbl"><b></b><small role="status"></small></div><div class="ctl"></div>`;
+    version.querySelector("b").textContent = current;
+    const available = t(switching ? "up_target" : "up_available");
+    const release = [t("up_" + channel), u.latest && "v" + u.latest].filter(Boolean).join(" · ");
+    const state = {
+      checking: t("up_checking"),
+      uptodate: switching ? t("up_no_target", { channel: t("up_" + channel) }) : t("up_uptodate"),
+      available: available + " · " + release,
+      downloading: downloadStatus(u),
+      ready: t("up_ready") + " · " + release,
+      manual: [available, release, t("up_manual_d")].join(" · "),
+      error: [t("up_error"), u.error].filter(Boolean).join(" · "),
+    }[u.state] || (u.enabled === false ? t("up_dev") : "");
+    version.querySelector("small").textContent = u.installing ? t("up_verifying") : state;
+    const action = (label, command, primary = false) => {
+      const button = document.createElement("button");
+      button.className = "btn sm" + (primary ? " primary" : "");
+      button.textContent = t(label);
+      button.disabled = !!u.installing;
+      button.onclick = () => {
+        if (button.disabled || !button.isConnected) return;
+        // Avoid duplicate requests while the next host status is in flight.
+        button.disabled = true;
+        BRRR.send(command);
+        if (command === "update_page") button.disabled = false;
+      };
+      version.querySelector(".ctl").append(button);
+      return button;
+    };
+    if (u.state === "ready") action(switching ? "up_restart_" + channel : "up_restart_long", "update_restart", true);
+    else if (u.state === "available") action(switching ? "up_download_" + channel : "up_download", "update_download", true);
+    else if (u.state === "manual") action("up_page", "update_page", true);
+    action("up_check", "update_check").disabled = !!u.installing || u.state === "checking" || pending;
+    card.append(version);
+    const auto = row({ type: "switch", key: "auto_update", label: "up_auto", desc: "up_auto_d", kw: "auto update 자동 업데이트" });
+    auto.querySelector("input").disabled = !!u.installing;
+    auto.querySelector("input").setAttribute("aria-label", t("up_auto"));
+    card.append(auto);
+  }
+
   function system(card) {
     sysCard = card;
+    const focusedChannel = card.contains(document.activeElement) && document.activeElement.dataset.channel;
     card.innerHTML = "";
-    const u = UP || {};
-    // version + update
-    const r1 = document.createElement("div");
-    r1.className = "set-row";
-    r1.dataset.kw = "update version 업데이트 버전";
-    r1.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
-    r1.querySelector("b").textContent = `${t("up_current")} · v${u.current || ST.version || ""}`;
-    const st = {
-      checking: t("up_checking"), uptodate: t("up_uptodate"), available: `${t("up_available")} · v${u.latest}`,
-      downloading: `${t("up_downloading")} · ${Math.round((u.progress || 0) * 100)}%`, ready: `${t("up_ready")} · v${u.latest}`,
-      manual: `${t("up_available")} · v${u.latest} — ${t("up_manual_d")}`, error: `${t("up_error")}: ${u.error || ""}`,
-    }[u.state] || (u.enabled === false ? t("up_dev") : "");
-    r1.querySelector("small").textContent = st;
-    const ctl = r1.querySelector(".ctl");
-    const btn = (label, fn, primary) => { const b = document.createElement("button"); b.className = "btn sm" + (primary ? " primary" : ""); b.textContent = t(label); b.onclick = fn; ctl.append(b); return b; };
-    if (u.state === "ready") btn("up_restart_long", () => BRRR.send("update_restart"), true);
-    else if (u.state === "available") btn("up_download", () => BRRR.send("update_download"), true);
-    else if (u.state === "manual") btn("up_page", () => BRRR.send("update_page"), true);
-    const c = btn("up_check", async () => { UP = await BRRR.call("update_check"); system(card); applySearch(); });
-    c.disabled = u.state === "checking" || u.state === "downloading";
-    card.append(r1);
-    const r2 = row({ type: "switch", key: "auto_update", label: "up_auto", desc: "up_auto_d", kw: "auto update 자동 업데이트" });
-    card.append(r2);
+    updateRows(card, UP || {});
+    if (focusedChannel) card.querySelector('[data-channel="' + focusedChannel + '"]')?.focus();
     // default browser
     const r3 = document.createElement("div");
     r3.className = "set-row";
@@ -857,7 +947,7 @@
     r3.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
     r3.querySelector("b").textContent = t("db_title");
     const isDef = DEF && DEF.isDefault;
-    r3.querySelector("small").textContent = isDef ? t("db_is") : `${t("db_not")} · ${t("db_hint")}`;
+    r3.querySelector("small").textContent = isDef ? t("db_is") : ST.os === "windows" ? `${t("db_not")} · ${t("db_hint")}` : t("db_not");
     if (!isDef) {
       const b = document.createElement("button");
       b.className = "btn sm primary";
@@ -880,7 +970,28 @@
     }
     card.append(r3);
   }
-  BRRR.on("update", (u) => { UP = u; if (sysCard) { system(sysCard); applySearch(); } });
+
+  BRRR.on("update", (u) => {
+    if (ST.private) return;
+    const prev = UP;
+    UP = u;
+    if (!sysCard) return;
+    // Keep the channel selector usable while chunks arrive. Replacing a
+    // button between pointer down and up can otherwise swallow cancellation.
+    if (prev?.state === "downloading" && u.state === "downloading" &&
+        !prev.installing && !u.installing && prev.channel === u.channel) {
+      const label = sysCard.querySelector(".update-version small");
+      const text = downloadStatus(u);
+      if (label && label.textContent !== text) {
+        delete label.dataset.orig;
+        label.textContent = text;
+        if ($("q").value) applySearch();
+      }
+      return;
+    }
+    system(sysCard);
+    applySearch();
+  });
 
   async function refreshTools() {
     const r = await BRRR.call("detect_tools");
@@ -1171,7 +1282,7 @@
   BRRR.call("get_state").then(async (st) => {
     ST = st;
     [UP, DEF, BM] = await Promise.all([
-      BRRR.call("update_status"),
+      st.private ? null : BRRR.call("update_status"),
       BRRR.call("default_status"),
       BRRR.call("get_bookmarks"),
     ]);

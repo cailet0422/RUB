@@ -32,11 +32,19 @@ fn inline_hls_vod_and_request_policy() {
     run_browser_suite("hls.py", "");
 }
 
+#[cfg(feature = "mse")]
+#[test]
+#[ignore = "run alone with Python 3, FFmpeg 7.1+, GStreamer 1.26+ and all test decoders"]
+fn inline_media_source() {
+    run_browser_suite("mse.py", "");
+}
+
 fn run_browser_suite(script: &str, entry: &str) {
     let python = std::env::var_os("PYTHON")
         .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
     let mut server = Server(
         Command::new(python)
+            .arg("-B")
             .arg(Path::new(file!()).with_file_name(script))
             .args(["--port", "0", "--once"])
             .stdout(Stdio::piped())
@@ -73,7 +81,11 @@ fn run_browser_suite(script: &str, entry: &str) {
 
     let mut frames = [0; 3];
     let mut last_pixels = Vec::new();
-    let mut phase = if script == "hls.py" { "hls" } else { "video" };
+    let mut phase = match script {
+        "hls.py" => "hls",
+        "mse.py" => "mse",
+        _ => "video",
+    };
     let mut sample = Instant::now();
     let start = Instant::now();
     loop {
@@ -99,13 +111,17 @@ fn run_browser_suite(script: &str, entry: &str) {
             }
             "RUB stream PASS" if phase == "stream" => break,
             "RUB HLS PASS" if phase == "hls" => break,
+            "RUB MSE PASS" if phase == "mse" => break,
+            "RUB MSE FAIL" => panic!("{title}"),
             "RUB media FAIL" | "RUB audio FAIL" | "RUB stream FAIL" | "RUB HLS FAIL" => {
                 panic!("{title}")
             }
             _ => {}
         }
         if sample.elapsed() >= Duration::from_millis(250)
-            && let Some(codec) = title.strip_prefix("RUB stream RUNNING ")
+            && let Some(codec) = title
+                .strip_prefix("RUB stream RUNNING ")
+                .or_else(|| title.strip_prefix("RUB MSE RUNNING "))
             && let Some(i) = ["av1", "hvc1", "vvc1"]
                 .iter()
                 .position(|&name| name == codec)
@@ -127,7 +143,7 @@ fn run_browser_suite(script: &str, entry: &str) {
         context.present();
         std::thread::sleep(Duration::from_millis(15));
     }
-    if phase == "stream" {
+    if matches!(phase, "stream" | "mse") {
         println!("Changing frames sampled from AV1, HEVC, VVC: {frames:?}");
         assert!(frames.into_iter().all(|count| count > 2));
     }

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>RUB MSE RUNNING</title>
+<style>
+body { background:#111821; color:#d6e4f0; font:16px system-ui; margin:auto; max-width:640px; padding:12px; }
+h1 { font-size:23px; }
+video { display:block; margin:12px auto; width:100%; max-width:560px; height:330px; background:#050606; }
+li { padding:3px 0; }
+.pass { color:#7aeba6 }
+.fail { color:#ffa78d }
+</style>
+<h1>MediaSource 재생 검사</h1>
+<div id="player"></div>
+<ol id="report"></ol>
+<script>
+"use strict";
+const types = {
+  av1: 'video/mp4; codecs="av01.0.00M.08"',
+  hvc1: 'video/mp4; codecs="hvc1.1.6.L30.90"',
+  vvc1: 'video/mp4; codecs="vvc1"',
+  webm: 'video/webm; codecs="vp09.00.10.08, opus"',
+  audio: 'audio/mp4; codecs="mp4a.40.2"'
+};
+function check(value, reason) {
+  if (!value) throw new Error(reason);
+}
+function throws(fn, expected) {
+  try { fn(); } catch (error) { check(error.name === expected, "예외 유형 " + error.name); return; }
+  throw new Error("예외 없음 " + expected);
+}
+function log(status, note) {
+  const row = document.createElement("li");
+  row.className = status;
+  row.textContent = note;
+  document.querySelector("#report").append(row);
+  return fetch("/" + status, { method:"POST", body:note });
+}
+function once(target, name, limit = 6000, valid = () => true) {
+  return new Promise((resolve, reject) => {
+    function finish(error) {
+      clearTimeout(timer);
+      target.removeEventListener(name, done);
+      if (name !== "error") target.removeEventListener("error", failed);
+      if (error) reject(error); else resolve();
+    }
+    function done() { if (valid()) finish(); }
+    function failed() { finish(new Error(name + " 이전 미디어 오류")); }
+    const timer = setTimeout(() => finish(new Error(name + " 시간 초과")), limit);
+    target.addEventListener(name, done);
+    if (name !== "error") target.addEventListener("error", failed);
+  });
+}
+async function fetchData(path) {
+  const response = await fetch("/" + path);
+  check(response.ok, path + " 가져오기 실패");
+  return new Uint8Array(await response.arrayBuffer());
+}
+function player() {
+  const video = document.createElement("video");
+  video.muted = true;
+  document.querySelector("#player").replaceChildren(video);
+  return video;
+}
+async function attach(direct = false) {
+  const video = player();
+  const media = new MediaSource();
+  check(media.readyState === "closed" && Number.isNaN(media.duration), "초기 상태");
+  const opened = once(media, "sourceopen");
+  if (direct) video.srcObject = media;
+  else {
+    const url = URL.createObjectURL(media);
+    video.src = url;
+    await opened;
+    URL.revokeObjectURL(url);
+  }
+  await opened;
+  check(media.readyState === "open", "소스 열기");
+  return {media, video};
+}
+async function detach({media, video}) {
+  const closed = once(media, "sourceclose");
+  video.pause();
+  video.removeAttribute("src");
+  video.srcObject = null;
+  video.load();
+  await closed;
+  check(media.readyState === "closed" && media.sourceBuffers.length === 0, "소스 정리");
+}
+async function append(sb, bytes) {
+  const order = [];
+  const event = e => order.push(e.type);
+  const names = ["updatestart","update","updateend"];
+  names.forEach(name => sb.addEventListener(name, event));
+  const ready = once(sb, "updateend");
+  sb.appendBuffer(bytes);
+  check(sb.updating, "appendBuffer 직후 상태");
+  await ready;
+  names.forEach(name => sb.removeEventListener(name, event));
+  check(!sb.updating && order.join() === names.join(), "버퍼 이벤트 순서 " + order);
+}
+async function controls() {
+  const pair = await attach(true);
+  const {media} = pair;
+  throws(() => media.addSourceBuffer("video/invalid"), "NotSupportedError");
+  const sb = media.addSourceBuffer(types.av1);
+  check(media.sourceBuffers.length === 1 && media.sourceBuffers[0] === sb, "소스 목록");
+  const init = await fetchData("av1/init");
+  const abort = once(sb, "abort");
+  const update = once(sb, "updateend");
+  sb.appendBuffer(init.subarray(0, 12));
+  throws(() => sb.appendBuffer(init), "InvalidStateError");
+  sb.abort();
+  await Promise.all([abort, update]);
+  sb.changeType(types.av1);
+  throws(() => { sb.appendWindowEnd = 0; }, "TypeError");
+  sb.mode = "segments";
+  media.duration = 6;
+  await append(sb, init.subarray(0, 11));
+  await append(sb, init.subarray(11));
+  await append(sb, await fetchData("av1/first"));
+  await append(sb, await fetchData("av1/second"));
+  check(sb.buffered.length === 1 && sb.buffered.end(0) >= 5.9, "버퍼 누적");
+  const removed = once(sb, "updateend");
+  sb.remove(1.5, 2.9);
+  await removed;
+  const r = sb.buffered;
+  check(r.length === 2 && Math.abs(r.end(0)-1.5) < .05 && Math.abs(r.start(1)-3) < .05, "구간 제거");
+  sb.changeType(types.av1);
+  sb.mode = "sequence";
+  sb.timestampOffset = 8;
+  sb.appendWindowStart = 8;
+  sb.appendWindowEnd = 9;
+  await append(sb, init);
+  await append(sb, await fetchData("av1/first"));
+  const shifted = sb.buffered;
+  check(shifted.length === 3 && Math.abs(shifted.start(2)-8) < .05 &&
+        Math.abs(shifted.end(2)-9) < .05, "시퀀스·입력 구간");
+  media.removeSourceBuffer(sb);
+  throws(() => sb.buffered, "InvalidStateError");
+  check(media.sourceBuffers.length === 0, "소스 버퍼 제거");
+  await detach(pair);
+  await log("step", "부분 입력·중단·형식 설정·구간 제거 통과");
+}
+async function playback(codec) {
+  document.title = "RUB MSE RUNNING " + codec;
+  const pair = await attach();
+  const {media,video} = pair;
+  const sb = media.addSourceBuffer(types[codec]);
+  const audio = codec === "av1" ? media.addSourceBuffer(types.audio) : null;
+  if (audio) await append(audio, await fetchData("audio"));
+  if (codec === "webm") await append(sb, await fetchData("webm"));
+  else {
+    await append(sb, await fetchData(codec + "/init"));
+    await append(sb, await fetchData(codec + "/first"));
+  }
+  check(media.activeSourceBuffers.length === (audio ? 2 : 1), "활성 버퍼 수");
+  const running = once(video, "timeupdate", 9000, () => video.currentTime >= .25);
+  const playing = video.play();
+  await running;
+  await playing;
+  check(video.videoWidth === 160 && video.videoHeight === 96 && video.currentTime < 3.1, "초기 화면");
+  check(video.buffered.length > 0, "영상 버퍼");
+  if (codec !== "webm") await append(sb, await fetchData(codec + "/second"));
+  const ended = once(video, "ended", 12000);
+  const sealed = once(media, "sourceended");
+  media.endOfStream();
+  await sealed;
+  check(media.readyState === "ended" && media.duration > 1, "종료 상태");
+  if (audio) {
+    const seek = once(video, "seeked");
+    video.currentTime = 4;
+    await seek;
+    check(video.currentTime >= 3.9, "4초 탐색");
+  }
+  await ended;
+  check(video.currentTime > (codec === "webm" ? 1 : 5.5), "끝까지 재생");
+  await detach(pair);
+  await log("step", codec + " 재생 통과");
+}
+async function denied(revoke, direct = false) {
+  const video = player();
+  const media = new MediaSource();
+  const url = URL.createObjectURL(media);
+  if (revoke) URL.revokeObjectURL(url);
+  const error = once(video, "error");
+  if (direct) video.srcObject = media; else video.src = url;
+  await error;
+  URL.revokeObjectURL(url);
+  check(media.readyState === "closed", "차단된 소스 열림");
+}
+(async () => {
+  check(typeof MediaSource === "function", "mse 기능을 켜고 빌드하세요");
+  if (location.pathname === "/policy") {
+    await denied(false);
+    await denied(false, true);
+    await log("pass", "모든 재생·버퍼·보안 정책 검사 통과");
+    document.title = "RUB MSE PASS";
+    return;
+  }
+  for (const type of Object.values(types)) check(MediaSource.isTypeSupported(type), type);
+  check(!MediaSource.isTypeSupported("video/no-such-format"), "알 수 없는 형식");
+  const blob = URL.createObjectURL(new Blob(["RUB"]));
+  check(await (await fetch(blob)).text() === "RUB", "기존 Blob URL");
+  URL.revokeObjectURL(blob);
+  await denied(true);
+  await log("step", "취소된 객체 URL 차단");
+  await controls();
+  for (const codec of ["av1","hvc1","vvc1","webm"]) await playback(codec);
+  location.replace("/policy");
+})().catch(async error => {
+  const note = error.name + " " + error.message;
+  await log("fail", note);
+  document.title = "RUB MSE FAIL";
+});
+</script>

@@ -22,8 +22,9 @@ use crate::dom::bindings::codegen::Bindings::CanvasRenderingContext2DBinding::Pr
 use crate::dom::bindings::codegen::Bindings::DOMRectReadOnlyBinding::DOMRectInit;
 use crate::dom::bindings::codegen::Bindings::ImageBitmapBinding::ImageBitmapOptions;
 use crate::dom::bindings::codegen::Bindings::WebCodecsBinding::{
-    PlaneLayout, VideoColorSpaceMethods, VideoFrameBufferInit, VideoFrameCopyToOptions,
-    VideoFrameMethods, VideoPixelFormat as Format,
+    PlaneLayout, VideoColorPrimaries, VideoColorSpaceInit, VideoColorSpaceMethods,
+    VideoDecoderConfig, VideoFrameBufferInit, VideoFrameCopyToOptions, VideoFrameMethods,
+    VideoMatrixCoefficients, VideoPixelFormat as Format, VideoTransferCharacteristics,
 };
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::domrectreadonly::DOMRectReadOnly;
@@ -37,6 +38,61 @@ use super::videocolorspace::VideoColorSpace;
 
 fn invalid() -> Error {
     Error::Type(c"Invalid video frame size, crop, or layout".to_owned())
+}
+
+#[derive(Clone, Copy, Default, JSTraceable, MallocSizeOf)]
+pub(super) struct Metadata {
+    aspect: Option<(u32, u32)>,
+    primaries: Option<VideoColorPrimaries>,
+    transfer: Option<VideoTransferCharacteristics>,
+    matrix: Option<VideoMatrixCoefficients>,
+    full_range: Option<bool>,
+}
+impl Metadata {
+    pub(super) fn new(config: &VideoDecoderConfig) -> Self {
+        let mut result = Self {
+            aspect: config.displayAspectWidth.zip(config.displayAspectHeight),
+            ..Default::default()
+        };
+        if let Some(c) = &config.colorSpace {
+            result.primaries = c.primaries;
+            result.transfer = c.transfer;
+            result.matrix = c.matrix;
+            result.full_range = c.fullRange;
+        }
+        result
+    }
+    fn color(self) -> VideoColorSpaceInit {
+        let rgb = VideoColorSpace::srgb();
+        VideoColorSpaceInit {
+            primaries: self.primaries.or(rgb.primaries),
+            transfer: self.transfer.or(rgb.transfer),
+            matrix: self.matrix.or(rgb.matrix),
+            fullRange: self.full_range.or(rgb.fullRange),
+        }
+    }
+
+    // WebCodecs preserves the coded size and increases one display dimension
+    // to meet the requested aspect ratio. Round only the adjusted dimension.
+    fn display(self, coded: Rect) -> Fallible<Rect> {
+        let Some((x, y)) = self.aspect else {
+            return Ok(coded);
+        };
+        if x == 0 || y == 0 {
+            return Err(invalid());
+        }
+        let (w, h) = (u64::from(coded.width), u64::from(coded.height));
+        let (x, y) = (u64::from(x), u64::from(y));
+        let (dw, dh) = if w * y < h * x {
+            ((h * x + y / 2) / y, h)
+        } else {
+            (w, (w * y + x / 2) / x)
+        };
+        Rect::full(
+            u32::try_from(dw).map_err(|_| invalid())?,
+            u32::try_from(dh).map_err(|_| invalid())?,
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -225,13 +281,14 @@ impl VideoFrame {
         cx: &mut JSContext,
         global: &GlobalScope,
         frame: Frame,
+        metadata: Metadata,
     ) -> Fallible<DomRoot<Self>> {
         let coded = Rect::full(frame.width, frame.height)?;
-        let color_space = VideoColorSpace::Constructor(cx, global, None, &VideoColorSpace::srgb());
+        let color_space = VideoColorSpace::Constructor(cx, global, None, &metadata.color());
         let picture = Picture {
             coded,
             visible: coded,
-            display: coded,
+            display: metadata.display(coded)?,
             format: Format::RGBA,
             data: frame.data,
         };

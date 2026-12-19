@@ -17,3 +17,8 @@ partial interface WorkerNavigator {
   [Pref="dom_permissions_enabled"] readonly attribute Permissions permissions;
 };
 
+
+// https://w3c.github.io/media-capabilities/
+partial interface WorkerNavigator {
+  [SameObject] readonly attribute MediaCapabilities mediaCapabilities;
+};

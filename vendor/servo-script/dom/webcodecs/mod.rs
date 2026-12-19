@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! WebCodecs video decoding. Each codec job owns a copy of its input before
+//! WebCodecs audio and video decoding. Each codec job owns a copy of its input before
 //! control returns to JS. No JS heap pointers cross into native media code.
 
 use crate::dom::bindings::codegen::UnionTypes::ArrayBufferViewOrArrayBuffer as BufferSource;
@@ -14,7 +14,16 @@ use script_bindings::error::{Error, ErrorResult, Fallible};
 use std::collections::HashSet;
 
 mod backend;
-pub(crate) mod encodedvideochunk;
+mod decoder;
+mod encoded;
+pub(crate) mod encodedvideochunk {
+    pub(crate) use super::encoded::EncodedVideoChunk;
+}
+pub(crate) mod encodedaudiochunk {
+    pub(crate) use super::encoded::EncodedAudioChunk;
+}
+pub(crate) mod audiodata;
+pub(crate) mod audiodecoder;
 pub(crate) mod videocolorspace;
 pub(crate) mod videodecoder;
 pub(crate) mod videoframe;

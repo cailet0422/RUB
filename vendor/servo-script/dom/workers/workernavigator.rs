@@ -17,6 +17,7 @@ use crate::dom::bindings::utils::to_frozen_array;
 use crate::dom::navigator::hardware_concurrency;
 use crate::dom::navigatorinfo;
 use crate::dom::permissions::Permissions;
+use crate::dom::mediacapabilities::MediaCapabilities;
 use crate::dom::storagemanager::StorageManager;
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::gpu::GPU;
@@ -27,6 +28,7 @@ use crate::dom::workerglobalscope::WorkerGlobalScope;
 pub(crate) struct WorkerNavigator {
     reflector_: Reflector,
     permissions: MutNullableDom<Permissions>,
+    media_capabilities: MutNullableDom<MediaCapabilities>,
     storage: MutNullableDom<StorageManager>,
     #[cfg(feature = "webgpu")]
     gpu: MutNullableDom<GPU>,
@@ -37,6 +39,7 @@ impl WorkerNavigator {
         WorkerNavigator {
             reflector_: Reflector::new(),
             permissions: Default::default(),
+            media_capabilities: Default::default(),
             storage: Default::default(),
             #[cfg(feature = "webgpu")]
             gpu: Default::default(),
@@ -49,6 +52,11 @@ impl WorkerNavigator {
 }
 
 impl WorkerNavigatorMethods<crate::DomTypeHolder> for WorkerNavigator {
+    fn MediaCapabilities(&self, cx: &mut JSContext) -> DomRoot<MediaCapabilities> {
+        self.media_capabilities
+            .or_init(|| MediaCapabilities::new(cx, &self.global()))
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-navigator-product>
     fn Product(&self) -> DOMString {
         navigatorinfo::Product()

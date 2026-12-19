@@ -8,6 +8,14 @@ use std::path::Path;
 pub const PROGRAM_FILES: [&str; 3] = ["libEGL.dll", "libGLESv2.dll", "rub.exe"];
 
 pub fn install_set(source_exe: &Path, directory: &Path) -> io::Result<u64> {
+    install_files(source_exe, directory, &PROGRAM_FILES)
+}
+
+pub fn install_bundle(source_exe: &Path, directory: &Path) -> io::Result<u64> {
+    install_files(source_exe, directory, &["rub.exe"])
+}
+
+fn install_files(source_exe: &Path, directory: &Path, files: &[&str]) -> io::Result<u64> {
     let source = source_exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut bytes = 0;
     let stage = tempfile::Builder::new()
@@ -15,7 +23,7 @@ pub fn install_set(source_exe: &Path, directory: &Path) -> io::Result<u64> {
         .tempdir_in(directory)?;
     let old = stage.path().join("previous");
     fs::create_dir(&old)?;
-    for name in PROGRAM_FILES {
+    for &name in files {
         let from = if name == "rub.exe" {
             source_exe.to_path_buf()
         } else {
@@ -35,7 +43,7 @@ pub fn install_set(source_exe: &Path, directory: &Path) -> io::Result<u64> {
     let mut replaced = Vec::new();
     let mut saved = Vec::new();
     let result = (|| -> io::Result<()> {
-        for name in PROGRAM_FILES {
+        for &name in files {
             let target = directory.join(name);
             if target.try_exists()? {
                 if !fs::symlink_metadata(&target)?.is_file() {
@@ -75,6 +83,18 @@ pub fn install_set(source_exe: &Path, directory: &Path) -> io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bundle_only_replaces_the_launcher() {
+        let app = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let exe = app.path().join("RUB-Setup.exe");
+        fs::write(&exe, b"bundled").unwrap();
+        fs::write(dest.path().join("libEGL.dll"), b"unrelated").unwrap();
+        assert_eq!(install_bundle(&exe, dest.path()).unwrap(), 7);
+        assert_eq!(fs::read(dest.path().join("rub.exe")).unwrap(), b"bundled");
+        assert_eq!(fs::read(dest.path().join("libEGL.dll")).unwrap(), b"unrelated");
+    }
 
     #[test]
     fn deploys_renamed_exe_and_both_libraries() {

@@ -12,5 +12,11 @@ RUB uses it together with the corresponding local `servo-script` source.
 
 ## Local changes
 
-- WebCodecs video interfaces, WebIDL generation settings and CanvasImageSource
+- WebCodecs audio and video interfaces, WebIDL generation settings and CanvasImageSource
   support for VideoFrame.
+- MediaCapabilities.decodingInfo and the Navigator and WorkerNavigator getters.
+
+The optional `mse` feature adds the three MediaSource, SourceBuffer and
+SourceBufferList interfaces, a URL.createObjectURL overload and a MediaSource
+option for HTMLMediaElement.srcObject. Their WebIDL and DOM implementations
+are excluded together when the feature is disabled.

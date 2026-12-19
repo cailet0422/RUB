@@ -38,7 +38,7 @@ dictionary VideoDecoderConfig {
   [EnforceRange] unsigned long displayAspectHeight;
   VideoColorSpaceInit colorSpace;
   HardwareAcceleration hardwareAcceleration = "no-preference";
-  boolean optimizeForLatency;
+  boolean optimizeForLatency = false;
 };
 
 dictionary VideoDecoderSupport {
@@ -130,4 +130,88 @@ dictionary VideoColorSpaceInit {
   VideoTransferCharacteristics transfer;
   VideoMatrixCoefficients matrix;
   boolean fullRange;
+};
+
+// https://w3c.github.io/webcodecs/#audiodecoder-interface
+[SecureContext, Exposed=(Window,DedicatedWorker)]
+interface AudioDecoder : EventTarget {
+  [Throws] constructor(AudioDecoderInit init);
+  readonly attribute CodecState state;
+  readonly attribute unsigned long decodeQueueSize;
+  attribute EventHandler ondequeue;
+  [Throws] undefined configure(AudioDecoderConfig config);
+  [Throws] undefined decode(EncodedAudioChunk chunk);
+  Promise<undefined> flush();
+  [Throws] undefined reset();
+  [Throws] undefined close();
+  static Promise<AudioDecoderSupport> isConfigSupported(AudioDecoderConfig config);
+};
+
+callback AudioDataOutputCallback = undefined (AudioData output);
+dictionary AudioDecoderInit {
+  required AudioDataOutputCallback output;
+  required WebCodecsErrorCallback error;
+};
+dictionary AudioDecoderConfig {
+  required DOMString codec;
+  required [EnforceRange] unsigned long sampleRate;
+  required [EnforceRange] unsigned long numberOfChannels;
+  BufferSource description;
+};
+dictionary AudioDecoderSupport {
+  boolean supported;
+  AudioDecoderConfig config;
+};
+
+// https://w3c.github.io/webcodecs/#encodedaudiochunk-interface
+[SecureContext, Exposed=(Window,DedicatedWorker)]
+interface EncodedAudioChunk {
+  [Throws] constructor(EncodedAudioChunkInit init);
+  readonly attribute EncodedAudioChunkType type;
+  readonly attribute long long timestamp;
+  readonly attribute unsigned long long? duration;
+  readonly attribute unsigned long byteLength;
+  [Throws] undefined copyTo(BufferSource destination);
+};
+enum EncodedAudioChunkType { "key", "delta" };
+dictionary EncodedAudioChunkInit {
+  required EncodedAudioChunkType type;
+  required [EnforceRange] long long timestamp;
+  [EnforceRange] unsigned long long duration;
+  required BufferSource data;
+  sequence<object> transfer = [];
+};
+
+// https://w3c.github.io/webcodecs/#audiodata-interface
+[SecureContext, Exposed=(Window,DedicatedWorker)]
+interface AudioData {
+  [Throws] constructor(AudioDataInit init);
+  readonly attribute AudioSampleFormat? format;
+  readonly attribute float sampleRate;
+  readonly attribute unsigned long numberOfFrames;
+  readonly attribute unsigned long numberOfChannels;
+  readonly attribute unsigned long long duration;
+  readonly attribute long long timestamp;
+  [Throws] unsigned long allocationSize(AudioDataCopyToOptions options);
+  [Throws] undefined copyTo(BufferSource destination, AudioDataCopyToOptions options);
+  [Throws] AudioData clone();
+  undefined close();
+};
+enum AudioSampleFormat {
+  "u8", "s16", "s32", "f32", "u8-planar", "s16-planar", "s32-planar", "f32-planar"
+};
+dictionary AudioDataInit {
+  required AudioSampleFormat format;
+  required float sampleRate;
+  required [EnforceRange] unsigned long numberOfFrames;
+  required [EnforceRange] unsigned long numberOfChannels;
+  required [EnforceRange] long long timestamp;
+  required BufferSource data;
+  sequence<object> transfer = [];
+};
+dictionary AudioDataCopyToOptions {
+  required [EnforceRange] unsigned long planeIndex;
+  [EnforceRange] unsigned long frameOffset = 0;
+  [EnforceRange] unsigned long frameCount;
+  AudioSampleFormat format;
 };

@@ -9,7 +9,7 @@ use gstreamer as gst;
 
 use super::MAX_DIMENSION;
 
-const MAX_DESCRIPTION: usize = 1 << 20;
+pub(crate) const MAX_DESCRIPTION: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Preference {
@@ -147,22 +147,8 @@ impl Config {
         if description.len() > MAX_DESCRIPTION {
             return None;
         }
-        if !description.is_empty() {
-            match codec {
-                Codec::Avc
-                    if description.len() >= 7 && description[0] == 1 && description[4] & 3 != 2 =>
-                {
-                    ()
-                }
-                Codec::Hevc
-                    if description.len() >= 23
-                        && description[0] == 1
-                        && description[21] & 3 != 2 =>
-                {
-                    ()
-                }
-                _ => return None,
-            }
+        if !description.is_empty() && !valid_record(codec, description) {
+            return None;
         }
         gst::init().ok()?;
         let parser = codec.parser();
@@ -357,4 +343,63 @@ fn av1_sequence(mut data: &[u8]) -> bool {
         data = tail;
     }
     false
+}
+
+// Check each length before the decoder sees an avcC or hvcC configuration.
+// Require at least one sequence and picture parameter set for this subset.
+fn valid_record(codec: Codec, record: &[u8]) -> bool {
+    if record.first() != Some(&1) {
+        return false;
+    }
+    fn next_nal<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let (n, tail) = bytes.split_at_checked(2)?;
+        let len = usize::from(u16::from_be_bytes([n[0], n[1]]));
+        let (nal, tail) = tail.split_at_checked(len)?;
+        *bytes = tail;
+        (!nal.is_empty()).then_some(nal)
+    }
+    match codec {
+        Codec::Avc if record.len() >= 7 && record[4] & 3 != 2 => {
+            let mut bytes = &record[6..];
+            let sps = record[5] & 31;
+            if sps == 0 {
+                return false;
+            }
+            for _ in 0..sps {
+                if !next_nal(&mut bytes).is_some_and(|nal| nal.len() >= 4 && nal[0] & 31 == 7) {
+                    return false;
+                }
+            }
+            let Some((&pps, mut bytes)) = bytes.split_first() else {
+                return false;
+            };
+            pps > 0
+                && (0..pps).all(|_| {
+                    next_nal(&mut bytes).is_some_and(|nal| nal.len() >= 2 && nal[0] & 31 == 8)
+                })
+        }
+        Codec::Hevc if record.len() >= 23 && record[21] & 3 != 2 => {
+            let mut bytes = &record[23..];
+            let (mut sps, mut pps) = (false, false);
+            for _ in 0..record[22] {
+                let Some((h, tail)) = bytes.split_at_checked(3) else {
+                    return false;
+                };
+                bytes = tail;
+                let kind = h[0] & 63;
+                let n = u16::from_be_bytes([h[1], h[2]]);
+                for _ in 0..n {
+                    if !next_nal(&mut bytes)
+                        .is_some_and(|nal| nal.len() >= 3 && (nal[0] >> 1) & 63 == kind)
+                    {
+                        return false;
+                    }
+                    sps |= kind == 33;
+                    pps |= kind == 34;
+                }
+            }
+            sps && pps && bytes.is_empty()
+        }
+        _ => false,
+    }
 }

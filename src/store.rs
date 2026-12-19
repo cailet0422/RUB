@@ -82,6 +82,7 @@ pub struct Settings {
     pub pw_offer_save: bool,
     pub pw_autofill: bool,
     pub auto_update: bool,
+    pub update_channel: String,
     /// Asked once whether RUB should become the default browser.
     pub default_asked: bool,
     /// Browser theme customization (colors, tab shape, density, font...).
@@ -134,6 +135,7 @@ impl Default for Settings {
             pw_offer_save: true,
             pw_autofill: true,
             auto_update: true,
+            update_channel: crate::updater::default_channel(),
             default_asked: false,
             ui: Value::Null,
         }

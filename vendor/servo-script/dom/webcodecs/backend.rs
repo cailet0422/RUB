@@ -16,14 +16,16 @@ use gstreamer_app::{AppSink, AppSrc};
 use gstreamer_video as video;
 use video::prelude::*;
 
+mod audio;
 mod codecs;
-pub(super) use codecs::{Config, Key, Preference};
+pub(super) use audio::{AudioConfig, AudioFrame, MAX_CHANNELS, MAX_RATE};
+pub(super) use codecs::{Config, Key, MAX_DESCRIPTION, Preference};
 
 pub(super) const MAX_CHUNK: usize = 16 * 1024 * 1024;
 pub(super) const MAX_QUEUE: usize = 64 * 1024 * 1024;
 pub(super) const MAX_DIMENSION: u32 = 4096;
 pub(super) const MAX_PIXELS: u32 = 4096 * 2304;
-const MAX_PENDING: usize = 128;
+pub(super) const MAX_PENDING: usize = 128;
 const MAX_DECODERS: usize = 8;
 const MAX_STORAGE: usize = 384 * 1024 * 1024;
 static STORAGE: AtomicUsize = AtomicUsize::new(0);
@@ -32,13 +34,22 @@ static DECODERS: AtomicUsize = AtomicUsize::new(0);
 /// Account for buffers both in flight and held by script, including clones.
 pub(super) struct Storage(Vec<u8>);
 
+// Keep compatibility with Servo's Rust 1.88 minimum (fetch_update was
+// renamed in later releases).
+#[allow(deprecated)]
+fn reserve(counter: &AtomicUsize, amount: usize, maximum: usize) -> bool {
+    counter
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            n.checked_add(amount).filter(|&n| n <= maximum)
+        })
+        .is_ok()
+}
+
 impl Storage {
     pub(super) fn zeroed(len: usize) -> Option<Self> {
-        STORAGE
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                total.checked_add(len).filter(|&n| n <= MAX_STORAGE)
-            })
-            .ok()?;
+        if !reserve(&STORAGE, len, MAX_STORAGE) {
+            return None;
+        }
         let mut bytes = vec![];
         if bytes.try_reserve_exact(len).is_err() {
             STORAGE.fetch_sub(len, Ordering::Relaxed);
@@ -93,8 +104,12 @@ pub(super) enum Failure {
     Encoding,
 }
 
+pub(super) enum Settings {
+    Video(Config),
+    Audio(AudioConfig),
+}
 pub(super) enum Command {
-    Configure(Option<Config>),
+    Configure(Option<Settings>),
     Decode(Chunk),
     Flush,
 }
@@ -102,6 +117,7 @@ pub(super) enum Command {
 pub(super) enum Reply {
     Dequeued(usize),
     Frame(Frame),
+    Audio(AudioFrame),
     Flushed,
     Failed(Failure),
 }
@@ -111,8 +127,24 @@ type Job = (Command, Notify);
 
 pub(super) struct Worker {
     tx: mpsc::SyncSender<Job>,
-    cancelled: Arc<AtomicBool>,
+    state: Arc<WorkerState>,
 }
+
+#[derive(Default)]
+struct WorkerState {
+    cancelled: AtomicBool,
+    failed: AtomicBool,
+}
+
+impl WorkerState {
+    fn fail(&self, notify: &Notify, error: Failure) {
+        if !self.cancelled.load(Ordering::Acquire) {
+            self.failed.store(true, Ordering::Release);
+            notify(Reply::Failed(error));
+        }
+    }
+}
+
 struct WorkerSlot;
 impl Drop for WorkerSlot {
     fn drop(&mut self) {
@@ -122,40 +154,45 @@ impl Drop for WorkerSlot {
 
 impl Worker {
     pub(super) fn start() -> Result<Self, Failure> {
-        DECODERS
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < MAX_DECODERS).then_some(n + 1)
-            })
-            .map_err(|_| Failure::Limit)?;
+        if !reserve(&DECODERS, 1, MAX_DECODERS) {
+            return Err(Failure::Limit);
+        }
         let slot = WorkerSlot;
         let (tx, rx) = mpsc::sync_channel(MAX_PENDING);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let token = cancelled.clone();
+        let state = Arc::new(WorkerState::default());
+        let token = state.clone();
         std::thread::Builder::new()
-            .name("WebCodecs VideoDecoder".into())
+            .name("WebCodecs decoder".into())
             .spawn(move || {
                 let _slot = slot;
                 run(rx, token);
             })
             .map_err(|_| Failure::Limit)?;
-        Ok(Self { tx, cancelled })
+        Ok(Self { tx, state })
     }
 
     pub(super) fn send(&self, command: Command, notify: Notify) -> Result<(), Failure> {
-        self.tx.try_send((command, notify)).map_err(|e| match e {
-            mpsc::TrySendError::Full(_) => Failure::Limit,
-            mpsc::TrySendError::Disconnected(_) => Failure::Encoding,
-        })
+        match self.tx.try_send((command, notify)) {
+            Ok(()) => Ok(()),
+            // A failure closes the decoder on its script thread. It can
+            // race subsequent synchronous decode/flush calls. Those calls
+            // must observe that same queued error, not a spurious quota
+            // failure caused by the receiver going away.
+            Err(_) if self.state.failed.load(Ordering::Acquire) => Ok(()),
+            Err(mpsc::TrySendError::Full(_)) => Err(Failure::Limit),
+            Err(mpsc::TrySendError::Disconnected(_)) => Err(Failure::Encoding),
+        }
     }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
+        self.state.cancelled.store(true, Ordering::Release);
     }
 }
 
-fn run(rx: mpsc::Receiver<Job>, cancelled: Arc<AtomicBool>) {
+fn run(rx: mpsc::Receiver<Job>, state: Arc<WorkerState>) {
+    let cancelled = &state.cancelled;
     let mut config = None;
     let mut pipeline: Option<Pipeline> = None;
     let mut observer: Option<Notify> = None;
@@ -169,13 +206,14 @@ fn run(rx: mpsc::Receiver<Job>, cancelled: Arc<AtomicBool>) {
             observer = None;
         }
         let job = if let Some(notify) = &observer {
-            match rx.recv_timeout(Duration::from_millis(4)) {
+            let idle = last_job.elapsed() > Duration::from_millis(250);
+            match rx.recv_timeout(Duration::from_millis(if idle { 50 } else { 4 })) {
                 Ok(job) => job,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if let Some(p) = &mut pipeline
-                        && let Err(e) = p.drain(notify, &cancelled, false)
+                        && let Err(e) = p.drain(notify, cancelled, false)
                     {
-                        notify(Reply::Failed(e));
+                        state.fail(notify, e);
                         break;
                     }
                     continue;
@@ -194,7 +232,7 @@ fn run(rx: mpsc::Receiver<Job>, cancelled: Arc<AtomicBool>) {
             match command {
                 Command::Configure(next) => {
                     if let Some(mut old) = pipeline.take() {
-                        old.finish(&notify, &cancelled)?;
+                        old.finish(&notify, cancelled)?;
                     }
                     config = Some(next.ok_or(Failure::Unsupported)?);
                 }
@@ -204,13 +242,13 @@ fn run(rx: mpsc::Receiver<Job>, cancelled: Arc<AtomicBool>) {
                     }
                     let stream = pipeline.as_mut().ok_or(Failure::Encoding)?;
                     let size = chunk.as_ref().len();
-                    stream.push(chunk, &notify, &cancelled)?;
+                    stream.push(chunk, &notify, cancelled)?;
                     notify(Reply::Dequeued(size));
-                    stream.drain(&notify, &cancelled, false)?;
+                    stream.drain(&notify, cancelled, false)?;
                 }
                 Command::Flush => {
                     if let Some(mut stream) = pipeline.take() {
-                        stream.finish(&notify, &cancelled)?;
+                        stream.finish(&notify, cancelled)?;
                     }
                     notify(Reply::Flushed);
                 }
@@ -218,9 +256,7 @@ fn run(rx: mpsc::Receiver<Job>, cancelled: Arc<AtomicBool>) {
             Ok(())
         })();
         if let Err(e) = result {
-            if !cancelled.load(Ordering::Acquire) {
-                notify(Reply::Failed(e));
-            }
+            state.fail(&notify, e);
             break;
         }
         last_job = Instant::now();
@@ -235,6 +271,7 @@ struct Pipeline {
     bus: gst::Bus,
     pending: VecDeque<(gst::ClockTime, Timing)>,
     produced: bool,
+    audio: bool,
 }
 impl Drop for Pipeline {
     fn drop(&mut self) {
@@ -243,19 +280,28 @@ impl Drop for Pipeline {
 }
 
 impl Pipeline {
-    fn open(config: &Config) -> Result<Self, Failure> {
+    fn open(config: &Settings) -> Result<Self, Failure> {
         let pipeline = gst::Pipeline::new();
+        let (parser, decoder, convert, caps) = match config {
+            Settings::Video(v) => (v.parser, v.decoder, "videoconvert", v.caps()),
+            Settings::Audio(a) => (a.parser, a.decoder, "audioconvert", a.caps()),
+        };
+        let audio = matches!(config, Settings::Audio(_));
         let src = AppSrc::builder()
             .format(gst::Format::Time)
-            .caps(&config.caps())
+            .caps(&caps)
             .max_bytes(MAX_CHUNK as u64)
             .block(false)
             .build();
-        let raw_caps = gst::Caps::builder("video/x-raw")
-            .field("format", "RGBA")
-            .field("width", gst::IntRange::<i32>::new(1, MAX_DIMENSION as i32))
-            .field("height", gst::IntRange::<i32>::new(1, MAX_DIMENSION as i32))
-            .build();
+        let raw_caps = if audio {
+            audio::raw_caps()
+        } else {
+            gst::Caps::builder("video/x-raw")
+                .field("format", "RGBA")
+                .field("width", gst::IntRange::<i32>::new(1, MAX_DIMENSION as i32))
+                .field("height", gst::IntRange::<i32>::new(1, MAX_DIMENSION as i32))
+                .build()
+        };
         let sink = AppSink::builder()
             .caps(&raw_caps)
             .sync(false)
@@ -263,10 +309,7 @@ impl Pipeline {
             .wait_on_eos(false)
             .build();
         let mut chain = vec![src.clone().upcast::<gst::Element>()];
-        for name in [config.parser, Some(config.decoder), Some("videoconvert")]
-            .into_iter()
-            .flatten()
-        {
+        for name in [parser, Some(decoder), Some(convert)].into_iter().flatten() {
             chain.push(
                 gst::ElementFactory::make(name)
                     .build()
@@ -286,6 +329,7 @@ impl Pipeline {
             bus,
             pending: VecDeque::new(),
             produced: false,
+            audio,
         };
         result
             .gst
@@ -358,7 +402,18 @@ impl Pipeline {
                 }
             }
             if let Some(sample) = self.sink.try_pull_sample(wait) {
-                notify(Reply::Frame(self.copy_frame(sample)?));
+                let buffer = sample.buffer().ok_or(Failure::Encoding)?;
+                let index = self
+                    .pending
+                    .iter()
+                    .position(|(pts, _)| Some(*pts) == buffer.pts())
+                    .unwrap_or(0);
+                let (_, timing) = self.pending.remove(index).ok_or(Failure::Encoding)?;
+                if self.audio {
+                    notify(Reply::Audio(audio::copy_audio(&sample, timing)?));
+                } else {
+                    notify(Reply::Frame(Self::copy_frame(sample, timing)?));
+                }
                 self.produced = true;
             } else if !eos || self.sink.is_eos() {
                 return Ok(());
@@ -366,7 +421,7 @@ impl Pipeline {
         }
     }
 
-    fn copy_frame(&mut self, sample: gst::Sample) -> Result<Frame, Failure> {
+    fn copy_frame(sample: gst::Sample, timing: Timing) -> Result<Frame, Failure> {
         let info = video::VideoInfo::from_caps(sample.caps().ok_or(Failure::Encoding)?)
             .map_err(|_| Failure::Encoding)?;
         let (width, height) = (info.width(), info.height());
@@ -374,12 +429,6 @@ impl Pipeline {
             return Err(Failure::Encoding);
         }
         let buffer = sample.buffer().ok_or(Failure::Encoding)?;
-        let pos = self
-            .pending
-            .iter()
-            .position(|(pts, _)| Some(*pts) == buffer.pts())
-            .unwrap_or(0);
-        let (_, timing) = self.pending.remove(pos).ok_or(Failure::Encoding)?;
         let frame = video::VideoFrameRef::from_buffer_ref_readable(buffer, &info)
             .map_err(|_| Failure::Encoding)?;
         let stride = usize::try_from(*frame.plane_stride().first().ok_or(Failure::Encoding)?)

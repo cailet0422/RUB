@@ -29,6 +29,7 @@ repository = "https://github.com/servo/servo"
 resolver = "2"
 
 [features]
+mse = ["servo-media-player/mse"]
 glx = ["servo-media-gstreamer-render-unix/gl-x11"]
 v1_28 = ["gstreamer/v1_28"]
 wayland = ["servo-media-gstreamer-render-unix/gl-wayland"]

@@ -302,7 +302,7 @@ impl App {
         #[cfg(not(windows))]
         let web_app = Value::Null;
         json!({
-            "update": if self.update.state == "ready" { self.update.release.as_ref().map(|r| r.version.clone()) } else { None },
+            "update": if self.update.state == "ready" && !self.update.restart { self.update.release.as_ref().map(|r| r.version.clone()) } else { None },
             "zoom": z,
             "theme": self.store.settings.theme,
             "dark": crate::app::theme_code(&self.store.settings.theme, &self.cw().window) == 2,

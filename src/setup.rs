@@ -35,7 +35,7 @@ pub fn mode(args: &[String]) -> Option<Mode> {
     if flags.clone().any(|a| a == "--install") {
         return Some(Mode::Install);
     }
-    let name = std::env::current_exe().ok()?.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let name = crate::util::app_exe().ok()?.file_name()?.to_string_lossy().to_ascii_lowercase();
     name.contains("setup").then_some(Mode::Install)
 }
 
@@ -191,12 +191,16 @@ fn install(dir: &Path, desktop: bool) -> Result<PathBuf, String> {
             "RUBが実行中です。すべてのウィンドウを閉じてからもう一度インストールしてください。",
         ));
     }
-    let src = std::env::current_exe().map_err(|e| e.to_string())?;
+    let src = crate::util::app_exe().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| {
         msg("이 폴더에 설치할 수 없어요 (권한이 없을 수 있어요): ", "Can't install to this folder (no permission?): ", "このフォルダーにはインストールできません(権限がない可能性があります): ") + &e.to_string()
     })?;
     let target = dir.join("rub.exe");
-    let size = crate::distribution::install_set(&src, dir).map_err(|error| {
+    let size = if util::bundle_exe().is_some() {
+        crate::distribution::install_bundle(&src, dir)
+    } else {
+        crate::distribution::install_set(&src, dir)
+    }.map_err(|error| {
         msg("프로그램과 그래픽 라이브러리를 복사하지 못했어요. ", "Couldn't install the program and graphics libraries. ", "プログラムとグラフィックライブラリをインストールできませんでした。") + &error.to_string()
     })?;
     // A portable marker would send this copy's data into the install folder.
@@ -239,7 +243,7 @@ pub fn installed_dir() -> Option<PathBuf> {
 /// After an auto update, keep the version shown in Apps & features current.
 pub fn refresh_installed_version() {
     let Some(dir) = installed_dir() else { return };
-    let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    let here = crate::util::app_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
     let same = here.and_then(|h| std::fs::canonicalize(h).ok()) == std::fs::canonicalize(&dir).ok();
     if same && reg::get_str(UNINSTALL_KEY, "DisplayVersion").as_deref() != Some(updater::VERSION) {
         let _ = reg::set_str(UNINSTALL_KEY, Some("DisplayVersion"), updater::VERSION);
@@ -292,7 +296,7 @@ fn uninstall(quiet: bool, wipe_data: bool) {
         std::process::exit(1);
     }
     let wipe = if quiet { wipe_data } else { message(tr("u_data"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES.0 };
-    let exe = std::env::current_exe().unwrap_or_default();
+    let exe = crate::util::app_exe().unwrap_or_default();
     let dir = installed_dir().or_else(|| exe.parent().map(Path::to_path_buf)).unwrap_or_default();
 
     for l in [start_menu_lnk(), desktop_lnk()].into_iter().flatten() {
@@ -311,7 +315,12 @@ fn uninstall(quiet: bool, wipe_data: bool) {
 
     // The running exe can't delete itself: a hidden cmd removes our files, then the folder if empty.
     let q = |p: PathBuf| format!("\"{}\"", p.to_string_lossy());
-    let files = crate::distribution::PROGRAM_FILES.into_iter()
+    let files: &[&str] = if util::bundle_exe().is_some() {
+        &["rub.exe"]
+    } else {
+        &crate::distribution::PROGRAM_FILES
+    };
+    let files = files.iter().copied()
         .chain(["rub.exe.old", "rub.exe.new", "rub.exe.part", util::PORTABLE_MARKER])
         .map(|f| q(dir.join(f)))
         .collect::<Vec<_>>()

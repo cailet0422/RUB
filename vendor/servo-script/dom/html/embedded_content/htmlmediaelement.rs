@@ -57,9 +57,15 @@ use crate::dom::bindings::codegen::Bindings::TextTrackBinding::{
 use crate::dom::bindings::codegen::Bindings::TextTrackCueBinding::TextTrackCueMethods;
 use crate::dom::bindings::codegen::Bindings::URLBinding::URLMethods;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::Window_Binding::WindowMethods;
-use crate::dom::bindings::codegen::UnionTypes::{
-    MediaStreamOrBlob, VideoTrackOrAudioTrackOrTextTrack,
-};
+#[cfg(feature = "mse")]
+use crate::dom::bindings::codegen::Bindings::MediaSourceBinding::MediaSourceMethods;
+#[cfg(not(feature = "mse"))]
+use crate::dom::bindings::codegen::UnionTypes::MediaStreamOrBlob;
+#[cfg(feature = "mse")]
+use crate::dom::bindings::codegen::UnionTypes::MediaStreamOrMediaSourceOrBlob as MediaStreamOrBlob;
+use crate::dom::bindings::codegen::UnionTypes::VideoTrackOrAudioTrackOrTextTrack;
+#[cfg(feature = "mse")]
+use crate::dom::mediasource::MediaSource;
 use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::num::Finite;
@@ -127,6 +133,8 @@ const SEEK_POSITION_THRESHOLD: f64 = 0.5;
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 #[derive(JSTraceable, MallocSizeOf)]
 enum SrcObject {
+    #[cfg(feature = "mse")]
+    MediaSource(Dom<MediaSource>),
     MediaStream(Dom<MediaStream>),
     Blob(Dom<Blob>),
 }
@@ -134,6 +142,8 @@ enum SrcObject {
 impl From<MediaStreamOrBlob> for SrcObject {
     fn from(src_object: MediaStreamOrBlob) -> SrcObject {
         match src_object {
+            #[cfg(feature = "mse")]
+            MediaStreamOrBlob::MediaSource(source) => SrcObject::MediaSource(Dom::from_ref(&*source)),
             MediaStreamOrBlob::Blob(blob) => SrcObject::Blob(Dom::from_ref(&*blob)),
             MediaStreamOrBlob::MediaStream(stream) => {
                 SrcObject::MediaStream(Dom::from_ref(&*stream))
@@ -188,6 +198,8 @@ pub(crate) struct HTMLMediaElement {
     ready_state: Cell<ReadyState>,
     /// <https://html.spec.whatwg.org/multipage/#dom-media-srcobject>
     src_object: DomRefCell<Option<SrcObject>>,
+    #[cfg(feature = "mse")]
+    media_source: MutNullableDom<MediaSource>,
     /// <https://html.spec.whatwg.org/multipage/#dom-media-currentsrc>
     #[no_trace]
     current_src: AtomicRefCell<String>,
@@ -411,6 +423,8 @@ impl HTMLMediaElement {
             network_state: Cell::new(NetworkState::Empty),
             ready_state: Cell::new(ReadyState::HaveNothing),
             src_object: Default::default(),
+            #[cfg(feature = "mse")]
+            media_source: Default::default(),
             current_src: Default::default(),
             generation_id: Cell::new(0),
             fired_loadeddata_event: Cell::new(false),
@@ -1625,7 +1639,25 @@ impl HTMLMediaElement {
     fn resource_fetch_algorithm(&self, cx: &JSContext, resource: Resource) {
         if let Err(e) = self.create_media_player(&resource) {
             error!("Create media player error {:?}", e);
+            #[cfg(feature = "mse")]
+            self.detach_media_source();
             self.resource_selection_algorithm_failure_steps(cx);
+            return;
+        }
+
+        #[cfg(feature = "mse")]
+        if let Some(source) = self.media_source.get() {
+            self.network_state.set(NetworkState::Idle);
+            let this = Trusted::new(self);
+            let generation = self.generation_id.get();
+            self.global().task_manager().media_element_task_source()
+                .queue(task!(mse_load_event: move |cx| {
+                    let this = this.root();
+                    if generation == this.generation_id.get() {
+                        this.delay_load_event(cx, false);
+                    }
+                }));
+            source.open();
             return;
         }
 
@@ -1688,6 +1720,8 @@ impl HTMLMediaElement {
             Resource::Object => {
                 if let Some(ref src_object) = *self.src_object.borrow() {
                     match src_object {
+                        #[cfg(feature = "mse")]
+                        SrcObject::MediaSource(_) => self.resource_selection_algorithm_failure_steps(cx),
                         SrcObject::Blob(blob) => {
                             let blob_url = URL::CreateObjectURL(&self.global(), blob);
                             *self.blob_url.borrow_mut() =
@@ -2238,6 +2272,77 @@ impl HTMLMediaElement {
             .map(|player| player.lock().unwrap().get_id())
     }
 
+    #[cfg(feature = "mse")]
+    fn local_media_source(&self, resource: &Resource) -> Option<(DomRoot<MediaSource>, ServoUrl)> {
+        let global = self.global();
+        match resource {
+            Resource::Url(url) if url.scheme() == "blob" => {
+                let mut key = url.clone();
+                key.as_mut_url().set_fragment(None);
+                let source = global.resolve_media_source_url(key.as_url().as_str())?;
+                Some((source, key))
+            },
+            Resource::Object => {
+                let object = self.src_object.borrow();
+                let SrcObject::MediaSource(source) = object.as_ref()? else { return None; };
+                // A direct attachment has no network address. Apply the same
+                // media-src check as an object URL in this document.
+                let origin = global.origin().immutable().ascii_serialization().into_owned();
+                let url = ServoUrl::parse(&format!("blob:{origin}/mediasource")).ok()?;
+                Some((DomRoot::from_ref(&**source), url))
+            },
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "mse")]
+    fn allow_media_source(&self, url: ServoUrl) -> bool {
+        use content_security_policy as csp;
+        let document = self.owner_document();
+        let list = document.get_csp_list();
+        let Some(list) = list.as_ref() else { return true; };
+        let request = csp::Request {
+            url: url.clone().into_url(),
+            current_url: url.into_url(),
+            origin: self.global().origin().immutable().clone().into_url_origin(),
+            redirect_count: 0,
+            destination: match self.media_type_id() {
+                HTMLMediaElementTypeId::HTMLAudioElement => csp::Destination::Audio,
+                HTMLMediaElementTypeId::HTMLVideoElement => csp::Destination::Video,
+            },
+            initiator: csp::Initiator::None,
+            nonce: String::new(),
+            integrity_metadata: String::new(),
+            parser_metadata: csp::ParserMetadata::None,
+        };
+        let (result, mut violations) = list.should_request_be_blocked(&request);
+        violations.extend(list.report_violations_for_request(&request));
+        if !violations.is_empty() {
+            let this = Trusted::new(self);
+            self.global().task_manager().media_element_task_source()
+                .queue(task!(mse_csp_violation: move |cx| {
+                    let this = this.root();
+                    this.global().report_csp_violations(cx, violations, Some(this.upcast()), None);
+                }));
+        }
+        result == csp::CheckResult::Allowed
+    }
+
+    #[cfg(feature = "mse")]
+    fn detach_media_source(&self) {
+        if let Some(source) = self.media_source.get() {
+            self.media_source.set(None);
+            source.detach();
+        }
+    }
+
+    #[cfg(feature = "mse")]
+    pub(crate) fn media_source_failure(&self, cx: &mut JSContext, network: bool) {
+        self.media_data_processing_fatal_steps(
+            cx, if network { MEDIA_ERR_NETWORK } else { MEDIA_ERR_DECODE },
+        );
+    }
+
     fn create_media_player(&self, resource: &Resource) -> Result<(), ()> {
         let stream_type = match *resource {
             Resource::Object => {
@@ -2251,6 +2356,18 @@ impl HTMLMediaElement {
                 }
             },
             _ => StreamType::Seekable,
+        };
+
+        #[cfg(feature = "mse")]
+        let stream_type = if let Some((source, url)) = self.local_media_source(resource) {
+            if !self.allow_media_source(url) {
+                return Err(());
+            }
+            let id = source.attach(self).map_err(|_| ())?;
+            self.media_source.set(Some(&source));
+            StreamType::MediaSource(id)
+        } else {
+            stream_type
         };
 
         let window = self.owner_window();
@@ -2325,10 +2442,17 @@ impl HTMLMediaElement {
             } else {
                 self.Loop()
             };
+            #[cfg(feature = "mse")]
+            let should_enable_download_buffering = should_enable_download_buffering &&
+                !matches!(stream_type, StreamType::MediaSource(_));
             if let Err(error) =
                 player_guard.set_download_buffering_enabled(should_enable_download_buffering)
             {
                 warn!("Could not set download buffering: {error:?}");
+                #[cfg(feature = "mse")]
+                if matches!(stream_type, StreamType::MediaSource(_)) {
+                    return Err(());
+                }
             }
 
             if let Err(error) = player_guard.set_mute(self.is_muted()) {
@@ -2371,6 +2495,8 @@ impl HTMLMediaElement {
         }
 
         *self.player.borrow_mut() = None;
+        #[cfg(feature = "mse")]
+        self.detach_media_source();
         self.video_renderer.lock().unwrap().reset();
         *self.event_handler.borrow_mut() = None;
 
@@ -2976,6 +3102,13 @@ impl HTMLMediaElement {
 
     fn seekable(&self) -> TimeRangesContainer {
         let mut seekable = TimeRangesContainer::default();
+        #[cfg(feature = "mse")]
+        if let Some(source) = self.media_source.get() {
+            for range in source.seekable() {
+                let _ = seekable.add(range.start, range.end);
+            }
+            return seekable;
+        }
         if let Some(ref player) = *self.player.borrow() {
             let ranges = player.lock().unwrap().seekable();
             for range in ranges {
@@ -3363,6 +3496,8 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
         (*self.src_object.borrow())
             .as_ref()
             .map(|src_object| match src_object {
+                #[cfg(feature = "mse")]
+                SrcObject::MediaSource(source) => MediaStreamOrBlob::MediaSource(DomRoot::from_ref(source)),
                 SrcObject::Blob(blob) => MediaStreamOrBlob::Blob(DomRoot::from_ref(blob)),
                 SrcObject::MediaStream(stream) => {
                     MediaStreamOrBlob::MediaStream(DomRoot::from_ref(stream))
@@ -3538,6 +3673,10 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-media-duration>
     fn Duration(&self) -> f64 {
+        #[cfg(feature = "mse")]
+        if let Some(source) = self.media_source.get() {
+            return source.Duration();
+        }
         self.duration.get()
     }
 
@@ -3595,6 +3734,13 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
     /// <https://html.spec.whatwg.org/multipage/#dom-media-buffered>
     fn Buffered(&self, cx: &mut JSContext) -> DomRoot<TimeRanges> {
         let mut buffered = TimeRangesContainer::default();
+        #[cfg(feature = "mse")]
+        if let Some(source) = self.media_source.get() {
+            for range in source.buffered() {
+                let _ = buffered.add(range.start, range.end);
+            }
+            return TimeRanges::new(cx, self.global().as_window(), buffered);
+        }
         if let Some(ref player) = *self.player.borrow() {
             let ranges = player.lock().unwrap().buffered();
             for range in ranges {

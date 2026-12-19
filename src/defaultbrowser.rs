@@ -26,7 +26,7 @@ pub fn is_registered() -> bool {
 
 /// Write (or refresh) the browser registration for the current exe path.
 pub fn register() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::util::app_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().to_string();
     // rub.exe carries the ruby icon as its first icon resource.
     let icon = format!("{exe},0");

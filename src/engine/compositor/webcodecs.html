@@ -23,7 +23,7 @@ async function run() {
   } finally { worker.terminate(); }
   statusLine("worker OK");
   await videoTests(document.querySelector("canvas").getContext("2d"));
-  statusLine("WebCodecs PASS");
+  statusLine(skipped.length ? "WebCodecs PASS, skipped " + skipped.join(", ") : "WebCodecs PASS");
 }
 run().catch(e => statusLine("error " + e + " " + (e.stack || "")));
 </script>

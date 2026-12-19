@@ -39,3 +39,15 @@ reliability parameters to the script layer. The backend does not expose
 input devices to script. Servo 0.9 does not pass the requesting document
 to the capture backend. Returning no devices is necessary even when the
 user has elected to allow peer-to-peer data channels.
+
+### Optional Media Source Extensions
+
+With the `mse` feature, the player can also read coded frames from a
+document-owned in-memory source. The fixed internal URI carries no network
+address or identifier. The backend uses push-mode qtdemux or matroskademux,
+bounded Rust queues ordered by decode time, and one seekable appsrc per track.
+A shared clock and a common seek event keep audio and video synchronized.
+For this path use a dedicated volume filter to avoid the lock inversion
+between GstPlay's property notifications and simultaneous track selection.
+This code uses the existing GStreamer Rust crates and system plugins.
+See [media setup and tests](../../docs/media.md).

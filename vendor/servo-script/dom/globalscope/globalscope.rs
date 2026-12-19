@@ -182,6 +182,13 @@ pub(crate) struct GlobalScope {
     #[no_trace]
     constellation_interest_counts: RefCell<FxHashMap<ConstellationInterest, usize>>,
 
+    /// A MediaSource can only be attached in the global that created it.
+    /// Never expose its in-memory handle to the network or the file manager.
+    #[cfg(feature = "mse")]
+    media_source_urls: DomRefCell<
+        HashMapTracedValues<String, Dom<crate::dom::mediasource::MediaSource>, FxBuildHasher>,
+    >,
+
     /// The blobs managed by this global, if any.
     blob_state: DomRefCell<HashMapTracedValues<BlobId, BlobInfo, FxBuildHasher>>,
 
@@ -344,6 +351,28 @@ pub(crate) struct GlobalScope {
 }
 
 impl GlobalScope {
+    #[cfg(feature = "mse")]
+    pub(crate) fn register_media_source_url(
+        &self,
+        url: String,
+        source: &crate::dom::mediasource::MediaSource,
+    ) {
+        self.media_source_urls.borrow_mut().insert(url, Dom::from_ref(source));
+    }
+
+    #[cfg(feature = "mse")]
+    pub(crate) fn resolve_media_source_url(
+        &self,
+        url: &str,
+    ) -> Option<DomRoot<crate::dom::mediasource::MediaSource>> {
+        self.media_source_urls.borrow().get(url).map(|source| DomRoot::from_ref(&**source))
+    }
+
+    #[cfg(feature = "mse")]
+    pub(crate) fn revoke_media_source_url(&self, url: &str) -> bool {
+        self.media_source_urls.borrow_mut().remove(url).is_some()
+    }
+
     /// Terminate any ongoing fetches, close event source, and clear loaded script modules.
     pub(crate) fn tear_down(&self) {
         self.fetch_group_mut().terminate(self);
@@ -429,6 +458,8 @@ impl GlobalScope {
             message_port_state: DomRefCell::new(MessagePortState::UnManaged),
             broadcast_channel_state: DomRefCell::new(BroadcastChannelState::UnManaged),
             constellation_interest_counts: Default::default(),
+            #[cfg(feature = "mse")]
+            media_source_urls: Default::default(),
             blob_state: Default::default(),
             eventtarget: EventTarget::new_inherited(),
             registration_map: DomRefCell::new(HashMapTracedValues::new_fx()),

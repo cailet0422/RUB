@@ -438,7 +438,7 @@ fn install(dir: &Path, mut app: WebApp, artwork: Option<Vec<u8>>) -> io::Result<
     } else {
         apps.push(app.clone());
     }
-    let exe = std::env::current_exe()?;
+    let exe = crate::util::app_exe()?;
     let icon_path = dir.join("web-app-icons").join(format!("{}.ico", app.id));
     update_files(&[&start_link, &desktop_link, &icon_path], || {
         if let Some(icon) = artwork {

@@ -18,11 +18,15 @@ same changes without patching a developer's Cargo cache.
   the native input and change events, and leave programmatic updates alone
   when the embedder dismisses either picker.
 - The `webcodecs` feature connects Servo's generated WebIDL to native
-  EncodedVideoChunk, VideoDecoder, VideoFrame and VideoColorSpace objects.
+  EncodedVideoChunk, VideoDecoder, VideoFrame, VideoColorSpace,
+  EncodedAudioChunk, AudioDecoder and AudioData objects.
   The Rust implementation in `dom/webcodecs` sends complete elementary
-  video chunks through GStreamer and exposes decoded RGB frames to
+  audio and video chunks through GStreamer and exposes decoded RGB frames to
   Canvas 2D, createImageBitmap and copyTo. The codec worker never receives
   raw JavaScript heap pointers.
+- MediaCapabilities.decodingInfo queries the registered playback backend
+  for files and, when enabled, the MediaSource type validator. It does not
+  claim power efficiency or smooth playback from MIME support alone.
 
 ### WebCodecs scope
 
@@ -36,16 +40,31 @@ description and timestamps in microseconds.
 Supported families depend on local plugins. The initial video subset covers
 VP8, 8-bit profile 0 VP9 and AV1, AVC and HEVC including Annex B and
 length-prefixed samples with avcC or hvcC, and Annex B VVC. It does not
-implement video encoding, audio codecs, DRM, frame serialization across
+implement encoding, DRM, frame serialization across
 realms, YUV copy-out or direct GPU texture interop. A decoded frame is
 copied into a bounded packed RGBA buffer. VideoFrame construction currently
-accepts packed RGB buffer sources only. Use per-configuration probing
+accepts packed RGB buffer sources only. Audio decoders cover mono/stereo
+Opus, AAC-LC (ADTS or raw with an AudioSpecificConfig) and MP3. They output
+interleaved 32-bit floats. AudioData.copyTo supports interleaved and planar
+U8, S16, S32 and F32 conversions.
+
+Use per-configuration probing
 rather than checking only the presence of VideoDecoder.
 
-From RUB's root, run the isolated offline test with GStreamer VP8 and GL
+From RUB's root, run the isolated offline test with GStreamer VP8, Opus and GL
 installed. It checks both the document and worker, ordering, cancellation,
 buffer lifetimes, pixel readback and rendering.
 
 ```sh
 cargo test --features webcodecs webcodecs_decodes_in_window_and_worker -- --ignored
 ```
+
+### Media Source Extensions
+
+The optional `mse` feature enables Window-only MediaSource, SourceBuffer and
+SourceBufferList. Object URLs are held by the creating global. The media
+element checks the document's CSP before attaching to a player, and detaches
+on reset or unload. Appended bytes are copied before returning to JavaScript.
+Parser replies and update events run on the media element task source.
+See [the media tests and scope](../../docs/media.md) for supported containers,
+limits and the isolated `inline_media_source` test.

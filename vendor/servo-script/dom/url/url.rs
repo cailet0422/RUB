@@ -203,8 +203,19 @@ impl URLMethods<crate::DomTypeHolder> for URL {
         DOMString::from(URL::unicode_serialization_blob_url(origin.immutable(), &id))
     }
 
+    #[cfg(feature = "mse")]
+    fn CreateObjectURL_(global: &GlobalScope, source: &crate::dom::mediasource::MediaSource) -> DOMString {
+        let url = Self::unicode_serialization_blob_url(global.origin().immutable(), &Uuid::new_v4());
+        global.register_media_source_url(url.clone(), source);
+        DOMString::from(url)
+    }
+
     /// <https://w3c.github.io/FileAPI/#dfn-revokeObjectURL>
     fn RevokeObjectURL(global: &GlobalScope, url: DOMString) {
+        #[cfg(feature = "mse")]
+        if global.revoke_media_source_url(&url.str()) {
+            return;
+        }
         // If the value provided for the url argument is not a Blob URL OR
         // if the value provided for the url argument does not have an entry in the Blob URL Store,
         // this method call does nothing. User agents may display a message on the error console.

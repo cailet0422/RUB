@@ -89,6 +89,22 @@ def main():
         for plugin in ("--version", "qtdemux", "matroskademux", "tsdemux", "av1parse",
                        "h265parse", "h266parse", "avdec_h266"):
             check_version(inspect, plugin, cwd, expected)
+        features = info.get("optionalFeatures", {})
+        if features.get("mediaSource") or features.get("webCodecs"):
+            check_version(inspect, "appsrc", cwd, expected)
+        if features.get("mediaSource"):
+            check_version(inspect, "volume", cwd, expected)
+        if features.get("webCodecs"):
+            for plugin in ("appsink", "videoconvert", "audioconvert", "opusdec", "opusparse",
+                           "vp9parse", "h264parse", "aacparse", "mpegaudioparse"):
+                check_version(inspect, plugin, cwd, expected)
+            # A full Windows installation can expose either VP8 software decoder.
+            for plugin in ("vp8dec", "avdec_vp8"):
+                if subprocess.run([inspect, "--exists", plugin], cwd=cwd, timeout=10).returncode == 0:
+                    check_version(inspect, plugin, cwd, expected)
+                    break
+            else:
+                raise RuntimeError("Neither vp8dec nor avdec_vp8 was found")
         codecs = {codec["name"]: codec for codec in info["codecs"]}
         for name in ("AV1", "HEVC / H.265", "VVC / H.266", "AVC / H.264", "VP9",
                      "AAC", "Opus", "Vorbis", "MP3", "FLAC"):

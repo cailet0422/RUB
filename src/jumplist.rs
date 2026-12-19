@@ -121,7 +121,7 @@ fn plan(app: &App) -> Plan {
         task(l[4], "--mobile", "mobile.ico"),
     ];
     Plan {
-        exe: std::env::current_exe().unwrap_or_default(),
+        exe: crate::util::app_exe().unwrap_or_default(),
         icons,
         frequent,
         closed,

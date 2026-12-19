@@ -189,6 +189,8 @@ pub fn diagnostics() -> Value {
         "audioresample",
         "qtdemux",
         "matroskademux",
+        #[cfg(feature = "mse")]
+        "volume",
     ]
     .into_iter()
     .filter(|name| ElementFactory::find(name).is_none())
@@ -198,6 +200,10 @@ pub fn diagnostics() -> Value {
         "backend": "GStreamer",
         "version": format!("{major}.{minor}.{micro}"),
         "hardwareAcceleration": hardware_acceleration,
+        "optionalFeatures": {
+            "mediaSource": cfg!(feature = "mse"),
+            "webCodecs": cfg!(feature = "webcodecs"),
+        },
         "missingElements": missing,
         "codecs": codecs,
     })

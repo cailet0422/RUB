@@ -154,7 +154,20 @@ impl App {
     }
 
     /// Returns `Some(value)` to answer right away, `None` when the answer comes later.
+    pub(crate) fn private_request(&self, src: Src) -> bool {
+        let win = match src {
+            Src::Tab(id) => self.win_of_tab(id),
+            Src::Ui(id) => Some(id),
+            Src::Popup => Some(self.popup_win),
+            Src::ExtPopup => None,
+        };
+        win.and_then(|id| self.win(id)).is_none_or(|w| w.kind == crate::hooks::WinKind::Incognito)
+    }
+
     fn dispatch(&mut self, src: Src, cmd: &str, m: &Value, reply: Option<(Src, u64)>) -> Option<Value> {
+        if matches!(cmd, "update_check" | "update_download" | "update_restart") && self.private_request(src) {
+            return Some(self.update_json());
+        }
         let ok = Some(json!({ "ok": true }));
         if cmd.starts_with("pw_") || cmd == "get_passwords" {
             return self.pw_dispatch(src, cmd, m, reply);
@@ -259,6 +272,7 @@ impl App {
                 ok
             }
             "get_state" => Some(json!({
+                "private": self.private_request(src),
                 "settings": self.store.settings,
                 "tools": { "ytdlp": self.tools.ytdlp.as_ref().map(|p| p.to_string_lossy().to_string()), "ffmpeg": self.tools.ffmpeg.as_ref().map(|p| p.to_string_lossy().to_string()) },
                 "version": env!("CARGO_PKG_VERSION"),
@@ -1250,7 +1264,12 @@ impl App {
 
             // ---------------------------------------------------- files & settings
             "set_settings" => {
-                self.apply_settings(m.get("patch").cloned().unwrap_or(json!({})));
+                let mut patch = m.get("patch").cloned().unwrap_or(json!({}));
+                if self.private_request(src) && let Some(obj) = patch.as_object_mut() {
+                    obj.remove("update_channel");
+                    obj.remove("auto_update");
+                }
+                self.apply_settings(patch);
                 ok
             }
             "pick_folder" => {

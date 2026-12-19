@@ -28,6 +28,22 @@ pub fn log(msg: impl FnOnce() -> String) {
     }
 }
 
+/// The Windows runtime is extracted separately from the file the user
+/// launched. Shortcuts, portable profiles and updates belong to the launcher.
+#[cfg(windows)]
+pub fn bundle_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if !exe.file_name()?.eq_ignore_ascii_case("rub-engine.exe") { return None; }
+    let launcher = PathBuf::from(std::env::var_os("RUB_BUNDLE_EXE")?);
+    (launcher.is_absolute() && launcher != exe && launcher.is_file()).then_some(launcher)
+}
+
+pub fn app_exe() -> std::io::Result<PathBuf> {
+    #[cfg(windows)]
+    if let Some(exe) = bundle_exe() { return Ok(exe); }
+    std::env::current_exe()
+}
+
 /// A file with this name next to the executable makes RUB portable:
 /// everything is kept in a `Data` folder beside it.
 pub const PORTABLE_MARKER: &str = "RUB-portable.txt";
@@ -36,7 +52,7 @@ pub const PORTABLE_MARKER: &str = "RUB-portable.txt";
 pub fn portable_dir() -> Option<PathBuf> {
     static P: OnceLock<Option<PathBuf>> = OnceLock::new();
     P.get_or_init(|| {
-        let exe = std::env::current_exe().ok()?;
+        let exe = app_exe().ok()?;
         let dir = exe.parent()?;
         dir.join(PORTABLE_MARKER).is_file().then(|| dir.join("Data"))
     })
@@ -255,7 +271,7 @@ pub fn which(exe: &str) -> Option<PathBuf> {
     let name = exe_name(exe);
     let stem = exe.trim_end_matches(".exe");
     let mut dirs_: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+    if let Some(d) = app_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         dirs_.push(d.join("tools"));
         dirs_.push(d);
     }

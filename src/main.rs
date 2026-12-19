@@ -68,6 +68,7 @@ fn main() {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(jumplist::aumid()));
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if updater::handle_helper(&args, || engine::media::init(false).is_ok()) { return; }
     if let [flag, token, ..] = args.as_slice() && flag == "--content-process" {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let _ = engine::media::init(std::env::var_os("RUB_SOFTWARE").is_none());
