@@ -1,10 +1,12 @@
 """Run the same loopback-only fixtures in a fresh RUB or Chromium window."""
 import contextlib
+import errno
 import os
 from pathlib import Path
 import runpy
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -59,6 +61,24 @@ def pointer(browser, x, y, *, wheel=False):
 
 
 @contextlib.contextmanager
+def temporary_profile():
+    profile = tempfile.TemporaryDirectory(prefix="rub-compat-")
+    try:
+        yield Path(profile.name)
+    finally:
+        # After a timed-out page, browser helpers can still be closing files.
+        # Preserve the page error and let the next isolated batch start.
+        for retry in range(6):
+            try:
+                profile.cleanup()
+                break
+            except OSError as exc:
+                if exc.errno != errno.ENOTEMPTY or retry == 5:
+                    raise
+                time.sleep(.05 * (2 ** retry))
+
+
+@contextlib.contextmanager
 def launch(binary, url, *, chromium=False):
     """Call isolated_display(parser) first, even for screenshot-free cases."""
     parsed = urlsplit(url)
@@ -72,8 +92,7 @@ def launch(binary, url, *, chromium=False):
     if os.environ.get("RUB_TEST_XVFB_PID") != str(os.getppid()):
         raise RuntimeError("Call isolated_display(parser) before launch")
     args = SimpleNamespace(binary=Path(binary).resolve(strict=True), software=False)
-    with tempfile.TemporaryDirectory(prefix="rub-compat-") as temp:
-        profile = Path(temp)
+    with temporary_profile() as profile:
         browser = Browser(args, profile, None)
         browser.env.update(GST_AUDIO_SINK="fakesink", RUB_MUTE_AUDIO="1", GSETTINGS_BACKEND="memory")
         if chromium:

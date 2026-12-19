@@ -2,8 +2,11 @@
 """Compare two runs without treating missing or dynamically generated cases as passes."""
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
+
+from wpt_metrics import summarize
 
 
 def category(path):
@@ -38,6 +41,44 @@ def row_status(entry):
         keys[(name, counts[name])] = code
         counts[name] += 1
     return keys
+
+
+def combine(paths):
+    """Merge suites in input order. The first occurrence of each page wins."""
+    result = None
+    suites = []
+    pages = {}
+    for path in paths:
+        run = json.loads(path.read_text(encoding="utf-8"))
+        if not run.get("complete") or len(run["cases"]) != run["planned"]:
+            raise ValueError(f"Incomplete run: {path}")
+        if result is None:
+            result = {**run, "cases": []}
+        keys = ("wpt", "engine", "capture", "binarySha256", "batchSize")
+        if (any(result.get(k) != run.get(k) for k in keys) or
+                result["window"]["userAgent"] != run["window"]["userAgent"]):
+            raise ValueError(f"Engine or test environment changed: {path}")
+        previous = len(pages)
+        visited = set()
+        for case in run["cases"]:
+            key = case["path"]
+            if key in visited:
+                raise ValueError(f"Duplicate within a suite: {key}")
+            visited.add(key)
+            if key in pages:
+                if pages[key] != case.get("ref"):
+                    raise ValueError(f"Conflicting references: {key}")
+                continue
+            pages[key] = case.get("ref")
+            result["cases"].append(case)
+        suites.append({"suiteSha256": run["suiteSha256"], "planned": run["planned"],
+                       "newPages": len(pages) - previous})
+    if len(suites) > 1:
+        result["suites"] = suites
+        result["suiteSha256"] = hashlib.sha256(json.dumps(suites, sort_keys=True).encode()).hexdigest()
+        result["planned"] = len(pages)
+        result["summary"] = summarize(result["cases"])
+    return result
 
 
 def compare(a, b):
@@ -101,7 +142,12 @@ def compare(a, b):
         if matched["secondPasses"] or matched["secondMatches"] or matched["onlySecondReported"]:
             differences.append((matched["secondPasses"] + matched["onlySecondReported"] +
                                 matched["secondMatches"], key, dict(matched)))
-        for section in ("total", group):
+        sections = ["total", group]
+        if (not left.get("missing") and not right.get("missing") and
+                all(not (set(entry) & {"driverTimeout", "driverError", "harnessError",
+                                        "interrupted", "blankPair"}) for entry in per_page)):
+            sections.append("withoutRequestOrRunErrors")
+        for section in sections:
             for output, counts in zip(groups[section], (*per_page, matched)):
                 output.update(counts)
 
@@ -118,6 +164,8 @@ def compare(a, b):
         "wpt": a["wpt"], "suiteSha256": a["suiteSha256"], "capture": a.get("capture"),
         "first": engine(a, faults[0]), "second": engine(b, faults[1]),
         "total": summary(groups.pop("total")),
+        "withoutRequestOrRunErrors": summary(groups.pop("withoutRequestOrRunErrors", ({}, {}, {}))),
+        "suites": a.get("suites", []),
         "byArea": {key: summary(row) for key, row in sorted(groups.items())},
         "largestGaps": [{"path": path, "paired": values}
                         for _, path, values in sorted(differences, reverse=True)[:25]],
@@ -129,8 +177,11 @@ def main():
     parser.add_argument("first", type=Path)
     parser.add_argument("second", type=Path)
     parser.add_argument("--json", required=True, type=Path)
+    parser.add_argument("--also", nargs=2, metavar=("FIRST", "SECOND"), type=Path, action="append",
+                        default=[], help="Append suites in order, keeping the first result per path")
     args = parser.parse_args()
-    result = compare(*(json.loads(p.read_text(encoding="utf-8")) for p in (args.first, args.second)))
+    pairs = [(args.first, args.second), *args.also]
+    result = compare(*(combine(paths) for paths in zip(*pairs, strict=True)))
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(result["total"], indent=2, sort_keys=True))

@@ -2,7 +2,6 @@
 """Exercise unmodified static WPT files and exact-match visual references on X11."""
 import argparse
 import base64
-from collections import Counter
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -19,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window
+from wpt_metrics import summarize
 
 REVISION = "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d"
 TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".woff": "font/woff",
@@ -215,24 +215,6 @@ class Site(BaseHTTPRequestHandler):
         self.server.missing.clear()
         self.server.received.put((self.path[7:], data))
         self.send_bytes("text/plain", b"ok")
-
-
-def summarize(events):
-    totals = Counter()
-    for event in events:
-        r = event["result"]
-        if r["type"] == "script":
-            totals["harness_pages"] += 1
-            totals["harness_errors"] += int(r["status"] != 0 or not r["rows"])
-            for _, status, _ in r["rows"]:
-                totals[{0: "pass", 1: "fail", 2: "timeout", 3: "not_run", 4: "precondition"}.get(status, "unknown")] += 1
-        elif r["type"] == "visual":
-            totals["visual_pass" if r["ok"] else "visual_fail"] += 1
-        else:
-            totals["driver_" + r["type"]] += 1
-        if event.get("missing"):
-            totals["missing_assets"] += 1
-    return dict(totals)
 
 
 def run_batch(args, server, events, report):
