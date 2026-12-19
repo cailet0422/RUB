@@ -33,9 +33,11 @@ fn to_camel_case(name: &str) -> Option<DOMString> {
     // add a name-value pair to list whose name is the attribute's name with the first
     // five characters removed and whose value is the attribute's value.
     let name = name.strip_prefix(DATA_PREFIX)?;
-    let has_uppercase = name.chars().any(|curr_char| curr_char.is_ascii_uppercase());
-    if has_uppercase {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
         return None;
+    }
+    if !name.contains(DATA_HYPHEN_SEPARATOR) {
+        return Some(DOMString::from(name));
     }
     // Step 3. For each name in list, for each U+002D HYPHEN-MINUS character (-)
     // in the name that is followed by an ASCII lower alpha, remove the
@@ -158,11 +160,17 @@ impl DOMStringMapMethods<crate::DomTypeHolder> for DOMStringMap {
         // > To determine the value of a named property name for a DOMStringMap,
         // > return the value component of the name-value pair whose name component is
         // > name in the list returned from getting the DOMStringMap's name-value pairs.
-        self.as_element()
-            .attrs()
-            .borrow()
+        let attrs = self.as_element().attrs().borrow();
+        if attrs.is_empty() {
+            return None;
+        }
+        // The supported keys are exactly the inverse of attribute_name.
+        // Convert the query once rather than allocating a JS-visible string
+        // for each attribute passed on the way to a match.
+        let wanted = attribute_name(&name)?;
+        attrs
             .iter()
-            .find(|attr| to_camel_case(attr.local_name()).as_ref() == Some(&name))
+            .find(|attr| &**attr.local_name() == wanted.as_str())
             .map(|attr| DOMString::from(&**attr.value()))
     }
 

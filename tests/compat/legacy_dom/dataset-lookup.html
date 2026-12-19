@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Live DOMStringMap key conversion with mixed attributes</title>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    const result = fn();
+    rows.push([label, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+for (const [attr, key] of [
+  ["data-", ""], ["data-한글-속성", "한글-속성"], ["data-이름-id", "이름Id"],
+  ["data-É-a-b", "ÉAB"], ["data--a", "A"], ["data-x--a", "x-A"],
+  ["data-num-0-", "num-0-"], ["data--", "-"], ["data-abc-😀", "abc-😀"],
+  ["data-to-string", "toString"], ["data-__proto__", "__proto__"],
+]) {
+  check("round trip " + attr, () => {
+    const element = document.createElement("div");
+    element.setAttribute(attr, "처음");
+    const data = element.dataset;
+    if (data[key] !== "처음" || !Object.keys(data).includes(key)) return false;
+    data[key] = "변경";
+    if (element.getAttribute(attr) !== "변경") return false;
+    element.removeAttribute(attr);
+    return !Object.hasOwn(data, key);
+  });
+}
+check("a noncanonical key cannot alias a supported one", () => {
+  const el = document.createElement("div");
+  el.setAttribute("data-left-right", "yes");
+  return el.dataset.leftRight === "yes" && el.dataset["left-right"] === undefined;
+});
+check("ASCII uppercase in a case-sensitive attribute is ignored", () => {
+  const el = document.createElement("div");
+  el.setAttributeNS(null, "data-Bad", "ignored");
+  el.setAttributeNS(null, "data--bad", "visible");
+  return el.dataset.Bad === "visible" && Object.keys(el.dataset).join() === "Bad";
+});
+for (const n of [8, 64, 256]) {
+  const element = document.createElement("div");
+  for (let i = 0; i < n; ++i) element.setAttribute("data-메뉴-" + i + "-item", String(i));
+  const data = element.dataset;
+  const key = "메뉴-" + (n - 1) + "Item";
+  let matched = 0;
+  const then = performance.now();
+  for (let i = 0; i < 1000; ++i) {
+    if (data[key] === String(n - 1) && data.missing === undefined) ++matched;
+  }
+  const elapsedMs = performance.now() - then;
+  rows.push(["late and missed reads " + n, matched === 1000 ? 0 : 1,
+    JSON.stringify({n, elapsedMs, matched})]);
+}
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>
