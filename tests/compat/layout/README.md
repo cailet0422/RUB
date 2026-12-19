@@ -13,7 +13,12 @@ python3 -B tests/compat/layout/run.py target/release/rub --extended --json /tmp/
 ```
 
 The default suite has 130 checks. Pass `--extended` to either browser to
-include 179 more geometry, hit and mutation checks and 42 more screenshot checks.
+include 198 more geometry, hit and mutation checks and 42 more screenshot checks.
+The local metrics.ttf fixture has distinct x and cap heights, Latin and
+ideographic advances. The font-size-adjust checks measure rendered advances
+and font-relative units as the metric, scale and inheritance change. To
+regenerate the fixture, install fontTools and run `python3 -B tests/compat/layout/testfont.py`.
+Normal test runs only need the checked-in font.
 Clip paths are checked in five stages, including after changes to the winding rule,
 viewport, zoom and path coordinates. The same interior points are checked via
 `elementFromPoint()` and via captured pixels, including clipped descendants.

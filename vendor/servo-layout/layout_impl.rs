@@ -2245,7 +2245,7 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         _vertical: bool,
         font: &Font,
         base_size: CSSPixelLength,
-        _flags: QueryFontMetricsFlags,
+        flags: QueryFontMetricsFlags,
     ) -> FontMetrics {
         let font_context = &self.0;
         let font_group = self
@@ -2268,6 +2268,9 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         let zero_advance_measure = first_font_metrics
             .zero_horizontal_advance
             .or_else(|| {
+                if !flags.contains(QueryFontMetricsFlags::NEEDS_CH) {
+                    return None;
+                }
                 font_group
                     .find_by_codepoint(font_context, '0', None, Language::UNKNOWN)?
                     .metrics()
@@ -2278,6 +2281,9 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         let ic_width = first_font_metrics
             .ic_horizontal_advance
             .or_else(|| {
+                if !flags.contains(QueryFontMetricsFlags::NEEDS_IC) {
+                    return None;
+                }
                 font_group
                     .find_by_codepoint(font_context, '\u{6C34}', None, Language::UNKNOWN)?
                     .metrics()
@@ -2288,7 +2294,7 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         FontMetrics {
             x_height,
             zero_advance_measure,
-            cap_height: None,
+            cap_height: first_font_metrics.cap_height.map(CSSPixelLength::from),
             ic_width,
             ascent: first_font_metrics.ascent.into(),
             script_percent_scale_down: None,

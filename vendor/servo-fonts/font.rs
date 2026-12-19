@@ -41,8 +41,8 @@ use style::values::computed::font::{
     FamilyName, FontFamilyNameSyntax, GenericFontFamily, SingleFontFamily,
 };
 use style::values::computed::{
-    FontFeatureSettings, FontStyle, FontSynthesis, FontVariantEastAsian, FontVariantLigatures,
-    FontVariantNumeric, FontWeight,
+    FontFeatureSettings, FontSizeAdjust, FontStyle, FontSynthesis, FontVariantEastAsian,
+    FontVariantLigatures, FontVariantNumeric, FontWeight,
 };
 use unicode_script::Script;
 use webrender_api::{
@@ -164,6 +164,8 @@ pub struct FontMetrics {
     pub strikeout_offset: Au,
     pub leading: Au,
     pub x_height: Au,
+    /// OS/2 sCapHeight when supplied by the font.
+    pub cap_height: Option<Au>,
     pub em_size: Au,
     pub ascent: Au,
     pub descent: Au,
@@ -766,6 +768,8 @@ pub struct FontGroup {
     /// The [`FontDescriptor`] which describes the properties of the fonts that should
     /// be loaded for this [`FontGroup`].
     descriptor: FontDescriptor,
+    #[ignore_malloc_size_of = "Inline enum with only a numeric factor"]
+    size_adjust: FontSizeAdjust,
     /// The families that have been loaded for this [`FontGroup`]. This correponds to the
     /// list of fonts specified in CSS.
     families: SmallVec<[FontGroupFamily; 8]>,
@@ -787,9 +791,47 @@ impl FontGroup {
 
         FontGroup {
             descriptor,
+            size_adjust: style.font_size_adjust.clone(),
             families,
             fallbacks: Default::default(),
         }
+    }
+
+    /// CSS Fonts 4 § font-size-adjust applies separately to every face,
+    /// including fallbacks. Resolve it once per lazy family template and
+    /// leave computed font size and em-based layout unchanged.
+    fn resolve_face(&self, context: &FontContext, template: FontTemplateRef) -> Option<FontRef> {
+        let face = context.font(template, &self.descriptor)?;
+        let metrics = face.metrics();
+        let em = self.descriptor.pt_size.to_f32_px();
+        if em <= 0. {
+            return Some(face);
+        }
+        let (target, measure) = match &self.size_adjust {
+            FontSizeAdjust::None => return Some(face),
+            FontSizeAdjust::ExHeight(n) => (n.0, Some(metrics.x_height)),
+            FontSizeAdjust::CapHeight(n) => (n.0, Some(metrics.cap_height.unwrap_or(metrics.ascent))),
+            FontSizeAdjust::ChWidth(n) => (n.0, metrics.zero_horizontal_advance),
+            FontSizeAdjust::IcWidth(n) => (n.0, metrics.ic_horizontal_advance),
+            // Fonts without vertical metrics use the em advance.
+            FontSizeAdjust::IcHeight(n) => (n.0, Some(metrics.em_size)),
+        };
+        let fallback = match self.size_adjust {
+            FontSizeAdjust::ExHeight(_) | FontSizeAdjust::ChWidth(_) => em * 0.5,
+            _ => em,
+        };
+        let measure = measure.map(Au::to_f32_px).filter(|n| *n > 0.).unwrap_or(fallback);
+        let scale = target * em / measure;
+        if !scale.is_finite() || scale < 0. {
+            return Some(face);
+        }
+        let size = self.descriptor.pt_size.scale_by(scale);
+        if size == self.descriptor.pt_size {
+            return Some(face);
+        }
+        let mut adjusted = self.descriptor.clone();
+        adjusted.pt_size = size;
+        context.font(face.template.clone(), &adjusted)
     }
 
     /// Finds the first font, or else the first fallback font, which contains a glyph for
@@ -872,7 +914,7 @@ impl FontGroup {
         if let Some(fallback_template) = first_font
             .as_ref()
             .and_then(|font| font.find_fallback_using_system_font_api(&options)) &&
-            let Some(fallback_font) = font_context.font(fallback_template, &self.descriptor) &&
+            let Some(fallback_font) = self.resolve_face(font_context, fallback_template) &&
             font_has_glyph_and_presentation(&fallback_font)
         {
             let fallback_font = font_or_synthesized_small_caps(fallback_font);
@@ -922,7 +964,7 @@ impl FontGroup {
             .find_map(|template| {
                 template.font_if_matches(
                     font_context,
-                    &self.descriptor,
+                    self,
                     template_predicate,
                     font_predicate,
                 )
@@ -959,7 +1001,7 @@ impl FontGroup {
                     .find_map(|template| {
                         template.font_if_matches(
                             font_context,
-                            &self.descriptor,
+                            self,
                             template_predicate,
                             font_predicate,
                         )
@@ -992,27 +1034,19 @@ impl From<FontTemplateRef> for FontGroupFamilyTemplate {
 }
 
 impl FontGroupFamilyTemplate {
-    fn font(
-        &self,
-        font_context: &FontContext,
-        font_descriptor: &FontDescriptor,
-    ) -> Option<FontRef> {
-        self.font
-            .get_or_init(|| font_context.font(self.template.clone(), font_descriptor))
-            .clone()
-    }
-
     fn font_if_matches(
         &self,
         font_context: &FontContext,
-        font_descriptor: &FontDescriptor,
+        group: &FontGroup,
         template_predicate: &impl Fn(FontTemplateRef) -> bool,
         font_predicate: &impl Fn(&FontRef) -> bool,
     ) -> Option<FontRef> {
         if !template_predicate(self.template.clone()) {
             return None;
         }
-        self.font(font_context, font_descriptor)
+        self.font
+            .get_or_init(|| group.resolve_face(font_context, self.template.clone()))
+            .clone()
             .filter(font_predicate)
     }
 }

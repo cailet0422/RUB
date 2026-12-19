@@ -199,6 +199,47 @@ function motionPaths() {
   probe.replaceChildren();
 }
 
+async function fontSizeAdjust() {
+  // metrics.ttf uses x-height 0.5, cap height 0.7, zero advance 0.4
+  // and water advance 0.8. It is independent of installed desktop fonts.
+  const face = new FontFace("RUBMetrics", 'url("/metrics.ttf")');
+  document.fonts.add(face);
+  const loaded = await Promise.race([
+    face.load().then(() => true, () => false), wait(4000).then(() => false),
+  ]);
+  sample("font.loaded", true, () => loaded);
+  if (!loaded) return;
+  const element = box("font:100px/1 RUBMetrics;display:inline-block", "A");
+  function set(value) { element.style.fontSizeAdjust = value; return getComputedStyle(element); }
+  for (const [value, expected, label = value] of [
+    ["none",60], ["0.25",30], ["ex-height 1",120], ["cap-height 0.35",30],
+    ["ch-width 0.8",120], ["ic-width 0.4",30], ["ic-height 2",120],
+    ["from-font",60], ["cap-height from-font",60], ["ch-width from-font",60],
+    ["0",0], ["none",60,"reset"],
+  ]) {
+    sample("font.adjust-" + label, [100,100,expected], () => {
+      const style = set(value);
+      return [parseFloat(style.fontSize), h(element), w(element)];
+    }, 0.3);
+  }
+  for (const [unit, expected] of [["em",100],["ex",25],["cap",35],["ch",20],["ic",40]]) {
+    sample("font.unit-" + unit, expected, () => {
+      set("0.25");
+      element.style.width = "1" + unit;
+      return w(element);
+    }, 0.3);
+  }
+  sample("font.adjust-inherit", [30,60,30], () => {
+    element.style.width = "auto";
+    element.innerHTML = "<span>A</span>";
+    return ["inherit","none","inherit"].map(value => {
+      element.firstChild.style.fontSizeAdjust = value;
+      return w(element.firstChild);
+    });
+  },0.3);
+  probe.replaceChildren();
+}
+
 function clipPaths(stage, changed) {
   const samples = [[8,22],[56,22],[24,28],[28,55]];
   const boxes = [
@@ -828,7 +869,10 @@ async function stage(name) {
 
 async function run() {
   geometry();
-  if (location.hash === "#extended") extended();
+  if (location.hash === "#extended") {
+    extended();
+    await fontSizeAdjust();
+  }
   byId("scroller").scrollTop = 60;
   await wait(180);
   sample("scroll.sticky", [60,6], () => [byId("scroller").scrollTop, y(byId("sticky"))]);

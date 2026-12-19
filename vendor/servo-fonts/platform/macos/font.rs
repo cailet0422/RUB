@@ -387,6 +387,7 @@ impl PlatformFontMethods for PlatformFont {
             strikeout_offset: Au::from_f64_px((x_height + underline_thickness) / 2.0),
             leading: Au::from_f64_px(leading),
             x_height: Au::from_f64_px(x_height),
+            cap_height: None,
             em_size: Au::from_f64_px(pt_size),
             ascent: Au::from_f64_px(ascent),
             descent: Au::from_f64_px(descent),

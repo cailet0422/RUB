@@ -268,6 +268,7 @@ impl PlatformFontMethods for PlatformFont {
             strikeout_offset: au_from_du_s(dm.strikethroughPosition as i32),
             leading: au_from_du_s(leading),
             x_height: au_from_du_s(dm.xHeight as i32),
+            cap_height: (dm.capHeight > 0).then(|| au_from_du_s(dm.capHeight as i32)),
             em_size: au_from_em(self.em_size as f64),
             ascent: au_from_du_s(dm.ascent as i32),
             descent: au_from_du_s(dm.descent as i32),

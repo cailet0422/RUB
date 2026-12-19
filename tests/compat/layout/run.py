@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, check_capture, pointer, resize_window
 
 FILES = {"/": ("text/html", "index.html"), "/layout.js": ("text/javascript", "layout.js"),
-         "/vertical.html": ("text/html", "vertical.html")}
+         "/vertical.html": ("text/html", "vertical.html"), "/metrics.ttf": ("font/ttf", "metrics.ttf")}
 BLUE, GREEN, RED, ORANGE, BG = "1569d4", "18b875", "c42255", "fc8626", "f0f2f6"
 # Sample interiors far from antialiased edges. Each group is one visual assertion.
 PIXELS = {
