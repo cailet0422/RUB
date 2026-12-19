@@ -88,6 +88,15 @@ async function run() {
   } finally {
     clearInterval(timer);
   }
+  a.children[0].tabIndex = a.children[2].tabIndex = a.children[4].tabIndex = 0;
+  a.children[0].focus({preventScroll:true});
+  check("focus.prevent", a.scrollTop, 600);
+  a.children[2].focus();
+  check("focus.auto", a.scrollTop, 240);
+  await frame();
+  await frame();
+  a.style.scrollBehavior = "smooth";
+  await watch("focus.css", a, () => a.children[4].focus(), 480);
   a.style.scrollBehavior = "auto";
   a.innerHTML = '<div style="height:260px"></div>' +
     '<div style="height:100px;overflow:auto;scroll-behavior:smooth">' +
