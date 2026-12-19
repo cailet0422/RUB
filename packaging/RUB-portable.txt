@@ -1,17 +1,21 @@
 RUB 포터블 / RUB portable
 
-rub 실행 파일 옆의 이 파일은 포터블 모드를 켭니다. 설정, 북마크와 방문 기록은
-이 폴더 안의 Data에 저장합니다. RUB_DATA_DIR을 지정하면 그 경로가 우선합니다.
-다운로드, 운영체제 임시 파일과 드라이버 캐시는 폴더 외부에 있을 수 있습니다.
-옮길 때는 RUB을 종료한 후 폴더 전체를 복사하세요. Windows 계정으로 보호된
-비밀번호는 다른 컴퓨터에서 복구되지 않을 수 있습니다. Windows의 ANGLE DLL
-두 개도 함께 옮기고, 새 컴퓨터에 GStreamer를 설치하세요. README.md를 참고하세요.
-이 파일을 지우면 일반 프로필 경로를 사용합니다.
+실행 파일 옆에 이 파일이 있으면 북마크, 설정과 방문 기록을 Data 폴더에 저장합니다.
+RUB_DATA_DIR을 지정하면 그 경로가 우선합니다. 옮길 때는 RUB을 종료하고
+폴더 전체를 복사하세요. 이 파일을 지우면 일반 프로필 경로를 사용합니다.
 
-This file next to the executable enables portable mode. RUB uses the Data
-subfolder for settings, bookmarks and history unless RUB_DATA_DIR is set.
-Downloads, temporary files and driver caches can live outside the folder.
-Exit before copying the whole folder. Passwords protected by Windows may
-be tied to a particular account and machine. Keep both ANGLE DLLs on Windows.
-Install GStreamer on the destination machine as described in README.md.
-Remove this marker to use the normal profile location.
+Windows 베타 실행 파일에는 엔진, ANGLE과 GStreamer가 포함됩니다. 첫 실행 시
+%LOCALAPPDATA%\RUB-runtime에 런타임을 풉니다. Linux에서는 README.md에 안내한
+시스템 라이브러리와 미디어 플러그인을 설치하세요. 다운로드, 캐시와 임시 파일은
+이 폴더 밖에도 남을 수 있습니다. Windows 계정으로 보호된 비밀번호는 다른 환경에서
+복원되지 않을 수 있습니다. 다른 엔진과 로그인 쿠키는 공유되지 않습니다.
+
+This marker enables portable mode. Settings, bookmarks and history are in
+the Data subfolder unless RUB_DATA_DIR is set. Exit RUB before moving the
+whole folder. Remove this marker to use the normal profile location.
+
+On first use, the Windows beta extracts its bundled engine, ANGLE and
+GStreamer to %LOCALAPPDATA%\RUB-runtime. On Linux install the libraries
+and plugins in README.md. Downloads, caches and temporary files can live
+outside this folder. Passwords protected by Windows may be tied to a
+specific account and machine. Sign-in cookies are separate for each engine.

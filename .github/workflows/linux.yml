@@ -50,13 +50,13 @@ jobs:
           test -f "${gpu[0]}"
           export VK_DRIVER_FILES="${gpu[0]}"
           for test in shared_painter_never webgpu_and_webgl_render webcodecs_decodes \
-                      decode_media_fixtures inline_media_and_fragmented inline_hls_vod; do
+                      decode_media_fixtures inline_media_and_fragmented inline_hls_vod inline_media_source; do
             xvfb-run -a -s '-screen 0 1400x900x24' cargo test --locked --release \
               --features webcodecs "$test" -- --ignored --nocapture
           done
       - name: Run desktop tests and measure the process tree
         run: bash packaging/linux/smoke.sh
-      - name: Build and check both package formats
+      - name: Check the updater asset, portable archive and Debian package
         run: bash packaging/linux/package.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -64,6 +64,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: |
+            dist/rub-beta-linux-x64
             dist/*.tar.gz
             dist/*.deb
             dist/SHA256SUMS-linux.txt

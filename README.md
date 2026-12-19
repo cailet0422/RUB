@@ -1,70 +1,85 @@
 <img src="assets/icon/linux/rub-128.png" width="64" align="right" alt="RUB">
 
-# RUB — Rust로 만든 가벼운 웹 브라우저
+# RUB 베타
 
-Windows와 Linux용 브라우저입니다. 화면(탭·주소창·메뉴)과 모든 기능은 Rust로 직접 만들었고,
-웹페이지를 그리는 엔진은 운영체제에 이미 있는 것을 씁니다 — **Windows는 Microsoft Edge WebView2 런타임,
-Linux는 WebKitGTK**. 그래서 브라우저 엔진을 통째로 들고 다니지 않고, 실행 파일 하나(약 5MB)로 동작합니다.
+Windows와 Linux에서 같은 Rust 웹뷰를 쓰는 RUB 실험판입니다. 탭, 주소창과 팝업을 RUB가 관리하고 웹페이지는 [Servo 0.9](https://servo.org/)가 그립니다. 이 브랜치의 실행 파일은 WebView2와 WebKitGTK를 사용하지 않습니다. Servo의 렌더링·네트워크·미디어·DOM 코드는 RUB에 맞게 수정했습니다. JavaScript에는 SpiderMonkey, 미디어에는 GStreamer 등 네이티브 라이브러리도 사용합니다.
 
-## 기능
+[안정판 다운로드](https://github.com/cailet0422/RUB/releases/latest) · [베타와 변경 기록](https://github.com/cailet0422/RUB/releases) · [메모리 측정](docs/memory.md) · [코덱 검사](docs/media.md) · [페이지 도구](docs/engine-tools.md) · [확장앱 호환성](docs/extensions.md)
 
-| 기능 | 내용 |
-|------|------|
-| 확장앱 | Chrome 웹 스토어 설치(원래 ID 유지), Firefox 부가기능 설치 시 자동 변환, .crx/.xpi/.zip/폴더 설치, 툴바 고정·팝업·옵션 |
-| 문서 뷰어 | PDF, DOCX, PPTX, XLSX, HWPX, HWP(텍스트), TXT·MD·CSV·JSON |
-| 캡처 | 영역 선택 / 보이는 화면 / 전체 페이지, 클립보드 복사 (`Ctrl+Shift+S`) |
-| 다운로드 정리함 | 종류별 분류, 색 라벨, 즐겨찾기, 검색, 폴더로 정리, 휴지통 삭제 |
-| 시작 페이지 | 기본 배경은 라이트 흰색·다크 검은색 단색, 웨일 스타일 배경과 바로가기, 인기 사이트 65개 디자인 버튼, Gemini·ChatGPT·Claude 버튼 |
-| 검색 | 기본 Google, NAVER·DuckDuckGo·Bing·Daum 등 선택, 검색어 추천 |
-| 페이지 배율 | Ctrl+휠 또는 메뉴로 조절, 주소창 옆에 표시, 사이트별 저장 |
-| 페이지 내 검색 | 네이티브 찾기 바(`Ctrl+F`, `F3`/`Shift+F3`, `Ctrl+G`), 일치 개수 표시, 대소문자 구분 |
-| 북마크 | 폴더, 북마크바(우클릭 컨텍스트 메뉴 · URL/링크 드래그 추가 · 드래그 순서/폴더 이동), 모든 탭 북마크(`Ctrl+Shift+D`), 웨일·Chrome·Edge 북마크 가져오기, 북마크 HTML 가져오기·내보내기 |
-| 광고 차단 | Windows에서 Brave의 Rust 엔진으로 광고·추적 요청을 차단하고 새로 생긴 광고 영역을 숨깁니다. EasyList와 EasyPrivacy는 브라우저와 별도로 갱신됩니다. 주소창 방패에서 사이트별 차단, 목록 업데이트, 이전 목록 복원을 할 수 있습니다. |
-| 마우스 제스처 · 링크 | Windows 웹페이지 우클릭 드래그 제스처(←/→/↑/↓/↑↓/↓→/↓↑/→←/←↑/→↑), 링크 호버 주소 미리보기, 휠클릭·Ctrl+클릭 백그라운드 새 탭 열기 |
-| 동영상 저장 | 재생 중인 동영상 감지, MP4·HLS(m3u8) 저장, yt-dlp 연동 |
-| 비밀번호 관리 | 로그인 시 저장 제안, 자동 입력, `rub://passwords` 관리(검색·편집·약한/재사용 비밀번호 표시·CSV 가져오기/내보내기). Windows 계정으로 암호화, 보기·복사 전 Windows Hello 확인 |
-| 창 · 탭 | 새 창 / 시크릿 창 / 모바일 창, 탭 고정(핀)·가로 스크롤·삽입 위치 표시선, 탭 드래그 미리보기·분리·다른 창 합치기, 열린 탭 주소창 전환, 뒤로/앞으로 우클릭 이동 기록 |
-| 작업 표시줄 점프 목록 | 자주 방문한 페이지, 최근에 닫은 탭, 새 창·새 시크릿 창·새 모바일 창 |
-| 테마 꾸미기 | 프리셋 14종, 강조색(Windows 강조색), 탭 바·툴바 색, 탭 모양 4종, 둥글기, 화면 밀도, 주소창 모양, 글꼴, 탭 바 이미지, Chrome 웹 스토어 테마 가져오기, 테마 코드 공유 |
-| 다크 모드 · 언어 | 시스템/라이트/다크, 한국어·English·日本語 |
-| 성능 설정 | 하드웨어 가속, 백그라운드 탭 절전·메모리 해제 시간 조정. Windows에서는 메모리가 부족할 때 오래 안 본 탭부터 절전하며, 재생 중인 탭과 절전 예외 사이트는 계속 실행됩니다. |
-| 설치한 웹 앱(PWA) | Windows에서 바탕화면 바로가기나 브라우저 메뉴로 같은 앱을 다시 열면 기존 창으로 전환합니다. 최소화된 창도 복원합니다. |
-| 외부 도구 | yt-dlp·ffmpeg 경로 지정, 또는 PATH·winget·scoop·chocolatey·`C:\ffmpeg` 등에서 자동 찾기 |
-| 자동 업데이트 | GitHub 릴리즈를 6시간마다 확인, 미리 받아 SHA-256 검증 후 다시 시작할 때 교체(탭 복원) |
-| 기본 브라우저 | 설정에서 한 번에 등록하고 Windows 기본 앱 설정으로 연결 (http·https, HTML·PDF 등) |
+## 안정판에서 베타로 전환하기
 
-**가벼움**: 브라우저 본체 메모리 약 5MB, 안 보는 탭은 저메모리 → 절전 → 메모리 해제, 세션 복원 시 누른 탭만 불러옴.
+1. RUB v0.4.7 이상에서 **설정 → 시스템 → 업데이트 채널**을 엽니다. 주소창에 `rub://settings#system`을 입력해도 됩니다.
+2. **베타**를 선택한 뒤 표시되는 버전과 변경 사항을 확인합니다. 베타 릴리스가 공개된 후에만 내려받을 수 있습니다.
+3. **다운로드**를 누릅니다. 새 실행 파일 검사가 끝나면 **다시 시작**을 누릅니다. 같은 방법으로 **안정판**을 선택하면 v0.4.7 이상으로 복귀합니다.
 
-## 설치
+안정판 사용자는 기본적으로 계속 안정판을 받습니다. 새 베타 실행 파일을 직접 쓰는 새 프로필의 기본값은 베타입니다. 기존 프로필에서 이미 선택한 채널은 유지됩니다. 채널 전환은 다운로드와 재시작을 직접 요청해야 합니다. 같은 채널에서 자동 업데이트를 켜면 시작 후와 이후 6시간마다 새 버전을 확인하고 준비된 업데이트를 종료 시 적용합니다.
 
-[Releases](../../releases)에서 고르세요.
+**전환 전에 중요한 데이터를 백업하세요.** 같은 RUB 프로필에서는 설정, 북마크, 방문 기록, 탭 목록 등을 공유합니다. 엔진별 쿠키와 사이트 저장소는 분리되어 있으므로 웹사이트에 다시 로그인해야 할 수 있습니다. 페이지의 입력 내용과 재생 위치는 복구되지 않을 수 있습니다. 별도 환경에서만 시험하려면 포터블 버전을 새 폴더에 푸세요.
 
-| 파일 | 설명 |
-|------|------|
-| `RUB-Setup-v…-windows-x64.exe` | **Windows 설치형.** 폴더를 고르지 않으면 `%LOCALAPPDATA%\Programs\RUB`에, 폴더를 고르면 그 안의 `RUB` 폴더에 설치합니다. 시작 메뉴·바탕 화면 바로 가기, "앱 및 기능"에서 제거. 관리자 권한 필요 없음 |
-| `RUB-v…-portable-windows-x64.zip` | **Windows 포터블.** 압축을 풀고 `RUB\rub.exe` 실행. 모든 데이터가 `RUB\Data`에 저장되어 폴더째 옮길 수 있음 |
-| `rub_…_amd64.deb` | **Linux 설치형**(Ubuntu/Debian). `/opt/RUB`에 설치되고 앱 메뉴에 등록 — `sudo apt install ./rub_…_amd64.deb` |
-| `RUB-v…-portable-linux-x64.tar.gz` | **Linux 포터블.** 풀고 `RUB/rub` 실행. 데이터는 `RUB/Data`에 |
-| `rub.exe`, `rub-linux-x64` | 실행 파일만(자동 업데이트가 받는 파일). 데이터는 사용자 폴더에 |
+## 설치 파일
 
-- 필요: Windows 10/11 (WebView2 런타임 — Windows 11은 기본 포함) / Linux: WebKitGTK 4.1 (Ubuntu 22.04 이상의 `libwebkit2gtk-4.1-0`)
-- 선택: `yt-dlp`, `ffmpeg`가 있으면 동영상 저장 기능이 넓어집니다(설정 → 동영상에서 경로 지정·자동 찾기).
-- 새 버전이 나오면 자동으로 업데이트됩니다(설치형·포터블·실행 파일). 쓰기 권한이 없는 곳(Program Files, .deb의 `/opt/RUB`)에서는 릴리즈 페이지로 안내만 합니다 — .deb는 새 .deb로 업데이트하세요.
-- 제거: Windows는 설정 → 앱 → RUB(또는 `rub.exe --uninstall`), Linux는 `sudo apt remove rub`.
+[GitHub Releases](https://github.com/cailet0422/RUB/releases)에서 `Pre-release` 표시와 `-beta.N`이 있는 버전을 고르세요.
 
-## 빌드
+| 운영체제 | 설치형 | 포터블 | 자동 업데이트용 파일 |
+| --- | --- | --- | --- |
+| Windows x64 | `RUB-Setup-v…-windows-x64.exe` | `RUB-v…-portable-windows-x64.zip` | `rub-beta.exe` |
+| Linux x64 | `rub_…~beta.N_amd64.deb` | `RUB-v…-portable-linux-x64.tar.gz` | `rub-beta-linux-x64` |
+
+- Windows 10·11 x64용 단일 파일에는 엔진, ANGLE과 GStreamer가 들어 있습니다. 처음 실행할 때 `%LOCALAPPDATA%\RUB-runtime`에 검증한 런타임을 풀기 때문에 추가 디스크 공간이 필요합니다. [Windows 패키지 구조와 캐시](packaging/windows/launcher/README.md)를 참고하세요.
+- Linux 베타 빌드는 Debian 13 x64에서 검사합니다. 다운로드 폴더에서 `sudo apt install ./rub_…_amd64.deb`로 실제 파일을 지정하세요. 포터블과 단일 실행 파일도 [런타임 의존성](packaging/linux/control)이 필요합니다. H.266은 GStreamer 1.26 이상과 VVC 디코더가 포함된 libav 플러그인이 필요합니다.
+- 포터블은 압축을 풀고 Windows에서 `RUB\rub.exe`, Linux에서 `RUB/rub`를 실행하세요. 실행 파일 옆의 `RUB-portable.txt`가 있으면 해당 폴더의 `Data`에 프로필을 저장합니다. 일반 설치에서는 Windows `%LOCALAPPDATA%\RUB`, Linux `~/.local/share/RUB`를 사용합니다.
+- 업데이트는 GitHub 릴리스의 태그와 채널, 플랫폼별 파일명, 크기와 SHA-256을 검사하고 새 프로그램이 지정된 버전으로 실행되는지 확인합니다. 쓰기 권한이 없는 설치 위치에서는 릴리스 페이지를 이용하세요. `.deb` 사용자는 패키지 관리자로 업데이트해야 합니다. 이전 버전으로 돌아갈 때는 패키지 관리자에서 버전 변경 안내를 확인하세요.
+
+## 브라우저 기능
+
+| 기능 | 베타에서의 동작 |
+| --- | --- |
+| 브라우징 | 탭·창, 시크릿 창, 세션 복원, 뒤로·앞으로 목록, 사이트별 배율, 주소창 검색, 북마크 폴더, 방문 기록, 테마와 다크 모드 |
+| 파일 | 다운로드 분류·검색, PDF와 오피스 문서 뷰어, 화면·영역·전체 페이지 캡처, 동영상 저장 및 외부 도구 연동 |
+| 페이지 도구 | 페이지 찾기, 현재 HTML 확인과 저장, PDF 인쇄, 읽기 전용 DOM 검사기, 프로세스 메모리와 탭 상태를 보여 주는 작업 관리자 |
+| 차단과 확장 | Rust 광고 차단, EasyList·EasyPrivacy 갱신, 선택한 사이트에 제한된 확장앱 권한과 설치 파일 무결성 검사 |
+| 그래픽 | WebRender, Windows ANGLE, WebGL 2, WebGPU와 WGSL 연산, 오프스크린 캔버스, 소프트웨어 렌더링 경로 |
+| 웹 API | WebAssembly, Web Crypto, IndexedDB, Web Workers, Web Audio, WebSocket, 선택적으로 WebRTC 데이터 채널 |
+| 미디어 | AV1, H.265, H.266, H.264, VP8·VP9 등 HTML 미디어 재생, 제한된 WebCodecs 디코더, MediaCapabilities, MSE와 HLS VOD |
+| 메모리 | 같은 창의 탭이 WebRender와 렌더 타깃을 공유합니다. 뷰포트에 맞춘 텍스처 크기, 백그라운드 탭 절전·해제, 지연 복원과 미디어 버퍼 제한을 사용합니다. |
+
+`rub://about`에서 **연산 테스트**를 누르면 어댑터를 요청하고 실제 WGSL 계산 결과를 읽습니다. 정상 결과는 `7, 14, 21, 28`입니다. 소프트웨어 어댑터에서도 실행될 수 있습니다. 명령행 `--media-info`는 코덱별 디코더 후보를 보여 줍니다. 하드웨어 가속을 끄거나 `--no-hw-accel`로 실행하면 GPU 경로의 차이를 확인할 수 있습니다.
+
+## 베타에서 주의할 점
+
+- Servo의 웹 표준 구현은 개발 중입니다. 복잡한 사이트는 레이아웃·입력·재생 동작이 달라질 수 있습니다. 확장앱은 Manifest V2·V3의 일부 API를 지원합니다. 기존 확장앱의 권한은 다시 확인해야 합니다.
+- WebGPU와 가속 디코딩은 드라이버에 따라 다릅니다. 코덱별 프로필·비트 심도·컨테이너·하드웨어 조합을 모두 보장하지 않습니다. Linux에서는 종료 중 충돌을 피하기 위해 Servo의 VA/VA-API 제외 설정을 유지합니다. DRM 콘텐츠, 라이브 HLS와 자동 화질 전환은 지원하지 않습니다. [세부 미디어 지원 범위](docs/media.md)를 확인하세요.
+- 기본 실행은 프로세스를 공유합니다. 프로세스별 보안 격리가 필요한 업무나 민감한 사이트에는 안정판을 권장합니다. 서비스 워커와 카메라·마이크 등 기기 접근은 비활성화되어 있습니다. WebRTC 데이터 채널은 사용자가 켠 경우에만 사용할 수 있으며 시크릿 창이나 프록시를 사용하는 환경에서는 차단됩니다.
+- Windows는 명시한 시스템 프록시나 PAC 주소를, Linux는 환경 변수 기반 시스템 프록시를 사용합니다. 직접 연결과 수동 HTTP·HTTPS·SOCKS 설정도 지원합니다. 설정을 변경하면 재시작하세요. 잘못된 수동 구성은 연결을 차단합니다. 외부 도구의 네트워크 설정은 각 프로그램에서 확인하세요.
+
+## 직접 빌드하기
+
+안정판 소스는 [main](https://github.com/cailet0422/RUB/tree/main), 이 버전의 소스는 [rust-webview](https://github.com/cailet0422/RUB/tree/rust-webview)에 있습니다. 최신 안정 Rust 툴체인을 사용하세요. Linux와 Windows 모두 릴리스 빌드에 상당한 디스크 공간이 필요합니다.
+
+### Linux
+
+Debian 13 x64에서 시스템 의존성과 테스트 도구를 설치합니다. 아래 테스트는 독립적인 가상 X11 화면과 임시 프로필을 사용합니다.
+
+```sh
+sudo bash packaging/linux/dependencies.sh --tests
+cargo build --release --locked
+cargo test --release --locked
+bash packaging/linux/smoke.sh
+bash packaging/linux/package.sh
+```
+
+### Windows
+
+Visual Studio 2022의 x64 C++ 개발 환경, Windows SDK, LLVM과 같은 버전의 libclang, Rust MSVC x64, GStreamer 1.26.11 MSVC x86_64 전체 런타임·개발 패키지를 준비하세요. Visual Studio x64 개발자 PowerShell에서 실행합니다.
 
 ```powershell
-cargo build --release                 # Windows: target\release\rub.exe
-.\packaging\windows\package.ps1       # 설치형·포터블·실행 파일을 dist\에
+./packaging/windows/build.ps1 -RunTests
+./packaging/windows/bundle.ps1
+python -B tests/platform/packaged.py target/release/rub-beta.exe
+./packaging/windows/package.ps1
 ```
 
-```bash
-# Linux (Ubuntu): sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
-cargo build --release && bash packaging/linux/package.sh   # .deb·포터블을 dist/에
-```
-
-Linux 버전은 GitHub Actions(`.github/workflows/linux.yml`)에서 빌드하고, 가상 화면에서 실행해 확인합니다.
+개발 프로필은 `RUB_DATA_DIR`로 분리할 수 있습니다. 이 경로를 재정의한 경우와 디버그 빌드에서는 일반 자동 업데이트가 비활성화됩니다. 빌드와 별도로 `RUB_UI_DIR`을 지정하면 개발 중인 화면 리소스를 사용합니다.
 
 ## 단축키
 
@@ -73,14 +88,14 @@ Linux 버전은 GitHub Actions(`.github/workflows/linux.yml`)에서 빌드하고
 | Ctrl+T / Ctrl+W / Ctrl+Shift+T | 새 탭 / 탭 닫기 / 마지막으로 닫은 탭(원래 위치) 또는 창 다시 열기 |
 | Ctrl+N / Ctrl+Shift+N / Ctrl+Shift+W | 새 창 / 새 시크릿 창 / 현재 창 닫기 |
 | Ctrl+Shift+A | 열린 탭 검색 |
-| Ctrl+Tab, Ctrl+PgUp/PgDn, Ctrl+1~9 | 탭 이동 (Ctrl+Shift+PgUp/PgDn: 현재 탭 좌/우 이동) |
-| Ctrl+L, Alt+D, F6, Ctrl+E, Ctrl+K | 주소창 포커스 (`Ctrl+Enter`: `www.<입력>.com` 자동 완성) |
+| Ctrl+Tab, Ctrl+PgUp/PgDn, Ctrl+1~9 | 탭 이동 (Ctrl+Shift+PgUp/PgDn으로 현재 탭 좌우 이동) |
+| Ctrl+L, Alt+D, F6, Ctrl+E, Ctrl+K | 주소창 포커스 (`Ctrl+Enter`로 `www.<입력>.com` 자동 완성) |
 | Ctrl+F / F3, Shift+F3 / Ctrl+G | 페이지 내 검색 / 다음·이전 일치 항목 |
 | F5, Ctrl+R / Ctrl+Shift+R, Ctrl+F5 | 새로고침 / 캐시 무시 강력 새로고침(Shift+클릭) |
-| Ctrl+S / Ctrl+U / Ctrl+P | 페이지 저장(`.mhtml`/`.html`) / 페이지 소스 보기 / 인쇄 |
+| Ctrl+S / Ctrl+U / Ctrl+P | 페이지 저장(HTML) / 현재 HTML 보기 / PDF로 인쇄 |
 | Ctrl+D / Ctrl+Shift+D / Ctrl+Shift+B / Ctrl+Shift+O | 북마크 추가 / 모든 탭 북마크 / 북마크바 / 북마크 관리 |
 | Ctrl+J / Ctrl+H / Ctrl+Shift+Delete | 다운로드 정리함 / 방문 기록(최근에 닫은 탭 포함) / 인터넷 사용 기록 삭제 |
-| F12, Ctrl+Shift+I / Shift+Esc | 개발자 도구 / 작업 관리자 |
+| F12, Ctrl+Shift+I / Shift+Esc | 읽기 전용 DOM 검사기 / 작업 관리자 |
 | Alt+F, Alt+E | 브라우저 메뉴 열기 |
 | Ctrl+O / Ctrl+Shift+S / F11 | 파일 열기(문서 뷰어) / 영역 캡처 / 전체 화면 |
 
@@ -92,38 +107,6 @@ Windows에서는 웹페이지에서 마우스 오른쪽 버튼을 누른 채 드
 
 Windows에서 외부 앱의 링크를 RUB로 열려면 RUB의 설정 → 시스템에서 기본 브라우저 등록을 누른 뒤 Windows 기본 앱에서 RUB를 HTTP와 HTTPS에 연결하세요. 단일 실행 파일을 옮긴 경우에는 새 위치에서 RUB를 한 번 열어 등록 경로를 갱신하세요.
 
-## 구조
+## 소스와 라이선스
 
-```
-src/
-  main.rs        시작, 단일 실행(창은 모두 한 프로세스)
-  app.rs         창·탭·레이아웃·동작
-  hooks.rs       웹뷰 공통 (hooks_win.rs: WebView2, hooks_gtk.rs: WebKitGTK)
-  ipc.rs         UI ↔ Rust 명령 (rub.app 출처만 허용)
-  popup.rs       메뉴·추천·알림·확장앱 팝업
-  protocol.rs    rub:// 내부 페이지 서버
-  passwords.rs   비밀번호 저장소(DPAPI)·격리된 스크립트·Windows Hello
-  jumplist.rs    작업 표시줄 점프 목록
-  updater.rs     GitHub 릴리즈 자동 업데이트
-  defaultbrowser.rs  기본 브라우저 등록
-  instance.rs    두 번째 실행을 기존 창으로 넘기기 (Linux: instance_unix.rs)
-  setup.rs       Windows 설치·제거 (설치 파일 = 이름이 RUB-Setup인 rub.exe)
-  icon.rs        도트 루비 아이콘 (assets/icon, make_icons.py로 생성)
-  docview.rs     문서 → HTML 변환
-  extensions.rs  확장앱·크롬 테마 설치
-  media.rs / downloads.rs / capture.rs / store.rs
-ui/              탭바(chrome), 팝업(popup), 내부 페이지(pages)
-```
-
-데이터는 `%LOCALAPPDATA%\RUB`(Linux: `~/.local/share/RUB`)에 저장됩니다. 실행 파일 옆에 `RUB-portable.txt`가 있으면 포터블 모드로, 옆의 `Data` 폴더에 저장합니다(예전 이름 BRRR의 데이터는 처음 실행할 때 자동으로 옮겨집니다).
-개발할 때는 `RUB_UI_DIR`, `RUB_DATA_DIR`, `RUB_DEBUG_PORT` 환경 변수로 UI 폴더·데이터 폴더·디버그 포트를 바꿀 수 있습니다.
-
-## 알아둘 점
-
-- **Linux 버전**은 WebKitGTK를 써서 확장앱(크롬·파이어폭스), 비밀번호 저장, 작업 표시줄 점프 목록, 작업 관리자는 아직 없습니다. 창 제목 표시줄은 데스크톱 환경의 것을 씁니다.
-
-- 웹 엔진은 크로미움 계열(WebView2)입니다. 크롬 확장앱을 쓰려면 크로미움 엔진이 필요하기 때문입니다. 대신 크로미움을 따로 포함하지 않아 브라우저 자체는 가볍습니다.
-- Windows의 내장 광고 차단은 EasyList, EasyPrivacy와 국내 사이트용 규칙을 사용합니다. 유튜브에서는 첫 동영상의 플레이어 데이터에도 필터를 적용합니다. [번들 필터 및 라이선스](assets/adblock/README.md)
-- 일부 확장앱 API(툴바 아이콘 클릭만으로 동작하는 기능 등)는 제한될 수 있습니다.
-- HWP(구버전)는 텍스트 위주로 표시됩니다.
-- DRM으로 보호된 영상은 저장하지 않습니다. 저작권이 있는 콘텐츠는 권리자가 허락한 경우에만 저장하세요.
+`src/engine/`에 웹뷰, 합성, 입력, 페이지 권한, 미디어와 탐색 제어가 있습니다. `vendor/`에는 수정한 Servo 구성 요소와 변경 내역을 둡니다. 이 구성 요소에 [Mozilla Public License 2.0](vendor/servo-paint/LICENSE)이 적용됩니다. 배포된 버전에 해당하는 태그에서 전체 수정 소스를 받을 수 있습니다. Windows 미디어 라이브러리와 배포 조건은 [NOTICE](packaging/windows/launcher/NOTICE.txt)와 함께 제공하는 라이선스 파일을 확인하세요.

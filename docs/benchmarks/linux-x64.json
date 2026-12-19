@@ -1,0 +1,444 @@
+{
+  "RUB v0.4.6": {
+    "sha256": "88e70b7b2483665e05611731a86955d72596529e7f06cc929b90307adc2a20cb",
+    "trials": [
+      {
+        "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "x11": "Xvfb 1400x900x24",
+        "renderer_env": "LIBGL_ALWAYS_SOFTWARE=1",
+        "settings": {
+          "language": "en",
+          "auto_update": false,
+          "ad_blocking": false,
+          "search_suggest": false,
+          "proxy_mode": "direct",
+          "tab_sleep_on_pressure": false,
+          "tab_sleep_minutes": 1,
+          "tab_discard_minutes": 2,
+          "hw_accel": true
+        },
+        "quick": true,
+        "articles_per_page": 100,
+        "settle_s": 3,
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 6.2,
+            "processes": 5,
+            "pss_mib": 246.7,
+            "rss_mib": 564.9,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 12.6,
+            "processes": 9,
+            "pss_mib": 357.3,
+            "rss_mib": 1066.0,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 20.4,
+            "processes": 24,
+            "pss_mib": 739.3,
+            "rss_mib": 2917.1,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 26.6,
+            "processes": 5,
+            "pss_mib": 255.5,
+            "rss_mib": 576.6,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 34.0,
+            "processes": 24,
+            "pss_mib": 744.1,
+            "rss_mib": 2919.1,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 40.1,
+            "processes": 5,
+            "pss_mib": 240.9,
+            "rss_mib": 563.4,
+            "load_events": 40
+          }
+        ],
+        "restored_page_loads": {
+          "20": 1
+        }
+      },
+      {
+        "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "x11": "Xvfb 1400x900x24",
+        "renderer_env": "LIBGL_ALWAYS_SOFTWARE=1",
+        "settings": {
+          "language": "en",
+          "auto_update": false,
+          "ad_blocking": false,
+          "search_suggest": false,
+          "proxy_mode": "direct",
+          "tab_sleep_on_pressure": false,
+          "tab_sleep_minutes": 1,
+          "tab_discard_minutes": 2,
+          "hw_accel": true
+        },
+        "quick": true,
+        "articles_per_page": 100,
+        "settle_s": 3,
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.6,
+            "processes": 5,
+            "pss_mib": 243.3,
+            "rss_mib": 561.3,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 11.3,
+            "processes": 9,
+            "pss_mib": 355.1,
+            "rss_mib": 1064.4,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 18.3,
+            "processes": 24,
+            "pss_mib": 737.2,
+            "rss_mib": 2914.3,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 24.4,
+            "processes": 5,
+            "pss_mib": 251.0,
+            "rss_mib": 571.9,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 32.4,
+            "processes": 24,
+            "pss_mib": 737.8,
+            "rss_mib": 2914.6,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 39.3,
+            "processes": 5,
+            "pss_mib": 242.9,
+            "rss_mib": 563.0,
+            "load_events": 40
+          }
+        ],
+        "restored_page_loads": {
+          "20": 1
+        }
+      },
+      {
+        "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "x11": "Xvfb 1400x900x24",
+        "renderer_env": "LIBGL_ALWAYS_SOFTWARE=1",
+        "settings": {
+          "language": "en",
+          "auto_update": false,
+          "ad_blocking": false,
+          "search_suggest": false,
+          "proxy_mode": "direct",
+          "tab_sleep_on_pressure": false,
+          "tab_sleep_minutes": 1,
+          "tab_discard_minutes": 2,
+          "hw_accel": true
+        },
+        "quick": true,
+        "articles_per_page": 100,
+        "settle_s": 3,
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 6.6,
+            "processes": 5,
+            "pss_mib": 243.3,
+            "rss_mib": 561.5,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 13.4,
+            "processes": 9,
+            "pss_mib": 354.1,
+            "rss_mib": 1062.4,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 21.0,
+            "processes": 24,
+            "pss_mib": 738.4,
+            "rss_mib": 2911.0,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 26.4,
+            "processes": 5,
+            "pss_mib": 251.4,
+            "rss_mib": 572.5,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 32.2,
+            "processes": 24,
+            "pss_mib": 743.3,
+            "rss_mib": 2918.2,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 37.2,
+            "processes": 5,
+            "pss_mib": 244.5,
+            "rss_mib": 564.6,
+            "load_events": 40
+          }
+        ],
+        "restored_page_loads": {
+          "20": 1
+        }
+      }
+    ]
+  },
+  "RUB v0.5.0-beta.1 candidate": {
+    "sha256": "dc8a40b4d3c053f2d2f0e9db8bf3edbbc7b63301f26b500ed64d44b5d8aec005",
+    "trials": [
+      {
+        "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "x11": "Xvfb 1400x900x24",
+        "renderer_env": "LIBGL_ALWAYS_SOFTWARE=1",
+        "settings": {
+          "language": "en",
+          "auto_update": false,
+          "ad_blocking": false,
+          "search_suggest": false,
+          "proxy_mode": "direct",
+          "tab_sleep_on_pressure": false,
+          "tab_sleep_minutes": 1,
+          "tab_discard_minutes": 2,
+          "hw_accel": true
+        },
+        "quick": true,
+        "articles_per_page": 100,
+        "settle_s": 3,
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 4.8,
+            "processes": 1,
+            "pss_mib": 241.3,
+            "rss_mib": 266.5,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 10.0,
+            "processes": 1,
+            "pss_mib": 275.8,
+            "rss_mib": 304.8,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 15.6,
+            "processes": 1,
+            "pss_mib": 392.5,
+            "rss_mib": 434.6,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 21.1,
+            "processes": 1,
+            "pss_mib": 286.5,
+            "rss_mib": 310.7,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 27.1,
+            "processes": 1,
+            "pss_mib": 409.2,
+            "rss_mib": 456.7,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 32.0,
+            "processes": 1,
+            "pss_mib": 229.3,
+            "rss_mib": 261.2,
+            "load_events": 40
+          }
+        ],
+        "restored_page_loads": {
+          "20": 1
+        }
+      },
+      {
+        "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "x11": "Xvfb 1400x900x24",
+        "renderer_env": "LIBGL_ALWAYS_SOFTWARE=1",
+        "settings": {
+          "language": "en",
+          "auto_update": false,
+          "ad_blocking": false,
+          "search_suggest": false,
+          "proxy_mode": "direct",
+          "tab_sleep_on_pressure": false,
+          "tab_sleep_minutes": 1,
+          "tab_discard_minutes": 2,
+          "hw_accel": true
+        },
+        "quick": true,
+        "articles_per_page": 100,
+        "settle_s": 3,
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.3,
+            "processes": 1,
+            "pss_mib": 239.7,
+            "rss_mib": 271.8,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 10.0,
+            "processes": 1,
+            "pss_mib": 271.8,
+            "rss_mib": 307.1,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 15.7,
+            "processes": 1,
+            "pss_mib": 391.5,
+            "rss_mib": 438.8,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 21.2,
+            "processes": 1,
+            "pss_mib": 294.5,
+            "rss_mib": 311.2,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 27.1,
+            "processes": 1,
+            "pss_mib": 427.2,
+            "rss_mib": 459.7,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 31.9,
+            "processes": 1,
+            "pss_mib": 245.9,
+            "rss_mib": 262.5,
+            "load_events": 40
+          }
+        ],
+        "restored_page_loads": {
+          "20": 1
+        }
+      },
+      {
+        "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "x11": "Xvfb 1400x900x24",
+        "renderer_env": "LIBGL_ALWAYS_SOFTWARE=1",
+        "settings": {
+          "language": "en",
+          "auto_update": false,
+          "ad_blocking": false,
+          "search_suggest": false,
+          "proxy_mode": "direct",
+          "tab_sleep_on_pressure": false,
+          "tab_sleep_minutes": 1,
+          "tab_discard_minutes": 2,
+          "hw_accel": true
+        },
+        "quick": true,
+        "articles_per_page": 100,
+        "settle_s": 3,
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.2,
+            "processes": 1,
+            "pss_mib": 248.0,
+            "rss_mib": 264.6,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 10.8,
+            "processes": 1,
+            "pss_mib": 280.8,
+            "rss_mib": 300.8,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 16.6,
+            "processes": 1,
+            "pss_mib": 399.1,
+            "rss_mib": 431.7,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 21.8,
+            "processes": 1,
+            "pss_mib": 286.1,
+            "rss_mib": 302.7,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 27.6,
+            "processes": 1,
+            "pss_mib": 420.2,
+            "rss_mib": 452.8,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 32.8,
+            "processes": 1,
+            "pss_mib": 246.6,
+            "rss_mib": 263.2,
+            "load_events": 40
+          }
+        ],
+        "restored_page_loads": {
+          "20": 1
+        }
+      }
+    ]
+  }
+}

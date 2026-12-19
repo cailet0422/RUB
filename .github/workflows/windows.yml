@@ -46,6 +46,8 @@ jobs:
           node tests/update-ui.cjs
           if ($LASTEXITCODE -ne 0) { throw "Update UI tests failed" }
           ./packaging/windows/build.ps1 -RunTests
+          cargo test --release --locked network_policy::win::loopback_pac_resolves_explicit_routes -- --exact --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Local Windows PAC test failed" }
       - name: Verify MSVC software decoders
         shell: pwsh
         run: |
@@ -60,7 +62,19 @@ jobs:
           ./packaging/windows/bundle.ps1
       - name: Exercise the packaged Windows desktop browser
         shell: pwsh
-        run: python -B tests/platform/packaged.py target/release/rub-beta.exe
+        run: |
+          python -B tests/platform/packaged.py target/release/rub-beta.exe
+          if ($LASTEXITCODE -ne 0) { throw "Desktop or media validation failed" }
+          python -B tests/platform/packaged.py target/release/rub-beta.exe --software
+          if ($LASTEXITCODE -ne 0) { throw "Software fallback validation failed" }
+      - name: Keep the test binary for diagnosing failed package checks
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rub-windows-test-only
+          path: target/release/rub-beta.exe
+          retention-days: 2
+          if-no-files-found: ignore
       - name: Prepare setup and portable assets
         shell: pwsh
         run: ./packaging/windows/package.ps1

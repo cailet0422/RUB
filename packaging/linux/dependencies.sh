@@ -15,5 +15,5 @@ apt-get install -y --no-install-recommends \
   fonts-noto-cjk fonts-dejavu-core xdg-utils
 if [[ ${1:-} == --tests ]]; then
   apt-get install -y --no-install-recommends \
-    ffmpeg xvfb xauth xdotool imagemagick dbus-x11 nodejs
+    ffmpeg xvfb xauth xdotool imagemagick dbus-x11 nodejs python3-tk
 fi

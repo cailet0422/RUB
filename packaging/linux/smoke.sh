@@ -14,11 +14,15 @@ if readelf -d "$binary" | grep -Ei 'NEEDED.*(webkit2gtk|javascriptcoregtk|webvie
   echo "Unexpected system webview linkage" >&2
   exit 1
 fi
+node tests/update-ui.cjs
 node tests/tab-sleep.cjs
 node tests/youtube-adblock.cjs
 node tests/tools/sleep.cjs
 python3 -B tests/tools/test_memory.py
 python3 -B packaging/media/verify_runtime.py "$binary"
+xvfb-run -a -s "-screen 0 1400x900x24" python3 -B tests/platform/packaged.py "$binary"
 python3 -B tests/platform/smoke.py "$binary"
+python3 -B tests/platform/proxy.py "$binary"
+python3 -B tests/platform/clipboard.py "$binary"
 python3 -B tests/tools/history.py "$binary"
 python3 -B tests/tools/memory.py --quick "$binary"
