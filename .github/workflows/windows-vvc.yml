@@ -1,0 +1,57 @@
+name: Validate VVdeC with the Windows media runtime
+on:
+  push:
+    branches: [release/rub-stage]
+    paths:
+      - '.github/workflows/windows-vvc.yml'
+      - '.github/vvc/**'
+
+permissions:
+  contents: read
+
+jobs:
+  decode:
+    runs-on: windows-2022
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/vvc
+          path: proof
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: source
+          ref: "6dc22acebe5656ae6fa2276c7bec491cd49023fe"
+          sparse-checkout: |
+            packaging/windows
+            tests/media/fixtures
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the GStreamer packages used by RUB
+        shell: pwsh
+        run: ./source/packaging/windows/ci-gstreamer.ps1
+      - name: Build a static decoder and decode both MP4 sample entry types
+        shell: pwsh
+        working-directory: source
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $root = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$root\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          rustup default stable-x86_64-pc-windows-msvc
+          $gst = $env:GSTREAMER_1_0_ROOT_MSVC_X86_64
+          $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
+          $env:CLANG_PATH = Join-Path $env:LIBCLANG_PATH "clang.exe"
+          $env:PATH = "$env:LIBCLANG_PATH;$gst\bin;$env:PATH"
+          $prefix = Join-Path $env:RUNNER_TEMP 'rub-vvdec'
+          $proof = Resolve-Path ..\proof\.github\vvc
+          python -B "$proof\build-vvdec.py" $prefix
+          if ($LASTEXITCODE -ne 0) { throw "Decoder build failed" }
+          $env:PKG_CONFIG_PATH = "$prefix\lib\pkgconfig;$gst\lib\pkgconfig"
+          if (Test-Path "$gst\bin\pkg-config.exe") { $env:PKG_CONFIG = "$gst\bin\pkg-config.exe" }
+          Get-Content "$prefix\lib\pkgconfig\libvvdec.pc"
+          Get-ChildItem "$prefix\lib"
+          cargo run --release --locked --manifest-path "$proof\Cargo.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to decode both VVC samples" }

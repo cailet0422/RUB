@@ -1,0 +1,12 @@
+[package]
+name = "rub-vvc-proof"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+gstreamer = "=0.25.4"
+gst-plugin-vvdec = "=0.15.0"
+vvdec = "=0.6.11"
+
+[workspace]
