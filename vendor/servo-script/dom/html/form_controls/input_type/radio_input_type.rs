@@ -164,7 +164,18 @@ impl SpecificInputType for RadioInputType {
         cx: &mut JSContext,
         input: &HTMLInputElement,
     ) {
-        radio_group_updated(cx, input, input.radio_group_name().as_ref());
+        // https://html.spec.whatwg.org/multipage/#radio-button-state-(type=radio)
+        // Becoming connected triggers mutual exclusion. In a detached tree
+        // insertion alone updates :indeterminate but can leave two checked
+        // radios until a separate checkedness or form owner change.
+        if input.Checked() {
+            let node = input.upcast::<Node>();
+            let connected = node.is_connected() &&
+                !node.owner_doc_unrooted(cx.no_gc()).parsing_html_fragment();
+            broadcast_radio_checked(cx, input, input.radio_group_name().as_ref(), connected);
+        } else {
+            input.update_indeterminate_state(cx.no_gc());
+        }
     }
 
     fn unbind_from_tree(
@@ -199,7 +210,7 @@ impl SpecificInputType for RadioInputType {
     ) {
         let group = input.radio_group_name();
         if checked {
-            broadcast_radio_checked(cx, input, group.as_ref());
+            broadcast_radio_checked(cx, input, group.as_ref(), true);
         } else if previously_checked {
             // Only one radio button in a group is checked and if that one gets unchecked, the group becomes indeterminate
             let form = input.form_owner();
@@ -250,7 +261,7 @@ pub(crate) fn radio_group_updated(
     group: Option<&Atom>,
 ) {
     if input.Checked() {
-        broadcast_radio_checked(cx, input, group);
+        broadcast_radio_checked(cx, input, group, true);
     } else {
         input.update_indeterminate_state(cx.no_gc());
     }
@@ -300,17 +311,18 @@ where
         })
 }
 
-pub(crate) fn broadcast_radio_checked(
+fn broadcast_radio_checked(
     cx: &mut JSContext,
     broadcaster: &HTMLInputElement,
     group: Option<&Atom>,
+    uncheck_others: bool,
 ) {
     let root = broadcaster
         .upcast::<Node>()
         .GetRootNode(&GetRootNodeOptions::empty());
     let form = broadcaster.form_owner();
     for radio in radio_group_iter(broadcaster, group, form.as_deref(), &root) {
-        if broadcaster != &*radio && radio.Checked() {
+        if uncheck_others && broadcaster != &*radio && radio.Checked() {
             radio.SetChecked(cx, false);
         }
 

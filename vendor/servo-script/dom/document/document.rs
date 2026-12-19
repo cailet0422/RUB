@@ -548,6 +548,9 @@ pub(crate) struct Document {
     loader: DomRefCell<DocumentLoader>,
     /// The current active HTML parser, to allow resuming after interruptions.
     current_parser: MutNullableDom<ServoParser>,
+    /// The temporary document used to build an HTML fragment should not
+    /// trigger radio mutual exclusion before insertion into the real tree.
+    parsing_html_fragment: Cell<bool>,
     /// The cached first `base` element with an `href` attribute.
     base_element: MutNullableDom<HTMLBaseElement>,
     /// The cached first `base` element, used for its target (doesn't need a href)
@@ -3287,7 +3290,13 @@ impl Document {
             self.url(),
             reason
         );
+        self.parsing_html_fragment
+            .set(script.is_some() && matches!(reason, SetParserReason::ParsingHtmlFragment));
         self.current_parser.set(script);
+    }
+
+    pub(crate) fn parsing_html_fragment(&self) -> bool {
+        self.parsing_html_fragment.get()
     }
 
     pub(crate) fn get_current_parser(&self) -> Option<DomRoot<ServoParser>> {
@@ -4600,6 +4609,7 @@ impl Document {
             running_animation_callbacks: Cell::new(false),
             loader: DomRefCell::new(doc_loader),
             current_parser: Default::default(),
+            parsing_html_fragment: Cell::new(false),
             base_element: Default::default(),
             target_base_element: Default::default(),
             ancestor_origins_list: Default::default(),

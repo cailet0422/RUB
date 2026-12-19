@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Radio group ownership across tree and index changes</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  const root = document.body.appendChild(document.createElement("div"));
+  try {
+    fn(root);
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  } finally {
+    root.remove();
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+function radio(checked = true) {
+  const node = document.createElement("input");
+  node.type = "radio";
+  node.name = "배송";
+  node.checked = checked;
+  return node;
+}
+for (const mutation of ["property", "setAttribute", "nodeValue"]) {
+  check("unchanged ID keeps associated and ownerless groups separate via " + mutation, root => {
+    const form = root.appendChild(document.createElement("form"));
+    form.id = "배송지";
+    const owned = radio();
+    owned.setAttribute("form", form.id);
+    root.append(owned);
+    const free = root.appendChild(radio());
+    const observer = new MutationObserver(() => {});
+    observer.observe(form, {attributes:true, attributeOldValue:true});
+    if (mutation === "property") form.id = form.id;
+    if (mutation === "setAttribute") form.setAttribute("id", form.id);
+    if (mutation === "nodeValue") form.getAttributeNode("id").nodeValue = form.id;
+    const records = observer.takeRecords();
+    observer.disconnect();
+    equal(records.length, 1);
+    equal(records[0].oldValue, form.id);
+    equal(document.getElementById(form.id), form);
+    equal(owned.form, form);
+    equal(owned.checked, true);
+    equal(free.checked, true);
+    form.id = "다른곳";
+    equal(owned.form, null);
+    equal(owned.checked, true);
+    equal(free.checked, false);
+  });
+}
+check("same-name updates still deliver custom element reactions and preserve order", root => {
+  const seen = [];
+  customElements.define("order-number", class extends HTMLElement {
+    static observedAttributes = ["name"];
+    attributeChangedCallback(key, oldValue, value) { seen.push([oldValue, value]); }
+  });
+  const first = root.appendChild(document.createElement("order-number"));
+  const second = root.appendChild(document.createElement("input"));
+  first.setAttribute("name", "order");
+  second.name = "order";
+  const live = document.getElementsByName("order");
+  first.setAttribute("name", "order");
+  equal(seen.length, 2);
+  equal(seen[1].join(), "order,order");
+  equal(live.length, 2);
+  equal(live[0], first);
+  first.removeAttribute("name");
+  equal(live[0], second);
+});
+for (const kind of ["div", "fragment"]) {
+  check(kind + " insertion alone keeps checked radios until checkedness changes", () => {
+    const container = kind === "fragment" ? document.createDocumentFragment() : document.createElement("div");
+    const a = radio(), b = radio(), c = radio(false);
+    c.required = true;
+    container.append(c);
+    equal(c.matches(":indeterminate"), true);
+    container.append(a);
+    equal(c.matches(":indeterminate"), false);
+    equal(c.validity.valueMissing, false);
+    container.append(b);
+    equal(a.checked, true);
+    equal(b.checked, true);
+    c.checked = true;
+    equal(a.checked, false);
+    equal(b.checked, false);
+  });
+}
+check("connecting a detached group enforces mutual exclusion", root => {
+  const container = document.createElement("div");
+  container.innerHTML = '<input name="g" type="radio" checked><input name="g" type="radio" checked>';
+  const [a, b] = container.children;
+  equal(a.checked && b.checked, true);
+  root.append(container);
+  equal(Number(a.checked) + Number(b.checked), 1);
+});
+check("detached form owner changes enforce mutual exclusion", () => {
+  const form = document.createElement("form");
+  const a = form.appendChild(radio());
+  const b = form.appendChild(radio());
+  equal(a.form, form);
+  equal(b.form, form);
+  equal(a.checked, false);
+  equal(b.checked, true);
+});
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>

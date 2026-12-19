@@ -5678,6 +5678,11 @@ impl VirtualMethods for Element {
                 }
             },
             local_name!("style") => self.update_style_attribute(cx, attr, mutation),
+            // A same-value write still triggers the normal attribute reactions,
+            // but the indexes stay valid. Removing a live ID even briefly would
+            // disassociate its controls and merge unrelated radio groups.
+            local_name!("id") | local_name!("name")
+                if matches!(mutation, AttributeMutation::Set(Some(old)) if old.as_atom() == attr.value().as_atom()) => {},
             local_name!("id") => {
                 // https://dom.spec.whatwg.org/#ref-for-concept-element-attributes-change-ext%E2%91%A2
                 let id = mutation.new_value(attr).and_then(|value| {
