@@ -47,7 +47,9 @@ padding, dirty rectangles, cropped image drawing, independent readbacks,
 transformed clears, even-odd clips and drawing after a readback.
 The optional `--fonts` cases draw and redraw local text and a synthetic
 rectangular glyph from `tests/platform/axis.ttf` loaded via loopback HTTP,
-a data URL and an ArrayBuffer.
+a data URL and an ArrayBuffer. They also check a line of 40 glyphs in both
+the DOM and Canvas at a fractional advance of 9.6 CSS pixels per glyph.
+Rounding each glyph to an integer would make the line 16 pixels too wide.
 With `--writes`, the page replaces every pixel while a transformed clip
 is active and verifies that subsequent draws still respect that clip.
 Use `--transfer` to check both putImageData overloads after transferring

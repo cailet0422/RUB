@@ -12,7 +12,7 @@ apt-get install -y --no-install-recommends \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
   gstreamer1.0-libav gstreamer1.0-gl gstreamer1.0-nice gstreamer1.0-tools \
-  fonts-noto-cjk fonts-dejavu-core xdg-utils
+  fonts-noto-cjk fonts-dejavu-core fonts-liberation xdg-utils
 if [[ ${1:-} == --tests ]]; then
   apt-get install -y --no-install-recommends \
     ffmpeg xvfb xauth xdotool x11-xserver-utils imagemagick dbus-x11 nodejs python3-tk python3-pil

@@ -101,6 +101,7 @@ libc = "0.2"
 gst-plugin-dav1d = { version = "=0.15.4", features = ["static"] }
 
 [patch.crates-io]
+servo-fonts = { path = "vendor/servo-fonts" }
 servo-canvas = { path = "vendor/servo-canvas" }
 taffy = { path = "vendor/taffy" }
 stylo = { path = "vendor/stylo" }

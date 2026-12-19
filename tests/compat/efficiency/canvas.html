@@ -425,6 +425,24 @@ async function fontCases() {
         check(kind + " font fill", result.slice(3), [255, 255, 0]);
         check(kind + " font stroke", result[2] > 0, true);
         check(kind + " repeat text", draw(name), result);
+
+        // At 16px each A advances 9.6px. Integer rounding per glyph would
+        // add 16px to this line. Allow up to one app unit per character.
+        const line = document.createElement("span");
+        const text = "A".repeat(40);
+        line.style.cssText = "display:inline-block;white-space:pre;font:16px " + name;
+        line.textContent = text;
+        document.body.append(line);
+        ctx.font = "16px " + name;
+        for (const [target, width] of [
+            ["canvas", ctx.measureText(text).width],
+            ["layout", line.getBoundingClientRect().width],
+        ]) {
+            cases.push({id: kind + " fractional advance in " + target,
+                        ok: Math.abs(width - 384) <= text.length / 60,
+                        actual: width, expected: 384});
+        }
+        line.remove();
         document.fonts.delete(face);
     }
     check("system font after custom fonts", draw("sans-serif"), local);
