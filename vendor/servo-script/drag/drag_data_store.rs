@@ -92,11 +92,15 @@ pub(crate) enum Mode {
     Protected,
 }
 
+// A script can retain removed items while replacing a single entry many
+// times. Never recycle the old ID just because the live list stays short.
+pub(crate) type ItemId = u64;
+
 #[derive(MallocSizeOf)]
 pub(crate) struct DragDataStore {
     /// <https://html.spec.whatwg.org/multipage/#drag-data-store-item-list>
-    item_list: IndexMap<u16, Kind>,
-    next_item_id: u16,
+    item_list: IndexMap<ItemId, Kind>,
+    next_item_id: ItemId,
     /// <https://html.spec.whatwg.org/multipage/#drag-data-store-default-feedback>
     default_feedback: Option<String>,
     bitmap: Option<Bitmap>,
@@ -166,7 +170,7 @@ impl DragDataStore {
             .map(DOMString::from)
     }
 
-    pub(crate) fn add(&mut self, kind: Kind) -> Fallible<u16> {
+    pub(crate) fn add(&mut self, kind: Kind) -> Fallible<ItemId> {
         if let Kind::Text { ref type_, .. } = kind {
             // Step 2.1 If there is already an item in the item list whose kind is text
             // and whose type string is equal to the method's second argument, throw "NotSupportedError".
@@ -188,19 +192,20 @@ impl DragDataStore {
         Ok(item_id)
     }
 
-    pub(crate) fn set_data(&mut self, format: DOMString, data: DOMString) {
+    pub(crate) fn set_data(&mut self, format: DOMString, data: DOMString) -> Option<ItemId> {
         // Step 3-4
         let type_ = normalize_mime(format);
 
         // Step 5 Remove the item in the drag data store item list whose kind is text
         // and whose type string is equal to format, if there is one.
-        self.item_list
-            .retain(|_, item| !item.text_type_matches(&type_));
+        let index = self.item_list.values().position(|item| item.text_type_matches(&type_));
+        let replaced = index.and_then(|index| self.remove(index)).map(|(id, _)| id);
 
         // Step 6 Add an item whose kind is text, whose type is format, and whose data is the method's second argument.
         self.item_list
             .insert(self.next_item_id, Kind::Text { data, type_ });
         self.next_item_id += 1;
+        replaced
     }
 
     pub(crate) fn clear_data(&mut self, format: Option<DOMString>) -> bool {
@@ -256,22 +261,20 @@ impl DragDataStore {
         self.item_list.len()
     }
 
-    pub(crate) fn iter_item_list(&self) -> indexmap::map::Values<'_, u16, Kind> {
+    pub(crate) fn iter_item_list(&self) -> indexmap::map::Values<'_, ItemId, Kind> {
         self.item_list.values()
     }
 
-    pub(crate) fn get_by_index(&self, index: usize) -> Option<(&u16, &Kind)> {
+    pub(crate) fn get_by_index(&self, index: usize) -> Option<(&ItemId, &Kind)> {
         self.item_list.get_index(index)
     }
 
-    pub(crate) fn get_by_id(&self, id: &u16) -> Option<&Kind> {
+    pub(crate) fn get_by_id(&self, id: &ItemId) -> Option<&Kind> {
         self.item_list.get(id)
     }
 
-    pub(crate) fn remove(&mut self, index: usize) -> Option<Kind> {
-        self.item_list
-            .shift_remove_index(index)
-            .map(|(_, kind)| kind)
+    pub(crate) fn remove(&mut self, index: usize) -> Option<(ItemId, Kind)> {
+        self.item_list.shift_remove_index(index)
     }
 
     pub(crate) fn clear_list(&mut self) {

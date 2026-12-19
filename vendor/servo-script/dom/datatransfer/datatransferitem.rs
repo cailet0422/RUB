@@ -23,7 +23,7 @@ use crate::dom::file::File;
 use crate::dom::filesystementry::FileSystemEntry;
 use crate::dom::filesystemfileentry::FileSystemFileEntry;
 use crate::dom::globalscope::GlobalScope;
-use crate::drag::drag_data_store::{Kind, Mode};
+use crate::drag::drag_data_store::{ItemId, Kind, Mode};
 
 #[dom_struct]
 pub(crate) struct DataTransferItem {
@@ -31,7 +31,7 @@ pub(crate) struct DataTransferItem {
     /// The `DataTransferItemList` that created this item. It owns the drag data
     /// store and the entries-api `FileSystem` shared by all of its items.
     list: Dom<DataTransferItemList>,
-    id: u16,
+    id: ItemId,
     pending_callbacks: DomRefCell<Vec<PendingStringCallback>>,
     next_callback: Cell<usize>,
 }
@@ -44,7 +44,7 @@ struct PendingStringCallback {
 }
 
 impl DataTransferItem {
-    fn new_inherited(list: &DataTransferItemList, id: u16) -> DataTransferItem {
+    fn new_inherited(list: &DataTransferItemList, id: ItemId) -> DataTransferItem {
         DataTransferItem {
             reflector_: Reflector::new(),
             list: Dom::from_ref(list),
@@ -58,7 +58,7 @@ impl DataTransferItem {
         cx: &mut JSContext,
         global: &GlobalScope,
         list: &DataTransferItemList,
-        id: u16,
+        id: ItemId,
     ) -> DomRoot<DataTransferItem> {
         reflect_dom_object(
             cx,

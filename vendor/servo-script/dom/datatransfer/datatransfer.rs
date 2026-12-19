@@ -242,8 +242,8 @@ impl DataTransferMethods<crate::DomTypeHolder> for DataTransfer {
             return;
         }
 
-        data_store.set_data(format, data);
-        self.items.invalidate_frozen_types();
+        let replaced = data_store.set_data(format, data);
+        self.items.did_set_data(replaced);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-datatransfer-cleardata>
@@ -261,7 +261,7 @@ impl DataTransferMethods<crate::DomTypeHolder> for DataTransfer {
         }
 
         if data_store.clear_data(format) {
-            self.items.invalidate_frozen_types();
+            self.items.did_clear_data(data_store);
         }
     }
 

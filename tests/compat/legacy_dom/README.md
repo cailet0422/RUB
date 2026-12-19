@@ -38,6 +38,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `named-overrides.html`, `form-groups.html` | 폼과 데이터 속성이 내장 메서드와 같은 이름을 쓸 때의 우선순위, 폼 소유권 이동, 이전 이름, 읽기 전용 속성, 128회 이름 변경 후 그룹 동일성, iframe의 프로토타입과 별도 수신 객체 |
 | `editing.html` | 폼 소유자가 바뀔 때 자동 대문자화와 자동 교정 설정, 숨김 입력란의 autocomplete 토큰, 한글 섹션 이름, 링크와 이미지의 draggable 기본값, 속성 변경 콜백 |
 | `drag.html` | 스크립트가 만든 DragEvent의 MouseEvent 상속과 신뢰 상태, 이벤트 취소, 호출자가 제공한 DataTransfer의 동일성과 URL 목록 읽기 |
+| `drag-items.html` | 목록에서 항목을 여러 번 읽거나 앞 항목을 지워도 유지되는 객체 동일성, 덮어쓰기와 삭제 뒤 이전 객체의 상태 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 

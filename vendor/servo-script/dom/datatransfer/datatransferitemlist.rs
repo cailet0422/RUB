@@ -8,6 +8,8 @@ use std::rc::Rc;
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::rust::MutableHandleValue;
+use rustc_hash::FxBuildHasher;
+use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 
 use crate::dom::bindings::codegen::Bindings::DataTransferItemListBinding::DataTransferItemListMethods;
@@ -16,8 +18,9 @@ use crate::dom::bindings::error::{Error, Fallible};
 use crate::dom::bindings::frozenarray::CachedFrozenArray;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::reflector::DomGlobal;
-use crate::dom::bindings::root::{DomRoot, MutNullableDom};
+use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::bindings::str::{DOMString, USVString};
+use crate::dom::bindings::trace::HashMapTracedValues;
 use crate::dom::datatransferitem::DataTransferItem;
 use crate::dom::file::File;
 use crate::dom::filesystem::FileSystem;
@@ -25,7 +28,7 @@ use crate::dom::filesystemdirectoryentry::FileSystemDirectoryEntry;
 use crate::dom::filesystementry::FileSystemEntry;
 use crate::dom::filesystemfileentry::FileSystemFileEntry;
 use crate::dom::window::Window;
-use crate::drag::drag_data_store::{DragDataStore, Kind, Mode};
+use crate::drag::drag_data_store::{DragDataStore, ItemId, Kind, Mode};
 
 #[dom_struct]
 pub(crate) struct DataTransferItemList {
@@ -34,6 +37,8 @@ pub(crate) struct DataTransferItemList {
     #[no_trace]
     data_store: Rc<RefCell<Option<DragDataStore>>>,
     frozen_types: CachedFrozenArray,
+    /// Indexes shift on removal. Keep one wrapper per live store ID instead.
+    items: DomRefCell<HashMapTracedValues<ItemId, Dom<DataTransferItem>, FxBuildHasher>>,
     /// The entries-api file system for the drag data store, built lazily by
     /// `webkitGetAsEntry()` and shared by all of the store's items.
     /// Must be cleared whenever the store's File items change.
@@ -45,6 +50,7 @@ impl DataTransferItemList {
         DataTransferItemList {
             reflector_: Reflector::new(),
             frozen_types: CachedFrozenArray::new(),
+            items: DomRefCell::new(HashMapTracedValues::new_fx()),
             data_store,
             filesystem: MutNullableDom::new(None),
         }
@@ -75,8 +81,29 @@ impl DataTransferItemList {
         );
     }
 
-    pub(crate) fn invalidate_frozen_types(&self) {
+    pub(crate) fn did_set_data(&self, replaced: Option<ItemId>) {
+        if let Some(id) = replaced {
+            self.items.borrow_mut().remove(&id);
+        }
         self.frozen_types.clear();
+    }
+
+    pub(crate) fn did_clear_data(&self, store: &DragDataStore) {
+        // clearData() removes text but preserves file items.
+        self.items
+            .borrow_mut()
+            .0
+            .retain(|id, _| store.get_by_id(id).is_some());
+        self.frozen_types.clear();
+    }
+
+    fn item_for_id(&self, cx: &mut JSContext, id: ItemId) -> DomRoot<DataTransferItem> {
+        if let Some(item) = self.items.borrow().get(&id) {
+            return DomRoot::from_ref(item);
+        }
+        let item = DataTransferItem::new(cx, &self.global(), self, id);
+        self.items.borrow_mut().insert(id, Dom::from_ref(&item));
+        item
     }
 
     /// Return the drag data store backing this list, if it is still associated.
@@ -147,17 +174,8 @@ impl DataTransferItemListMethods<crate::DomTypeHolder> for DataTransferItemList 
         cx: &mut js::context::JSContext,
         index: u32,
     ) -> Option<DomRoot<DataTransferItem>> {
-        // Step 1 Return null if it isn't associated with a data store
-        let option = self.data_store.borrow();
-        let data_store = match option.as_ref() {
-            Some(value) => value,
-            _ => return None,
-        };
-
-        // Step 2
-        data_store
-            .get_by_index(index as usize)
-            .map(|(id, _)| DataTransferItem::new(cx, &self.global(), self, *id))
+        let id = *self.data_store()?.get_by_index(index as usize)?.0;
+        Some(self.item_for_id(cx, id))
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-datatransferitemlist-add>
@@ -187,7 +205,7 @@ impl DataTransferItemListMethods<crate::DomTypeHolder> for DataTransferItemList 
 
             // Step 3 Determine the value of the indexed property corresponding to the newly added item,
             // and return that value (a newly created DataTransferItem object).
-            Some(DataTransferItem::new(cx, &self.global(), self, id))
+            Some(self.item_for_id(cx, id))
         })
     }
 
@@ -221,7 +239,7 @@ impl DataTransferItemListMethods<crate::DomTypeHolder> for DataTransferItemList 
 
             // Step 3 Determine the value of the indexed property corresponding to the newly added item,
             // and return that value (a newly created DataTransferItem object).
-            Some(DataTransferItem::new(cx, &self.global(), self, id))
+            Some(self.item_for_id(cx, id))
         })
     }
 
@@ -238,10 +256,10 @@ impl DataTransferItemListMethods<crate::DomTypeHolder> for DataTransferItemList 
         let index = index as usize;
 
         // Step 2 If the drag data store does not contain an indexth item, then return.
-        if index < data_store.list_len() {
-            // Step 3 Remove the indexth item from the drag data store.
+        if let Some((id, item)) = data_store.remove(index) {
+            self.items.borrow_mut().remove(&id);
             // The entries root no longer matches the item list if a File was removed.
-            if data_store.remove(index).is_some_and(|item| item.is_file()) {
+            if item.is_file() {
                 self.filesystem.set(None);
             }
             self.frozen_types.clear();
@@ -263,6 +281,7 @@ impl DataTransferItemListMethods<crate::DomTypeHolder> for DataTransferItemList 
         // If the item list is empty we don't clear it.
         if data_store.list_len() > 0 {
             data_store.clear_list();
+            self.items.borrow_mut().0.clear();
             // The entries root no longer matches the drag data store item list.
             self.filesystem.set(None);
             self.frozen_types.clear();

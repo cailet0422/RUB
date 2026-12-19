@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Stable DataTransferItem objects through list mutations</title>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    const transfer = new DataTransfer();
+    const result = fn(transfer.items, transfer);
+    rows.push([label, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+check("add, indexed reads and property descriptors return the same object", list => {
+  const first = list.add("첫째", "text/plain");
+  first.marker = "local";
+  const descriptor = Object.getOwnPropertyDescriptor(list, "0");
+  return first === list[0] && descriptor.value === first && first.marker === list[0].marker;
+});
+check("a failed add and out-of-range remove preserve identities", list => {
+  const first = list.add("첫째", "text/plain");
+  const second = list.add("둘째", "text/html");
+  let rejected = false;
+  try { list.add("duplicate", "TEXT/HTML"); } catch (e) { rejected = e.name === "NotSupportedError"; }
+  list.remove(10);
+  return rejected && first === list[0] && second === list[1];
+});
+check("remove disables stale wrapper and preserves shifted item", list => {
+  const first = list.add("첫째", "text/plain");
+  const second = list.add("둘째", "text/html");
+  list.remove(0);
+  return first.kind === "" && first.type === "" && second === list[0] && second.kind === "string";
+});
+check("a replacement has a new identity and cannot revive the old one", (list, transfer) => {
+  const second = list.add("둘째", "text/html");
+  transfer.setData("text/html", "수정");
+  const current = list[0];
+  return current !== second && second.kind === "" && current.type === "text/html" &&
+    current === list[0] && transfer.getData("text/html") === "수정";
+});
+check("clearData of one MIME type preserves the other", (list, transfer) => {
+  const old = list.add("둘째", "text/html");
+  const kept = list.add("셋째", "text/plain");
+  transfer.clearData("text/html");
+  return old.kind === "" && kept === list[0] && kept.type === "text/plain";
+});
+check("clearData retains the existing in-memory file wrapper", (list, transfer) => {
+  const old = list.add("셋째", "text/plain");
+  const fileItem = list.add(new File(["inline"], "sample.txt", {type: "text/plain"}));
+  transfer.clearData();
+  return old.kind === "" && list.length === 1 && list[0] === fileItem && fileItem.kind === "file";
+});
+check("clearing all disables wrappers without changing their list object", (list, transfer) => {
+  const stale = list.add(new File(["inline"], "sample.txt"));
+  list.clear();
+  const next = list.add("새 항목", "text/plain");
+  return transfer.items === list && stale.kind === "" && stale.type === "" &&
+    stale.getAsFile() === null && next === list[0] && next !== stale;
+});
+check("many edits retain only current identities", (list, transfer) => {
+  let previous = list.add("첫째", "text/plain");
+  for (let n = 0; n < 256; ++n) {
+    transfer.setData("text", String(n));
+    if (previous.kind !== "" || list[0] !== list[0]) return false;
+    previous = list[0];
+  }
+  return previous === list[0] && transfer.getData("text") === "255";
+});
+const list = new DataTransfer().items;
+const pending = list.add("기존", "text/plain");
+pending.getAsString(value => {
+  const ok = pending.kind === "" && list.length === 0 && value === "기존";
+  rows.push(["queued string callback keeps original value after removal", ok ? 0 : 1, ""]);
+  parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+});
+list.clear();
+</script>
