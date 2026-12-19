@@ -10,7 +10,6 @@ use dom_struct::dom_struct;
 use itertools::Itertools;
 use js::context::JSContext;
 use script_bindings::cell::{DomRefCell, Ref};
-use script_bindings::dom::UnrootedDom;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use stylo_dom::ElementState;
@@ -150,6 +149,7 @@ impl ValidityState {
     }
 
     pub(crate) fn update_pseudo_classes(&self, cx: &mut JSContext) {
+        let was_invalid = self.element.state().contains(ElementState::INVALID);
         if self.element.is_instance_validatable(cx.no_gc()) {
             let invalid_flags = self.invalid_flags();
             let is_valid = invalid_flags.is_empty();
@@ -204,14 +204,9 @@ impl ValidityState {
             form_owner.update_validity(cx, Some(&self.element));
         }
 
-        if let Some(fieldset) = self
-            .element
-            .upcast::<Node>()
-            .ancestors_unrooted(cx.no_gc())
-            .find_map(UnrootedDom::downcast::<HTMLFieldSetElement>)
-            .map(|node| node.as_rooted())
-        {
-            fieldset.update_validity(cx);
+        let invalid = self.element.state().contains(ElementState::INVALID);
+        if invalid != was_invalid || self.element.is::<HTMLFieldSetElement>() {
+            HTMLFieldSetElement::update_ancestors(cx, self.element.upcast::<Node>(), invalid);
         }
     }
 }

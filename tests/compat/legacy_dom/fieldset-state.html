@@ -1,0 +1,97 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fieldset validity through removal, association and moves</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  const form = document.body.appendChild(document.createElement("form"));
+  const outer = form.appendChild(document.createElement("fieldset"));
+  const inner = outer.appendChild(document.createElement("fieldset"));
+  const wrapper = inner.appendChild(document.createElement("div"));
+  try {
+    fn(form, outer, inner, wrapper);
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  } finally {
+    form.remove();
+  }
+}
+function expect(nodes, expected, label) {
+  const actual = nodes.map(e => e.matches(":valid") ? "V" : e.matches(":invalid") ? "I" : "-").join("");
+  if (actual !== expected) throw new Error(label + " expected " + expected + ", got " + actual);
+}
+customElements.define("shipping-code", class extends HTMLElement {
+  static formAssociated = true;
+  constructor() {
+    super();
+    this.internals = this.attachInternals();
+  }
+});
+for (const tag of ["input", "shipping-code"]) {
+  function add(wrapper) {
+    const control = wrapper.appendChild(document.createElement(tag));
+    if (control.internals) control.internals.setValidity({customError: true}, "오류");
+    else control.required = true;
+    return control;
+  }
+  check(tag + " reflects validation in all ancestor fieldsets", (form, outer, inner, wrapper) => {
+    const control = add(wrapper);
+    const nodes = [control, inner, outer, form];
+    expect(nodes, "IIII", "missing");
+    control.remove();
+    expect(nodes, "IVVV", "removed");
+    wrapper.append(control);
+    expect(nodes, "IIII", "inserted");
+    if (control.internals) control.internals.setValidity({});
+    else control.value = "완료";
+    expect(nodes, "VVVV", "cleared");
+  });
+  check(tag + " removal of a non-control subtree", (form, outer, inner, wrapper) => {
+    const control = add(wrapper);
+    wrapper.remove();
+    expect([control, inner, outer, form], "IVVV", "removed wrapper");
+    outer.append(wrapper);
+    expect([control, inner, outer, form], "IVII", "reparented wrapper");
+  });
+  check(tag + " disabled ancestors exclude invalid descendants", (form, outer, inner, wrapper) => {
+    const control = add(wrapper);
+    outer.disabled = true;
+    expect([inner, outer, form], "VVV", "disabled");
+    outer.disabled = false;
+    expect([control, inner, outer, form], "IIII", "enabled");
+  });
+  check(tag + " removing one invalid descendant leaves another", (form, outer, inner, wrapper) => {
+    const first = add(wrapper);
+    const second = add(wrapper);
+    first.remove();
+    expect([inner, outer, form], "III", "remaining");
+    second.remove();
+    expect([inner, outer, form], "VVV", "last removed");
+  });
+  check(tag + " moveBefore transfers invalidity between fieldsets", (form, outer, inner, wrapper) => {
+    const control = add(wrapper);
+    const destination = outer.appendChild(document.createElement("fieldset"));
+    destination.moveBefore(wrapper, null);
+    expect([control, inner, destination, outer, form], "IVIII", "moved");
+  });
+}
+check("an unowned control affects a disconnected fieldset", (form, outer, inner, wrapper) => {
+  outer.remove();
+  const input = wrapper.appendChild(document.createElement("input"));
+  input.required = true;
+  expect([input, inner, outer, form], "IIIV", "detached");
+  input.remove();
+  expect([inner, outer, form], "VVV", "detached child removed");
+});
+check("a shadow tree control does not invalidate the host's fieldset", (form, outer, inner, wrapper) => {
+  const root = wrapper.attachShadow({mode: "open"});
+  const field = root.appendChild(document.createElement("fieldset"));
+  const input = field.appendChild(document.createElement("input"));
+  input.required = true;
+  expect([input, field, inner, outer, form], "IIVVV", "shadow root");
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

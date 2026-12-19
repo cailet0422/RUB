@@ -74,17 +74,30 @@ impl HTMLFieldSetElement {
         )
     }
 
-    pub(crate) fn update_validity(&self, cx: &mut JSContext) {
-        let has_invalid_child = self
-            .upcast::<Node>()
-            .traverse_preorder(ShadowIncluding::No)
-            .flat_map(DomRoot::downcast::<Element>)
-            .any(|element| element.is_invalid(cx, false));
+    /// <https://html.spec.whatwg.org/multipage/#selector-invalid>
+    /// Fieldsets reflect all eligible descendants, independently of form ownership.
+    /// Start at the changed control or the old parent of a removed subtree.
+    pub(crate) fn update_ancestors(cx: &mut JSContext, start: &Node, known_invalid: bool) {
+        for fieldset in start
+            .inclusive_ancestors(ShadowIncluding::No)
+            .filter_map(DomRoot::downcast::<HTMLFieldSetElement>)
+        {
+            let element = fieldset.upcast::<Element>();
+            if !known_invalid && element.state().contains(ElementState::VALID) {
+                continue;
+            }
 
-        self.upcast::<Element>()
-            .set_state(cx.no_gc(), ElementState::VALID, !has_invalid_child);
-        self.upcast::<Element>()
-            .set_state(cx.no_gc(), ElementState::INVALID, has_invalid_child);
+            // A newly invalid control suffices to mark every ancestor. After
+            // removal or correction, another invalid descendant may remain.
+            let invalid = known_invalid || fieldset
+                .upcast::<Node>()
+                .traverse_preorder(ShadowIncluding::No)
+                .skip(1)
+                .filter_map(DomRoot::downcast::<Element>)
+                .any(|descendant| descendant.is_invalid(cx, false));
+            element.set_state(cx.no_gc(), ElementState::VALID, !invalid);
+            element.set_state(cx.no_gc(), ElementState::INVALID, invalid);
+        }
     }
 }
 

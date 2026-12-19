@@ -5843,6 +5843,9 @@ impl VirtualMethods for Element {
         }
         if let Some(f) = self.as_maybe_form_control() {
             f.bind_form_control_to_tree(cx);
+            if self.state().contains(ElementState::INVALID) {
+                HTMLFieldSetElement::update_ancestors(cx, self.upcast::<Node>(), true);
+            }
         }
 
         if let Some(ref shadow_root) = self.shadow_root() {
@@ -5905,9 +5908,9 @@ impl VirtualMethods for Element {
         // and its form owner are no longer in the same tree, then reset the form owner of
         // removedNode.
         if let Some(form_control) = self.as_maybe_form_control() {
-            // TODO: The valid state of ancestors might be wrong if the form control element
-            // has a fieldset ancestor, for instance: `<form><fieldset><input>`,
-            // if `<input>` is unbound, `<form><fieldset>` should trigger a call to `update_validity()`.
+            if self.state().contains(ElementState::INVALID) {
+                HTMLFieldSetElement::update_ancestors(cx, context.parent, false);
+            }
             form_control.unbind_form_control_from_tree(cx);
         }
 
@@ -5934,6 +5937,10 @@ impl VirtualMethods for Element {
         }
 
         self.inherit_direction(cx.no_gc());
+        if self.state().contains(ElementState::INVALID) {
+            HTMLFieldSetElement::update_ancestors(cx, context.old_ancestor, false);
+            HTMLFieldSetElement::update_ancestors(cx, self.upcast::<Node>(), true);
+        }
         self.maybe_reset_focus_within_state(cx.no_gc(), context.old_ancestor.downcast::<Element>());
         if self.focus_state() {
             self.set_focus_within_state_for_inclusive_ancestors(cx.no_gc(), None, true);
