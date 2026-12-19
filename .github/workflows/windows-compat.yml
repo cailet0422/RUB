@@ -1,4 +1,4 @@
-name: Measure earlier RUB Windows rendering baseline
+name: Check RUB Windows page rendering
 on:
   push:
     branches: [release/rub-stage]
@@ -26,13 +26,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: rub-beta-windows
-          run-id: 50502196028
+          run-id: 50533814901
           path: beta
           github-token: ${{ github.token }}
       - name: Verify the executable and the pinned test suite
         shell: pwsh
         run: |
-          $expected = "5be679058b171b5ed1eaad2108892a5946429c784e465f1aba8796919d48db96"
+          $expected = "02e83158c98f53c52ed05ef609ac34dae5d42dc54418ac6d5746b9d2c9286d5a"
           if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong beta' }
           if ((git -C source rev-parse HEAD) -ne "6dc22acebe5656ae6fa2276c7bec491cd49023fe") { throw 'Wrong tests' }
       - uses: actions/setup-python@v5
@@ -61,16 +61,7 @@ jobs:
           $env:PATH = "$bin;$env:PATH"
           (Get-Command ffmpeg).Source
           python -B source/tests/compat/check.py beta/rub-beta.exe --full --out reports
-          # This older build predates a number of the test cases.
-          # Preserve all differences. Driver failures must still fail the job.
-          $reports = (Get-Content reports/summary.json -Raw | ConvertFrom-Json).suites
-          $rows = $reports.PSObject.Properties | ForEach-Object {
-            if ($null -eq $_.Value.passed) { throw "Missing results for $($_.Name)" }
-            "$($_.Name) $($_.Value.passed) passed $($_.Value.failed) failed"
-          }
-          $rows
-          $rows | Out-File -Append $env:GITHUB_STEP_SUMMARY
-          exit 0
+          if ($LASTEXITCODE -ne 0) { throw 'See individual reports for failed checks' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
