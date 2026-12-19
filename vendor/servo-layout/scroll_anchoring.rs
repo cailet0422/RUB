@@ -17,6 +17,7 @@ use paint_api::scroll_snap::scroll_padding;
 use rustc_hash::{FxHashMap, FxHashSet};
 use servo_arc::Arc as ServoArc;
 use servo_base::id::ScrollTreeNodeId;
+use servo_base::text::Utf32CodeUnits;
 use style::computed_values::overflow_x::T as Overflow;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
@@ -25,7 +26,7 @@ use webrender_api::ExternalScrollId;
 use webrender_api::units::{LayoutPoint, LayoutRect, LayoutVector2D};
 
 use crate::display_list::ToWebRender;
-use crate::fragment_tree::{BoxFragment, Fragment, Tag};
+use crate::fragment_tree::{BoxFragment, CumulativeContentRectCalculation, Fragment, Tag};
 use crate::geom::PhysicalRect;
 use crate::style_ext::ComputedValuesExt;
 
@@ -52,6 +53,7 @@ struct Frame {
 #[derive(MallocSizeOf)]
 struct Anchor {
     offset: LayoutVector2D,
+    clip: LayoutRect,
     #[ignore_malloc_size_of = "Shared with fragment styles"]
     style: ServoArc<ComputedValues>,
     target: Target,
@@ -60,6 +62,7 @@ struct Anchor {
 #[derive(MallocSizeOf)]
 struct Target {
     bounds: LayoutRect,
+    text_start: Option<Utf32CodeUnits>,
     // Inside out, so only the chosen path needs storage.
     path: Vec<Step>,
 }
@@ -138,9 +141,57 @@ fn suppresses(old: &ComputedValues, new: &ComputedValues) -> bool {
         || a.margin_left != b.margin_left
 }
 
+#[derive(Clone, Copy)]
+struct Context {
+    frame: ScrollTreeNodeId,
+    origin: LayoutPoint,
+}
+
+impl Context {
+    fn new(frame: ScrollTreeNodeId, scroller: &BoxFragment) -> Self {
+        let origin = if scroller.is_root_element() {
+            LayoutPoint::zero()
+        } else {
+            scroller
+                .cumulative_padding_box_rect(
+                    CumulativeContentRectCalculation::AlreadyDoneWithStackingContextTree,
+                )
+                .origin
+                .to_webrender()
+        };
+        Self { frame, origin }
+    }
+
+    // A positioned descendant is encountered at its placeholder in tree
+    // order. It participates only if it moves with this scroll frame.
+    fn positioned(self, child: &Fragment) -> Option<(Fragment, LayoutPoint)> {
+        let Fragment::AbsoluteOrFixedPositionedPlaceholder(placeholder) = child else {
+            return None;
+        };
+        let shared = placeholder.borrow();
+        let Fragment::Box(fragment) = shared.fragment.as_ref()? else {
+            return None;
+        };
+        if fragment.spatial_tree_node() != Some(self.frame)
+            || fragment.style().get_box().position != Position::Absolute
+        {
+            return None;
+        }
+        let origin = fragment
+            .cumulative_parent_content_rect
+            .origin()
+            .to_webrender();
+        Some((
+            Fragment::Box(fragment.clone()),
+            origin - self.origin.to_vector(),
+        ))
+    }
+}
+
 impl Target {
     fn select(
         tree: &ScrollTree,
+        context: Context,
         children: &[Fragment],
         origin: LayoutPoint,
         view: LayoutRect,
@@ -152,6 +203,10 @@ impl Target {
         }
         for (index, child) in children.iter().enumerate() {
             *visits = visits.checked_sub(1)?;
+            let positioned = context.positioned(child);
+            let (child, origin) = positioned
+                .as_ref()
+                .map_or((child, origin), |(node, point)| (node, *point));
             let (mut target, style) = if let Some(fragment) = child.retrieve_box_fragment() {
                 let bounds = rect(fragment.border_rect(), origin);
                 let visible = view.intersects(&bounds) && !bounds.is_empty();
@@ -192,14 +247,22 @@ impl Target {
                     };
                     if let Some(view) = child_view {
                         let origin = rect(fragment.content_rect(), origin).min;
-                        target =
-                            Self::select(tree, &fragment.children, origin, view, depth + 1, visits);
+                        target = Self::select(
+                            tree,
+                            context,
+                            &fragment.children,
+                            origin,
+                            view,
+                            depth + 1,
+                            visits,
+                        );
                     }
                 }
                 let target = match target {
                     Some(target) => target,
                     None if viable => Self {
                         bounds,
+                        text_start: None,
                         path: Vec::new(),
                     },
                     None => continue,
@@ -207,9 +270,15 @@ impl Target {
                 (target, Some((*style).clone()))
             } else if let Fragment::Positioning(fragment) = child {
                 let origin = rect(fragment.base.rect(), origin).min;
-                let Some(target) =
-                    Self::select(tree, &fragment.children, origin, view, depth + 1, visits)
-                else {
+                let Some(target) = Self::select(
+                    tree,
+                    context,
+                    &fragment.children,
+                    origin,
+                    view,
+                    depth + 1,
+                    visits,
+                ) else {
                     continue;
                 };
                 (target, None)
@@ -221,6 +290,7 @@ impl Target {
                 (
                     Self {
                         bounds,
+                        text_start: Some(fragment.character_range_in_dom_node.start),
                         path: Vec::new(),
                     },
                     None,
@@ -239,42 +309,65 @@ impl Target {
     }
 
     fn locate(
+        &self,
+        context: Context,
         path: &[Step],
         children: &[Fragment],
         origin: LayoutPoint,
         visits: &mut usize,
-    ) -> Option<LayoutRect> {
+    ) -> Option<(LayoutRect, bool)> {
         let (step, path) = path.split_last()?;
-        *visits = visits.checked_sub(1)?;
-        // The usual case is a resize above an unchanged target. Inserting
-        // siblings may move a tagged child to a different index.
-        let child = match children.get(step.index) {
-            Some(child) if child.tag() == step.tag => child,
-            _ => {
-                let tag = step.tag?;
-                let n = children.len().min(*visits);
-                let index = children[..n]
-                    .iter()
-                    .position(|child| child.tag() == Some(tag));
-                *visits -= index.map_or(n, |i| i + 1);
-                children.get(index?)?
+        // Probe the old index first. Insertion or rewrapping can move the
+        // same descendant into another anonymous line box with no own tag.
+        let indices = std::iter::once(step.index)
+            .chain((0..children.len()).filter(|index| *index != step.index));
+        for index in indices {
+            let Some(child) = children.get(index) else {
+                continue;
+            };
+            *visits = visits.checked_sub(1)?;
+            let positioned = context.positioned(child);
+            let (child, origin) = positioned
+                .as_ref()
+                .map_or((child, origin), |(node, point)| (node, *point));
+            if child.tag() != step.tag {
+                continue;
             }
-        };
-        if let Some(old) = &step.style {
-            let fragment = child.retrieve_box_fragment()?;
-            let style = fragment.style();
-            if fragment.position_hidden || excluded(&style) || suppresses(old, &style) {
-                return None;
+            let mut unchanged = index == step.index;
+            if let Some(old) = &step.style {
+                let Some(fragment) = child.retrieve_box_fragment() else {
+                    continue;
+                };
+                let style = fragment.style();
+                if fragment.position_hidden || excluded(&style) || suppresses(old, &style) {
+                    continue;
+                }
+                unchanged &= ServoArc::ptr_eq(old, &style);
+                if path.is_empty() {
+                    return Some((rect(fragment.border_rect(), origin), unchanged));
+                }
+                let overflow = style.effective_overflow(fragment.base.flags);
+                unchanged &= overflow.x == Overflow::Visible && overflow.y == Overflow::Visible;
             }
+            let Some(base) = child.base() else { continue };
+            let bounds = rect(base.rect(), origin);
             if path.is_empty() {
-                return Some(rect(fragment.border_rect(), origin));
+                if let Fragment::Text(text) = child
+                    && let Some(start) = self.text_start
+                    && text.character_range_in_dom_node.contains(&start)
+                {
+                    return Some((bounds, unchanged));
+                }
+                continue;
+            }
+            if let Some(children) = child.children()
+                && let Some((target, same)) =
+                    self.locate(context, path, &children, bounds.min, visits)
+            {
+                return Some((target, unchanged && same));
             }
         }
-        let bounds = rect(child.base()?.rect(), origin);
-        if path.is_empty() {
-            return matches!(child, Fragment::Text(_)).then_some(bounds);
-        }
-        Self::locate(path, &child.children()?, bounds.min, visits)
+        None
     }
 }
 
@@ -369,13 +462,20 @@ impl ScrollAnchors {
             let port = LayoutRect::from_origin_and_size(info.offset.to_point(), size);
             let view = port.inner_box(scroll_padding(&style, size));
             let origin = content_origin(&fragment);
-            if let Some(target) =
-                Target::select(tree, &fragment.children, origin, view, 0, &mut visits)
-            {
+            if let Some(target) = Target::select(
+                tree,
+                Context::new(frame.node, &fragment),
+                &fragment.children,
+                origin,
+                view,
+                0,
+                &mut visits,
+            ) {
                 self.pending.insert(
                     info.external_id,
                     Anchor {
                         offset: info.offset,
+                        clip: info.clip_rect,
                         style: (*style).clone(),
                         target,
                     },
@@ -385,8 +485,8 @@ impl ScrollAnchors {
     }
 
     pub(crate) fn adjust(
-        &self,
-        old: &Self,
+        &mut self,
+        old: &mut Self,
         tree: &mut ScrollTree,
         changes: &mut FxHashMap<ExternalScrollId, LayoutVector2D>,
         scale: f32,
@@ -403,7 +503,7 @@ impl ScrollAnchors {
                 continue;
             };
             let id = info.external_id;
-            let Some(anchor) = old.pending.get(&id) else {
+            let Some(anchor) = old.pending.remove(&id) else {
                 continue;
             };
             if self.out_of_flow.get(&id) != old.out_of_flow.get(&id) {
@@ -417,7 +517,8 @@ impl ScrollAnchors {
             if wm != anchor.style.writing_mode || suppresses(&anchor.style, &style) {
                 continue;
             }
-            let Some(target) = Target::locate(
+            let Some((target, unchanged)) = anchor.target.locate(
+                Context::new(frame.node, &fragment),
                 &anchor.target.path,
                 &fragment.children,
                 content_origin(&fragment),
@@ -425,6 +526,21 @@ impl ScrollAnchors {
             ) else {
                 continue;
             };
+            // A tail mutation in a long list need not scan all preceding
+            // siblings again. Retain the path only if it resolved at every
+            // old index with the same styles, target bounds and scrollport.
+            // Subsequent layouts still validate it against the current
+            // fragments, and an explicit offset change forces reselection.
+            if target == anchor.target.bounds {
+                if unchanged
+                    && info.offset == anchor.offset
+                    && info.clip_rect == anchor.clip
+                    && ServoArc::ptr_eq(&anchor.style, &style)
+                {
+                    self.pending.insert(id, anchor);
+                }
+                continue;
+            }
             let edge = |bounds: LayoutRect| {
                 let start = if !wm.is_vertical() {
                     bounds.min.y

@@ -1882,9 +1882,9 @@ impl LayoutThread {
             stacking_context_tree.as_ref().map(|tree| &tree.paint_info.scroll_tree),
             resnapped,
         );
-        if let Some(old) = stacking_context_tree.as_ref() {
+        if let Some(old) = stacking_context_tree.as_mut() {
             new_stacking_context_tree.anchors.adjust(
-                &old.anchors,
+                &mut old.anchors,
                 &mut new_stacking_context_tree.paint_info.scroll_tree,
                 resnapped,
                 viewport_details.hidpi_scale_factor.get(),

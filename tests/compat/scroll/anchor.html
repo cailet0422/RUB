@@ -108,6 +108,26 @@ async function run() {
   item.style.height = "210px";
   check("explicit.target", box.scrollTop, 530);
 
+  box.innerHTML = '<div style="height:140px"></div>' +
+    '<div style="line-height:40px"><span>visible</span></div>' +
+    '<div style="height:900px"></div>';
+  const line = box.children[1].firstChild;
+  box.scrollTop = 145;
+  line.insertAdjacentHTML("beforebegin", "<span>new<br></span>");
+  check("inline.rewrap", box.scrollTop, 185);
+
+  for (const contained of [false, true]) {
+    box.style.position = contained ? "relative" : "";
+    box.innerHTML = '<div style="height:1000px">' +
+      '<div style="position:absolute;top:25px;left:25px;width:100px;height:100px"></div>' +
+      '<div></div>' +
+      '<div style="position:relative;top:100px;left:50px;width:100px;height:75px"></div></div>';
+    box.scrollTop = 25;
+    box.firstChild.children[1].style.height = "25px";
+    check("absolute." + (contained ? "inside" : "outside"), box.scrollTop, contained ? 25 : 50);
+  }
+  box.style.position = "";
+
   box.style.height = "auto";
   box.innerHTML = '<div style="height:135px"></div><div style="height:3800px"></div>';
   window.scrollTo(0, 170);
