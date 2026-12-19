@@ -13,7 +13,7 @@ use atomic_refcell::AtomicRef;
 use bitflags::bitflags;
 use euclid::default::Rect;
 use euclid::num::Zero;
-use font_types::{BigEndian, NameId};
+use font_types::{BigEndian, MajorMinor, NameId};
 use fonts_traits::tag::{CBDT, COLR, ITAL, SBIX, SLNT, WDTH, WGHT};
 use fonts_traits::{FontDescriptor, SkrifaFont};
 use hashlink::LruCache;
@@ -235,6 +235,7 @@ pub struct Font {
     pub(crate) handle: PlatformFont,
     pub(crate) template: FontTemplateRef,
     pub metrics: OnceLock<Arc<FontMetrics>>,
+    baseline: OnceLock<Option<FontBaseline>>,
     pub descriptor: FontDescriptor,
 
     /// The data for this font. And the index of the font within the data (in case it's a TTC)
@@ -367,6 +368,7 @@ impl Font {
             handle,
             template,
             metrics: OnceLock::new(),
+            baseline: OnceLock::new(),
             descriptor,
             data_and_index,
             skrifa_font,
@@ -659,69 +661,23 @@ impl Font {
         bounds
     }
 
-    /// Get the [`FontBaseline`] for this font.
+    /// Get the [`FontBaseline`] for this font. Cache missing tables too.
     pub fn baseline(&self) -> Option<FontBaseline> {
-        // Load the horizontal axis of the BASE table
-        let base_table = self.skrifa_font().tables().base().ok()?;
-        let horiz_axis = base_table.horiz_axis()?.ok()?;
-
-        // Get the index of each baseline tag in the tag list
-        let tag_list = horiz_axis.base_tag_list()?.ok()?;
-        let baseline_tags = tag_list.baseline_tags();
-        let romn_tag_idx = baseline_tags
-            .binary_search(&BigEndian::from(Tag::new(b"romn")))
-            .ok();
-        let hang_tag_idx = baseline_tags
-            .binary_search(&BigEndian::from(Tag::new(b"hang")))
-            .ok();
-        let ideo_tag_idx = baseline_tags
-            .binary_search(&BigEndian::from(Tag::new(b"ideo")))
-            .ok();
-
-        // Bail early if none of the baseline tags exist in the tag list
-        if romn_tag_idx.is_none() && hang_tag_idx.is_none() && ideo_tag_idx.is_none() {
-            return None;
-        }
-
-        // Find the DFLT (default) script record
-        let script_list = horiz_axis.base_script_list().ok()?;
-        let script_records = script_list.base_script_records();
-        let default_script_record_idx = script_records
-            .binary_search_by_key(&Tag::from_be_bytes(*b"DFLT"), |record| {
-                record.base_script_tag()
-            })
-            .ok()?;
-        let default_script_record = &script_records[default_script_record_idx];
-
-        // Lookup the baseline coordinates DFLT script record
-        let base_script = default_script_record
-            .base_script(script_list.offset_data())
-            .ok()?;
-        let base_script_values = base_script.base_values()?.ok()?;
-        let base_coords = base_script_values.base_coords();
-
-        // Search for the baseline corresponding to a given baseline index. BASE table
-        // coordinates are whole numbers in font design units, so they need to be scaled
-        // to the font size in pixels.
-        let units_per_em = self.skrifa_font().units_per_em();
-
-        // Avoid division by 0 on broken fonts.
-        if units_per_em == 0 {
-            return None;
-        }
-        let scale = self.descriptor.pt_size.to_f64_px() / units_per_em as f64;
-        let get_coord = |idx: usize| {
-            base_coords
-                .get(idx)
-                .ok()
-                .map(|coord| (coord.coordinate() as f64 * scale) as f32)
-        };
-
-        Some(FontBaseline {
-            ideographic_baseline: ideo_tag_idx.and_then(get_coord).unwrap_or(0.0),
-            alphabetic_baseline: romn_tag_idx.and_then(get_coord).unwrap_or(0.0),
-            hanging_baseline: hang_tag_idx.and_then(get_coord).unwrap_or(0.0),
+        *self.baseline.get_or_init(|| {
+            let coordinates = BaselineCoordinates::read(self.skrifa_font().tables())?;
+            self.scale_baselines(coordinates)
         })
+    }
+
+    pub(crate) fn set_web_baselines(&mut self, coordinates: BaselineCoordinates) {
+        self.baseline = OnceLock::from(self.scale_baselines(coordinates));
+    }
+
+    fn scale_baselines(&self, coordinates: BaselineCoordinates) -> Option<FontBaseline> {
+        coordinates.scaled(
+            self.descriptor.pt_size.to_f64_px(),
+            self.skrifa_font().units_per_em(),
+        )
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -1159,7 +1115,123 @@ impl FontFamilyDescriptor {
     }
 }
 
-#[derive(Debug, PartialEq)]
+/// Default horizontal BASE positions in unscaled design units.
+#[derive(Clone, Copy, Debug, MallocSizeOf)]
+pub(crate) struct BaselineCoordinates {
+    hanging: i16,
+    ideographic: i16,
+    alphabetic: i16,
+}
+
+impl BaselineCoordinates {
+    pub(crate) fn read<'a>(tables: impl TableProvider<'a>) -> Option<Self> {
+        let base = tables.base().ok()?;
+        if !matches!(
+            base.version(),
+            MajorMinor::VERSION_1_0 | MajorMinor::VERSION_1_1
+        ) {
+            return None;
+        }
+        let axis = base.horiz_axis()?.ok()?;
+        let tag_list = axis.base_tag_list()?.ok()?;
+        let tags = tag_list.baseline_tags();
+        let index = |tag| tags.binary_search(&BigEndian::from(Tag::new(tag))).ok();
+        let hanging = index(b"hang");
+        let ideographic = index(b"ideo");
+        let alphabetic = index(b"romn");
+        if hanging.is_none() && ideographic.is_none() && alphabetic.is_none() {
+            return None;
+        }
+
+        let script_list = axis.base_script_list().ok()?;
+        let scripts = script_list.base_script_records();
+        let default = scripts
+            .binary_search_by_key(&Tag::new(b"DFLT"), |r| r.base_script_tag())
+            .ok()?;
+        let script = scripts
+            .get(default)?
+            .base_script(script_list.offset_data())
+            .ok()?;
+        let values = script.base_values()?.ok()?;
+        let coords = values.base_coords();
+        if coords.len() != tags.len() {
+            return None;
+        }
+        // Missing tags use the origin. An invalid offset instead invalidates
+        // the entire record so callers can fall back to the font metrics.
+        let coordinate = |index: Option<usize>| match index {
+            Some(i) => coords.get(i).ok().map(|c| c.coordinate()),
+            None => Some(0),
+        };
+        Some(Self {
+            hanging: coordinate(hanging)?,
+            ideographic: coordinate(ideographic)?,
+            alphabetic: coordinate(alphabetic)?,
+        })
+    }
+
+    fn scaled(self, size_px: f64, units_per_em: u16) -> Option<FontBaseline> {
+        if units_per_em == 0 {
+            return None;
+        }
+        let scale = size_px / f64::from(units_per_em);
+        Some(FontBaseline {
+            hanging_baseline: (f64::from(self.hanging) * scale) as f32,
+            ideographic_baseline: (f64::from(self.ideographic) * scale) as f32,
+            alphabetic_baseline: (f64::from(self.alphabetic) * scale) as f32,
+        })
+    }
+}
+
+#[cfg(test)]
+mod baseline_tests {
+    use super::{BaselineCoordinates, FontBaseline, TableProvider, Tag};
+
+    struct Tables<'a>(&'a [u8]);
+
+    impl<'a> TableProvider<'a> for Tables<'a> {
+        fn data_for_tag(&self, tag: Tag) -> Option<read_fonts::FontData<'a>> {
+            (tag == Tag::new(b"BASE")).then(|| read_fonts::FontData::new(self.0))
+        }
+    }
+
+    // Horizontal BASE, three tags, one DFLT script, Format 1 coordinates.
+    const BASE: &[u8] = b"\0\x01\0\0\0\x08\0\0\
+        \0\x04\0\x12\0\x03hangideoromn\
+        \0\x01DFLT\0\x08\0\x06\0\0\0\0\
+        \0\x02\0\x03\0\x0A\0\x0E\0\x12\
+        \0\x01\x01\xF4\0\x01\xFF\x83\0\x01\0\0";
+
+    #[test]
+    fn scales_signed_baselines() {
+        let coordinates = BaselineCoordinates::read(Tables(BASE)).unwrap();
+        assert_eq!(coordinates.scaled(40., 0), None);
+        assert_eq!(
+            coordinates.scaled(40., 1000),
+            Some(FontBaseline {
+                hanging_baseline: 20.,
+                ideographic_baseline: -5.,
+                alphabetic_baseline: 0.,
+            }),
+        );
+    }
+
+    #[test]
+    fn rejects_incomplete_baselines() {
+        for end in 0..BASE.len() {
+            assert!(BaselineCoordinates::read(Tables(&BASE[..end])).is_none());
+        }
+        // Unknown version, invalid axis, missing DFLT, incorrect count and
+        // invalid coordinate offset respectively.
+        for index in [0, 4, 28, 42, 44] {
+            let mut data = BASE.to_vec();
+            data[index] = 0xff;
+            assert!(BaselineCoordinates::read(Tables(&data)).is_none());
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontBaseline {
     pub ideographic_baseline: f32,
     pub alphabetic_baseline: f32,

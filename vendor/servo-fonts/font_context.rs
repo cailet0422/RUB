@@ -56,7 +56,7 @@ use webrender_api::{
     FontInstanceFlags, FontInstanceKey, FontInstancePlatformOptions, FontKey, FontVariation,
 };
 
-use crate::font::{Font, FontFamilyDescriptor, FontGroup, FontRef, FontSearchScope};
+use crate::font::{BaselineCoordinates, Font, FontFamilyDescriptor, FontGroup, FontRef, FontSearchScope};
 use crate::font_feature_values::{
     AlternateKindRequiringResolution, FontFeatureValue, FontFeatureValueMap,
     ResolvedFontVariantAlternates,
@@ -118,6 +118,32 @@ impl SkrifaFontCache {
     }
 }
 
+/// The only font bytes shared with native libraries and the renderer are
+/// those returned by the sanitizer. Keep baseline metadata with each face.
+#[derive(Clone, MallocSizeOf)]
+struct WebFontData {
+    data: FontData,
+    baselines: Option<BaselineCoordinates>,
+}
+
+impl WebFontData {
+    fn sanitize(source: &[u8]) -> Result<Self, fontsan::Error> {
+        let mut bytes = fontsan::process(source)?;
+        // OTS drops the optional BASE table. For single SFNT files only,
+        // recover three signed 16-bit positions with read_fonts' checked
+        // parser. No source data is retained or reinserted into the font.
+        let baselines = read_fonts::FontRef::new(source)
+            .ok()
+            .and_then(BaselineCoordinates::read);
+        // In-process FontData keeps the vector, including spare capacity.
+        bytes.shrink_to_fit();
+        Ok(Self {
+            data: FontData::from_vec(bytes),
+            baselines,
+        })
+    }
+}
+
 /// The FontContext represents the per-thread/thread state necessary for
 /// working with fonts. It is the public API used by the layout and
 /// paint code. It talks directly to the system font service where
@@ -154,7 +180,7 @@ pub struct FontContext {
 
     /// The data for each web font [`FontIdentifier`]. This data might be used by more than one
     /// [`FontTemplate`] as each identifier refers to a URL.
-    font_data: RwLock<HashMap<FontIdentifier, FontData>>,
+    font_data: RwLock<HashMap<FontIdentifier, WebFontData>>,
 
     /// A cache of `skrifa` `Font`s used to share table data between font instances.
     skrifa_font_cache: SkrifaFontCache,
@@ -269,7 +295,7 @@ impl FontContext {
         self.number_of_loading_web_fonts.load(Ordering::SeqCst)
     }
 
-    fn get_font_data(&self, identifier: &FontIdentifier) -> Option<FontData> {
+    fn get_font_data(&self, identifier: &FontIdentifier) -> Option<WebFontData> {
         match identifier {
             FontIdentifier::Web(_) | FontIdentifier::ArrayBuffer(_) => {
                 self.font_data.read().get(identifier).cloned()
@@ -460,13 +486,21 @@ impl FontContext {
         font_descriptor: FontDescriptor,
         synthesized_small_caps: Option<FontRef>,
     ) -> Result<FontRef, &'static str> {
-        Ok(FontRef(Arc::new(Font::new(
-            font_template.clone(),
+        let (data, baselines) = self
+            .get_font_data(&font_template.identifier())
+            .map(|web| (Some(web.data), web.baselines))
+            .unwrap_or_default();
+        let mut font = Font::new(
+            font_template,
             font_descriptor,
-            self.get_font_data(&font_template.identifier()),
+            data,
             synthesized_small_caps,
             &self.skrifa_font_cache,
-        )?)))
+        )?;
+        if let Some(coordinates) = baselines {
+            font.set_web_baselines(coordinates);
+        }
+        Ok(FontRef(Arc::new(font)))
     }
 
     pub(crate) fn create_font_instance_key(
@@ -517,7 +551,7 @@ impl FontContext {
                 let font_key = self.system_font_service_proxy.generate_font_key(painter_id);
                 self.paint_api.lock().add_font(
                     font_key,
-                    font_data.as_ipc_shared_memory(),
+                    font_data.data.as_ipc_shared_memory(),
                     identifier.index(),
                 );
                 font_key
@@ -617,9 +651,9 @@ impl FontContext {
     /// false.
     ///
     /// All download states waiting for this entry to load will have their promise fulfilled.
-    pub(crate) fn handle_web_font_request_succeeded(
+    fn handle_web_font_request_succeeded(
         self: &Arc<Self>,
-        font_data: FontData,
+        font_data: WebFontData,
         url: ServoUrl,
     ) -> bool {
         let Some(download_states) = self.currently_downloading_fonts.lock().remove(&url) else {
@@ -633,7 +667,7 @@ impl FontContext {
 
         let identifier = FontIdentifier::Web(url);
         let Some(skrifa_font) = self.skrifa_font_cache().get(&identifier, || {
-            SkrifaFont::new(Blob::Shared(Arc::new(font_data.clone())), 0)
+            SkrifaFont::new(Blob::Shared(Arc::new(font_data.data.clone())), 0)
         }) else {
             // A decoder failure after sanitization still has waiting subscribers.
             self.retry_web_font_sources(download_states);
@@ -1093,7 +1127,7 @@ impl FontContext {
         data: &[u8],
         descriptors: CSSFontFaceDescriptors,
     ) -> Option<(LowercaseFontFamilyName, FontTemplate)> {
-        let mut bytes = fontsan::process(data)
+        let font_data = WebFontData::sanitize(data)
             .inspect_err(|error| {
                 debug!(
                     "Sanitiser rejected FontFace font: family={} with {error:?}",
@@ -1101,12 +1135,10 @@ impl FontContext {
                 );
             })
             .ok()?;
-        bytes.shrink_to_fit();
-        let font_data = FontData::from_vec(bytes);
 
         let identifier = FontIdentifier::ArrayBuffer(Uuid::new_v4());
         let skrifa_font = self.skrifa_font_cache().get(&identifier, || {
-            SkrifaFont::new(Blob::Shared(Arc::new(font_data.clone())), 0)
+            SkrifaFont::new(Blob::Shared(Arc::new(font_data.data.clone())), 0)
         })?;
 
         let descriptor = FontTemplateDescriptor::from_skrifa_font(&skrifa_font);
@@ -1471,8 +1503,8 @@ impl RemoteWebFontDownloader {
             font_data.len()
         );
 
-        let font_data = match fontsan::process(&font_data) {
-            Ok(bytes) => FontData::from_vec(bytes),
+        let font_data = match WebFontData::sanitize(&font_data) {
+            Ok(sanitized) => sanitized,
             Err(error) => {
                 debug!(
                     "Sanitiser rejected web font url={:?} with {error:?}",
