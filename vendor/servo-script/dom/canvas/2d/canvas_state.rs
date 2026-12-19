@@ -4,6 +4,7 @@
 
 #![cfg_attr(crown, allow(crown::jscontext_first_arg))]
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt;
 use std::str::FromStr;
@@ -1558,6 +1559,7 @@ impl CanvasState {
             Point2D::new(x, y),
             size,
             max_width,
+            self.resolved_text_align(cx, canvas),
         ) else {
             return;
         };
@@ -1607,6 +1609,7 @@ impl CanvasState {
             Point2D::new(x, y),
             size,
             max_width,
+            self.resolved_text_align(cx, canvas),
         ) else {
             return;
         };
@@ -1635,7 +1638,8 @@ impl CanvasState {
         // Max width is not provided for `measureText()`.
 
         // > Step 2: Replace all ASCII whitespace in text with U+0020 SPACE characters.
-        let text = replace_ascii_whitespace(&text.str());
+        let text = text.str();
+        let text = replace_ascii_whitespace(&text);
 
         // > Step 3: Let font be the current font of target, as given by that object's font
         // > attribute.
@@ -1657,23 +1661,17 @@ impl CanvasState {
         };
         let ascent = font.metrics().ascent.to_f64_px();
         let descent = font.metrics().descent.to_f64_px();
-        let runs = self.build_unshaped_text_runs(font_context, &text, &font_group);
-
+        // Only drawing needs glyph positions and transferable font data.
+        // Accumulate the same run metrics without retaining any draw commands.
         let mut total_advance = 0.0;
-        let shaped_runs: Vec<_> = runs
-            .into_iter()
-            .filter_map(|unshaped_text_run| {
-                let text_run = unshaped_text_run.into_shaped_text_run(total_advance)?;
-                total_advance += text_run.advance;
-                Some(text_run)
-            })
-            .collect();
-
-        let bounding_box = shaped_runs
-            .iter()
-            .map(|text_run| text_run.bounds)
-            .reduce(|a, b| a.union(&b))
-            .unwrap_or_default();
+        let mut bounds: Option<Rect<f64>> = None;
+        self.for_each_text_run(font_context, &text, &font_group, |run| {
+            if let Some((_, advance, rect)) = run.shape(total_advance, None) {
+                total_advance += advance;
+                bounds = Some(bounds.map_or(rect, |previous| previous.union(&rect)));
+            }
+        });
+        let bounding_box = bounds.unwrap_or_default();
 
         let baseline = font.baseline().unwrap_or_else(|| FontBaseline {
             hanging_baseline: (ascent * HANGING_BASELINE_DEFAULT) as f32,
@@ -1684,13 +1682,9 @@ impl CanvasState {
         let alphabetic_baseline = baseline.alphabetic_baseline as f64;
         let hanging_baseline = baseline.hanging_baseline as f64;
 
+        let align = self.resolved_text_align(cx, canvas);
+        let anchor_x = Self::text_anchor_x(align, f64::from(total_advance));
         let state = self.state.borrow();
-        let anchor_x = match state.text_align {
-            CanvasTextAlign::End => total_advance,
-            CanvasTextAlign::Center => total_advance / 2.,
-            CanvasTextAlign::Right => total_advance,
-            _ => 0.,
-        } as f64;
         let anchor_y = match state.text_baseline {
             CanvasTextBaseline::Top => ascent,
             CanvasTextBaseline::Hanging => hanging_baseline,
@@ -2458,6 +2452,7 @@ impl CanvasState {
         origin: Point2D<f64>,
         size: f64,
         max_width: Option<f64>,
+        align: CanvasTextAlign,
     ) -> Option<(Rect<f64>, Vec<TextRun>)> {
         let font_context = &global_scope.font_context();
 
@@ -2478,19 +2473,15 @@ impl CanvasState {
             return None;
         };
 
-        let runs = self.build_unshaped_text_runs(font_context, &text, &font_group);
-
-        // TODO: This doesn't do any kind of line layout at all. In particular, there needs
-        // to be some alignment along a baseline and also support for bidi text.
+        // TODO: Support bidi shaping and alignment along a shared baseline.
         let mut total_advance = 0.0;
-        let mut shaped_runs: Vec<_> = runs
-            .into_iter()
-            .filter_map(|unshaped_text_run| {
-                let text_run = unshaped_text_run.into_shaped_text_run(total_advance)?;
+        let mut shaped_runs = Vec::new();
+        self.for_each_text_run(font_context, &text, &font_group, |run| {
+            if let Some(text_run) = run.into_shaped_text_run(total_advance) {
                 total_advance += text_run.advance;
-                Some(text_run)
-            })
-            .collect();
+                shaped_runs.push(text_run);
+            }
+        });
 
         // > Step 6: If maxWidth was provided and the hypothetical width of the inline box in the
         // > hypothetical line box is greater than maxWidth CSS pixels, then change font to have a
@@ -2505,13 +2496,24 @@ impl CanvasState {
         if let Some(max_width) = max_width {
             let new_size = (max_width / total_advance * size).floor().max(5.);
             if total_advance > max_width && new_size != size {
-                return self.text_with_size(global_scope, &text, origin, new_size, Some(max_width));
+                return self.text_with_size(
+                    global_scope,
+                    &text,
+                    origin,
+                    new_size,
+                    Some(max_width),
+                    align,
+                );
             }
         }
 
         // > Step 7: Find the anchor point for the line of text.
-        let start =
-            self.find_anchor_point_for_line_of_text(origin, first_font.metrics(), total_advance);
+        let start = self.find_anchor_point_for_line_of_text(
+            origin,
+            first_font.metrics(),
+            total_advance,
+            align,
+        );
 
         // > Step 8: Let result be an array constructed by iterating over each glyph in the inline box
         // > from left to right (if any), adding to the array, for each glyph, the shape of the glyph
@@ -2535,13 +2537,13 @@ impl CanvasState {
         ))
     }
 
-    fn build_unshaped_text_runs<'text>(
+    fn for_each_text_run<'text>(
         &self,
         font_context: &FontContext,
         text: &'text str,
         font_group: &FontGroup,
-    ) -> Vec<UnshapedTextRun<'text>> {
-        let mut runs = Vec::new();
+        mut visit: impl FnMut(UnshapedTextRun<'text>),
+    ) {
         // TODO: canvas also has experimental `lang` attribute (https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/lang),
         // which Servo doesn't support yet. When this attribute is supported, some changes may be needed here.
         let language = self.font_style()._x_lang.0.clone();
@@ -2575,7 +2577,7 @@ impl CanvasState {
                 let previous_text_run = std::mem::replace(
                     &mut current_text_run,
                     UnshapedTextRun {
-                        font: font.clone(),
+                        font,
                         script,
                         string: Default::default(),
                         language: language.clone(),
@@ -2583,7 +2585,7 @@ impl CanvasState {
                 );
                 current_text_run_start_index = index;
                 if !previous_text_run.string.is_empty() && previous_text_run.font.is_some() {
-                    runs.push(previous_text_run);
+                    visit(previous_text_run);
                 }
             }
 
@@ -2592,9 +2594,59 @@ impl CanvasState {
         }
 
         if !current_text_run.string.is_empty() && current_text_run.font.is_some() {
-            runs.push(current_text_run);
+            visit(current_text_run);
         }
-        runs
+    }
+
+    /// Resolve logical alignment once for both measurement and drawing.
+    fn resolved_text_align(
+        &self,
+        cx: &mut JSContext,
+        canvas: Option<&HTMLCanvasElement>,
+    ) -> CanvasTextAlign {
+        let align = self.text_align();
+        if !matches!(align, CanvasTextAlign::Start | CanvasTextAlign::End) {
+            return align;
+        }
+        let rtl = match self.direction() {
+            CanvasDirection::Rtl => true,
+            CanvasDirection::Ltr => false,
+            CanvasDirection::Inherit => canvas.is_some_and(|canvas| {
+                let node = canvas.upcast::<Node>();
+                let element = canvas.upcast::<Element>();
+                if node.is_connected() {
+                    // Use current style without forcing layout for each string
+                    // on a page with no pending style changes.
+                    let dirty = node
+                        .owner_doc_unrooted(cx.no_gc())
+                        .restyle_reason(cx.no_gc())
+                        .needs_restyle();
+                    let style = if dirty {
+                        element.style(cx)
+                    } else {
+                        element.style_without_reflow()
+                    };
+                    if let Some(style) = style {
+                        return !style.writing_mode.is_bidi_ltr();
+                    }
+                }
+                element.state().contains(stylo_dom::ElementState::RTL)
+            }),
+        };
+        match (align, rtl) {
+            (CanvasTextAlign::Start, true) | (CanvasTextAlign::End, false) => {
+                CanvasTextAlign::Right
+            }
+            _ => CanvasTextAlign::Left,
+        }
+    }
+
+    fn text_anchor_x(align: CanvasTextAlign, width: f64) -> f64 {
+        match align {
+            CanvasTextAlign::Center => width / 2.,
+            CanvasTextAlign::Right => width,
+            _ => 0.,
+        }
     }
 
     /// Find the *anchor_point* for the given parameters of a line of text.
@@ -2604,27 +2656,9 @@ impl CanvasState {
         origin: Point2D<f64>,
         metrics: &FontMetrics,
         width: f64,
+        align: CanvasTextAlign,
     ) -> Point2D<f64> {
-        let state = self.state.borrow();
-        let is_rtl = match state.direction {
-            CanvasDirection::Ltr => false,
-            CanvasDirection::Rtl => true,
-            CanvasDirection::Inherit => false, // TODO: resolve direction wrt to canvas element
-        };
-
-        let text_align = match self.text_align() {
-            CanvasTextAlign::Start if is_rtl => CanvasTextAlign::Right,
-            CanvasTextAlign::Start => CanvasTextAlign::Left,
-            CanvasTextAlign::End if is_rtl => CanvasTextAlign::Left,
-            CanvasTextAlign::End => CanvasTextAlign::Right,
-            text_align => text_align,
-        };
-        let anchor_x = match text_align {
-            CanvasTextAlign::Center => -width / 2.,
-            CanvasTextAlign::Right => -width,
-            _ => 0.,
-        };
-
+        let anchor_x = -Self::text_anchor_x(align, width);
         let ascent = metrics.ascent.to_f64_px();
         let descent = metrics.descent.to_f64_px();
         let anchor_y = match self.text_baseline() {
@@ -2673,13 +2707,21 @@ impl UnshapedTextRun<'_> {
         }
 
         match (&self.font, other_font) {
-            (Some(font_a), Some(font_b)) => *font_a.identifier() == *font_b.identifier(),
+            // Most consecutive characters reuse exactly the same font.
+            // Compare identifiers only for different instances.
+            (Some(font_a), Some(font_b)) => {
+                font_a == font_b || *font_a.identifier() == *font_b.identifier()
+            },
             (None, None) => true,
             _ => false,
         }
     }
 
-    fn into_shaped_text_run(self, previous_advance: f32) -> Option<TextRun> {
+    fn shape(
+        self,
+        previous_advance: f32,
+        mut positions: Option<&mut Vec<GlyphAndPosition>>,
+    ) -> Option<(FontRef, f32, Rect<f64>)> {
         debug_assert!(!self.string.is_empty() && self.font.is_some());
         let font = self.font?;
 
@@ -2702,26 +2744,32 @@ impl UnshapedTextRun<'_> {
 
         let mut advance = 0.0;
         let mut bounds = None;
-        let glyphs_and_positions = glyphs
-            .glyphs()
-            .map(|glyph| {
+        let glyphs = glyphs.glyphs();
+        if let Some(out) = &mut positions {
+            out.reserve(glyphs.size_hint().0);
+        }
+        for glyph in glyphs {
+            let x = previous_advance + advance;
+            if let Some(out) = &mut positions {
                 let glyph_offset = glyph.offset().unwrap_or(Point2D::zero());
-                let glyph_and_position = GlyphAndPosition {
+                out.push(GlyphAndPosition {
                     id: glyph.id(),
-                    point: Point2D::new(previous_advance + advance, glyph_offset.y.to_f32_px()),
-                };
+                    point: Point2D::new(x, glyph_offset.y.to_f32_px()),
+                });
+            }
+            let rect = font
+                .typographic_bounds(glyph.id())
+                .translate(Vector2D::new(x, 0.0));
+            bounds = Some(bounds.get_or_insert(rect).union(&rect));
+            advance += glyph.advance().to_f32_px();
+        }
+        Some((font, advance, bounds.unwrap_or_default().cast()))
+    }
 
-                let glyph_bounds = font
-                    .typographic_bounds(glyph.id())
-                    .translate(Vector2D::new(advance + previous_advance, 0.0));
-                bounds = Some(bounds.get_or_insert(glyph_bounds).union(&glyph_bounds));
-
-                advance += glyph.advance().to_f32_px();
-
-                glyph_and_position
-            })
-            .collect();
-
+    fn into_shaped_text_run(self, previous_advance: f32) -> Option<TextRun> {
+        let mut glyphs_and_positions = Vec::new();
+        let (font, advance, bounds) =
+            self.shape(previous_advance, Some(&mut glyphs_and_positions))?;
         let identifier = font.identifier();
         let font_data = match &*identifier {
             FontIdentifier::Local(_) => None,
@@ -2740,7 +2788,7 @@ impl UnshapedTextRun<'_> {
             pt_size: font.descriptor.pt_size.to_f32_px(),
             glyphs_and_positions,
             advance,
-            bounds: bounds.unwrap_or_default().cast(),
+            bounds,
         })
     }
 }
@@ -2894,13 +2942,13 @@ impl Convert<FillRule> for CanvasFillRule {
     }
 }
 
-fn replace_ascii_whitespace(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            ' ' | '\t' | '\n' | '\r' | '\x0C' => '\x20',
-            _ => c,
-        })
-        .collect()
+fn replace_ascii_whitespace(text: &str) -> Cow<'_, str> {
+    const BREAKS: [char; 4] = ['\t', '\n', '\r', '\x0C'];
+    if text.contains(BREAKS) {
+        Cow::Owned(text.replace(BREAKS, " "))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// Same as stylo's private LARGER_FONT_SIZE_RATIO (style/values/specified/font.rs),

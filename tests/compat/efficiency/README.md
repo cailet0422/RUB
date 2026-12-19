@@ -36,9 +36,9 @@ idle machine with identical build settings and workload arguments.
 
 ```sh
 python3 -B tests/compat/efficiency/canvas.py target/release/rub \
-  --bench --fonts --writes --transfer --incremental --gradients --shadows --crop --limits --json results.json
+  --bench --fonts --text --writes --transfer --incremental --gradients --shadows --crop --limits --json results.json
 python3 -B tests/compat/efficiency/canvas.py /usr/bin/chromium \
-  --chromium --bench --fonts --writes --transfer --incremental --gradients --shadows --crop
+  --chromium --bench --fonts --text --writes --transfer --incremental --gradients --shadows --crop
 ```
 
 The tests compare exact pixel values and exceptions for HTML canvases and
@@ -50,6 +50,14 @@ rectangular glyph from `tests/platform/axis.ttf` loaded via loopback HTTP,
 a data URL and an ArrayBuffer. They also check a line of 40 glyphs in both
 the DOM and Canvas at a fractional advance of 9.6 CSS pixels per glyph.
 Rounding each glyph to an integer would make the line 16 pixels too wide.
+The `--text` cases compare logical and physical text alignment using
+metrics and rendered alpha checksums. They cover explicit LTR and RTL,
+inherited direction, changes to CSS direction, mixed scripts, combining
+marks, variation selectors and ASCII whitespace. With `--bench`, the
+page times three batches of 240 label measurements and three batches
+of four long lines. The width sums should match across builds on the
+same machine when font selection and text advances are unchanged.
+
 With `--writes`, the page replaces every pixel while a transformed clip
 is active and verifies that subsequent draws still respect that clip.
 Use `--transfer` to check both putImageData overloads after transferring
@@ -101,12 +109,15 @@ Inspect the missing paths in the JSON separately from script assertions.
 python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas.txt --json wpt-canvas.json
 ```
 
-Separate manifests cover 59 scripted shadow pages and 58 gradient pages.
-The latter includes conic gradients, which RUB does not currently support.
+Separate manifests cover 59 scripted shadow pages, 58 gradient pages
+and 62 text pages. The gradient suite includes conic gradients, which RUB
+does not currently support. Text coverage includes alignment, direction,
+baselines, drawing, measurement and variation selectors.
 
 ```sh
 python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas-shadows.txt --json wpt-shadows.json
 python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas-gradients.txt --json wpt-gradients.json
+python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas-text.txt --json wpt-text.json
 ```
 
 ## Canvas backing stores

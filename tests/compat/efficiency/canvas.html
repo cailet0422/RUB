@@ -579,6 +579,101 @@ function writeBench(whole) {
     return {timesMs: times, checksum};
 }
 
+function textCases(canvas, name) {
+    canvas.width = 416;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    ctx.font = "20px sans-serif";
+    const label = "Q2 אבג ABC 73";
+    function measure(align, text = label) {
+        ctx.textAlign = align;
+        const m = ctx.measureText(text);
+        return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight,
+                m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
+    }
+    function draw(align, stroke) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.textAlign = align;
+        if (stroke) ctx.strokeText(label, 208, 38);
+        else ctx.fillText(label, 208, 38);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let hash = 0;
+        for (let i = 3; i < pixels.length; i += 4) hash = Math.imul(hash, 31) + pixels[i] | 0;
+        return hash;
+    }
+    for (const direction of ["ltr", "rtl"]) {
+        ctx.direction = direction;
+        const start = direction === "ltr" ? "left" : "right";
+        const end = direction === "ltr" ? "right" : "left";
+        for (const text of ["Revenue", label, "Février 1", "A漢字 B", "✈️ A"]) {
+            const left = measure("left", text);
+            const right = measure("right", text);
+            const center = measure("center", text);
+            check(name + " " + direction + " logical anchors " + text,
+                  [measure("start", text), measure("end", text)],
+                  [start === "left" ? left : right, end === "left" ? left : right]);
+            cases.push({id: name + " " + direction + " metrics " + text,
+                        actual: [left, center, right],
+                        ok: left[0] > 0 && center[0] === left[0] && right[0] === left[0]});
+        }
+        const filled = draw("start", false);
+        const stroked = draw("end", true);
+        check(name + " " + direction + " draw anchors", [filled, stroked],
+              [draw(start, false), draw(end, true)]);
+        cases.push({id: name + " " + direction + " draw checksum",
+                    actual: [filled, stroked], ok: filled !== 0 && stroked !== 0});
+        check(name + " " + direction + " whitespace normalization",
+              measure("left", "A\tB\r\nC\fD"), measure("left", "A B  C D"));
+    }
+
+    if (canvas instanceof HTMLCanvasElement) {
+        ctx.direction = "inherit";
+        canvas.dir = "rtl";
+        check("detached canvas dir", measure("start"), measure("right"));
+        document.body.append(canvas);
+        check("connected canvas dir", measure("start"), measure("right"));
+        canvas.style.direction = "ltr";
+        check("CSS overrides dir", measure("start"), measure("left"));
+        canvas.style.direction = "rtl";
+        check("changed CSS direction", measure("end"), measure("left"));
+        check("changed direction draw", draw("start", false), draw("right", false));
+        canvas.remove();
+    }
+}
+
+// The labels mix numbers, multiple scripts, ASCII whitespace and punctuation.
+// The checksum records all measured widths for comparison across builds.
+function measureBench(longLines) {
+    const canvas = document.createElement("canvas");
+    document.body.append(canvas);
+    const ctx = canvas.getContext("2d");
+    ctx.font = "16px sans-serif";
+    const labels = longLines
+        ? ["Report 08 / 수익 109.25 / התקציב / 42% · ".repeat(40),
+           "Telemetry: 120 samples collected; 4 entries delayed. ".repeat(32)]
+        : Array.from({length: 48}, (_, i) => "Dec " + (i + 1) + " • Item\t" + i + " / $2,380.00");
+    const rounds = longLines ? 2 : 5;
+    function run() {
+        let sum = 0;
+        for (let i = 0; i < rounds; ++i) {
+            for (const label of labels) sum += ctx.measureText(label).width;
+        }
+        return sum;
+    }
+    const sum = run();
+    const times = [];
+    let checksum = 0;
+    for (let i = 0; i < 3; ++i) {
+        const start = performance.now();
+        checksum += run();
+        times.push(performance.now() - start);
+    }
+    canvas.remove();
+    check(longLines ? "long line widths" : "label widths",
+          Number.isFinite(sum) && sum > 0 && Math.abs(checksum - 3 * sum) < 0.001, true);
+    return {timesMs: times, checksum};
+}
+
 function gradientCases(canvas, name) {
     canvas.width = 100;
     canvas.height = 50;
@@ -864,7 +959,15 @@ addEventListener("load", async () => {
             drawEmpty(new OffscreenCanvas(512, 512), "OffscreenCanvas");
         }
         const timings = options.has("bench") ? bench() : {};
-        let writes, updates, sparse, shadows;
+        let writes, updates, sparse, shadows, labels, longLines;
+        if (options.has("text")) {
+            textCases(document.createElement("canvas"), "HTMLCanvasElement");
+            textCases(new OffscreenCanvas(1, 1), "OffscreenCanvas");
+            if (options.has("bench")) {
+                labels = measureBench(false);
+                longLines = measureBench(true);
+            }
+        }
         if (options.has("gradients")) {
             gradientCases(canvas, "HTMLCanvasElement");
             gradientCases(new OffscreenCanvas(100, 50), "OffscreenCanvas");
@@ -892,7 +995,7 @@ addEventListener("load", async () => {
                 sparse = sparseBench();
             }
         }
-        fetch("/results", {method: "POST", body: JSON.stringify({cases, timings, writes, updates, sparse, shadows})});
+        fetch("/results", {method: "POST", body: JSON.stringify({cases, timings, writes, updates, sparse, shadows, labels, longLines})});
     } catch (error) {
         fetch("/results", {method: "POST", body: JSON.stringify({error: String(error)})});
     }

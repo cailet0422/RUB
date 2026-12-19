@@ -49,6 +49,7 @@ class Site(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--text", action="store_true", help="measure and draw mixed-direction labels")
     parser.add_argument("--fonts", action="store_true")
     parser.add_argument("--transfer", action="store_true", help="check transferred ImageData buffers")
     parser.add_argument("--writes", action="store_true", help="exercise full canvas replacements")
@@ -74,7 +75,8 @@ def main():
             flags = (("bench", args.bench), ("limits", args.limits), ("fonts", args.fonts),
                      ("transfer", args.transfer), ("writes", args.writes),
                      ("incremental", args.incremental), ("crop", args.crop),
-                     ("shadows", args.shadows), ("gradients", args.gradients))
+                     ("shadows", args.shadows), ("gradients", args.gradients),
+                     ("text", args.text))
             url = server.origin + "/#" + "&".join(key for key, enabled in flags if enabled)
             with launch(args.binary, url, chromium=args.chromium) as browser:
                 result = wait_until(lambda: browser.alive() and server.result, "canvas pixel results")
@@ -89,7 +91,7 @@ def main():
     for name in failed:
         print("FAIL", name)
     if args.bench:
-        for field in ("timings", "writes", "updates", "sparse", "shadows"):
+        for field in ("timings", "writes", "updates", "sparse", "shadows", "labels", "longLines"):
             if field not in result:
                 continue
             timings = result[field]
