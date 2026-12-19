@@ -77,6 +77,37 @@ async function run() {
   a.scrollTo({top:80, behavior:"instant"});
   await watch("root.reverse", document, () => window.scrollTo({top:0, behavior:"smooth"}), 0);
   check("dom.abort", a.scrollTop, 80);
+  const repeat = () => a.children[5].scrollIntoView({block:"start", behavior:"smooth"});
+  // Repeat during motion. Avoid issuing a new command after the final
+  // sample, when scrollend might already be queued for dispatch.
+  const timer = setInterval(() => {
+    if (a.scrollTop !== 600) repeat();
+  }, 16);
+  try {
+    await watch("repeated", a, repeat, 600);
+  } finally {
+    clearInterval(timer);
+  }
+  a.style.scrollBehavior = "auto";
+  a.innerHTML = '<div style="height:260px"></div>' +
+    '<div style="height:100px;overflow:auto;scroll-behavior:smooth">' +
+      '<div style="height:230px"></div><div style="height:60px"></div>' +
+      '<div style="height:300px"></div></div><div style="height:500px"></div>';
+  const inner = a.children[1];
+  a.scrollTop = 0;
+  await frame();
+  await frame();
+  await watch("nested", inner, () => inner.children[1].scrollIntoView({block:"start"}), 230);
+  check("nested.outer", a.scrollTop, 260);
+
+  const events = [];
+  for (const type of ["scroll", "scrollend"]) {
+    a.addEventListener(type, () => events.push(type), {once:true});
+  }
+  a.replaceChildren();
+  check("layout.clamped", a.scrollTop, 0);
+  for (let n = 0; n < 6; n++) await frame();
+  check("layout.events", events.join(","), "scroll,scrollend");
   await send(cases);
 }
 window.addEventListener("load", () => {

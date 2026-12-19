@@ -759,9 +759,9 @@ impl ScrollTree {
                 None => ScrollIntent::Layout([None; 2]),
             };
             let changed = info.scroll_to_offset(requested, ScrollType::Script, intent).is_some();
-            if old.is_some() && let Some(snap) = &info.snap &&
-                snap.selected.iter().any(Option::is_some)
-            {
+            // Layout can also clamp an ordinary scroller when its contents
+            // shrink. Queue the resulting movement just like a resnap.
+            if old.is_some() {
                 let before = earlier.get(&info.external_id).copied().unwrap_or(requested);
                 if before != info.offset {
                     // Only forward IDs from this newly built layout tree.

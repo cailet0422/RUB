@@ -57,10 +57,11 @@ python3 tests/compat/scroll/run.py target/debug/rub --lookup --json /tmp/rub-loo
 
 ## Smooth scrolling
 
-`--smooth` exercises the CSS default and explicit DOM behaviors for the
+`--smooth` runs 55 checks on the CSS default and explicit DOM behaviors for the
 viewport and elements. It checks intermediate offsets, exact endpoints,
 independent animations, interruption by an instant or a replacement scroll,
-clamping, mandatory snap targets and the number of `scrollend` events.
+nested and repeated `scrollIntoView` requests, layout clamping, mandatory
+snap targets and the number of `scrollend` events.
 Run this mode with reduced motion disabled to check the animation path.
 
 ```sh

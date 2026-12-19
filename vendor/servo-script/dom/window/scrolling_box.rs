@@ -268,32 +268,27 @@ impl ScrollingBox {
         target: &Element,
     ) -> LayoutVector2D {
         let device_pixel_ratio = self.node().owner_window().device_pixel_ratio().get();
-        let to_pixel = |value: Au| value.to_nearest_pixel(device_pixel_ratio);
-
-        // Step 1 should be handled by the caller, and provided as |target_rect|.
-        // > Let target bounding border box be the box represented by the return value
-        // > of invoking Element’s getBoundingClientRect(), if target is an Element,
-        // > or Range’s getBoundingClientRect(), if target is a Range.
-        let target_top_left = target_rect.origin.map(to_pixel);
-        let target_bottom_right = target_rect.max().map(to_pixel);
-
-        // The rest of the steps diverge from the specification here, but essentially try
-        // to follow it using our own geometry types.
-        let (adjusted_element_top_left, adjusted_element_bottom_right) = match self.target() {
-            ScrollingBoxSource::Viewport(_) => (target_top_left, target_bottom_right),
-            ScrollingBoxSource::Element(scrolling_element) => {
-                let scrolling_padding_rect_top_left = scrolling_element
-                    .upcast::<Node>()
-                    .padding_box(cx)
-                    .unwrap_or_default()
-                    .origin
-                    .map(to_pixel);
-                (
-                    target_top_left - scrolling_padding_rect_top_left.to_vector(),
-                    target_bottom_right - scrolling_padding_rect_top_left.to_vector(),
-                )
-            },
+        let current_scroll_position = self.scroll_position(cx);
+        let origin = match self.target() {
+            ScrollingBoxSource::Viewport(_) => Vector2D::zero(),
+            ScrollingBoxSource::Element(element) => element
+                .upcast::<Node>()
+                .padding_box(cx)
+                .unwrap_or_default()
+                .origin
+                .to_vector(),
         };
+
+        // Round in the unscrolled box, where the target stays fixed even
+        // during fractional animation samples. Rounding its viewport-relative
+        // edges first would change the endpoint on repeated scrollIntoView.
+        let adjust = |point: euclid::Point2D<Au, CSSPixel>| {
+            let scroll = current_scroll_position.cast_unit::<CSSPixel>();
+            let content = (point - origin).map(Au::to_f32_px) + scroll;
+            content.map(|v| (v * device_pixel_ratio).round() / device_pixel_ratio) - scroll
+        };
+        let adjusted_element_top_left = adjust(target_rect.origin);
+        let adjusted_element_bottom_right = adjust(target_rect.max());
 
         let inline_flipped = self.writing_mode.is_inline_flipped();
         let block_flipped = self.writing_mode.is_block_flipped();
@@ -305,7 +300,6 @@ impl ScrollingBox {
             };
 
         let size = self.size(cx);
-        let current_scroll_position = self.scroll_position(cx);
 
         // Align the margin-expanded target to the optimal viewing region
         // even when the scrolling ancestor has no snap points.

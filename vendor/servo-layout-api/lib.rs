@@ -683,7 +683,7 @@ pub struct ReflowResult {
     pub lcp_candidate: Option<LCPCandidate>,
     /// Actions which have been requested by assistive technology, if any.
     pub pending_accessibility_actions: Vec<AccessibilityActionRequest>,
-    /// Existing scroll frames moved by snap adjustment during this reflow.
+    /// Existing scroll frames moved by clamping or snapping during this reflow.
     pub resnapped: Vec<ExternalScrollId>,
     /// The containers whose painted area grew during this layout pass, if any.
     pub container_timing_records: Vec<ContainerTimingRecord>,

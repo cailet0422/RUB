@@ -1024,6 +1024,10 @@ impl Element {
         // Step 1: For each ancestor element or viewport that establishes a scrolling box `scrolling
         // box`, in order of innermost to outermost scrolling box, run these substeps:
         let mut focused_area = None;
+        // Ancestor boxes must align against the target's eventual position.
+        // Instant moves already affect get_target_rect, but pending smooth
+        // moves will only be visible in layout on a later animation frame.
+        let mut pending_shift = euclid::Vector2D::<Au, CSSPixel>::zero();
         let mut parent_scrolling_box = self.scrolling_box(cx, ScrollContainerQueryFlags::empty());
         while let Some(scrolling_box) = parent_scrolling_box {
             parent_scrolling_box = scrolling_box.parent(cx);
@@ -1038,7 +1042,7 @@ impl Element {
             // determine the scroll-into-view position of `target` with `behavior` as the scroll
             // behavior, `block` as the block flow position, `inline` as the inline base direction
             // position and `scrolling box` as the scrolling box.
-            let target_rect = get_target_rect(cx);
+            let target_rect = get_target_rect(cx).translate(pending_shift);
             let position = scrolling_box.determine_scroll_into_view_position(
                 cx,
                 block,
@@ -1050,8 +1054,9 @@ impl Element {
             // Step 1.3: If `position` is not the same as `scrolling box`’s current scroll position, or
             // `scrolling box` has an ongoing smooth scroll,
             //
-            // TODO: Handle smooth scrolling.
-            if position != scrolling_box.scroll_position(cx) {
+            let target = scrolling_box.node().upcast::<EventTarget>();
+            let window = scrolling_box.node().owner_window();
+            if position != scrolling_box.scroll_position(cx) || window.is_smooth_scrolling(target) {
                 //  ↪ If `scrolling box` is associated with an element
                 //    Perform a scroll of the element’s scrolling box to `position`,
                 //    with the `element` as the associated element and `behavior` as the
@@ -1098,6 +1103,10 @@ impl Element {
                         scrolling_box.scroll_to(cx, position, behavior, ScrollIntent::Focus(id));
                     }
                 }
+            }
+
+            if let Some(delta) = window.pending_scroll_delta(target) {
+                pending_shift -= delta.map(Au::from_f32_px).cast_unit();
             }
 
             // Step 1.4: If `container` is not null and either `scrolling box` is a shadow-including

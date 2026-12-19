@@ -2797,18 +2797,23 @@ impl Window {
     }
 
     pub(crate) fn is_smooth_scrolling(&self, target: &EventTarget) -> bool {
+        self.pending_scroll_delta(target).is_some()
+    }
+
+    /// Remaining movement from the last displayed animation sample.
+    pub(crate) fn pending_scroll_delta(&self, target: &EventTarget) -> Option<LayoutVector2D> {
         let active = self.smooth_scrolls.borrow();
         if active.is_empty() {
-            return false;
+            return None;
         }
         let id = if let Some(element) = target.downcast::<Element>() {
             combine_id_with_fragment_type(element.upcast::<Node>().to_opaque().id(), FragmentType::FragmentBody)
         } else if target.is::<Document>() {
             self.pipeline_id().root_scroll_id().0
         } else {
-            return false;
+            return None;
         };
-        active.contains_key(&id)
+        active.get(&id).map(|scroll| scroll.destination - scroll.previous)
     }
 
     /// Returns whether an interrupted animation had already moved.
