@@ -72,7 +72,7 @@ use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
 
 mod background;
 mod clip;
-pub(crate) use clip::{compute_shape_radius_for_circle, compute_shape_radius_for_ellipse};
+pub(crate) use clip::{compute_shape_radius_for_circle, compute_shape_radius_for_ellipse, resolve_inset};
 mod conversions;
 pub(crate) mod corners;
 mod gradient;

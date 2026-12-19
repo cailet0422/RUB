@@ -294,9 +294,9 @@ impl BasicShape {
         flags: AllowedBasicShapes,
         shape_type: ShapeType,
     ) -> Result<Self, ParseError> {
-        let enable_shape = (cfg!(feature = "servo") && matches!(shape_type, ShapeType::Outline))
-            || crate::pref!("layout.css.basic-shape-shape.enabled");
-        Self::parse_basic_shape(context, input, flags, shape_type, enable_shape)
+        Self::parse_basic_shape(
+            context, input, flags, shape_type, crate::pref!("layout.css.basic-shape-shape.enabled")
+        )
     }
 
     fn parse_basic_shape(

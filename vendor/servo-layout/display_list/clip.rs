@@ -7,13 +7,13 @@ use std::cell::LazyCell;
 use app_units::Au;
 use malloc_size_of_derive::MallocSizeOf;
 use servo_base::id::ScrollTreeNodeId;
-use style::values::computed::basic_shape::{BasicShape, ClipPath};
+use style::values::computed::basic_shape::{BasicShape, ClipPath, InsetRect};
 use style::values::computed::position::Position;
 use style::values::computed::{Length, LengthPercentage};
 use style::values::generics::basic_shape::{GenericShapeRadius, ShapeBox, ShapeGeometryBox};
 use style::values::generics::position::GenericPositionOrAuto;
 use webrender_api::BorderRadius;
-use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSideOffsets, LayoutSize};
+use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSize};
 
 use super::{BuilderForBoxFragment, compute_margin_box_radius};
 use crate::fragment_tree::BoxFragmentWithStyle;
@@ -61,6 +61,41 @@ pub(crate) struct StackingContextTreeClipStore {
     pub(super) corner_pieces: usize,
     pub(super) outlines: Vec<(ClipId, super::path_clip::Outline)>,
     pub(super) path_elements: usize,
+}
+
+/// Insets use the original reference box. Percentages in the rounding
+/// radii use the remaining rectangle. Oversized opposite insets collapse
+/// proportionally to a line, without producing inverted rectangles.
+pub(crate) fn resolve_inset(inset: &InsetRect, rect: LayoutRect) -> (LayoutRect, BorderRadius) {
+    let axis = |a: &LengthPercentage, b: &LengthPercentage, size: f32| {
+        let basis = Length::new(size);
+        let (a, b) = (a.resolve(basis).px(), b.resolve(basis).px());
+        if a + b > size && a + b > 0. {
+            let collapsed = a / (a + b) * size;
+            (collapsed, collapsed)
+        } else {
+            (a, (size - b).max(a))
+        }
+    };
+    let (x0, x1) = axis(&inset.rect.3, &inset.rect.1, rect.width());
+    let (y0, y1) = axis(&inset.rect.0, &inset.rect.2, rect.height());
+    let area = LayoutRect::new(
+        LayoutPoint::new(rect.min.x + x0, rect.min.y + y0),
+        LayoutPoint::new(rect.min.x + x1, rect.min.y + y1),
+    );
+    let corner = |r: &style::values::computed::BorderCornerRadius| {
+        LayoutSize::new(
+            r.0.width.0.resolve(Length::new(area.width())).px(),
+            r.0.height.0.resolve(Length::new(area.height())).px(),
+        )
+    };
+    let radii = BorderRadius {
+        top_left: corner(&inset.round.top_left),
+        top_right: corner(&inset.round.top_right),
+        bottom_left: corner(&inset.round.bottom_left),
+        bottom_right: corner(&inset.round.bottom_right),
+    };
+    (area, radii)
 }
 
 impl StackingContextTreeClipStore {
@@ -155,37 +190,8 @@ impl StackingContextTreeClipStore {
     ) -> Option<ClipId> {
         match shape {
             BasicShape::Rect(rect) => {
-                let box_height = Length::new(layout_box.height());
-                let box_width = Length::new(layout_box.width());
-                let insets = LayoutSideOffsets::new(
-                    rect.rect.0.resolve(box_height).px(),
-                    rect.rect.1.resolve(box_width).px(),
-                    rect.rect.2.resolve(box_height).px(),
-                    rect.rect.3.resolve(box_width).px(),
-                );
-
-                // `inner_rect()` will cause an assertion failure if the insets are larger than the
-                // rectangle dimension.
-                let shape_rect = if insets.left + insets.right >= layout_box.width() ||
-                    insets.top + insets.bottom > layout_box.height()
-                {
-                    LayoutRect::from_origin_and_size(layout_box.min, LayoutSize::zero())
-                } else {
-                    layout_box.to_rect().inner_rect(insets).to_box2d()
-                };
-
-                let corner = |corner: &style::values::computed::BorderCornerRadius| {
-                    LayoutSize::new(
-                        corner.0.width.0.resolve(box_width).px(),
-                        corner.0.height.0.resolve(box_height).px(),
-                    )
-                };
-                let radii = webrender_api::BorderRadius {
-                    top_left: corner(&rect.round.top_left),
-                    top_right: corner(&rect.round.top_right),
-                    bottom_left: corner(&rect.round.bottom_left),
-                    bottom_right: corner(&rect.round.bottom_right),
-                };
+                let (shape_rect, mut radii) = resolve_inset(rect, layout_box);
+                super::normalize_radii(&shape_rect, &mut radii);
                 Some(self.add(
                     radii,
                     shape_rect,

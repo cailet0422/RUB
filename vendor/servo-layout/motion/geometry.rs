@@ -4,7 +4,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use kurbo::{Arc, ParamCurve, Point, Vec2};
+use kurbo::{Arc, Point, Vec2};
 use style::values::computed::basic_shape::{BasicShape, PathOrShapeFunction};
 use style::values::computed::motion::RayFunction;
 use style::values::computed::{Length, LengthPercentage, Position};
@@ -211,32 +211,8 @@ pub(super) fn outline(
             path.closed = true;
         }
         BasicShape::Rect(inset) => {
-            let p = LayoutPoint::new(inset.rect.3.resolve(w).px(), inset.rect.0.resolve(h).px());
-            let q = LayoutPoint::new(
-                rect.width() - inset.rect.1.resolve(w).px(),
-                rect.height() - inset.rect.2.resolve(h).px(),
-            );
-            let area = LayoutRect::new(p, q);
-            let corner = |r: &style::values::computed::BorderCornerRadius| {
-                LayoutSize::new(
-                    r.0.width.0.resolve(Length::new(area.width().max(0.))).px(),
-                    r.0.height
-                        .0
-                        .resolve(Length::new(area.height().max(0.)))
-                        .px(),
-                )
-            };
-            rectangle(
-                path,
-                area,
-                BorderRadius {
-                    top_left: corner(&inset.round.top_left),
-                    top_right: corner(&inset.round.top_right),
-                    bottom_left: corner(&inset.round.bottom_left),
-                    bottom_right: corner(&inset.round.bottom_right),
-                },
-                [1.; 4],
-            )?;
+            let (area, radii) = crate::display_list::resolve_inset(inset, rect);
+            rectangle(path, area, radii, [1.; 4])?;
         }
         BasicShape::PathOrShape(value) => {
             shape_path::visit(value, rect, LIMIT, |_from, end, command| {
