@@ -22,7 +22,7 @@ BETA = "5be679058b171b5ed1eaad2108892a5946429c784e465f1aba8796919d48db96"
 BETA_ZIP = "51c18eabd1a10f59bbafed8a126021d4a754fa5106c480aa6d70767e812ff94f"
 LIVE = False
 screens = Path("screens").resolve()
-screens.mkdir()
+screens.mkdir(exist_ok=True)
 ctypes.windll.user32.SetProcessDPIAware()
 
 
