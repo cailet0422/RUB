@@ -5,11 +5,14 @@
 use std::cell::Cell;
 
 use dom_struct::dom_struct;
-use html5ever::local_name;
+use html5ever::{LocalName, local_name, ns};
 use js::context::{JSContext, NoGC};
+use layout_api::AccessibilityDamage;
+use rustc_hash::FxHashMap;
 use script_bindings::cell::DomRefCell;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
+use style::attr::AttrValue;
 use stylo_dom::ElementState;
 
 use crate::dom::bindings::codegen::Bindings::ElementInternalsBinding::{
@@ -82,6 +85,11 @@ pub(crate) struct ElementInternals {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-elementinternals-states>
     states: MutNullableDom<CustomStateSet>,
+
+    /// <https://html.spec.whatwg.org/multipage/#internal-content-attribute-map>
+    /// Separate from the host's attributes, selectors and mutation observers.
+    #[no_trace]
+    internal_attributes: DomRefCell<FxHashMap<LocalName, AttrValue>>,
 }
 
 impl ElementInternals {
@@ -99,6 +107,7 @@ impl ElementInternals {
             form_owner: MutNullableDom::new(None),
             labels_node_list: MutNullableDom::new(None),
             states: MutNullableDom::new(None),
+            internal_attributes: DomRefCell::new(FxHashMap::default()),
         }
     }
 
@@ -129,6 +138,23 @@ impl ElementInternals {
 
     pub(crate) fn form_owner(&self) -> Option<DomRoot<HTMLFormElement>> {
         self.form_owner.get()
+    }
+
+    fn set_default_attribute(&self, cx: &mut JSContext, name: LocalName, value: Option<DOMString>) {
+        let target = self.target_element.upcast::<Element>();
+        let shadowed = target.has_attribute(&name);
+        if let Some(value) = value {
+            // Use the host parser so that roles are tokenized like an explicit role attribute.
+            let value = target.parse_attribute(&ns!(), &name, value);
+            self.internal_attributes.borrow_mut().insert(name, value);
+        } else if self.internal_attributes.borrow_mut().remove(&name).is_none() {
+            return;
+        }
+        if !shadowed {
+            target
+                .upcast::<Node>()
+                .add_pending_accessibility_damage(cx.no_gc(), AccessibilityDamage::Node);
+        }
     }
 
     pub(crate) fn set_attached(&self) {
@@ -211,7 +237,81 @@ impl ElementInternals {
     }
 }
 
+impl<'dom> LayoutDom<'dom, ElementInternals> {
+    #[expect(unsafe_code)]
+    pub(crate) fn default_attribute(self, name: &LocalName) -> Option<&'dom AttrValue> {
+        // SAFETY: LayoutDom is only available while the owning script thread
+        // is suspended. The map contains native AttrValues, never JS handles.
+        unsafe { self.unsafe_get().internal_attributes.borrow_for_layout() }.get(name)
+    }
+}
+
+/// <https://html.spec.whatwg.org/multipage/#accessibility-semantics>
+macro_rules! default_attribute {
+    ($get:ident, $set:ident, $name:tt) => {
+        fn $get(&self) -> Option<DOMString> {
+            self.internal_attributes
+                .borrow()
+                .get(&local_name!($name))
+                .map(|value| DOMString::from(&**value))
+        }
+
+        fn $set(&self, cx: &mut JSContext, value: Option<DOMString>) {
+            self.set_default_attribute(cx, local_name!($name), value);
+        }
+    };
+}
+
 impl ElementInternalsMethods<crate::DomTypeHolder> for ElementInternals {
+    default_attribute!(GetRole, SetRole, "role");
+    default_attribute!(GetAriaAtomic, SetAriaAtomic, "aria-atomic");
+    default_attribute!(GetAriaAutoComplete, SetAriaAutoComplete, "aria-autocomplete");
+    default_attribute!(GetAriaBrailleLabel, SetAriaBrailleLabel, "aria-braillelabel");
+    default_attribute!(
+        GetAriaBrailleRoleDescription,
+        SetAriaBrailleRoleDescription,
+        "aria-brailleroledescription"
+    );
+    default_attribute!(GetAriaBusy, SetAriaBusy, "aria-busy");
+    default_attribute!(GetAriaChecked, SetAriaChecked, "aria-checked");
+    default_attribute!(GetAriaColCount, SetAriaColCount, "aria-colcount");
+    default_attribute!(GetAriaColIndex, SetAriaColIndex, "aria-colindex");
+    default_attribute!(GetAriaColIndexText, SetAriaColIndexText, "aria-colindextext");
+    default_attribute!(GetAriaColSpan, SetAriaColSpan, "aria-colspan");
+    default_attribute!(GetAriaCurrent, SetAriaCurrent, "aria-current");
+    default_attribute!(GetAriaDescription, SetAriaDescription, "aria-description");
+    default_attribute!(GetAriaDisabled, SetAriaDisabled, "aria-disabled");
+    default_attribute!(GetAriaExpanded, SetAriaExpanded, "aria-expanded");
+    default_attribute!(GetAriaHasPopup, SetAriaHasPopup, "aria-haspopup");
+    default_attribute!(GetAriaHidden, SetAriaHidden, "aria-hidden");
+    default_attribute!(GetAriaInvalid, SetAriaInvalid, "aria-invalid");
+    default_attribute!(GetAriaKeyShortcuts, SetAriaKeyShortcuts, "aria-keyshortcuts");
+    default_attribute!(GetAriaLabel, SetAriaLabel, "aria-label");
+    default_attribute!(GetAriaLevel, SetAriaLevel, "aria-level");
+    default_attribute!(GetAriaLive, SetAriaLive, "aria-live");
+    default_attribute!(GetAriaModal, SetAriaModal, "aria-modal");
+    default_attribute!(GetAriaMultiLine, SetAriaMultiLine, "aria-multiline");
+    default_attribute!(GetAriaMultiSelectable, SetAriaMultiSelectable, "aria-multiselectable");
+    default_attribute!(GetAriaOrientation, SetAriaOrientation, "aria-orientation");
+    default_attribute!(GetAriaPlaceholder, SetAriaPlaceholder, "aria-placeholder");
+    default_attribute!(GetAriaPosInSet, SetAriaPosInSet, "aria-posinset");
+    default_attribute!(GetAriaPressed, SetAriaPressed, "aria-pressed");
+    default_attribute!(GetAriaReadOnly, SetAriaReadOnly, "aria-readonly");
+    default_attribute!(GetAriaRelevant, SetAriaRelevant, "aria-relevant");
+    default_attribute!(GetAriaRequired, SetAriaRequired, "aria-required");
+    default_attribute!(GetAriaRoleDescription, SetAriaRoleDescription, "aria-roledescription");
+    default_attribute!(GetAriaRowCount, SetAriaRowCount, "aria-rowcount");
+    default_attribute!(GetAriaRowIndex, SetAriaRowIndex, "aria-rowindex");
+    default_attribute!(GetAriaRowIndexText, SetAriaRowIndexText, "aria-rowindextext");
+    default_attribute!(GetAriaRowSpan, SetAriaRowSpan, "aria-rowspan");
+    default_attribute!(GetAriaSelected, SetAriaSelected, "aria-selected");
+    default_attribute!(GetAriaSetSize, SetAriaSetSize, "aria-setsize");
+    default_attribute!(GetAriaSort, SetAriaSort, "aria-sort");
+    default_attribute!(GetAriaValueMax, SetAriaValueMax, "aria-valuemax");
+    default_attribute!(GetAriaValueMin, SetAriaValueMin, "aria-valuemin");
+    default_attribute!(GetAriaValueNow, SetAriaValueNow, "aria-valuenow");
+    default_attribute!(GetAriaValueText, SetAriaValueText, "aria-valuetext");
+
     /// <https://html.spec.whatwg.org/multipage/#dom-elementinternals-shadowroot>
     fn GetShadowRoot(&self) -> Option<DomRoot<ShadowRoot>> {
         // Step 1. Let target be this's target element.

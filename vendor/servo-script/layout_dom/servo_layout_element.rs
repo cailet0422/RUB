@@ -51,6 +51,16 @@ unsafe impl Send for ServoLayoutElement<'_> {}
 unsafe impl Sync for ServoLayoutElement<'_> {}
 
 impl<'dom> ServoLayoutElement<'dom> {
+    /// Return an explicit ARIA attribute or its author-defined default.
+    /// Only accessibility consumers should see the internal attribute map.
+    pub fn accessibility_attribute(&self, name: &LocalName) -> Option<&AttrValue> {
+        self.attribute(&ns!(), name).or_else(|| {
+            self.element
+                .element_internals_for_layout()?
+                .default_attribute(name)
+        })
+    }
+
     pub(super) fn is_html_element(&self) -> bool {
         self.element.is_html_element()
     }

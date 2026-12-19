@@ -862,7 +862,7 @@ impl Debug for AccessibilityNode {
 
 /// <https://w3c.github.io/aria/#host_general_role>
 fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role> {
-    let role_attribute = dom_element.attribute(&ns!(), &local_name!("role"))?;
+    let role_attribute = dom_element.accessibility_attribute(&local_name!("role"))?;
     role_attribute
         .as_tokens()
         .iter()

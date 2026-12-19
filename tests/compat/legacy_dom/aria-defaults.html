@@ -1,0 +1,129 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Custom element default accessibility semantics</title>
+<style>
+order-note { display: block; color: rgb(1, 2, 3) }
+order-note[role] { color: rgb(4, 5, 6) }
+</style>
+<body>
+<script>
+"use strict";
+const rows = [];
+customElements.define("order-note", class extends HTMLElement {
+  static observedAttributes = ["role", "aria-label"];
+  constructor() {
+    super();
+    this.internal = this.attachInternals();
+    this.changes = [];
+  }
+  attributeChangedCallback(...args) { this.changes.push(args); }
+});
+function check(label, fn) {
+  const host = document.body.appendChild(document.createElement("order-note"));
+  try {
+    fn(host, host.internal);
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  } finally {
+    host.remove();
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+check("nullable string properties are native accessors", (_, internal) => {
+  for (const key of ["role", "ariaLabel", "ariaPressed", "ariaRowIndex", "ariaDescription"]) {
+    const descriptor = Object.getOwnPropertyDescriptor(ElementInternals.prototype, key);
+    equal(typeof descriptor?.get, "function");
+    equal(typeof descriptor?.set, "function");
+    equal(descriptor.enumerable, true);
+    equal(internal[key], null);
+    internal[key] = 123;
+    equal(internal[key], "123");
+    equal(Object.hasOwn(internal, key), false);
+    internal[key] = undefined;
+    equal(internal[key], null);
+  }
+});
+check("role lists preserve whitespace, case and duplicates", (host, internal) => {
+  const raw = "  unknown\tNote\nNote ";
+  internal.role = raw;
+  equal(internal.role, raw);
+  equal(host.getAttribute("role"), null);
+  equal(host.role, null);
+  equal(getComputedStyle(host).color, "rgb(1, 2, 3)");
+});
+check("defaults are separate from observed content attributes", (host, internal) => {
+  const observer = new MutationObserver(() => {});
+  observer.observe(host, {attributes: true});
+  internal.ariaLabel = "배송지";
+  internal.role = "note";
+  equal(observer.takeRecords().length, 0);
+  observer.disconnect();
+  equal(host.changes.length, 0);
+  equal(host.attributes.length, 0);
+  equal(host.matches("[role], [aria-label]"), false);
+  equal(host.outerHTML, "<order-note></order-note>");
+});
+check("author overrides leave the stored default intact", (host, internal) => {
+  internal.role = "note";
+  host.role = "article";
+  equal(internal.role, "note");
+  equal(getComputedStyle(host).color, "rgb(4, 5, 6)");
+  internal.role = "group";
+  equal(host.role, "article");
+  equal(host.changes.length, 1);
+  host.removeAttribute("role");
+  equal(host.role, null);
+  equal(internal.role, "group");
+  equal(host.changes.length, 2);
+  equal(getComputedStyle(host).color, "rgb(1, 2, 3)");
+});
+check("empty values and null removal do not mask a host attribute", (host, internal) => {
+  host.setAttribute("aria-label", "주문");
+  equal(internal.ariaLabel, null);
+  internal.ariaLabel = "";
+  equal(internal.ariaLabel, "");
+  internal.ariaLabel = null;
+  equal(internal.ariaLabel, null);
+  equal(host.getAttribute("aria-label"), "주문");
+  equal(host.changes.length, 1);
+});
+check("failed string conversion preserves the previous value", (_, internal) => {
+  internal.ariaLabel = "기본";
+  const sentinel = new Error();
+  let caught;
+  try {
+    internal.ariaLabel = {toString() {
+      internal.ariaPressed = false;
+      throw sentinel;
+    }};
+  } catch (error) { caught = error; }
+  equal(caught, sentinel);
+  equal(internal.ariaLabel, "기본");
+  equal(internal.ariaPressed, "false");
+});
+check("clones receive fresh defaults while the host retains its values", (host, internal) => {
+  internal.role = "region";
+  internal.ariaLabel = "주문 내역";
+  host.ariaLabel = "이전 주문";
+  const clone = host.cloneNode(true);
+  equal(clone.ariaLabel, "이전 주문");
+  equal(clone.internal.ariaLabel, null);
+  equal(clone.internal.role, null);
+  host.remove();
+  document.body.append(host);
+  equal(internal.ariaLabel, "주문 내역");
+  equal(internal.role, "region");
+});
+check("custom states still match alongside defaults", (host, internal) => {
+  internal.states.add("loaded");
+  internal.role = "note";
+  equal(host.matches(":state(loaded)"), true);
+  internal.states.delete("loaded");
+  equal(host.matches(":state(loaded)"), false);
+  equal(internal.role, "note");
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

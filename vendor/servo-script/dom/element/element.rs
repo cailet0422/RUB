@@ -2099,16 +2099,16 @@ impl<'dom> LayoutDom<'dom, Element> {
     }
 
     #[expect(unsafe_code)]
-    pub(crate) fn each_custom_state_for_layout(self, mut callback: impl FnMut(&AtomIdent)) {
+    pub(crate) fn element_internals_for_layout(self) -> Option<LayoutDom<'dom, ElementInternals>> {
         let rare_data = unsafe { self.unsafe_get().rare_data.borrow_for_layout() };
-        let Some(rare_data) = rare_data.as_ref() else {
-            return;
-        };
-        let Some(element_internals) = rare_data.element_internals.as_ref() else {
-            return;
-        };
+        let internals = rare_data.as_ref()?.element_internals.as_ref()?;
+        Some(unsafe { internals.to_layout() })
+    }
 
-        let element_internals: LayoutDom<'_, _> = unsafe { element_internals.to_layout() };
+    pub(crate) fn each_custom_state_for_layout(self, mut callback: impl FnMut(&AtomIdent)) {
+        let Some(element_internals) = self.element_internals_for_layout() else {
+            return;
+        };
         if let Some(states) = element_internals.unsafe_get().custom_states_for_layout() {
             for state in states.unsafe_get().set_for_layout().iter() {
                 // FIXME: This creates new atoms whenever it is called, which is not optimal.

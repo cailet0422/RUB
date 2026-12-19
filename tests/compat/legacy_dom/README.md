@@ -25,6 +25,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/forms.txt \
   --json /tmp/legacy-forms.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/aria.txt \
+  --json /tmp/legacy-aria.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -46,6 +49,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `form-benchmark.html` | 폼 안팎에서 요소 1,296개를 연결한 뒤 메서드와 없는 속성을 512번 조회하고 마지막 입력란의 이름과 ID가 열거되는지 확인합니다. `buildMs`, `missesMs`, `keysMs`는 참고용 시간이며 점수에 포함되지 않습니다. |
 | `fieldset-state.html` | 중첩된 필드 집합 안에서 내장 입력란과 폼 연결 사용자 정의 요소를 제거하거나 옮겼을 때 모든 조상에 적용되는 `:valid`와 `:invalid` 상태 |
 | `dataset-lookup.html` | 키 변환, 대소문자, 여러 종류의 하이픈과 문자가 섞인 이름, 수정 직후 재조회, 256개 속성의 뒤쪽에 있는 키와 누락된 키를 반복 조회하는 비용 |
+| `aria-defaults.html` | 사용자 정의 요소의 기본 역할과 ARIA 문자열, 작성자의 속성 덮어쓰기, 선택자와 변경 관찰자, 복제 후 독립성과 사용자 정의 상태 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -59,10 +63,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `forms-wpt.txt`는 폼 소유권과 이름, 라디오 그룹, 비활성화된 필드 집합과 사용자 정의 요소의 유효성 검사를 확인합니다. 파일 선택이 필요한 하위 검사와 사용자 정의 요소의 업그레이드 검사는 정적 실행 환경에서 실패할 수 있습니다.
 
+`aria-wpt.txt`는 [ElementInternals의 기본 접근성 의미](https://html.spec.whatwg.org/multipage/custom-elements.html#accessibility-semantics)에 관한 속성 정의와 값을 확인합니다. 현재 DOM은 문자열 속성을 지원하며 접근성 트리에는 Servo가 지원하는 역할만 전달합니다. 요소 참조 속성과 화면 읽기 프로그램의 출력은 지원 범위에 포함되지 않습니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"
