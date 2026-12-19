@@ -270,7 +270,10 @@ fn exe_name(exe: &str) -> String {
 pub fn which(exe: &str) -> Option<PathBuf> {
     let name = exe_name(exe);
     let stem = exe.trim_end_matches(".exe");
-    let mut dirs_: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let paths = std::env::var_os("PATH");
+    #[cfg(windows)]
+    let paths = bundle_exe().and_then(|_| std::env::var_os("RUB_USER_PATH")).or(paths);
+    let mut dirs_: Vec<PathBuf> = paths.map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if let Some(d) = app_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         dirs_.push(d.join("tools"));
         dirs_.push(d);

@@ -16,14 +16,14 @@ permissions:
 
 concurrency:
   group: rub-servo-windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   windows:
     # VS 2026 STL requires a newer libclang than the default runner pairs
     # with mozangle. Use the matched VS 2022 and LLVM toolchain here.
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       CARGO_BUILD_JOBS: 3
       CARGO_INCREMENTAL: 0
@@ -43,4 +43,33 @@ jobs:
           rustup default stable-x86_64-pc-windows-msvc
           rustc --version
           clang --version
-          ./packaging/windows/build.ps1 -DebugBuild -RunTests
+          node tests/update-ui.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Update UI tests failed" }
+          ./packaging/windows/build.ps1 -RunTests
+      - name: Verify MSVC software decoders
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64\bin;$env:PATH"
+          python -B packaging/media/verify_runtime.py target/release/rub.exe --expect-version 1.26.11
+      - name: Pack and verify isolated launcher
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $root = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$root\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          ./packaging/windows/bundle.ps1
+      - name: Exercise the packaged Windows desktop browser
+        shell: pwsh
+        run: python -B tests/platform/packaged.py target/release/rub-beta.exe
+      - name: Prepare setup and portable assets
+        shell: pwsh
+        run: ./packaging/windows/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rub-beta-windows
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/SHA256SUMS-windows.txt

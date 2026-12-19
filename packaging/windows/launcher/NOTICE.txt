@@ -1,0 +1,45 @@
+RUB Browser for Windows x64
+
+RUB and modified Servo components
+https://github.com/cailet0422/RUB
+The Servo components and local patches under vendor/ are covered by the
+Mozilla Public License 2.0. See licenses/Servo-MPL.txt and the source
+corresponding to this RUB release.
+
+Media runtime
+GStreamer 1.26.11, MSVC x86_64, and selected dependencies are distributed
+as separate dynamically linked libraries. Copyright belongs to the
+respective upstream project contributors. GStreamer is available under
+the GNU Lesser General Public License, version 2.1 or later. See
+licenses/GStreamer-LGPL.txt. Individual plugins and dependencies retain
+their own license terms. This bundle includes selected GStreamer base,
+good, bad and libav plugins and libnice for WebRTC. It includes dynamic
+FFmpeg libraries from the official GStreamer distribution. It includes
+software developed by the OpenSSL Project and its contributors, covered
+by the Apache License 2.0. This distribution provides no patent license
+for individual media formats.
+
+Exact upstream runtime and corresponding source with build recipes
+https://gstreamer.freedesktop.org/data/pkg/windows/1.26.11/msvc/gstreamer-1.0-msvc-x86_64-1.26.11.msi
+SHA-256 31cbc21fa0950b5c1e79c80959b2799805cb05a7a35953a13a9f790776137605
+https://gstreamer.freedesktop.org/data/pkg/src/1.26.11/cerbero-1.26.11.tar.gz
+SHA-256 0aaba7b31fc40db84f6a732efabd6084519e4ba9146b940ab7fed6ebc8191c35
+https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html
+https://ffmpeg.org/legal.html
+https://libnice.freedesktop.org/
+
+The launcher checks its private cache for integrity. To use a compatible
+modified LGPL library, copy the runtime directory to a separate location,
+replace the library there, set GST_PLUGIN_SYSTEM_PATH_1_0 to that copy's
+plugins directory and GST_PLUGIN_SCANNER_1_0 to its gst-plugin-scanner.exe,
+then launch rub-engine.exe directly. You may modify the LGPL components
+and reverse engineer for debugging your modifications under the LGPL.
+These components are supplied without warranty.
+
+ANGLE and bootstrap
+The paired libEGL.dll and libGLESv2.dll are built by mozangle for RUB.
+See licenses/ANGLE-BSD.txt. The bootstrap uses RustCrypto SHA-256,
+ruzstd, twox-hash and windows-sys. See licenses/ for their notices.
+The Microsoft Visual C++ Redistributable runtime files are provided
+under Microsoft's Visual Studio redistribution terms.
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution
