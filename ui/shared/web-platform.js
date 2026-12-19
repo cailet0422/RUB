@@ -82,7 +82,17 @@
     return {
       "WebGL 2": gl(),
       "WebAssembly": !!g.WebAssembly?.validate(Uint8Array.of(0,97,115,109,1,0,0,0)),
+      "WebAssembly SIMD": !!g.WebAssembly?.validate(Uint8Array.of(
+        0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,115,0,0,
+        10,11,1,9,0,65,42,253,17,253,27,0,11)),
       "Web Crypto": !!g.crypto?.subtle,
+      "URLPattern": !!g.URLPattern,
+      "Streams": !!g.ReadableStream && !!g.WritableStream && !!g.TransformStream,
+      "Compression Streams": !!g.CompressionStream && !!g.DecompressionStream,
+      "Web Animations": typeof g.Element?.prototype?.animate === "function",
+      "Intersection Observer": !!g.IntersectionObserver,
+      "Resize Observer": !!g.ResizeObserver,
+      "CSS Container Queries": !!g.CSS?.supports?.("container-type", "inline-size"),
       "Web Audio": !!g.AudioContext,
       "Web Workers": !!g.Worker,
       "IndexedDB": !!g.indexedDB,

@@ -101,6 +101,7 @@ $ErrorActionPreference = 'Stop'
 $launcher = [int]$env:RUB_TEST_PARENT
 $root = [IO.Path]::GetFullPath($env:RUB_TEST_RUNTIME)
 $filter = "ParentProcessId=$launcher AND Name='rub-engine.exe'"
+$closed = 0
 foreach ($child in (Get-CimInstance Win32_Process -Filter $filter)) {
   if (!$child.ExecutablePath) { continue }
   $file = [IO.Path]::GetFullPath($child.ExecutablePath)
@@ -113,14 +114,18 @@ foreach ($child in (Get-CimInstance Win32_Process -Filter $filter)) {
   try {
     $null = $app.Handle
     if ($app.HasExited -or $app.Path -ine $file) { continue }
-    [void]$app.CloseMainWindow()
-    if (!$app.WaitForExit(15000)) {
+    if (!$app.CloseMainWindow()) { throw 'Test engine has no main window' }
+    if (!$app.WaitForExit(30000)) {
       $app.Kill()
       $app.WaitForExit()
       throw 'Packaged browser failed to close gracefully'
     }
+    if ($app.ExitCode -ne 0) { throw "Engine exited abnormally: $($app.ExitCode)" }
+    $closed++
   } finally { $app.Dispose() }
 }
+if ($closed -ne 1) { throw "Expected exactly one engine in the isolated runtime, closed $closed" }
+Write-Host 'Verified graceful packaged engine exit'
 """
 
 
@@ -129,7 +134,7 @@ def close(browser, directory):
         env = dict(os.environ, RUB_TEST_PARENT=str(browser.pid),
                    RUB_TEST_RUNTIME=str(directory / "RUB-runtime"))
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", CLOSE_ENGINE],
-                       env=env, timeout=40, check=True)
+                       env=env, timeout=60, check=True)
     elif browser.poll() is None:
         browser.terminate()
     browser.wait(timeout=20)
@@ -137,7 +142,7 @@ def close(browser, directory):
 
 def validate(key, result, software):
     if key == "web":
-        for probe in ("storage", "idb", "wasm", "worker", "webcrypto", "offscreen", "audio"):
+        for probe in ("storage", "idb", "wasm", "simd", "compression", "urlpattern", "worker", "webcrypto", "offscreen", "audio"):
             if result.get(probe) is not True:
                 raise RuntimeError(f"{probe} failed")
         for probe in ("Media Source Extensions", "WebCodecs", "MediaCapabilities"):
@@ -171,6 +176,9 @@ def main():
     parser.add_argument("--software", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rub-release-") as d, ThreadingHTTPServer(("127.0.0.1", 0), Report) as server:
+        # GetTempPath() can use a short profile alias such as RUNNER~1, while
+        # WMI reports the engine's full image name. Resolve before launching.
+        d = str(Path(d).resolve(strict=True))
         profile = Path(d) / "Data"
         profile.mkdir()
         (profile / "settings.json").write_text(json.dumps(dict(auto_update=False, default_asked=True,
