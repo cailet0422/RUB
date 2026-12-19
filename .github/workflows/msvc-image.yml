@@ -1,0 +1,29 @@
+name: Verify dav1d for AVIF on Windows
+on:
+  push:
+    branches: [release/rub-stage]
+    paths: ['.github/workflows/msvc-image.yml']
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 07349d12ce9d8b1655bb69042bdce6333338cf74
+          persist-credentials: false
+      - name: Install pinned GStreamer MSVC packages
+        shell: pwsh
+        run: ./packaging/windows/ci-gstreamer.ps1
+      - name: Check dav1d development and runtime files
+        shell: pwsh
+        run: |
+          $gst = $env:GSTREAMER_1_0_ROOT_MSVC_X86_64
+          $env:PATH = "$gst\bin;$env:PATH"
+          $env:PKG_CONFIG_PATH = "$gst\lib\pkgconfig"
+          Get-ChildItem $gst -Recurse -Filter '*dav1d*' | ForEach-Object { Write-Host $_.FullName }
+          pkg-config --modversion --libs --cflags dav1d
+          pkg-config --libs dav1d
+          if ($LASTEXITCODE -ne 0) { throw 'dav1d development metadata missing' }
