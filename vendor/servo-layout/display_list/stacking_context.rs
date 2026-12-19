@@ -53,6 +53,7 @@ use crate::geom::{
     AuOrAuto, LengthPercentageOrAuto, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize,
     PhysicalVec,
 };
+use crate::scroll_anchoring::ScrollAnchors;
 use crate::style_ext::{ComputedValuesExt, TransformExt};
 
 #[derive(Clone)]
@@ -222,6 +223,9 @@ pub(crate) struct StackingContextTree {
     /// about the item hit.
     pub paint_info: PaintDisplayListInfo,
 
+    /// Layout-only registrations for scrollable boxes with a nonempty range.
+    pub anchors: ScrollAnchors,
+
     /// All of the clips collected for this [`StackingContextTree`]. These are added
     /// for things like `overflow`. More clips may be created later during WebRender
     /// display list construction, but they are never added here.
@@ -298,6 +302,7 @@ impl StackingContextTree {
             // building the tree.
             root_stacking_context: StackingContext::root(root_scroll_node_id),
             paint_info,
+            anchors: Default::default(),
             clip_store: Default::default(),
         };
 
@@ -742,6 +747,19 @@ impl BoxFragment {
             parent_stacking_context,
             parent_info,
         );
+
+        let frame = if self.is_root_element() {
+            Some(stacking_context_tree.paint_info.root_scroll_node_id)
+        } else {
+            self.generated_scroll_tree_node_id()
+        };
+        if let Some(frame) = frame {
+            stacking_context_tree.anchors.register(
+                &stacking_context_tree.paint_info.scroll_tree,
+                frame,
+                self,
+            );
+        }
     }
 
     fn build_stacking_context_tree_maybe_creating_reference_frames(

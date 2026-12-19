@@ -69,6 +69,18 @@ python3 tests/compat/scroll/run.py target/debug/rub --smooth --json /tmp/rub-smo
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --smooth --json /tmp/chromium-smooth.json
 ```
 
+## Scroll anchoring
+
+`--anchor` checks whether visible content keeps its position when siblings
+resize, appear or disappear. It also checks `overflow-anchor` exclusions,
+explicit scrolling, a zero offset, changes in computed style, scroll padding,
+independent nested scroll boxes, a vertical writing mode and the viewport.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --anchor --json /tmp/rub-anchor.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --anchor --json /tmp/chromium-anchor.json
+```
+
 ## Pinned web-platform tests
 
 The pinned WPT runner can exercise the wider snap suite. Pass the matching WPT
@@ -81,7 +93,8 @@ python3 tests/compat/wpt/run.py target/debug/rub --root /path/to/wpt \
   --suite tests/compat/scroll/wpt.txt --batch-size 10 --json /tmp/scroll-wpt.json
 ```
 
-The second command covers five overscroll parsing and logical-axis pages
-and 32 pages for smooth scrolling, snap changes, and scroll completion.
+The second command covers five overscroll parsing and logical-axis pages,
+32 pages for smooth scrolling, snap changes and scroll completion, and
+57 scroll anchoring pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.

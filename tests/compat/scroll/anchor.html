@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scroll anchoring and suppression</title>
+<style>
+  body { margin:0 }
+  #box { width:300px; height:160px; overflow:auto; border:4px solid black }
+</style>
+<div id="box"></div>
+<script>
+"use strict";
+const box = document.getElementById("box");
+const cases = [];
+const send = value => fetch("/results", {method:"POST", body:JSON.stringify(value)});
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+function check(id, actual, expected) {
+  cases.push({id, actual:actual ?? null, expected, ok:actual === expected});
+}
+
+function setup() {
+  box.style.cssText = "";
+  box.innerHTML = '<div style="height:100px"></div>' +
+    '<div style="height:130px"></div><div style="height:900px"></div>';
+  box.scrollTop = 145;
+  return Array.from(box.children);
+}
+
+async function run() {
+  await frame();
+  await frame();
+  let [before, item] = setup();
+  check("computed.auto", getComputedStyle(item).overflowAnchor, "auto");
+  const top = item.getBoundingClientRect().top;
+  before.style.height = "165px";
+  check("resize.scroll", box.scrollTop, 210);
+  check("resize.stable", item.getBoundingClientRect().top, top);
+  before.style.height = "30px";
+  check("shrink", box.scrollTop, 75);
+  item.insertAdjacentHTML("beforebegin", '<div style="height:90px"></div>');
+  check("insert", box.scrollTop, 165);
+  item.previousSibling.remove();
+  check("remove", box.scrollTop, 75);
+  box.scrollTop = 0;
+  before.style.height = "110px";
+  check("zero", box.scrollTop, 0);
+
+  [before, item] = setup();
+  box.style.overflowAnchor = "none";
+  check("computed.none", getComputedStyle(box).overflowAnchor, "none");
+  check("computed.child", getComputedStyle(item).overflowAnchor, "auto");
+  before.style.height = "200px";
+  check("container.exclude", box.scrollTop, 145);
+  box.style.overflowAnchor = "auto";
+  box.scrollTop = 245;
+  before.style.height = "270px";
+  check("container.restore", box.scrollTop, 315);
+
+  [before, item] = setup();
+  box.lastChild.style.overflowAnchor = "none";
+  box.scrollTop = 145;
+  item.style.overflowAnchor = "none";
+  before.style.height = "175px";
+  check("target.exclude", box.scrollTop, 145);
+
+  [before, item] = setup();
+  box.style.scrollPaddingTop = "65px";
+  box.scrollTop = 60;
+  before.style.height = "150px";
+  check("scroll.padding", box.scrollTop, 110);
+
+  [before, item] = setup();
+  item.style.marginTop = "10px";
+  before.style.height = "120px";
+  check("suppress.margin", box.scrollTop, 145);
+  [before, item] = setup();
+  item.style.opacity = "0.7";
+  before.style.height = "120px";
+  check("preserve.opacity", box.scrollTop, 165);
+
+  box.innerHTML = '<div style="height:70px"></div>' +
+    '<div style="overflow:auto;height:150px">' +
+      '<div style="height:80px"></div><div style="height:800px"></div></div>' +
+    '<div style="height:600px"></div>';
+  const inner = box.children[1];
+  box.scrollTop = 240;
+  inner.scrollTop = 105;
+  box.firstChild.style.height = "155px";
+  inner.firstChild.style.height = "110px";
+  check("nested.inner", inner.scrollTop, 135);
+  check("nested.outer", box.scrollTop, 325);
+
+  box.style.writingMode = "vertical-rl";
+  box.innerHTML = '<div style="width:140px"></div><div style="width:1000px"></div>';
+  box.scrollLeft = -190;
+  box.firstChild.style.width = "180px";
+  check("vertical.block", box.scrollLeft, -230);
+
+  [before, item] = setup();
+  box.scrollTop = 450;
+  item.style.height = "210px";
+  check("explicit.target", box.scrollTop, 530);
+
+  box.style.height = "auto";
+  box.innerHTML = '<div style="height:135px"></div><div style="height:3800px"></div>';
+  window.scrollTo(0, 170);
+  box.firstChild.style.height = "230px";
+  check("document.stable", scrollY, 265);
+  await send(cases);
+}
+
+window.addEventListener("load", () => {
+  run().catch(error => send({error:String(error), stack:error.stack}));
+});
+</script>

@@ -60,7 +60,7 @@ def inspect(browser, messages, args):
         return x, y
 
     path, data = messages.get(timeout=100 if args.smooth else 60 if args.lookup else 30)
-    if args.smooth or args.lookup:
+    if args.smooth or args.lookup or args.anchor:
         if path != "/results" or not isinstance(data, list) or not data:
             raise RuntimeError(data)
         if args.lookup:
@@ -113,11 +113,12 @@ def main():
     modes.add_argument("--chain", action="store_true", help="test overscroll with wheel and keyboard input")
     modes.add_argument("--lookup", action="store_true", help="time offset and transform queries on sibling frames")
     modes.add_argument("--smooth", action="store_true", help="check smooth scrolling, cancellation and events")
+    modes.add_argument("--anchor", action="store_true", help="check scroll anchoring and its suppression")
     args = parser.parse_args()
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"
-        server.page = next((name + ".html" for name in ("lookup", "chain", "smooth")
+        server.page = next((name + ".html" for name in ("lookup", "chain", "smooth", "anchor")
                             if getattr(args, name)), "index.html")
         server.messages = queue.Queue()
         worker = threading.Thread(target=server.serve_forever, daemon=True)

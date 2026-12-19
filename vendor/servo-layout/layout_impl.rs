@@ -1173,6 +1173,15 @@ impl LayoutThread {
                 .map(|accessibility| std::mem::take(&mut accessibility.damage)),
         );
 
+        // Incremental restyle and layout may update the old fragments in
+        // place. Save anchors before those changes, never on a scroll-only
+        // update or while an earlier layout still awaits its spatial tree.
+        if reflow_request.restyle.is_some() && !self.need_new_stacking_context_tree.get() &&
+            let Some(tree) = self.stacking_context_tree.borrow_mut().as_mut()
+        {
+            tree.anchors.capture(&tree.paint_info.scroll_tree);
+        }
+
         let (mut reflow_phases_run, mut iframe_sizes, changed_web_fonts) = self
             .restyle_and_build_trees(
                 &mut reflow_request,
@@ -1861,6 +1870,14 @@ impl LayoutThread {
             stacking_context_tree.as_ref().map(|tree| &tree.paint_info.scroll_tree),
             resnapped,
         );
+        if let Some(old) = stacking_context_tree.as_ref() {
+            new_stacking_context_tree.anchors.adjust(
+                &old.anchors,
+                &mut new_stacking_context_tree.paint_info.scroll_tree,
+                resnapped,
+                viewport_details.hidpi_scale_factor.get(),
+            );
+        }
 
         if self.debug.is_enabled(DiagnosticsLoggingOption::ScrollTree) {
             new_stacking_context_tree
