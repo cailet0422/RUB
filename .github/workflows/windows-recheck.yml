@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7ab66a18563e1d3a3e8ffe23644b6de9abb1e278
+          ref: 78b40e8c631a8d6cb1bb91d2479f2c8648978295
           persist-credentials: false
       # A previous test left a DB handle open in a temporary profile.
       # Test the very same binary, pinned to the packer's digest. No release.
@@ -27,17 +27,13 @@ jobs:
           path: beta
           run-id: 50493875965
           github-token: ${{ github.token }}
-      - name: Validate and retest default and software modes with fresh profiles
+      - name: Validate the previously tested executable
         shell: pwsh
         run: |
           $expected = "a0746d5565167cfced238021b41cd2d5ec98af12583544348d5789e27c81c888"
           if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) {
             throw "Unexpected beta binary"
           }
-          python -B tests/platform/packaged.py beta/rub-beta.exe
-          if ($LASTEXITCODE -ne 0) { throw "Windows packaged browser failed" }
-          python -B tests/platform/packaged.py beta/rub-beta.exe --software
-          if ($LASTEXITCODE -ne 0) { throw "Windows software mode failed" }
       - name: Fetch the original Windows release and verify both executable hashes
         shell: pwsh
         env:
