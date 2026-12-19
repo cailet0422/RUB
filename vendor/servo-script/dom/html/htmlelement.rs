@@ -42,9 +42,7 @@ use crate::dom::characterdata::CharacterData;
 use crate::dom::closewatcher::internalclosewatcher::{
     InternalCloseWatcher, InternalCloseWatcherOwner,
 };
-use crate::dom::css::cssstyledeclaration::{
-    CSSModificationAccess, CSSStyleDeclaration, CSSStyleOwner,
-};
+use crate::dom::css::cssstyledeclaration::CSSStyleDeclaration;
 use crate::dom::customelementregistry::{CustomElementRegistry, CustomElementState};
 use crate::dom::document::Document;
 use crate::dom::document::focus::FocusableArea;
@@ -1184,42 +1182,18 @@ impl HTMLElement {
 }
 
 impl HTMLElementMethods<crate::DomTypeHolder> for HTMLElement {
+    /// <https://drafts.csswg.org/css-typed-om/#dom-elementcssinlinestyle-attributestylemap>
     fn AttributeStyleMap(
         &self,
         cx: &mut JSContext,
     ) -> DomRoot<crate::dom::stylepropertymap::StylePropertyMap> {
-        let el = self.upcast::<Element>();
-        if let Some(cached) = el
-            .rare_data()
-            .as_ref()
-            .and_then(|d| d.attribute_style_map.get())
-        {
-            return cached;
-        }
-        let declaration = self.Style(cx);
-        let map = crate::dom::stylepropertymap::StylePropertyMap::new(
-            cx,
-            self.owner_window().upcast(),
-            &declaration,
-        );
-        el.ensure_rare_data(cx.no_gc())
-            .attribute_style_map
-            .set(Some(&*map));
-        map
+        self.upcast::<Element>().inline_style_map(cx, &self.style_decl)
     }
 
-    /// <https://html.spec.whatwg.org/multipage/#the-style-attribute>
+    /// <https://drafts.csswg.org/cssom/#dom-elementcssinlinestyle-style>
     fn Style(&self, cx: &mut JSContext) -> DomRoot<CSSStyleDeclaration> {
-        self.style_decl.or_init(|| {
-            let global = self.owner_window();
-            CSSStyleDeclaration::new(
-                cx,
-                &global,
-                CSSStyleOwner::Element(Dom::from_ref(self.upcast())),
-                None,
-                CSSModificationAccess::ReadWrite,
-            )
-        })
+        self.upcast::<Element>()
+            .inline_style_declaration(cx, &self.style_decl)
     }
 
     // https://html.spec.whatwg.org/multipage/#attr-inputmode

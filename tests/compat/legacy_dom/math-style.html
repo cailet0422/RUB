@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shared inline declaration and attribute style map across namespaces</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+for (const [ns, tag] of [
+  ["http://www.w3.org/1999/xhtml", "span"],
+  ["http://www.w3.org/2000/svg", "svg"],
+  ["http://www.w3.org/1998/Math/MathML", "math"],
+  ["http://www.w3.org/1998/Math/MathML", "mrow"]
+]) {
+  function check(label, fn) {
+    const node = document.body.appendChild(document.createElementNS(ns, tag));
+    try {
+      fn(node);
+      rows.push([tag + " " + label, 0, ""]);
+    } catch (error) {
+      rows.push([tag + " " + label, 1, String(error)]);
+    } finally {
+      node.remove();
+    }
+  }
+  check("both style views retain identity across replacement and removal", node => {
+    const map = node.attributeStyleMap;
+    const style = node.style;
+    equal(map instanceof StylePropertyMap, true);
+    equal(style instanceof CSSStyleDeclaration, true);
+    node.setAttribute("style", "font-size: 26px");
+    equal(style.fontSize, "26px");
+    equal(map.get("font-size").value, 26);
+    node.removeAttribute("style");
+    equal(style.fontSize, "");
+    equal(map.has("font-size"), false);
+    equal(node.style, style);
+    equal(node.attributeStyleMap, map);
+  });
+  check("cssText and Typed OM update the same live declaration", node => {
+    node.style = "font-size: 32px; color: red;";
+    equal(getComputedStyle(node).fontSize, "32px");
+    const map = node.attributeStyleMap;
+    map.set("font-size", CSS.px(25));
+    equal(node.style.fontSize, "25px");
+    equal(getComputedStyle(node).fontSize, "25px");
+    node.style.fontSize = "29px";
+    equal(map.get("font-size").value, 29);
+  });
+  check("cloned style objects are independent of their source", node => {
+    node.style.setProperty("--weight", "bold");
+    const clone = node.cloneNode(false);
+    equal(clone.style === node.style, false);
+    equal(clone.attributeStyleMap === node.attributeStyleMap, false);
+    clone.attributeStyleMap.delete("--weight");
+    equal(node.style.getPropertyValue("--weight"), "bold");
+    equal(clone.style.getPropertyValue("--weight"), "");
+  });
+}
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>

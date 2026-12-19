@@ -11,13 +11,19 @@ use style::attr::AttrValue;
 use stylo_atoms::Atom;
 
 use crate::dom::bindings::codegen::UnionTypes::{TrustedHTMLOrString, TrustedScriptURLOrUSVString};
+use crate::dom::bindings::inheritance::Castable;
+use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::bindings::str::{DOMString, USVString};
+use crate::dom::css::cssstyledeclaration::{
+    CSSModificationAccess, CSSStyleDeclaration, CSSStyleOwner,
+};
 use crate::dom::element::Element;
 use crate::dom::element::attributes::storage::AttrRef;
 use crate::dom::element::storage::{
     AttrName, AttrValueRef, AttributesBorrow, ContentAttributeData,
 };
 use crate::dom::node::NodeTraits;
+use crate::dom::stylepropertymap::StylePropertyMap;
 
 static EMPTY_CONTENTATTRIBUTE_DATA: LazyLock<ContentAttributeData> =
     LazyLock::new(|| ContentAttributeData {
@@ -98,6 +104,44 @@ impl<'a> AttrStrRef<'a> {
 }
 
 impl Element {
+    /// HTML, SVG and MathML share the same live inline declaration and Typed OM
+    /// view. Keep the declaration slot on the implementing element types.
+    pub(crate) fn inline_style_declaration(
+        &self,
+        cx: &mut JSContext,
+        slot: &MutNullableDom<CSSStyleDeclaration>,
+    ) -> DomRoot<CSSStyleDeclaration> {
+        slot.or_init(|| {
+            CSSStyleDeclaration::new(
+                cx,
+                &self.owner_window(),
+                CSSStyleOwner::Element(Dom::from_ref(self)),
+                None,
+                CSSModificationAccess::ReadWrite,
+            )
+        })
+    }
+
+    pub(crate) fn inline_style_map(
+        &self,
+        cx: &mut JSContext,
+        slot: &MutNullableDom<CSSStyleDeclaration>,
+    ) -> DomRoot<StylePropertyMap> {
+        if let Some(cached) = self
+            .rare_data()
+            .as_ref()
+            .and_then(|data| data.attribute_style_map.get())
+        {
+            return cached;
+        }
+        let declaration = self.inline_style_declaration(cx, slot);
+        let map = StylePropertyMap::new(cx, self.owner_window().upcast(), &declaration);
+        self.ensure_rare_data(cx.no_gc())
+            .attribute_style_map
+            .set(Some(&*map));
+        map
+    }
+
     /// Callers should convert the `LocalName` to ASCII lowercase before calling.
     /// Consider using `get_attribute_string_ref`.
     /// <https://dom.spec.whatwg.org/#concept-element-attributes-get-by-name>

@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FontFaceSet query matching, promises and errors</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, ok, message = "") { rows.push([label, ok ? 0 : 1, message]); }
+async function errorName(task) {
+  try { await task(); } catch (error) { return error.name; }
+  return "fulfilled";
+}
+async function run() {
+  const fonts = document.fonts;
+  await fonts.ready;
+  const absent = 'local("Missing-family-a28bf401-b901-440e-a9e0")';
+  const face = new FontFace("QueryLetters", absent, {unicodeRange:"U+0041-005A"});
+  fonts.add(face);
+  check("a pending set member prevents a safe rendering check",
+    !fonts.check("14px QueryLetters", "B") && face.status === "unloaded");
+  check("case and CSS quoting do not mask pending faces", !fonts.check("14px 'queryletters'", "B"));
+  check("absent and generic families already have fallback", fonts.check("14px Unknown, serif", "B"));
+  check("unicode exclusions prevent loading",
+    fonts.check("14px QueryLetters", "한글") && (await fonts.load("14px QueryLetters", "한글")).length === 0 &&
+    face.status === "unloaded");
+  check("empty text does not require any glyphs", fonts.check("14px QueryLetters", ""));
+  check("check throws for an invalid shorthand",
+    await errorName(() => fonts.check("not-a-font")) === "SyntaxError");
+  check("load rejects an invalid shorthand",
+    await errorName(() => fonts.load("not-a-font")) === "SyntaxError");
+  check("an unsuccessful selected face rejects its query",
+    await errorName(() => fonts.load("14px QueryLetters", "AB")) === "NetworkError" && face.status === "error");
+  check("a failed member still prevents the check from succeeding", !fonts.check("14px QueryLetters", "B"));
+  fonts.delete(face);
+  check("deletion removes the failed face from matching", fonts.check("14px QueryLetters", "B"));
+  const rule = document.createElement("style");
+  rule.textContent = "@font-face{font-family:QueryStyle;src:" + absent + "}";
+  document.head.append(rule);
+  check("new CSS faces are visible to load immediately",
+    await errorName(() => fonts.load("14px QueryStyle")) === "NetworkError");
+  rule.remove();
+  check("removal is visible before an explicit reflow",
+    (await fonts.load("14px QueryStyle")).length === 0);
+}
+run().catch(error => check("unexpected exception", false, String(error)))
+  .finally(() => parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin));
+</script>

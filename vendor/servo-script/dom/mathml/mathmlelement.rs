@@ -22,6 +22,7 @@ use crate::dom::bindings::codegen::Bindings::HTMLOrSVGOrMathMLElementBinding::Fo
 use crate::dom::bindings::codegen::Bindings::MathMLElementBinding::MathMLElementMethods;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{DomRoot, LayoutDom, MutNullableDom};
+use crate::dom::css::cssstyledeclaration::CSSStyleDeclaration;
 use crate::dom::document::Document;
 use crate::dom::document::focus::FocusableArea;
 use crate::dom::domstringmap::DOMStringMap;
@@ -36,6 +37,7 @@ use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollRequirement};
 pub(crate) struct MathMLElement {
     element: Element,
     dataset: MutNullableDom<DOMStringMap>,
+    style_decl: MutNullableDom<CSSStyleDeclaration>,
 }
 
 /// <https://w3c.github.io/mathml-core/#dom-mathmlelement>
@@ -54,6 +56,7 @@ impl MathMLElement {
                 document,
             ),
             dataset: Default::default(),
+            style_decl: Default::default(),
         }
     }
 
@@ -240,6 +243,20 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
 }
 
 impl MathMLElementMethods<crate::DomTypeHolder> for MathMLElement {
+    /// <https://drafts.csswg.org/css-typed-om/#dom-elementcssinlinestyle-attributestylemap>
+    fn AttributeStyleMap(
+        &self,
+        cx: &mut JSContext,
+    ) -> DomRoot<crate::dom::stylepropertymap::StylePropertyMap> {
+        self.upcast::<Element>().inline_style_map(cx, &self.style_decl)
+    }
+
+    /// <https://drafts.csswg.org/cssom/#dom-elementcssinlinestyle-style>
+    fn Style(&self, cx: &mut JSContext) -> DomRoot<CSSStyleDeclaration> {
+        self.upcast::<Element>()
+            .inline_style_declaration(cx, &self.style_decl)
+    }
+
     global_event_handlers!();
 
     /// <https://html.spec.whatwg.org/multipage/#dom-dataset>
