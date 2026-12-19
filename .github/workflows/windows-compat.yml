@@ -1,0 +1,80 @@
+name: Measure earlier RUB Windows rendering baseline
+on:
+  push:
+    branches: [release/rub-stage]
+    paths:
+      - '.github/workflows/windows-compat.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pages:
+    runs-on: windows-2022
+    timeout-minutes: 26
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "6dc22acebe5656ae6fa2276c7bec491cd49023fe"
+          path: source
+          sparse-checkout: tests
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-beta-windows
+          run-id: 50502196028
+          path: beta
+          github-token: ${{ github.token }}
+      - name: Verify the executable and the pinned test suite
+        shell: pwsh
+        run: |
+          $expected = "5be679058b171b5ed1eaad2108892a5946429c784e465f1aba8796919d48db96"
+          if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong beta' }
+          if ((git -C source rev-parse HEAD) -ne "6dc22acebe5656ae6fa2276c7bec491cd49023fe") { throw 'Wrong tests' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install pinned Windows UI test dependencies
+        shell: pwsh
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP 'memory-requirements.txt'
+          @(
+            'imageio-ffmpeg==0.6.0 --hash=sha256:02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a'
+            'Pillow==12.2.0 --hash=sha256:7f84204dee22a783350679a0333981df803dac21a0190d706a50475e361c93f5'
+            'psutil==7.2.2 --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988'
+            'pywin32==311 --hash=sha256:b8c095edad5c211ff31c05223658e71bf7116daa0ecf3ad85f3201ea3190d067'
+          ) | Set-Content -LiteralPath $requirements -Encoding ascii
+          python -m pip install --only-binary ':all:' --require-hashes --requirement $requirements
+      - name: Exercise the packaged browser on the same rendering tests as Linux
+        shell: pwsh
+        run: |
+          $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          if ($LASTEXITCODE -ne 0) { throw 'Missing FFmpeg' }
+          $bin = Join-Path $env:RUNNER_TEMP 'compat-commands'
+          New-Item -ItemType Directory -Path $bin | Out-Null
+          Copy-Item $ffmpeg (Join-Path $bin 'ffmpeg.exe')
+          $env:PATH = "$bin;$env:PATH"
+          (Get-Command ffmpeg).Source
+          python -B source/tests/compat/check.py beta/rub-beta.exe --full --out reports
+          # This older build predates a number of the test cases.
+          # Preserve all differences. Driver failures must still fail the job.
+          $reports = (Get-Content reports/summary.json -Raw | ConvertFrom-Json).suites
+          $rows = $reports.PSObject.Properties | ForEach-Object {
+            if ($null -eq $_.Value.passed) { throw "Missing results for $($_.Name)" }
+            "$($_.Name) $($_.Value.passed) passed $($_.Value.failed) failed"
+          }
+          $rows
+          $rows | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rub-windows-rendering
+          path: reports/*.json
+          retention-days: 7
+          if-no-files-found: warn
