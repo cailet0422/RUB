@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Overscroll boundaries and input chaining</title>
+<style>
+  body { margin:0 }
+  #marker { width:40px; height:8px; background:#f62ee0 }
+  #outer { margin:16px; width:260px; height:200px; overflow:auto; background:#b7e1ee }
+  #inner, iframe { display:block; width:180px; height:120px; border:none; background:#20a96e }
+  #content { width:120px; height:480px; background:#2965ce }
+  #spacer { height:720px }
+</style>
+<div id="marker"></div>
+<div id="outer">
+  <div id="inner" tabindex="0"><div id="content"></div></div>
+  <div id="spacer"></div>
+</div>
+<script>
+"use strict";
+const cases = [];
+const outer = document.getElementById("outer");
+const inner = document.getElementById("inner");
+const content = document.getElementById("content");
+const send = (url, value) => fetch(url, {method:"POST", body:JSON.stringify(value)});
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+function check(id, actual, expected) {
+  cases.push({id, actual, expected, ok:actual === expected});
+}
+
+async function input(id, key, receiver, local, expected) {
+  outer.scrollTop = 0;
+  await frame();
+  await frame();
+  const start = local();
+  const type = key === "wheel" ? "wheel" : "keydown";
+  let delivered = false, received = 0;
+  function receive(event) {
+    received = performance.now();
+    delivered = event.isTrusted && (type === "wheel" ? event.deltaY > 0 : event.key === " ");
+  }
+  receiver.addEventListener(type, receive, {passive:true});
+  await send("/ready", key);
+  let stable = 0, last;
+  const now = performance.now();
+  // Consecutive wheel events can belong to a single latched gesture even
+  // after the offset is stable. Let that gesture finish before retargeting.
+  const gesture = key === "wheel" ? 680 : 220;
+  while (performance.now() - now < 10000 && (stable < 12 || performance.now() - received < gesture)) {
+    await frame();
+    const position = [outer.scrollTop, local()].join();
+    const moved = expected === "contained" || outer.scrollTop > 0 || local() !== start;
+    stable = delivered && moved && position === last ? stable + 1 : 0;
+    last = position;
+  }
+  receiver.removeEventListener(type, receive);
+  check(id + ".trusted", delivered, true);
+  const moved = local() > start ? "child" : local() < start ? "backwards" : "";
+  const result = (outer.scrollTop > 0 ? "parent" : "") + moved;
+  check(id, result || "contained", expected);
+}
+
+async function run() {
+  for (const key of ["wheel", "space"]) {
+    async function probe(id, style, expected, height = 480, atEnd = true) {
+      inner.style.cssText = "overflow:auto;" + style;
+      content.style.height = height + "px";
+      inner.scrollTop = atEnd ? inner.scrollHeight : 0;
+      await input(key + "." + id, key, inner, () => inner.scrollTop, expected);
+    }
+    await probe("local", "overscroll-behavior:none", "child", 480, false);
+    await probe("boundary", "overscroll-behavior:contain", "contained");
+    await probe("auto", "overscroll-behavior:auto", "parent");
+    await probe("x", "overscroll-behavior:none auto", "parent");
+    await probe("y", "overscroll-behavior:auto none", "contained");
+    await probe("chain", "overscroll-behavior:chain", "parent");
+    await probe("block", "overscroll-behavior-block:contain", "contained");
+    if (key === "wheel") {
+      await probe("inline", "writing-mode:vertical-lr;overscroll-behavior-inline:none", "contained");
+    } else {
+      await probe("inline", "overscroll-behavior-inline:none", "parent");
+    }
+    await probe("hidden", "overflow:hidden;overscroll-behavior:none", "contained", 60);
+    await probe("empty", "overscroll-behavior:none", "contained", 60);
+    await probe("visible", "overflow:visible;overscroll-behavior:none", "parent", 60);
+    await probe("cross", "overflow:scroll clip;overscroll-behavior-y:contain", "parent");
+  }
+  inner.style.cssText = "overflow:auto;overscroll-behavior:none";
+  outer.scrollTop = 0;
+  inner.scrollTo(0, 20);
+  check("script.local", inner.scrollTop, 20);
+  inner.scrollBy(0, 9999);
+  check("script.parent", outer.scrollTop, 0);
+
+  const child = document.createElement("iframe");
+  const loaded = new Promise(resolve => child.addEventListener("load", resolve, {once:true}));
+  child.srcdoc = "<!doctype html><style>body{margin:0;height:560px;background:#20a96e}</style>";
+  inner.replaceWith(child);
+  await loaded;
+  const view = child.contentWindow;
+  for (const value of ["contain", "auto"]) {
+    view.document.documentElement.style.overscrollBehaviorY = value;
+    view.scrollTo(0, 9999);
+    await input("frame." + value, "wheel", view, () => view.scrollY,
+                value === "auto" ? "parent" : "contained");
+  }
+  await send("/results", cases);
+}
+window.addEventListener("load", () => {
+  run().catch(error => send("/results", {error:String(error), stack:error.stack}));
+});
+</script>

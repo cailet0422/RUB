@@ -8,12 +8,16 @@ use app_units::Au;
 use euclid::{Rect, Vector2D};
 use js::context::JSContext;
 use layout_api::{AxesOverflow, ScrollContainerQueryFlags, WritingModeExt};
+use paint_api::display_list::{AxesScrollSensitivity, OverscrollPolicy};
 use paint_api::scroll_snap::{ScrollIntent, scroll_margin, scroll_padding};
 use script_bindings::codegen::GenericBindings::WindowBinding::ScrollBehavior;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use script_bindings::inheritance::Castable;
 use script_bindings::root::DomRoot;
+use servo_arc::Arc as ServoArc;
+use servo_constellation_traits::KeyboardScroll;
 use style::logical_geometry::WritingMode;
+use style::properties::ComputedValues;
 use style::values::computed::Overflow;
 use style_traits::CSSPixel;
 use webrender_api::units::{LayoutSize, LayoutVector2D};
@@ -35,12 +39,6 @@ pub(crate) struct ScrollingBox {
 pub(crate) enum ScrollingBoxSource {
     Element(DomRoot<Element>),
     Viewport(DomRoot<Document>),
-}
-
-#[derive(Copy, Clone)]
-pub(crate) enum ScrollingBoxAxis {
-    X,
-    Y,
 }
 
 #[derive(Copy, Clone)]
@@ -191,22 +189,73 @@ impl ScrollingBox {
         }
     }
 
-    pub(crate) fn can_keyboard_scroll_in_axis(
-        &self,
-        cx: &mut JSContext,
-        axis: ScrollingBoxAxis,
-    ) -> bool {
-        let overflow = match axis {
-            ScrollingBoxAxis::X => self.overflow.x,
-            ScrollingBoxAxis::Y => self.overflow.y,
+    fn style_without_reflow(&self) -> Option<ServoArc<ComputedValues>> {
+        match self.target() {
+            ScrollingBoxSource::Element(element) => element.style_without_reflow(),
+            ScrollingBoxSource::Viewport(document) => document.GetDocumentElement()
+                .and_then(|root| root.style_without_reflow()),
+        }
+    }
+
+    /// Return true when this box either consumes the key or contains the
+    /// overscroll. At a boundary the caller may try the next scrolling box.
+    pub(crate) fn try_keyboard_scroll(&self, cx: &mut JSContext, scroll: KeyboardScroll) -> bool {
+        const LINE: f32 = 76.;
+        let horizontal = matches!(scroll, KeyboardScroll::Left | KeyboardScroll::Right);
+        let overflow = if horizontal { self.overflow.x } else { self.overflow.y };
+        let root = match self.target() {
+            ScrollingBoxSource::Viewport(document) if document.window().parent_info().is_none() => {
+                Some(document.window())
+            },
+            _ => None,
         };
-        if overflow == Overflow::Hidden {
+
+        if root.is_some() || overflow != Overflow::Hidden {
+            let current = self.scroll_position(cx);
+            // Limit overlap to one eighth of a page on short scrollers. A
+            // fixed two-line overlap can make PageDown go backwards.
+            let page = |height: f32| (height - 2. * LINE).max(height * 0.875);
+            let delta = match scroll {
+                KeyboardScroll::Home => Vector2D::new(0., -current.y),
+                KeyboardScroll::End => Vector2D::new(
+                    0., self.content_size(cx).height - self.size(cx).height - current.y,
+                ),
+                KeyboardScroll::PageDown => Vector2D::new(0., page(self.size(cx).height)),
+                KeyboardScroll::PageUp => Vector2D::new(0., -page(self.size(cx).height)),
+                KeyboardScroll::Up => Vector2D::new(0., -LINE),
+                KeyboardScroll::Down => Vector2D::new(0., LINE),
+                KeyboardScroll::Left => Vector2D::new(-LINE, 0.),
+                KeyboardScroll::Right => Vector2D::new(LINE, 0.),
+            };
+
+            if let Some(window) = root {
+                // The renderer pans the pinch-zoom viewport and applies only the
+                // remainder to the layout viewport. Never apply the delta twice.
+                window.paint_api().scroll_viewport_by_delta(window.webview_id(), delta);
+                return true;
+            }
+
+            let intent = match scroll {
+                KeyboardScroll::Home | KeyboardScroll::End => ScrollIntent::Absolute,
+                _ => ScrollIntent::Relative,
+            };
+            // Check the actual layout offset after clamping and snapping. The
+            // direction and reachable range can differ for RTL and reverse flex.
+            self.scroll_to(cx, current + delta, ScrollBehavior::Instant, intent);
+            if self.scroll_position(cx) != current {
+                return true;
+            }
+        }
+
+        let Some(style) = self.style_without_reflow() else {
             return false;
-        }
-        match axis {
-            ScrollingBoxAxis::X => self.content_size(cx).width > self.size(cx).width,
-            ScrollingBoxAxis::Y => self.content_size(cx).height > self.size(cx).height,
-        }
+        };
+        let sensitivity = AxesScrollSensitivity {
+            x: self.overflow.x.into(),
+            y: self.overflow.y.into(),
+        };
+        let policy = OverscrollPolicy::new(&style, sensitivity);
+        if horizontal { policy.contain_x } else { policy.contain_y }
     }
 
     /// <https://drafts.csswg.org/cssom-view/#determine-the-scroll-into-view-position>
@@ -260,12 +309,9 @@ impl ScrollingBox {
 
         // Align the margin-expanded target to the optimal viewing region
         // even when the scrolling ancestor has no snap points.
-        let style = match self.target() {
-            ScrollingBoxSource::Element(element) => element.style_without_reflow(),
-            ScrollingBoxSource::Viewport(document) => document.GetDocumentElement()
-                .and_then(|root| root.style_without_reflow()),
-        };
-        let padding = style.map(|s| scroll_padding(&s, size)).unwrap_or_default();
+        let padding = self.style_without_reflow()
+            .map(|s| scroll_padding(&s, size))
+            .unwrap_or_default();
         let margin = target.style_without_reflow().map(|s| scroll_margin(&s)).unwrap_or_default();
         Vector2D::new(
             Self::calculate_scroll_position_one_axis(

@@ -19,7 +19,8 @@ use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::id::{ContainerTimingID, LCPCandidateID, ScrollTreeNodeId};
 use servo_base::print_tree::PrintTree;
 use servo_geometry::FastLayoutTransform;
-use style::values::specified::Overflow;
+use style::properties::ComputedValues;
+use style::values::specified::{Overflow, OverscrollBehavior};
 use webrender_api::units::{LayoutPixel, LayoutPoint, LayoutRect, LayoutSize, LayoutVector2D};
 use webrender_api::{
     ColorF, ExternalScrollId, PipelineId, PropertyBindingKey, ReferenceFrameKind, ScrollLocation,
@@ -64,6 +65,51 @@ impl From<Overflow> for ScrollType {
 pub struct AxesScrollSensitivity {
     pub x: ScrollType,
     pub y: ScrollType,
+}
+
+/// Non-local boundary actions controlled by CSS overscroll-behavior.
+/// Servo has no local rubber-band or glow effect to suppress.
+#[derive(Clone, Copy, Debug, Default, Deserialize, MallocSizeOf, Serialize)]
+pub struct OverscrollPolicy {
+    pub contain_x: bool,
+    pub contain_y: bool,
+}
+
+impl OverscrollPolicy {
+    pub fn new(style: &ComputedValues, sensitivity: AxesScrollSensitivity) -> Self {
+        let style = style.get_box();
+        let contains = |value| matches!(value, OverscrollBehavior::Contain | OverscrollBehavior::None);
+        let x = sensitivity.x.contains(ScrollType::InputEvents);
+        let y = sensitivity.y.contains(ScrollType::InputEvents);
+        // Ignore a single-axis scroller's cross axis. A box with overflow:hidden
+        // on both axes, or with no scrollable overflow, is still at its boundary.
+        Self {
+            contain_x: (x || !y) && contains(style.overscroll_behavior_x),
+            contain_y: (y || !x) && contains(style.overscroll_behavior_y),
+        }
+    }
+
+    fn propagate(self, location: ScrollLocation) -> Option<ScrollLocation> {
+        match location {
+            ScrollLocation::Delta(mut delta) => {
+                if self.contain_x {
+                    delta.x = 0.;
+                }
+                if self.contain_y {
+                    delta.y = 0.;
+                }
+                (delta != LayoutVector2D::zero()).then_some(ScrollLocation::Delta(delta))
+            },
+            ScrollLocation::Start | ScrollLocation::End => (!self.contain_y).then_some(location),
+        }
+    }
+}
+
+/// A child pipeline can forward only the axes left by its entire scroll chain.
+pub enum ScrollChainResult {
+    Scrolled(ExternalScrollId, LayoutVector2D),
+    Propagate(ScrollLocation),
+    Contained,
 }
 
 /// A simplified representation of the CSS `touch-action` property, used by the
@@ -238,6 +284,9 @@ pub struct ScrollableNodeInfo {
     /// Whether this `ScrollableNode` is sensitive to input events.
     pub scroll_sensitivity: AxesScrollSensitivity,
 
+    /// Which axes may chain to an ancestor when this frame cannot scroll.
+    pub overscroll: OverscrollPolicy,
+
     /// The effective `touch-action` value for this node. The sensitivity above
     /// is already restricted accordingly (e.g. `pan-x` strips `InputEvents`
     /// from the y axis), so this field is only consulted to decide the axis
@@ -405,22 +454,6 @@ impl ScrollTreeNode {
         }
     }
 
-    /// Scroll this node given a WebRender ScrollLocation. Returns a tuple that can
-    /// be used to scroll an individual WebRender scroll frame if the operation
-    /// actually changed an offset.
-    fn scroll(
-        &mut self,
-        scroll_location: ScrollLocation,
-        context: ScrollType,
-    ) -> Option<(ExternalScrollId, LayoutVector2D)> {
-        let SpatialTreeNodeInfo::Scroll(ref mut info) = self.info else {
-            return None;
-        };
-
-        info.scroll_to_webrender_location(scroll_location, context)
-            .map(|location| (info.external_id, location))
-    }
-
     pub fn debug_print(&self, print_tree: &mut PrintTree, node_index: usize) {
         match &self.info {
             SpatialTreeNodeInfo::ReferenceFrame(info) => {
@@ -578,23 +611,34 @@ impl ScrollTree {
         self.get_node(id).webrender_id()
     }
 
-    pub fn scroll_node_or_ancestor_inner(
+    /// Try one scroll chain, including the viewport. Walk from the hit node to
+    /// the root without growing the stack for deeply nested scroll containers.
+    pub fn scroll_chain(
         &mut self,
-        scroll_node_id: ScrollTreeNodeId,
-        scroll_location: ScrollLocation,
+        external_id: ExternalScrollId,
+        mut location: ScrollLocation,
         context: ScrollType,
-    ) -> Option<(ExternalScrollId, LayoutVector2D)> {
-        let parent = {
-            let node = &mut self.get_node_mut(scroll_node_id);
-            let result = node.scroll(scroll_location, context);
-            if result.is_some() {
-                return result;
+    ) -> ScrollChainResult {
+        let mut next = self.node_with_external_scroll_node_id(external_id);
+        while let Some(id) = next {
+            let node = self.get_node_mut(id);
+            next = node.parent;
+            let SpatialTreeNodeInfo::Scroll(info) = &mut node.info else {
+                continue;
+            };
+            if let Some(offset) = info.scroll_to_webrender_location(location, context) {
+                let scrolled_id = info.external_id;
+                self.invalidate_cached_transforms();
+                return ScrollChainResult::Scrolled(scrolled_id, offset);
             }
-            node.parent
-        };
-
-        parent
-            .and_then(|parent| self.scroll_node_or_ancestor_inner(parent, scroll_location, context))
+            if context.intersects(ScrollType::InputEvents | ScrollType::Touch) {
+                let Some(remaining) = info.overscroll.propagate(location) else {
+                    return ScrollChainResult::Contained;
+                };
+                location = remaining;
+            }
+        }
+        ScrollChainResult::Propagate(location)
     }
 
     fn node_with_external_scroll_node_id(
@@ -641,12 +685,10 @@ impl ScrollTree {
         scroll_location: ScrollLocation,
         context: ScrollType,
     ) -> Option<(ExternalScrollId, LayoutVector2D)> {
-        let scroll_node_id = self.node_with_external_scroll_node_id(external_id)?;
-        let result = self.scroll_node_or_ancestor_inner(scroll_node_id, scroll_location, context);
-        if result.is_some() {
-            self.invalidate_cached_transforms();
+        match self.scroll_chain(external_id, scroll_location, context) {
+            ScrollChainResult::Scrolled(id, offset) => Some((id, offset)),
+            ScrollChainResult::Propagate(_) | ScrollChainResult::Contained => None,
         }
-        result
     }
 
     /// Given an [`ExternalScrollId`] and an offset, update the scroll offset of the scroll node
@@ -1216,6 +1258,7 @@ impl PaintDisplayListInfo {
                     viewport_details.layout_size(),
                 ),
                 scroll_sensitivity: viewport_scroll_sensitivity,
+                overscroll: OverscrollPolicy::default(),
                 touch_action: TouchAction::Auto,
                 snap: None,
                 offset: LayoutVector2D::zero(),

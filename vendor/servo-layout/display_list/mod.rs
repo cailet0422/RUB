@@ -1821,7 +1821,17 @@ impl<'a> BuilderForBoxFragment<'a> {
             .effective_overflow(self.fragment.base.flags);
         let scrolls_via_user_input =
             |overflow| matches!(overflow, ComputedOverflow::Scroll | ComputedOverflow::Auto);
-        if (scrolls_via_user_input(overflow.x) || scrolls_via_user_input(overflow.y)) &&
+        // A hidden scrollport can contain a wheel or touch gesture even
+        // without any scrollable overflow. Keep it in hit testing without
+        // enabling user scrolling on its script-only axes.
+        let contains_overscroll = overflow.x == ComputedOverflow::Hidden &&
+            overflow.y == ComputedOverflow::Hidden &&
+            builder.paint_info.scroll_tree
+                .container_scroll_info(self.fragment.generated_scroll_tree_node_id(), false)
+                .is_some_and(|info| info.overscroll.contain_x || info.overscroll.contain_y);
+        if (scrolls_via_user_input(overflow.x) ||
+            scrolls_via_user_input(overflow.y) ||
+            contains_overscroll) &&
             self.fragment.style().get_inherited_ui().pointer_events !=
                 style::computed_values::pointer_events::T::None
         {

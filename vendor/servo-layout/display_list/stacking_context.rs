@@ -11,7 +11,7 @@ use embedder_traits::ViewportDetails;
 use euclid::{Point2D, Rect, SideOffsets2D, Size2D};
 use malloc_size_of_derive::MallocSizeOf;
 use paint_api::display_list::{
-    AxesScrollSensitivity, PaintDisplayListInfo, ReferenceFrameNodeInfo, ScrollType,
+    AxesScrollSensitivity, OverscrollPolicy, PaintDisplayListInfo, ReferenceFrameNodeInfo, ScrollType,
     ScrollableNodeInfo, SpatialTreeNodeInfo, StickyNodeInfo, TouchAction,
 };
 use paint_api::scroll_snap::SnapContainer;
@@ -302,7 +302,9 @@ impl StackingContextTree {
             if let SpatialTreeNodeInfo::Scroll(info) = &mut stacking_context_tree
                 .paint_info.scroll_tree.get_node_mut(root_scroll_node_id).info
             {
-                info.snap = SnapContainer::new(&root_box_fragment.style(), info.clip_rect);
+                let style = root_box_fragment.style();
+                info.snap = SnapContainer::new(&style, info.clip_rect);
+                info.overscroll = OverscrollPolicy::new(&style, info.scroll_sensitivity);
             }
             root_box_fragment.build_stacking_context_tree(
                 &mut stacking_context_tree,
@@ -360,7 +362,7 @@ impl StackingContextTree {
         clip_rect: LayoutRect,
         scroll_sensitivity: AxesScrollSensitivity,
         touch_action: TouchAction,
-        snap: Option<Box<SnapContainer>>,
+        style: &ComputedValues,
     ) -> ScrollTreeNodeId {
         self.paint_info.scroll_tree.add_scroll_tree_node(
             Some(parent_scroll_node_id),
@@ -370,7 +372,8 @@ impl StackingContextTree {
                 clip_rect,
                 scroll_sensitivity,
                 touch_action,
-                snap,
+                overscroll: OverscrollPolicy::new(style, scroll_sensitivity),
+                snap: SnapContainer::new(style, clip_rect),
                 offset: LayoutVector2D::zero(),
                 offset_changed: Cell::new(false),
             }),
@@ -1264,7 +1267,7 @@ impl BoxFragmentWithStyle<'_> {
             scroll_frame_rect,
             sensitivity,
             touch_action,
-            SnapContainer::new(style, scroll_frame_rect),
+            style,
         );
 
         Some(OverflowFrameData {

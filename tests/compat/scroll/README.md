@@ -1,4 +1,4 @@
-# Scroll snap checks
+# Scroll input and snap checks
 
 From the repository root, run the fixture in a fresh Xvfb session with the same
 dependencies as the other Linux compatibility checks. The runner uses the shared
@@ -22,6 +22,27 @@ writing mode at both automatic and fixed widths, focus among initially
 aligned cards, conflicting two-axis targets and alignment inside oversized
 areas. It also checks two horizontal cards in a vertical panel and a chain
 of 32 alternating writing modes before and after resizing a child.
+
+## Overscroll boundaries
+
+Run `--chain` separately to check 54 assertions using real wheel input and
+the Space key. Each input must reach its intended target as a trusted event.
+The fixture also verifies which box actually moves. Cases cover the local
+range and the boundary, physical and logical axes, style changes, short
+pages, nested scrollports, a child browsing context, and boxes with hidden
+or absent overflow. Scripted scrolling is checked separately.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --chain --json /tmp/rub-chain.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --chain --json /tmp/chromium-chain.json
+```
+
+The compositor tests in `vendor/servo-paint-api/tests/compositor.rs` cover
+touch input, diagonal deltas and restricted axes across multiple levels.
+Servo has no local edge glow or bounce, so `chain` and `auto` allow the same
+ancestor movement, while `contain` and `none` both prevent it.
+
+## Pinned scroll snap tests
 
 The pinned WPT runner can exercise the wider snap suite. Pass the matching WPT
 checkout or the existing verified fixture database as `--root`.

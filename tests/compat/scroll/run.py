@@ -3,8 +3,10 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import queue
+import subprocess
 import sys
 import threading
 
@@ -20,7 +22,7 @@ class Site(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/":
             return self.send_error(404)
-        page = (HERE / "index.html").read_bytes()
+        page = (HERE / self.server.page).read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -43,7 +45,7 @@ class Site(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def inspect(browser, messages):
+def inspect(browser, messages, chain):
 
     def capture():
         browser.alive()
@@ -61,6 +63,23 @@ def inspect(browser, messages):
     if path != "/ready":
         raise RuntimeError(data)
     x, y = wait_until(marker, "the wheel scroller")
+    if chain:
+        count = 0
+        while path == "/ready":
+            if data not in ("wheel", "space") or count >= 40:
+                raise RuntimeError(data)
+            # Move on every step, including between two consecutive wheel events.
+            pointer(browser, x + 65 + count, y + 75, wheel=data == "wheel")
+            if data == "space":
+                if os.name == "nt":
+                    browser.key("space")
+                else:
+                    subprocess.run(["xdotool", "key", "space"], timeout=5, check=True)
+            count += 1
+            path, data = messages.get(timeout=20)
+        if path != "/results" or not isinstance(data, list) or not data:
+            raise RuntimeError(data)
+        return data
     pointer(browser, x + 70, y + 60, wheel=True)
     path, cases = messages.get(timeout=30)
     if path != "/results" or not isinstance(cases, list) or not cases:
@@ -77,18 +96,21 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("--chromium", action="store_true")
     parser.add_argument("--json", type=Path)
-    parser.add_argument("--extended", action="store_true", help="also check resnap events and competing targets")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--extended", action="store_true", help="also check resnap events and competing targets")
+    modes.add_argument("--chain", action="store_true", help="test overscroll with wheel and keyboard input")
     args = parser.parse_args()
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"
+        server.page = "chain.html" if args.chain else "index.html"
         server.messages = queue.Queue()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
             url = server.origin + ("/#extended" if args.extended else "/")
             with launch(args.binary, url, chromium=args.chromium) as browser:
-                cases = inspect(browser, server.messages)
+                cases = inspect(browser, server.messages, args.chain)
         finally:
             server.shutdown()
             worker.join()

@@ -6,8 +6,8 @@ use std::cell::Cell;
 
 use euclid::Size2D;
 use paint_api::display_list::{
-    AxesScrollSensitivity, ScrollTree, ScrollType, ScrollableNodeInfo, SpatialTreeNodeInfo,
-    TouchAction,
+    AxesScrollSensitivity, OverscrollPolicy, ScrollChainResult, ScrollTree, ScrollType,
+    ScrollableNodeInfo, SpatialTreeNodeInfo, TouchAction,
 };
 use servo_base::id::ScrollTreeNodeId;
 use webrender_api::units::LayoutVector2D;
@@ -36,6 +36,7 @@ fn add_mock_scroll_node(tree: &mut ScrollTree) -> (ScrollTreeNodeId, ExternalScr
                 y: ScrollType::Script | ScrollType::InputEvents,
             },
             touch_action: TouchAction::Auto,
+            overscroll: OverscrollPolicy::default(),
             snap: None,
             offset: LayoutVector2D::zero(),
             offset_changed: Cell::new(false),
@@ -105,6 +106,7 @@ fn test_scroll_tree_simple_scroll_chaining() {
                 y: ScrollType::Script | ScrollType::InputEvents,
             },
             touch_action: TouchAction::Auto,
+            overscroll: OverscrollPolicy::default(),
             snap: None,
             offset: LayoutVector2D::zero(),
             offset_changed: Cell::new(false),
@@ -181,6 +183,63 @@ fn test_scroll_tree_chain_when_at_extent() {
         scroll_tree.get_node(parent_id).offset(),
         Some(expected_offset)
     );
+}
+
+#[test]
+fn test_overscroll_filters_input_after_local_scrolling() {
+    let mut tree = ScrollTree::default();
+    let (_, parent) = add_mock_scroll_node(&mut tree);
+    let (id, child) = add_mock_scroll_node(&mut tree);
+    let SpatialTreeNodeInfo::Scroll(info) = &mut tree.get_node_mut(id).info else {
+        unreachable!()
+    };
+    info.overscroll.contain_y = true;
+    info.scroll_sensitivity.y |= ScrollType::Touch;
+    assert!(matches!(
+        tree.scroll_chain(child, ScrollLocation::End, ScrollType::Touch),
+        ScrollChainResult::Scrolled(actual, _) if actual == child
+    ));
+    assert!(matches!(
+        tree.scroll_chain(child, ScrollLocation::End, ScrollType::Touch),
+        ScrollChainResult::Contained
+    ));
+    // The child's x offset is already at its starting boundary.
+    let delta = ScrollLocation::Delta(LayoutVector2D::new(-20., 30.));
+    assert!(matches!(
+        tree.scroll_chain(child, delta, ScrollType::InputEvents),
+        ScrollChainResult::Propagate(rest) if matches!(
+            rest, ScrollLocation::Delta(v) if v == LayoutVector2D::new(-20., 0.)
+        )
+    ));
+    assert_eq!(tree.scroll_offset(parent), Some(LayoutVector2D::zero()));
+    // Script-originated movement is not an overscroll boundary action.
+    assert!(matches!(
+        tree.scroll_chain(child, delta, ScrollType::Script),
+        ScrollChainResult::Scrolled(actual, offset)
+            if actual == parent && offset == LayoutVector2D::new(0., 30.)
+    ));
+}
+
+#[test]
+fn test_overscroll_chain_accumulates_axis_restrictions() {
+    let mut tree = ScrollTree::default();
+    let (_, ancestor) = add_mock_scroll_node(&mut tree);
+    let mut leaf = ancestor;
+    for contain_x in [true, false] {
+        let (id, external_id) = add_mock_scroll_node(&mut tree);
+        let SpatialTreeNodeInfo::Scroll(info) = &mut tree.get_node_mut(id).info else {
+            unreachable!()
+        };
+        info.content_rect = info.clip_rect;
+        info.overscroll = OverscrollPolicy { contain_x, contain_y: !contain_x };
+        leaf = external_id;
+    }
+    let delta = ScrollLocation::Delta(LayoutVector2D::new(20., 30.));
+    assert!(matches!(
+        tree.scroll_chain(leaf, delta, ScrollType::InputEvents),
+        ScrollChainResult::Contained
+    ));
+    assert_eq!(tree.scroll_offset(ancestor), Some(LayoutVector2D::zero()));
 }
 
 #[test]

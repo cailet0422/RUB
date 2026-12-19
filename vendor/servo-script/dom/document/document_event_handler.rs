@@ -19,7 +19,7 @@ use embedder_traits::{
 use embedder_traits::{
     GamepadEvent as EmbedderGamepadEvent, GamepadSupportedHapticEffects, GamepadUpdateType,
 };
-use euclid::{Point2D, Vector2D};
+use euclid::Point2D;
 use html5ever::local_name;
 use js::context::{JSContext, NoGC};
 use keyboard_types::{
@@ -83,7 +83,7 @@ use crate::dom::types::{
     HTMLElement, HTMLImageElement, HTMLLabelElement, MouseEvent, Touch, TouchEvent, TouchList,
     WheelEvent, Window,
 };
-use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollRequirement, ScrollingBoxAxis};
+use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollRequirement};
 use crate::dom::window::windowproxy::WindowOpenType;
 use crate::drag::drag_gesture::DragGesture;
 use crate::navigation::navigate;
@@ -2522,11 +2522,6 @@ impl DocumentEventHandler {
     }
 
     pub(crate) fn do_keyboard_scroll(&self, cx: &mut JSContext, scroll: KeyboardScroll) {
-        let scroll_axis = match scroll {
-            KeyboardScroll::Left | KeyboardScroll::Right => ScrollingBoxAxis::X,
-            _ => ScrollingBoxAxis::Y,
-        };
-
         let document = self.window.Document();
         let mut scrolling_box = document
             .focus_handler()
@@ -2538,90 +2533,33 @@ impl DocumentEventHandler {
                 document.viewport_scrolling_box(cx, ScrollContainerQueryFlags::Inclusive)
             });
 
-        while !scrolling_box.can_keyboard_scroll_in_axis(cx, scroll_axis) {
-            // Always fall back to trying to scroll the entire document.
+        loop {
+            if scrolling_box.try_keyboard_scroll(cx, scroll) {
+                return;
+            }
             if scrolling_box.is_viewport() {
                 break;
             }
-            let parent = scrolling_box.parent(cx).unwrap_or_else(|| {
+            scrolling_box = scrolling_box.parent(cx).unwrap_or_else(|| {
                 document.viewport_scrolling_box(cx, ScrollContainerQueryFlags::Inclusive)
             });
-            scrolling_box = parent;
         }
 
-        let calculate_current_scroll_offset_and_delta = |cx: &mut JSContext| {
-            const LINE_HEIGHT: f32 = 76.0;
-            const LINE_WIDTH: f32 = 76.0;
-
-            let current_scroll_offset = scrolling_box.scroll_position(cx);
-            (
-                current_scroll_offset,
-                match scroll {
-                    KeyboardScroll::Home => Vector2D::new(0.0, -current_scroll_offset.y),
-                    KeyboardScroll::End => Vector2D::new(
-                        0.0,
-                        -current_scroll_offset.y + scrolling_box.content_size(cx).height -
-                            scrolling_box.size(cx).height,
-                    ),
-                    KeyboardScroll::PageDown => {
-                        Vector2D::new(0.0, scrolling_box.size(cx).height - 2.0 * LINE_HEIGHT)
-                    },
-                    KeyboardScroll::PageUp => {
-                        Vector2D::new(0.0, 2.0 * LINE_HEIGHT - scrolling_box.size(cx).height)
-                    },
-                    KeyboardScroll::Up => Vector2D::new(0.0, -LINE_HEIGHT),
-                    KeyboardScroll::Down => Vector2D::new(0.0, LINE_HEIGHT),
-                    KeyboardScroll::Left => Vector2D::new(-LINE_WIDTH, 0.0),
-                    KeyboardScroll::Right => Vector2D::new(LINE_WIDTH, 0.0),
-                },
-            )
-        };
-
-        // If trying to scroll the viewport of this `Window` and this is the root `Document`
-        // of the `WebView`, then send the srolling operation to the renderer, so that it
-        // can properly pan any pinch zoom viewport.
-        let parent_pipeline = self.window.parent_info();
-        if scrolling_box.is_viewport() && parent_pipeline.is_none() {
-            let (_, delta) = calculate_current_scroll_offset_and_delta(cx);
-            self.window
-                .paint_api()
-                .scroll_viewport_by_delta(self.window.webview_id(), delta);
+        // Only an unconsumed scroll may chain out of this browsing context.
+        let window_proxy = document.window().window_proxy();
+        if let Some(iframe) = window_proxy.frame_element() {
+            // A local iframe can synchronously chain to its embedding document.
+            let iframe_window = iframe.owner_window();
+            let mut realm = enter_auto_realm(cx, &*iframe_window);
+            iframe_window
+                .Document()
+                .event_handler()
+                .do_keyboard_scroll(&mut realm, scroll);
+        } else if let Some(parent_pipeline) = self.window.parent_info() {
+            document.window().send_to_constellation(
+                ScriptToConstellationMessage::ForwardKeyboardScroll(parent_pipeline, scroll),
+            );
         }
-
-        // If this is the viewport and we cannot scroll, try to ask a parent viewport to scroll,
-        // if we are inside an `<iframe>`.
-        if !scrolling_box.can_keyboard_scroll_in_axis(cx, scroll_axis) {
-            assert!(scrolling_box.is_viewport());
-
-            let window_proxy = document.window().window_proxy();
-            if let Some(iframe) = window_proxy.frame_element() {
-                // When the `<iframe>` is local (in this ScriptThread), we can
-                // synchronously chain up the keyboard scrolling event.
-                let iframe_window = iframe.owner_window();
-                let mut realm = enter_auto_realm(cx, &*iframe_window);
-                let cx = &mut realm;
-                iframe_window
-                    .Document()
-                    .event_handler()
-                    .do_keyboard_scroll(cx, scroll);
-            } else if let Some(parent_pipeline) = parent_pipeline {
-                // Otherwise, if we have a parent (presumably from a different origin)
-                // asynchronously ask the Constellation to forward the event to the parent
-                // pipeline, if we have one.
-                document.window().send_to_constellation(
-                    ScriptToConstellationMessage::ForwardKeyboardScroll(parent_pipeline, scroll),
-                );
-            };
-            return;
-        }
-
-        let (current_scroll_offset, delta) = calculate_current_scroll_offset_and_delta(cx);
-        use paint_api::scroll_snap::ScrollIntent;
-        let intent = match scroll {
-            KeyboardScroll::Home | KeyboardScroll::End => ScrollIntent::Absolute,
-            _ => ScrollIntent::Relative,
-        };
-        scrolling_box.scroll_to(cx, delta + current_scroll_offset, ScrollBehavior::Auto, intent);
     }
 
     /// Get or create a pointer ID for the given touch identifier.

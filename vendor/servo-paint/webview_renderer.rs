@@ -15,7 +15,7 @@ use embedder_traits::{
 use euclid::{Box2D, Rect, Scale, Size2D, Vector2D};
 use log::{debug, warn};
 use malloc_size_of::MallocSizeOf;
-use paint_api::display_list::ScrollType;
+use paint_api::display_list::{ScrollChainResult, ScrollType};
 use paint_api::viewport_description::{
     DEFAULT_PAGE_ZOOM, MAX_PAGE_ZOOM, MIN_PAGE_ZOOM, ViewportDescription,
 };
@@ -915,7 +915,7 @@ impl WebViewRenderer {
         scroll: Scroll,
         scroll_type: ScrollType,
     ) -> Option<ScrollResult> {
-        let scroll_location = match scroll {
+        let mut scroll_location = match scroll {
             Scroll::Delta(delta) => {
                 let device_pixels_per_page = self.device_pixels_per_page_pixel();
                 let calculate_delta =
@@ -941,26 +941,29 @@ impl WebViewRenderer {
             if previous_pipeline_id.replace(hit_test_result.pipeline_id) !=
                 Some(hit_test_result.pipeline_id)
             {
-                let scroll_result = pipeline_details.scroll_tree.scroll_node_or_ancestor(
+                let result = pipeline_details.scroll_tree.scroll_chain(
                     hit_test_result.external_scroll_id,
                     scroll_location,
                     scroll_type,
                 );
-                if let Some((external_scroll_id, offset)) = scroll_result {
-                    // We would like to cache the hit test for the node that that actually scrolls
-                    // while panning, which we don't know until right now (as some nodes
-                    // might be at the end of their scroll area). In particular, directionality of
-                    // scroll matters. That's why this is done here and not as soon as the touch
-                    // starts.
-                    self.touch_handler.set_hit_test_result_cache_value(
-                        hit_test_result.clone(),
-                        self.device_pixels_per_page_pixel(),
-                    );
-                    return Some(ScrollResult {
-                        hit_test_result,
-                        external_scroll_id,
-                        offset,
-                    });
+                match result {
+                    ScrollChainResult::Contained => return None,
+                    ScrollChainResult::Propagate(remaining) => {
+                        scroll_location = remaining;
+                    },
+                    ScrollChainResult::Scrolled(external_scroll_id, offset) => {
+                        // The panning target depends on the initial direction.
+                        // Cache it only once a node has actually moved.
+                        self.touch_handler.set_hit_test_result_cache_value(
+                            hit_test_result.clone(),
+                            self.device_pixels_per_page_pixel(),
+                        );
+                        return Some(ScrollResult {
+                            hit_test_result,
+                            external_scroll_id,
+                            offset,
+                        });
+                    },
                 }
             }
         }
