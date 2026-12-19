@@ -14,11 +14,19 @@ trap 'rm -rf -- "$work"' EXIT
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || { echo "Expected a numbered beta" >&2; exit 1; }
 deb_version=${version/-beta./~beta.}
 name="RUB-v$version-portable-linux-x64.tar.gz"
-deb="rub_${deb_version}_amd64.deb"
+# Use the release tag in the asset name and Debian prerelease ordering in control.
+deb="rub_${version}_amd64.deb"
 updater=rub-beta-linux-x64
 install -m 755 "$binary" "$work/$updater"
 
 # Keep the MPL source notice and the source revision with each distribution.
+# Container checkouts can have a different owner, so Git may decline to
+# inspect checkout metadata. Actions already supplies the exact push SHA.
+revision=${GITHUB_SHA:-$(git rev-parse --verify HEAD 2>/dev/null || :)}
+if [[ ${GITHUB_ACTIONS:-} == true || -n $revision ]]; then
+  [[ $revision =~ ^[[:xdigit:]]{40}$ ]] || { echo "Expected a full source revision" >&2; exit 1; }
+fi
+source_url="https://github.com/cailet0422/RUB/tree/$revision"
 install_docs() {
   local dest=$1
   mkdir -p "$dest"
@@ -28,8 +36,8 @@ install_docs() {
   mkdir -p "$dest/docs/benchmarks"
   install -m 644 docs/benchmarks/*.json "$dest/docs/benchmarks/"
   install -m 644 vendor/servo-paint/LICENSE "$dest/MPL-2.0.txt"
-  if git rev-parse --verify HEAD > /dev/null 2>&1; then
-    printf 'https://github.com/cailet0422/RUB/tree/%s\n' "$(git rev-parse HEAD)" > "$dest/SOURCE.txt"
+  if [[ -n $revision ]]; then
+    printf '%s\n' "$source_url" > "$dest/SOURCE.txt"
   fi
 }
 portable="$work/portable/RUB"
@@ -54,6 +62,13 @@ sed -e "s/@VERSION@/$deb_version/" -e "s/@SIZE@/$size/" packaging/linux/control 
 install -m 755 packaging/linux/postinst "$root/DEBIAN/postinst"
 install -m 755 packaging/linux/postrm "$root/DEBIAN/postrm"
 dpkg-deb -Zxz -z4 --root-owner-group --build "$root" "$work/$deb"
+[[ $(dpkg-deb -f "$work/$deb" Version) == "$deb_version" ]]
+if [[ -n $revision ]]; then
+  [[ $(tar -xOzf "$work/$name" RUB/SOURCE.txt) == "$source_url" ]]
+  [[ $(dpkg-deb --fsys-tarfile "$work/$deb" | tar -xOf - ./usr/share/doc/rub/SOURCE.txt) == "$source_url" ]]
+fi
+tar -xOzf "$work/$name" RUB/rub | cmp - "$work/$updater"
+dpkg-deb --fsys-tarfile "$work/$deb" | tar -xOf - ./opt/RUB/rub | cmp - "$work/$updater"
 (cd "$work" && sha256sum "$updater" "$name" "$deb" > SHA256SUMS-linux.txt)
 mv -- "$work/$updater" "$work/$name" "$work/$deb" "$work/SHA256SUMS-linux.txt" "$out/"
 (cd "$out" && sha256sum -c SHA256SUMS-linux.txt)

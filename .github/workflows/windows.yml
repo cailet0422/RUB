@@ -34,7 +34,7 @@ jobs:
       - name: Install pinned GStreamer MSVC packages
         shell: pwsh
         run: ./packaging/windows/ci-gstreamer.ps1
-      - name: Build, check dynamic libraries and test
+      - name: Build, pack and verify stable ↔ beta updates
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -48,18 +48,22 @@ jobs:
           ./packaging/windows/build.ps1 -RunTests
           cargo test --release --locked network_policy::win::loopback_pac_resolves_explicit_routes -- --exact --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw "Local Windows PAC test failed" }
+          ./packaging/windows/bundle.ps1
+          # Exercise both swap directions against the published stable binary.
+          $env:RUB_TEST_STABLE_EXE = Join-Path $env:RUNNER_TEMP 'rub-stable.exe'
+          $env:RUB_TEST_STABLE_VERSION = "0.4.7"
+          $env:RUB_TEST_STABLE_SHA256 = "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa"
+          Invoke-WebRequest -Uri 'https://github.com/cailet0422/RUB/releases/download/v0.4.7/rub.exe' -OutFile $env:RUB_TEST_STABLE_EXE
+          $env:RUB_TEST_BETA_EXE = (Resolve-Path target/release/rub-beta.exe).Path
+          $env:RUB_TEST_BETA_VERSION = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $env:RUB_TEST_BETA_SHA256 = (Get-FileHash $env:RUB_TEST_BETA_EXE -Algorithm SHA256).Hash.ToLowerInvariant()
+          cargo test --locked --release verified_release_binaries_roundtrip -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Updater round trip failed" }
       - name: Verify MSVC software decoders
         shell: pwsh
         run: |
           $env:PATH = "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64\bin;$env:PATH"
           python -B packaging/media/verify_runtime.py target/release/rub.exe --expect-version 1.26.11
-      - name: Pack and verify isolated launcher
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $root = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          & "$root\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-          ./packaging/windows/bundle.ps1
       - name: Exercise the packaged Windows desktop browser
         shell: pwsh
         run: |
@@ -87,3 +91,7 @@ jobs:
             dist/*.zip
             dist/*.exe
             dist/SHA256SUMS-windows.txt
+
+  memory:
+    needs: windows
+    uses: ./.github/workflows/windows-memory.yml

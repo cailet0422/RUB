@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/linux.yml'
       - 'packaging/linux/**'
+      - 'Cargo.toml'
   workflow_dispatch:
 
 permissions:
@@ -56,6 +57,21 @@ jobs:
           done
       - name: Run desktop tests and measure the process tree
         run: bash packaging/linux/smoke.sh
+      - name: Verify updater swaps against the published v0.4.7 stable binary
+        run: |
+          # Install the legacy runtime only after the beta's standalone tests.
+          apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0
+          export RUB_TEST_STABLE_EXE="$RUNNER_TEMP/rub-stable"
+          export RUB_TEST_STABLE_VERSION=0.4.7
+          export RUB_TEST_STABLE_SHA256=752da755c0a27f564c99fbefb93832581f4e74ed508a343390dea5a77ab6cc62
+          curl --proto '=https' -fsSL --retry 3 -o "$RUB_TEST_STABLE_EXE" \
+            https://github.com/cailet0422/RUB/releases/download/v0.4.7/rub-linux-x64
+          chmod u+x "$RUB_TEST_STABLE_EXE"
+          export RUB_TEST_BETA_EXE="$PWD/target/release/rub"
+          RUB_TEST_BETA_VERSION=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+          RUB_TEST_BETA_SHA256=$(sha256sum "$RUB_TEST_BETA_EXE" | cut -d' ' -f1)
+          export RUB_TEST_BETA_VERSION RUB_TEST_BETA_SHA256
+          cargo test --locked --release verified_release_binaries_roundtrip -- --ignored --nocapture
       - name: Check the updater asset, portable archive and Debian package
         run: bash packaging/linux/package.sh
       - uses: actions/upload-artifact@v4
