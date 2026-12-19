@@ -76,7 +76,8 @@ def capture_window():
 
 
 class Browser:
-    def __init__(self, job, env):
+    def __init__(self, job, env, engine="rub-engine.exe"):
+        self.engine = engine
         self.job = job
         self.env = env
 
@@ -88,8 +89,12 @@ class Browser:
                 pid = win32process.GetWindowThreadProcessId(hwnd)[1]
                 if pid in pids:
                     w, h = win32gui.GetClientRect(hwnd)[2:]
-                    if w > 600 and h > 400 and psutil.Process(pid).name().lower() == "rub-engine.exe":
-                        windows.append((w*h, hwnd, pid))
+                    if w > 600 and h > 400:
+                        try:
+                            if psutil.Process(pid).name().lower() == self.engine:
+                                windows.append((w*h, hwnd, pid))
+                        except psutil.NoSuchProcess:
+                            pass
             return True
         win32gui.EnumWindows(visit, None)
         return max(windows)[1:] if windows else None
@@ -153,7 +158,7 @@ class Browser:
 def launch(binary, url, *, chromium=False):
     global active
     parsed = urlsplit(url)
-    if (chromium or parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port
+    if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port
             or parsed.username or parsed.password or active is not None):
         raise ValueError("Expected one test on loopback")
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -167,10 +172,19 @@ def launch(binary, url, *, chromium=False):
         Path(env["LOCALAPPDATA"]).mkdir(exist_ok=True)
         for key in ("RUB_UI_DIR","RUB_FAKE_VERSION","RUB_UPDATE_TEST","GH_TOKEN","GITHUB_TOKEN"):
             env.pop(key,None)
-        with jobs.session("rub-engine.exe") as job:
-            browser = Browser(job, env)
-            jobs.launch(job, Path(binary).resolve(strict=True), [url], env, root)
-            browser.window, browser.pid = wait_until(browser.first_window, "packaged RUB engine", 70)
+        binary = Path(binary).resolve(strict=True)
+        engine = "rub-engine.exe"
+        options = [url]
+        if chromium:
+            from harness import chromium_options
+            engine = binary.name.lower()
+            if engine not in ("chrome.exe", "chromium.exe"):
+                raise ValueError("Expected a Chromium test binary")
+            options = chromium_options(profile, url)
+        with jobs.session(engine) as job:
+            browser = Browser(job, env, engine)
+            jobs.launch(job, binary, options, env, root)
+            browser.window, browser.pid = wait_until(browser.first_window, engine, 70)
             active = browser
             try:
                 yield browser

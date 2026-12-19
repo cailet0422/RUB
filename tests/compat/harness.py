@@ -78,6 +78,24 @@ def temporary_profile():
                 time.sleep(.05 * (2 ** retry))
 
 
+def chromium_options(profile, url):
+    """Use one isolated app window with matching browser flags on both systems."""
+    # Use the regular Chromium sandbox, with no extensions, account or saved state.
+    options = [
+        f"--user-data-dir={profile / 'chromium'}",
+        "--no-first-run", "--no-default-browser-check", "--disable-default-apps",
+        "--disable-sync", "--disable-background-networking", "--disable-extensions",
+        "--disable-component-update", "--disable-features=Translate,MediaRouter",
+        "--password-store=basic", "--mute-audio",
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+        "--window-position=0,0", "--window-size=1280,820", "--force-device-scale-factor=1",
+        f"--app={url}",
+    ]
+    if os.name != "nt":
+        options[1:1] = ["--ozone-platform=x11", "--disable-dev-shm-usage"]
+    return options
+
+
 @contextlib.contextmanager
 def launch(binary, url, *, chromium=False):
     """Call isolated_display(parser) first, even for screenshot-free cases."""
@@ -96,17 +114,7 @@ def launch(binary, url, *, chromium=False):
         browser = Browser(args, profile, None)
         browser.env.update(GST_AUDIO_SINK="fakesink", RUB_MUTE_AUDIO="1", GSETTINGS_BACKEND="memory")
         if chromium:
-            # Use the regular Chromium sandbox, with no extensions, account or saved state.
-            options = [
-                f"--user-data-dir={profile / 'chromium'}", "--ozone-platform=x11",
-                "--no-first-run", "--no-default-browser-check", "--disable-default-apps",
-                "--disable-sync", "--disable-background-networking", "--disable-extensions",
-                "--disable-component-update", "--disable-features=Translate,MediaRouter",
-                "--password-store=basic", "--mute-audio", "--disable-dev-shm-usage",
-                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                "--window-position=0,0", "--window-size=1280,820", "--force-device-scale-factor=1",
-                f"--app={url}",
-            ]
+            options = chromium_options(profile, url)
         else:
             options = [url]
         with browser.running(*options):

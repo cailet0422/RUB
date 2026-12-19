@@ -62,3 +62,12 @@ python3 -B tests/compat/wpt/test_report.py
 * 화면 일치율은 `matched`를 `pairedReferences`로 나눕니다. 모든 브라우저에서 참조 화면을 판정할 수 있었던 페이지만 셉니다.
 * `withoutRequestOrRunErrors`는 어느 한 환경에서라도 요청 누락이나 실행 오류가 있었던 페이지 전체를 제외합니다. `total`에는 오류가 발생하기 전에 수집한 검사도 포함합니다.
 * 페이지마다 검사 수가 다릅니다. 검사와 화면 쌍의 통과율은 따로 읽고, 선택한 목록 밖의 기능까지 일반화하지 않습니다.
+
+On a disposable GitHub-hosted Windows runner, the same `--chromium` option
+accepts the Chrome for Testing `chrome.exe` or `chromium.exe`. Pin its version
+and verify the archive and executable hashes before launching it. Use the
+same suite file, input snapshot and capture mode on each side. Both window
+adapters use a fresh profile, restrict name resolution for the comparison
+browser to loopback and track only processes belonging to their test job.
+The Windows adapter requires the desktop and dependencies from the Windows
+rendering job. No desktop resizing is attempted on a personal machine.
