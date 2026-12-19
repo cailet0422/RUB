@@ -164,34 +164,20 @@ impl HTMLFormElement {
         )
     }
 
+    fn is_named_control(child: &Element) -> bool {
+        child.downcast::<HTMLElement>().is_some_and(HTMLElement::is_listed_element) &&
+            !child.downcast::<HTMLInputElement>()
+                .is_some_and(|input| matches!(*input.input_type(), InputType::Image(_)))
+    }
+
     fn filter_for_radio_list(mode: RadioListMode, child: &Element, name: &Atom) -> bool {
-        if let Some(child) = child.downcast::<Element>() {
-            match mode {
-                RadioListMode::ControlsExceptImageInputs => {
-                    if child
-                        .downcast::<HTMLElement>()
-                        .is_some_and(|c| c.is_listed_element()) &&
-                        (child.get_id().is_some_and(|i| i == *name) ||
-                            child.get_name().is_some_and(|n| n == *name))
-                    {
-                        if let Some(inp) = child.downcast::<HTMLInputElement>() {
-                            // input, only return it if it's not image-button state
-                            return !matches!(*inp.input_type(), InputType::Image(_));
-                        } else {
-                            // control, but not an input
-                            return true;
-                        }
-                    }
-                    return false;
-                },
-                RadioListMode::Images => {
-                    return child.is::<HTMLImageElement>() &&
-                        (child.get_id().is_some_and(|i| i == *name) ||
-                            child.get_name().is_some_and(|n| n == *name));
-                },
-            }
+        if child.get_id().as_ref() != Some(name) && child.get_name().as_ref() != Some(name) {
+            return false;
         }
-        false
+        match mode {
+            RadioListMode::ControlsExceptImageInputs => Self::is_named_control(child),
+            RadioListMode::Images => child.is::<HTMLImageElement>(),
+        }
     }
 
     pub(crate) fn nth_for_radio_list<'a>(
@@ -499,6 +485,21 @@ impl HTMLFormElementMethods<crate::DomTypeHolder> for HTMLFormElement {
     /// <https://html.spec.whatwg.org/multipage/#the-form-element%3Adetermine-the-value-of-a-named-property>
     fn NamedGetter(&self, cx: &mut JSContext, name: DOMString) -> Option<RadioNodeListOrElement> {
         let name = Atom::from(name);
+        let past = || {
+            self.past_names_map.borrow().get(&name).map(|entry| {
+                RadioNodeListOrElement::Element(DomRoot::from_ref(&*entry.0))
+            })
+        };
+
+        // The document indexes cover connected, light-tree controls. Most
+        // prototype reads (e.g. form.appendChild) cannot match a current name.
+        let node = self.upcast::<Node>();
+        if node.is_in_a_document_tree() &&
+            !node.is_in_a_shadow_tree() &&
+            !node.owner_document_unrooted(cx.no_gc()).has_element_with_id_or_name(&name)
+        {
+            return past();
+        }
 
         // Steps 1–2. Inspect at most two matches. Do not construct any DOM
         // lists on misses or singletons, including ordinary prototype lookups.
@@ -515,9 +516,7 @@ impl HTMLFormElementMethods<crate::DomTypeHolder> for HTMLFormElement {
 
         // Step 3.
         let Some((first, multiple, mode)) = found else {
-            return self.past_names_map.borrow().get(&name).map(|entry| {
-                RadioNodeListOrElement::Element(DomRoot::from_ref(&*entry.0))
-            });
+            return past();
         };
 
         // Step 4.
@@ -603,49 +602,22 @@ impl HTMLFormElementMethods<crate::DomTypeHolder> for HTMLFormElement {
 
         let mut sourced_names_vec: Vec<SourcedName> = Vec::new();
 
-        // Step 2
+        // Steps 2–3. Both sources share the same tree order. Image buttons
+        // are not named controls, but associated img elements are candidates.
         for child in self.controls.borrow().iter() {
-            if child
-                .downcast::<HTMLElement>()
-                .is_some_and(|c| c.is_listed_element())
-            {
-                if let Some(id_atom) = child.get_id() {
-                    let entry = SourcedName {
-                        name: id_atom,
-                        element: DomRoot::from_ref(child),
-                        source: SourcedNameSource::Id,
-                    };
-                    sourced_names_vec.push(entry);
-                }
-                if let Some(name_atom) = child.get_name() {
-                    let entry = SourcedName {
-                        name: name_atom,
-                        element: DomRoot::from_ref(child),
-                        source: SourcedNameSource::Name,
-                    };
-                    sourced_names_vec.push(entry);
-                }
+            if !Self::is_named_control(child) && !child.is::<HTMLImageElement>() {
+                continue;
             }
-        }
-
-        // Step 3
-        for child in self.controls.borrow().iter() {
-            if child.is::<HTMLImageElement>() {
-                if let Some(id_atom) = child.get_id() {
-                    let entry = SourcedName {
-                        name: id_atom,
+            for (name, source) in [
+                (child.get_id(), SourcedNameSource::Id),
+                (child.get_name(), SourcedNameSource::Name),
+            ] {
+                if let Some(name) = name {
+                    sourced_names_vec.push(SourcedName {
+                        name,
                         element: DomRoot::from_ref(child),
-                        source: SourcedNameSource::Id,
-                    };
-                    sourced_names_vec.push(entry);
-                }
-                if let Some(name_atom) = child.get_name() {
-                    let entry = SourcedName {
-                        name: name_atom,
-                        element: DomRoot::from_ref(child),
-                        source: SourcedNameSource::Name,
-                    };
-                    sourced_names_vec.push(entry);
+                        source,
+                    });
                 }
             }
         }
@@ -661,53 +633,32 @@ impl HTMLFormElementMethods<crate::DomTypeHolder> for HTMLFormElement {
             sourced_names_vec.push(entry);
         }
 
-        // Step 5
-        // TODO need to sort as per spec.
-        // if a.CompareDocumentPosition(b) returns 0 that means a=b in which case
-        // the remaining part where sorting is to be done by putting entries whose source is id first,
-        // then entries whose source is name, and finally entries whose source is past,
-        // and sorting entries with the same element and source by their age, oldest first.
-
-        // if a.CompareDocumentPosition(b) has set NodeConstants::DOCUMENT_POSITION_FOLLOWING
-        // (this can be checked by bitwise operations) then b would follow a in tree order and
-        // Ordering::Less should be returned in the closure else Ordering::Greater
-
+        // Step 5. Order by tree position, then id, name and past aliases
+        // (oldest first). Detached forms may not have been inserted in order.
         sourced_names_vec.sort_by(|a, b| {
-            if a.element
+            let position = a.element
                 .upcast::<Node>()
-                .CompareDocumentPosition(no_gc, b.element.upcast::<Node>()) ==
-                0
-            {
+                .CompareDocumentPosition(no_gc, b.element.upcast::<Node>());
+            if position == 0 {
                 if a.source.is_past() && b.source.is_past() {
                     b.source.cmp(&a.source)
                 } else {
                     a.source.cmp(&b.source)
                 }
-            } else if a
-                .element
-                .upcast::<Node>()
-                .CompareDocumentPosition(no_gc, b.element.upcast::<Node>()) &
-                NodeConstants::DOCUMENT_POSITION_FOLLOWING ==
-                NodeConstants::DOCUMENT_POSITION_FOLLOWING
-            {
+            } else if position & NodeConstants::DOCUMENT_POSITION_FOLLOWING != 0 {
                 std::cmp::Ordering::Less
             } else {
                 std::cmp::Ordering::Greater
             }
         });
 
-        // Step 6
-        sourced_names_vec.retain(|sn| !sn.name.to_string().is_empty());
-
-        // Step 7-8
-        let mut names_vec: Vec<DOMString> = Vec::new();
-        for elem in sourced_names_vec.iter() {
-            if !names_vec.iter().any(|name| *name == *elem.name) {
-                names_vec.push(TracedDOMString::from(elem.name.clone()).root());
-            }
-        }
-
-        names_vec
+        // Steps 6–8. Keep the first occurrence of each non-empty name.
+        let mut seen = FxHashSet::default();
+        sourced_names_vec
+            .into_iter()
+            .filter(|entry| entry.name != atom!("") && seen.insert(entry.name.clone()))
+            .map(|entry| TracedDOMString::from(entry.name).root())
+            .collect()
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-form-checkvalidity>
@@ -759,17 +710,24 @@ impl HTMLFormElement {
         self.owner_document().encoding()
     }
 
-    pub(crate) fn update_validity(&self, cx: &mut JSContext) {
-        let is_any_invalid = self
-            .controls
-            .borrow()
-            .iter()
-            .any(|control| control.is_invalid(cx, false));
+    /// Called after one control changes, joins the form, or leaves it (None).
+    pub(crate) fn update_validity(&self, cx: &mut JSContext, changed: Option<&Element>) {
+        let form = self.upcast::<Element>();
+        let was_invalid = form.state().contains(ElementState::INVALID);
+        let is_invalid = if changed.is_some_and(|control| control.is_invalid(cx, false)) {
+            true
+        } else if !was_invalid {
+            // Removing a control or updating one that remains valid cannot
+            // make a valid form invalid. Avoid scanning all prior controls.
+            return;
+        } else {
+            self.controls.borrow().iter().any(|control| control.is_invalid(cx, false))
+        };
 
-        self.upcast::<Element>()
-            .set_state(cx.no_gc(), ElementState::VALID, !is_any_invalid);
-        self.upcast::<Element>()
-            .set_state(cx.no_gc(), ElementState::INVALID, is_any_invalid);
+        if is_invalid != was_invalid {
+            form.set_state(cx.no_gc(), ElementState::VALID, !is_invalid);
+            form.set_state(cx.no_gc(), ElementState::INVALID, is_invalid);
+        }
     }
 
     /// [Form submission](https://html.spec.whatwg.org/multipage/#concept-form-submit)
@@ -1474,8 +1432,6 @@ impl HTMLFormElement {
 
     fn add_control<T: ?Sized + FormControl>(&self, cx: &mut JSContext, control: &T) {
         {
-            let root = self.upcast::<Element>().root_element();
-            let root = root.upcast::<Node>();
             let mut controls = self.controls.safe_borrow_mut(cx.no_gc());
 
             // https://html.spec.whatwg.org/multipage/#create-an-element-for-the-token
@@ -1484,13 +1440,26 @@ impl HTMLFormElement {
             // In that case we can't use insert_pre_order, because the position of a element not in
             // the tree can't be compared to anything in the DOM tree.
             let control_element = control.to_element();
-            if control_element.upcast::<Node>().is_in_a_document_tree() {
-                controls.insert_pre_order(control_element, root);
-            } else {
+            let node = control_element.upcast::<Node>();
+            if !node.is_in_a_document_tree() || controls.is_empty() {
                 controls.push(Dom::from_ref(control_element));
+            } else if let Some(previous) = node.GetPreviousSibling() &&
+                !previous.HasChildNodes() &&
+                let Some(previous) = previous.downcast::<Element>() &&
+                let Some(index) = controls.iter().rposition(|item| &**item == &*previous)
+            {
+                // With a leaf sibling there can be no intermediate control.
+                // This also works when later controls have an external owner
+                // association and the new control is not at the end of the list.
+                if controls.get(index + 1).is_none_or(|item| &**item != control_element) {
+                    controls.insert(index + 1, Dom::from_ref(control_element));
+                }
+            } else {
+                let root = self.upcast::<Element>().root_element();
+                controls.insert_pre_order(control_element, root.upcast::<Node>());
             }
         }
-        self.update_validity(cx);
+        self.update_validity(cx, Some(control.to_element()));
     }
 
     fn remove_control<T: ?Sized + FormControl>(&self, cx: &mut JSContext, control: &T) {
@@ -1513,7 +1482,7 @@ impl HTMLFormElement {
             let mut past_names_map = self.past_names_map.safe_borrow_mut(cx.no_gc());
             past_names_map.0.retain(|_k, v| v.0 != control);
         }
-        self.update_validity(cx);
+        self.update_validity(cx, None);
     }
 }
 

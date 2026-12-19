@@ -22,6 +22,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/drag.txt \
   --json /tmp/legacy-drag.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/forms.txt \
+  --json /tmp/legacy-forms.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -39,6 +42,8 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `editing.html` | 폼 소유자가 바뀔 때 자동 대문자화와 자동 교정 설정, 숨김 입력란의 autocomplete 토큰, 한글 섹션 이름, 링크와 이미지의 draggable 기본값, 속성 변경 콜백 |
 | `drag.html` | 스크립트가 만든 DragEvent의 MouseEvent 상속과 신뢰 상태, 이벤트 취소, 호출자가 제공한 DataTransfer의 동일성과 URL 목록 읽기 |
 | `drag-items.html` | 목록에서 항목을 여러 번 읽거나 앞 항목을 지워도 유지되는 객체 동일성, 덮어쓰기와 삭제 뒤 이전 객체의 상태 |
+| `form-state.html` | 외부 입력란과 중첩된 필드의 순서, 이름 가리기와 이전 이름, 이미지 버튼 예외, 폼 소유권 변경, 필수 입력란, 라디오 그룹과 기본 제출 버튼 |
+| `form-benchmark.html` | 폼 안팎에서 요소 1,296개를 연결한 뒤 메서드와 없는 속성을 512번 조회하고 마지막 입력란의 이름과 ID가 열거되는지 확인합니다. `buildMs`, `missesMs`, `keysMs`는 참고용 시간이며 점수에 포함되지 않습니다. |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -50,10 +55,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `drag-wpt.txt`는 [DragEvent 생성자와 DataTransfer](https://html.spec.whatwg.org/multipage/dnd.html#the-dragevent-interface)를 검사합니다. 스크립트가 만든 이벤트는 신뢰 상태가 거짓입니다. 실제 포인터 끌기와 운영체제의 파일 전달은 검사하지 않습니다.
 
+`forms-wpt.txt`는 폼 소유권과 이름, 라디오 그룹, 비활성화된 필드 집합과 사용자 정의 요소의 유효성 검사를 확인합니다. 파일 선택이 필요한 하위 검사와 사용자 정의 요소의 업그레이드 검사는 정적 실행 환경에서 실패할 수 있습니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

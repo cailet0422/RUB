@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Live form access under mixed internal and external control association</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+const tags = ["button", "fieldset", "img", "input", "object", "output", "select", "textarea"];
+const form = document.body.appendChild(document.createElement("form"));
+form.id = "mixed";
+form.autocapitalize = "words";
+const count = 1296;
+let controls = 0;
+let inherited = 0;
+let start = performance.now();
+for (let i = 0; i < count; ++i) {
+  const tag = tags[(i >> 1) % tags.length];
+  const field = document.createElement(tag);
+  field.id = "field-" + i;
+  field.setAttribute("name", "name-" + i);
+  if (i % 2) {
+    field.setAttribute("form", form.id);
+    document.body.appendChild(field);
+  } else {
+    form.appendChild(field);
+  }
+  if (field.form === form) ++controls;
+  if (field.autocapitalize === "words") ++inherited;
+}
+const buildMs = performance.now() - start;
+const length = form.elements.length;
+rows.push(["mixed controls", length === 1134 && inherited === 972 ? 0 : 1,
+  JSON.stringify({count, controls, length, inherited, buildMs})]);
+start = performance.now();
+let correct = 0;
+for (let i = 0; i < 256; ++i) {
+  if (typeof form.submit === "function" && form.unknown === undefined) ++correct;
+}
+const missesMs = performance.now() - start;
+rows.push(["inherited methods and misses", correct === 256 ? 0 : 1,
+  JSON.stringify({correct, missesMs})]);
+start = performance.now();
+const keys = Object.getOwnPropertyNames(form);
+const keysMs = performance.now() - start;
+rows.push(["named keys", keys.includes("field-1295") && keys.includes("name-1295") ? 0 : 1,
+  JSON.stringify({length: keys.length, keysMs})]);
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

@@ -1454,14 +1454,16 @@ impl Document {
         self.forget_unused_named_collection(name);
     }
 
+    /// A negative lookup does not require resolving either index's tree order.
+    pub(crate) fn has_element_with_id_or_name(&self, key: &Atom) -> bool {
+        self.id_map.contains_key(key) || self.name_map.contains_key(key)
+    }
+
     // Keep a live collection stable across changes in tree order. Drop the
     // cache entry once the key can no longer occur in either index.
     fn forget_unused_named_collection(&self, key: &Atom) {
         let mut collections = self.named_collections.borrow_mut();
-        if collections.contains_key(key) &&
-            !self.id_map.contains_key(key) &&
-            !self.name_map.contains_key(key)
-        {
+        if collections.contains_key(key) && !self.has_element_with_id_or_name(key) {
             collections.remove(key);
         }
     }

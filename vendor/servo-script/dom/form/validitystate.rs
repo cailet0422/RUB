@@ -201,7 +201,7 @@ impl ValidityState {
         if let Some(form_control) = self.element.as_maybe_form_control() &&
             let Some(form_owner) = form_control.form_owner()
         {
-            form_owner.update_validity(cx);
+            form_owner.update_validity(cx, Some(&self.element));
         }
 
         if let Some(fieldset) = self

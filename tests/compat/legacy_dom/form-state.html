@@ -1,0 +1,162 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Form order, past names, validation and live reassociation</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  const area = document.body.appendChild(document.createElement("div"));
+  const form = area.appendChild(document.createElement("form"));
+  form.id = "주문";
+  try {
+    fn(form, area);
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  } finally {
+    area.remove();
+  }
+}
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+function state(form, expected, message) {
+  expect(form.matches(":valid") === expected && form.matches(":invalid") !== expected, message);
+}
+const input = (name = "") => Object.assign(document.createElement("input"), {name});
+check("mixed internal and external controls stay in tree order", (form, area) => {
+  const outside = input("요금");
+  outside.setAttribute("form", form.id);
+  area.append(outside);
+  const first = input("요금");
+  const second = input("요금");
+  form.append(first, second);
+  const group = form["요금"];
+  expect(group[0] === first && group[1] === second && group[2] === outside, "append");
+  const middle = input("요금");
+  form.insertBefore(middle, second);
+  expect(group[1] === middle && group[2] === second && group[3] === outside, "insert");
+  area.prepend(outside);
+  expect(group[0] === outside && group[1] === first && group[2] === middle, "reorder");
+});
+check("non-leaf siblings keep descendant controls before later siblings", form => {
+  const group = document.createElement("fieldset");
+  const nested = input("entry");
+  group.append(nested);
+  form.append(group);
+  const last = input("entry");
+  form.append(last);
+  expect(form.entry[0] === nested && form.entry[1] === last, "descendant order");
+});
+check("a removed name survives only until its form owner changes", (form, area) => {
+  const field = form.appendChild(input("submit"));
+  expect(form.submit === field, "shadow");
+  field.name = "current";
+  expect(form.submit === field && form.current === field, "past name");
+  area.append(field);
+  expect(typeof form.submit === "function" && form.current === undefined, "owner reset");
+});
+check("a prototype method can become a current named field after warmup", form => {
+  const field = form.appendChild(input());
+  for (let i = 0; i < 100; ++i) expect(typeof form.reset === "function", "warmup");
+  field.id = "reset";
+  expect(form.reset === field, "id");
+  field.remove();
+  expect(typeof form.reset === "function", "removal");
+});
+check("detached and shadow-tree owners use their own control lists", form => {
+  form.remove();
+  const field = form.appendChild(input("submit"));
+  expect(form.submit === field, "detached");
+  const host = document.body.appendChild(document.createElement("div"));
+  try {
+    host.attachShadow({mode: "open"}).append(form);
+    field.name = "다음";
+    expect(form["다음"] === field, "shadow tree");
+  } finally {
+    host.remove();
+  }
+});
+check("image buttons do not advertise id or name, associated images do", form => {
+  form.innerHTML = '<input type="image" name="badName" id="badId"><img name="picture" id="pic">';
+  const keys = Object.getOwnPropertyNames(form);
+  expect(!keys.includes("badName") && !keys.includes("badId"), "image button");
+  expect(keys.includes("pic") && keys.includes("picture"), "image");
+});
+check("same-element names are ordered by id, current name and oldest aliases", form => {
+  const field = form.appendChild(input("first"));
+  expect(form.first === field, "first");
+  field.name = "second";
+  expect(form.second === field, "second");
+  field.id = "identifier";
+  field.name = "current";
+  const keys = Object.getOwnPropertyNames(form).filter(k => !/^\d+$/.test(k));
+  expect(keys.join() === "identifier,current,first,second", keys.join());
+});
+check("multiple invalid controls and disabling the last invalid control", form => {
+  const one = form.appendChild(input());
+  const two = form.appendChild(input());
+  state(form, true, "initial");
+  one.required = true;
+  two.setCustomValidity("필수");
+  state(form, false, "two invalid controls");
+  one.value = "ok";
+  state(form, false, "second remains invalid");
+  two.disabled = true;
+  state(form, true, "disabled");
+  two.disabled = false;
+  state(form, false, "enabled");
+  two.setCustomValidity("");
+  state(form, true, "cleared");
+});
+check("external controls transfer validation to the new owner", (form, area) => {
+  const other = area.appendChild(document.createElement("form"));
+  other.id = "other";
+  const field = input();
+  field.required = true;
+  field.setAttribute("form", form.id);
+  area.append(field);
+  state(form, false, "external");
+  field.setAttribute("form", other.id);
+  state(form, true, "old owner");
+  state(other, false, "new owner");
+  field.remove();
+  state(other, true, "removed");
+});
+check("disabled fieldsets still validate controls in the first legend", form => {
+  form.innerHTML = "<fieldset><legend><input required></legend><input required></fieldset>";
+  const [fieldset, first, second] = form.elements;
+  fieldset.disabled = true;
+  state(form, false, "legend");
+  first.value = "ok";
+  state(form, true, "other field disabled");
+  fieldset.disabled = false;
+  state(form, false, "fieldset re-enabled");
+  second.value = "ok";
+  state(form, true, "complete");
+});
+check("radio groups stay live and reset validation", form => {
+  form.innerHTML = '<input type="radio" name="ship" required><input type="radio" name="ship">';
+  const group = form.ship;
+  state(form, false, "missing");
+  group[1].checked = true;
+  state(form, true, "checked");
+  form.reset();
+  state(form, false, "reset");
+  group[0].remove();
+  state(form, true, "required radio removed");
+});
+check("the default submit button follows insertion and removal", form => {
+  const first = form.appendChild(document.createElement("button"));
+  const second = form.appendChild(document.createElement("button"));
+  expect(first.matches(":default") && !second.matches(":default"), "initial");
+  const before = input();
+  before.type = "submit";
+  form.prepend(before);
+  expect(before.matches(":default") && !first.matches(":default"), "prepend");
+  before.remove();
+  expect(first.matches(":default"), "removed");
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>
