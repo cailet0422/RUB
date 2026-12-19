@@ -18,8 +18,8 @@ import win32gui
 import win32process
 
 STABLE = "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa"
-BETA = "4344a335fa62ece284819a8895b9c3cd430ee06a6f87d3c3cb2eb9cb7e1e7e4e"
-BETA_ZIP = "7cadf91b5223ea15427adc307f93b2b70dd56768cca359ff5af106e9a4491414"
+BETA = "5be679058b171b5ed1eaad2108892a5946429c784e465f1aba8796919d48db96"
+BETA_ZIP = "51c18eabd1a10f59bbafed8a126021d4a754fa5106c480aa6d70767e812ff94f"
 LIVE = False
 screens = Path("screens").resolve()
 screens.mkdir()
@@ -41,6 +41,36 @@ def until(label, condition, timeout=60):
             pass
         time.sleep(0.35)
     raise RuntimeError("Timed out waiting for " + label)
+
+
+def seed_profile(path):
+    url = "https://example.org/rub-profile"
+    item = dict(type="url", id=13, title="자료 · λ", url=url)
+    group = dict(type="folder", id=12, title="채널 전환", children=[item])
+    data = dict(next_id=15, bar=dict(type="folder", id=1, title="Bookmarks", children=[group]),
+                other=dict(type="folder", id=2, title="Other", children=[]))
+    (path / "bookmarks.json").write_text(json.dumps(data))
+    visits = dict(entries=[dict(url=url, title="자료 · λ", visits=7, last=int(time.time()*1000))])
+    (path / "history.json").write_text(json.dumps(visits))
+    downloads = dict(next_id=8, items=[], labels=[dict(name="문서", color="#009988")])
+    (path / "downloads.json").write_text(json.dumps(downloads))
+    settings = path / "settings.json"
+    values = json.loads(settings.read_text(encoding="utf8"))
+    values.update(tab_sleep_minutes=11, tab_discard_minutes=53, mouse_gestures=False,
+                  translate_target="fr", tab_keep_awake_sites=["example.org"])
+    settings.write_text(json.dumps(values))
+
+def verify_profile(path):
+    read = lambda name: json.loads((path / (name + ".json")).read_text(encoding="utf8"))
+    settings = read("settings")
+    assert settings["tab_sleep_minutes"] == 11 and settings["tab_discard_minutes"] == 53
+    assert not settings["mouse_gestures"] and settings["translate_target"] == "fr"
+    assert settings["tab_keep_awake_sites"] == ["example.org"]
+    item = read("bookmarks")["bar"]["children"][0]["children"][0]
+    assert item["title"] == "자료 · λ" and item["url"] == "https://example.org/rub-profile"
+    assert any(row["url"] == item["url"] and row["visits"] == 7 for row in read("history")["entries"])
+    assert any(label["name"] == "문서" for label in read("downloads")["labels"])
+    print("Verified browser preferences, Unicode bookmarks, visit count and download label")
 
 
 def installer_check(home):
@@ -156,19 +186,28 @@ def installer_check(home):
 
 
 def run(home):
-    stable = Path("stable.exe").resolve(strict=True)
+    from zipfile import ZipFile
+    stable = Path("stable.zip").resolve(strict=True)
     beta = Path("beta/rub-beta.exe").resolve(strict=True)
-    assert digest(stable) == STABLE and digest(beta) == BETA
+    assert digest(stable) == "b592edaa675f2d11db03a33e29140680ba0e6b8729a94ca919032230fecadcec"
+    assert digest(beta) == BETA
     exe = home / "rub.exe"
-    shutil.copyfile(stable, exe)
-    profile, local = home / "profile", home / "local"
+    with ZipFile(stable) as archive:
+        sources = {p.replace("\\", "/"): p for p in archive.namelist()}
+        for name in ("rub.exe", "RUB-portable.txt"):
+            with archive.open(sources["RUB/" + name]) as stream, (home / name).open("xb") as output:
+                shutil.copyfileobj(stream, output)
+    assert digest(exe) == STABLE
+    print("Running the stock portable release without update test overrides")
+    profile, local = home / "Data", home / "local"
     profile.mkdir()
     local.mkdir()
     settings = profile / "settings.json"
     settings.write_text(json.dumps(dict(language="en", theme="light", auto_update=True,
         hw_accel=False, default_asked=True, ad_blocking=False, search_suggest=False, proxy_mode="direct")))
-    env = dict(os.environ, LOCALAPPDATA=str(local), RUB_DATA_DIR=str(profile), RUB_LOG="1", RUB_UPDATE_TEST="1")
-    for key in ["RUB_FAKE_VERSION", "GITHUB_TOKEN", "GH_TOKEN", "RUB_UI_DIR"]:
+    seed_profile(profile)
+    env = dict(os.environ, LOCALAPPDATA=str(local), RUB_LOG="1")
+    for key in ["RUB_UPDATE_TEST", "RUB_DATA_DIR", "RUB_FAKE_VERSION", "GITHUB_TOKEN", "GH_TOKEN", "RUB_UI_DIR"]:
         env.pop(key, None)
 
     def selected():
@@ -292,6 +331,7 @@ def run(home):
         assert app.wait(70) in (0, None)
         successor, next_app = opened(target)
         assert exe.stat().st_ino == file_id and digest(exe) == expected
+        verify_profile(profile)
         capture(successor, label + "-restarted")
         print("Verified restart and update to", target, expected)
         return successor, next_app
@@ -301,6 +341,7 @@ def run(home):
         assert app.wait(40) in (0, None)
 
     def session():
+        verify_profile(profile)
         saved = json.loads((profile / "session.json").read_text(encoding="utf8"))["windows"]
         assert len(saved) == 1 and saved[0]["active"] == 1
         tabs = saved[0]["tabs"]
