@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 
 import psutil
 
@@ -147,7 +148,8 @@ def close_main_window(job, engine):
 
 @contextlib.contextmanager
 def session(engine):
-    job = win32job.CreateJobObject(None, None)
+    # pywin32 expects a string. Never reuse a job across independent runs.
+    job = win32job.CreateJobObject(None, "Local\\RUB-Memory-" + uuid.uuid4().hex)
     try:
         kind = win32job.JobObjectExtendedLimitInformation
         limits = win32job.QueryInformationJobObject(job, kind)
@@ -259,7 +261,7 @@ def main():
                       webview2=os.environ.get("WEBVIEW2_VERSION", "unknown"))
         try:
             for key, path, engine in (("baseline", args.baseline, "rub.exe"), ("beta", args.beta, "rub-engine.exe")):
-                report[key] = benchmark(path.resolve(strict=True), engine, origin, Path(tmp) / key, args.quick)
+                report[key] = benchmark(path.resolve(strict=True), engine, origin, Path(tmp).resolve(strict=True) / key, args.quick)
         finally:
             site.shutdown()
             server.join()
