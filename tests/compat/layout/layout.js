@@ -106,6 +106,17 @@ function motionPaths() {
   const measure = (value, distance, style = "", parent = "") =>
     metrics(target("offset-path:" + value + ";offset-distance:" + distance + ";" + style, parent));
   sample("motion.path", [90,60,20,10], () => measure(path, "50%"));
+  for (const zoom of [1.5, 2]) {
+    const scaled = a => a.map(v => v * zoom);
+    for (const [kind, data, expected] of [
+      ["line", path, [90,60,20,10]],
+      ["relative", "path('M0 0q50 100 100 0')", [80,90,20,10]],
+      ["arc", "path('M0 50A50 50 0 0 1 100 50')", [80,40,20,10]],
+    ]) {
+      sample("motion.zoom-" + zoom + "-" + kind, scaled(expected),
+        () => measure(data, "50%", "zoom:" + zoom));
+    }
+  }
   sample("motion.path-clamp", [[40,60,20,10],[140,60,20,10]], () =>
     ["-5%","200%"].map(d => measure(path, d)));
   sample("motion.path-moveto", [130,58,10,20], () =>
@@ -237,6 +248,26 @@ async function fontSizeAdjust() {
       return w(element.firstChild);
     });
   },0.3);
+  // Three CSS faces share bytes with each other and with the JS face above.
+  // A cache keyed only by URL and font-size will mix their metrics.
+  const families = ["RUBBase","RUBLarge","RUBOver"];
+  const loadCSS = Promise.all(families.map(f => document.fonts.load("100px " + f, "A")));
+  const cssLoaded = await Promise.race([
+    loadCSS.then(a => a.every(v => v.length === 1), () => false), wait(4000).then(() => false),
+  ]);
+  sample("font.css-faces", true, () => cssLoaded);
+  for (const [id, family, factor, width, height] of [
+    ["base","RUBBase","none",60,100], ["large","RUBLarge","none",90,150],
+    ["override","RUBOver","none",60,170], ["base-again","RUBBase","none",60,100],
+    ["resized","RUBOver","1",120,340], ["precedence","RUBLarge","0.5",60,100],
+  ]) {
+    sample("font.css-" + id, [width,height], () => {
+      element.style.cssText = "display:inline-block;font:100px " + family;
+      element.textContent = "A";
+      set(factor);
+      return [w(element),h(element)];
+    },0.3);
+  }
   probe.replaceChildren();
 }
 
@@ -248,7 +279,8 @@ function clipPaths(stage, changed) {
     ["winding","path(" + (changed ? "nonzero" : "evenodd") +
       ",'M0 0H64V64H0Z M16 16H48V48H16Z')",changed ? "1111" : "1101"],
     ["shape","shape(from 0 0,curve to 64px 64px with 64px 0,hline to 0,close)", "1011"],
-    ["subpaths","path('M0 0H16V64H0 M48 0H64V64H48')","1100"],
+    ["subpaths",changed ? "path('M0 0H8V32H0 M24 0H32V32H24')" :
+      "path('M0 0H16V64H0 M48 0H64V64H48')","1100"],
     ["nested",changed ? "none" : "polygon(0 0,100% 0,100% 50%,0 50%)",
       changed ? "1011" : "1010"],
     ["empty",changed ? "polygon(0 0,100% 0,100% 100%,0 100%)" : "polygon(0 0,0 0,0 0)",
@@ -267,6 +299,10 @@ function clipPaths(stage, changed) {
       el.innerHTML = '<div style="height:100%;background:#18b875"></div>';
       wrapper.appendChild(el);
       byId("board").appendChild(wrapper);
+    }
+    if (id === "subpaths") {
+      el.style.zoom = changed ? "2" : "1";
+      el.style.width = el.style.height = changed ? "32px" : "64px";
     }
     el.style.clipPath = path;
     sample("clip.hit-" + stage + "-" + id, expected, () => samples.map(([u,v]) =>

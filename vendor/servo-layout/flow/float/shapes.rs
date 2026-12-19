@@ -302,7 +302,9 @@ impl Shape {
                     .collect();
                 Geometry::Polygon(points, margin)
             }
-            Some(BasicShape::PathOrShape(path)) => paths::resolve(path, &space, rect, margin)?,
+            Some(BasicShape::PathOrShape(path)) => {
+                paths::resolve(path, &space, rect, margin, fragment.style().effective_zoom.value())?
+            }
         };
         let edge = if info.side == FloatSide::InlineEnd {
             origin.inline + info.size.inline

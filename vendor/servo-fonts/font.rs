@@ -305,11 +305,19 @@ impl malloc_size_of::MallocSizeOf for Font {
 impl Font {
     pub fn new(
         template: FontTemplateRef,
-        descriptor: FontDescriptor,
+        mut descriptor: FontDescriptor,
         data: Option<FontData>,
         synthesized_small_caps: Option<FontRef>,
         skrifa_font_cache: &SkrifaFontCache,
     ) -> Result<Font, &'static str> {
+        // Scale the chosen face, including its glyphs, shaping and metrics.
+        // The caller's descriptor remains available for unscaled fallbacks.
+        if let Some(rule) = template.font_face_rule() &&
+            let Some(scale) = rule.descriptors.size_adjust.as_ref().and_then(|n| n.compute()) &&
+            scale.0.is_finite()
+        {
+            descriptor.pt_size = descriptor.pt_size.scale_by(scale.0);
+        }
         let mut handle =
             PlatformFont::new_from_template(template.clone(), Some(descriptor.pt_size), &data)?;
 
@@ -378,7 +386,33 @@ impl Font {
     }
 
     pub fn metrics(&self) -> &Arc<FontMetrics> {
-        self.metrics.get_or_init(|| Arc::new(self.handle.metrics()))
+        self.metrics.get_or_init(|| {
+            let mut metrics = self.handle.metrics();
+            if let Some(rule) = self.template.font_face_rule() {
+                let d = &rule.descriptors;
+                let apply = |value: &Option<style::values::specified::font::MetricsOverride>,
+                             target: &mut Au| {
+                    if let Some(percent) = value.as_ref().and_then(|v| v.compute()) &&
+                        percent.0 >= 0. && percent.0.is_finite()
+                    {
+                        *target = self.descriptor.pt_size.scale_by(percent.0);
+                    }
+                };
+                if d.ascent_override.is_some() || d.descent_override.is_some() ||
+                    d.line_gap_override.is_some()
+                {
+                    // FontMetrics::line_gap stores the full baseline interval.
+                    // Preserve the original extra leading for a normal gap.
+                    let mut gap = metrics.line_gap - metrics.ascent - metrics.descent;
+                    apply(&d.ascent_override, &mut metrics.ascent);
+                    apply(&d.descent_override, &mut metrics.descent);
+                    apply(&d.line_gap_override, &mut gap);
+                    metrics.leading = gap;
+                    metrics.line_gap = metrics.ascent + metrics.descent + gap;
+                }
+            }
+            Arc::new(metrics)
+        })
     }
 
     /// Return a reference to the [`SkrifaFont`] for this [`Font`].
@@ -802,6 +836,9 @@ impl FontGroup {
     /// leave computed font size and em-based layout unchanged.
     fn resolve_face(&self, context: &FontContext, template: FontTemplateRef) -> Option<FontRef> {
         let face = context.font(template, &self.descriptor)?;
+        if matches!(self.size_adjust, FontSizeAdjust::None) {
+            return Some(face);
+        }
         let metrics = face.metrics();
         let em = self.descriptor.pt_size.to_f32_px();
         if em <= 0. {

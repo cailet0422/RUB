@@ -3,6 +3,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; font-src 'self'">
 <title>RUB layout checks</title>
 <style>
+  @font-face { font-family:RUBBase; src:url(/metrics.ttf) }
+  @font-face { font-family:RUBLarge; src:url(/metrics.ttf); size-adjust:150% }
+  @font-face { font-family:RUBOver; src:url(/metrics.ttf); ascent-override:100%;
+               descent-override:50%; line-gap-override:20% }
   html,body { margin:0; overflow:hidden; background:#f0f2f6 }
   #probe { visibility:hidden; position:absolute; width:440px; top:0; left:0 }
   #probe i { display:block; height:12px }

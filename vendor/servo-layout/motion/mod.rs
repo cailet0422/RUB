@@ -96,7 +96,7 @@ pub(crate) fn transform(
         }
         Some(OffsetPathFunction::Shape(shape)) => {
             let mut path = distance::Path::default();
-            geometry::outline(&mut path, shape, local, starting)?;
+            geometry::outline(&mut path, shape, local, starting, style.effective_zoom.value())?;
             let (p, angle) = geometry::follow(path, distance)?;
             // A path string describes local user units. The basic shape
             // functions, including shape(), resolve from the coordinate box.

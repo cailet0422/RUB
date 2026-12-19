@@ -153,7 +153,7 @@ impl StackingContextTreeClipStore {
                         parent_clip_chain_id,
                     ),
                 BasicShape::Polygon(_) | BasicShape::PathOrShape(_) => {
-                    let outline = self.resolve_path(shape, layout_rect);
+                    let outline = self.resolve_path(shape, layout_rect, box_fragment.style().effective_zoom.value());
                     let rect = outline.as_ref().map_or_else(LayoutRect::zero,
                         |path| path.mask_rect(layout_rect.min));
                     let id = self.add(BorderRadius::zero(), rect, parent_scroll_node_id, parent_clip_chain_id);

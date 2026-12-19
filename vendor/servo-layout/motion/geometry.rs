@@ -167,6 +167,7 @@ pub(super) fn outline(
     shape: &BasicShape,
     rect: LayoutRect,
     start: Point,
+    zoom: f32,
 ) -> Option<()> {
     let w = Length::new(rect.width());
     let h = Length::new(rect.height());
@@ -215,7 +216,7 @@ pub(super) fn outline(
             rectangle(path, area, radii, [1.; 4])?;
         }
         BasicShape::PathOrShape(value) => {
-            shape_path::visit(value, rect, LIMIT, |_from, end, command| {
+            shape_path::visit(value, rect, zoom, LIMIT, |_from, end, command| {
                 match command {
                     Segment::Move => path.move_to(end),
                     Segment::Line => path.line_to(end)?,

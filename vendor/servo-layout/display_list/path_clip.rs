@@ -40,7 +40,7 @@ fn close(path: &mut BezPath) {
 }
 
 impl Outline {
-    pub(super) fn resolve(shape: &BasicShape, rect: LayoutRect, budget: usize) -> Option<Self> {
+    pub(super) fn resolve(shape: &BasicShape, rect: LayoutRect, zoom: f32, budget: usize) -> Option<Self> {
         let limit = MAX_ELEMENTS.min(budget);
         let mut path = BezPath::new();
         let fill = match shape {
@@ -61,7 +61,7 @@ impl Outline {
                 poly.fill
             }
             BasicShape::PathOrShape(value) => {
-                shape_path::visit(value, rect, limit, |_, end, cmd| {
+                shape_path::visit(value, rect, zoom, limit, |_, end, cmd| {
                     if path.elements().len() >= limit {
                         return None;
                     }
@@ -146,13 +146,14 @@ impl Outline {
 }
 
 impl StackingContextTreeClipStore {
-    pub(super) fn resolve_path(&self, shape: &BasicShape, rect: LayoutRect) -> Option<Outline> {
+    pub(super) fn resolve_path(&self, shape: &BasicShape, rect: LayoutRect, zoom: f32) -> Option<Outline> {
         if self.outlines.len() >= super::path_mask::MAX_KEYS {
             return None;
         }
         Outline::resolve(
             shape,
             rect,
+            zoom,
             MAX_FRAME_ELEMENTS.saturating_sub(self.path_elements),
         )
     }

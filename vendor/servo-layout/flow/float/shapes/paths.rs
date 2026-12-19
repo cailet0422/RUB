@@ -38,6 +38,7 @@ pub(super) fn resolve(
     space: &Space,
     rect: LayoutRect,
     margin: f32,
+    zoom: f32,
 ) -> Option<Geometry> {
     let mut contours = Vec::new();
     let mut points: Vec<Point> = Vec::new();
@@ -63,7 +64,7 @@ pub(super) fn resolve(
         Some(())
     };
 
-    shape_path::visit(value, rect, MAX_EDGES, |start, end, segment| {
+    shape_path::visit(value, rect, zoom, MAX_EDGES, |start, end, segment| {
         if matches!(segment, Segment::Move | Segment::Close) {
             finish(&mut points, &mut contours)?;
             if matches!(segment, Segment::Move) {

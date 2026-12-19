@@ -348,6 +348,7 @@ impl FontContext {
         let cache_key = FontCacheKey {
             font_identifier: font_template.identifier().to_owned(),
             font_descriptor: font_descriptor.clone(),
+            face_rule: font_template.font_face_rule().map(|rule| FaceRuleKey(rule.clone())),
         };
 
         if let Some(font) = self.fonts.read().get(&cache_key).cloned() {
@@ -1086,12 +1087,8 @@ impl FontContext {
         if !known_family.remove_template_for_font_face_rule(font_face_rule) {
             return false;
         }
-        self.fonts.write().retain(|_, font| match font {
-            Some(font) => !font
-                .template
-                .borrow()
-                .is_defined_by_font_face_rule(font_face_rule),
-            _ => true,
+        self.fonts.write().retain(|key, _| {
+            !key.face_rule.as_ref().is_some_and(|rule| ServoArc::ptr_eq(&rule.0, font_face_rule))
         });
 
         true
@@ -1589,10 +1586,38 @@ impl RemoteWebFontDownloader {
     }
 }
 
+// Several @font-face rules may reference one binary or local font with
+// different size and baseline overrides. Keep sharing the underlying file
+// and parsed font, but never reuse a sized instance across those rules.
+#[derive(Clone)]
+struct FaceRuleKey(ServoArc<FontFaceRuleInfo>);
+
+impl PartialEq for FaceRuleKey {
+    fn eq(&self, other: &Self) -> bool {
+        ServoArc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for FaceRuleKey {}
+
+impl Hash for FaceRuleKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::ptr::hash(&*self.0, state);
+    }
+}
+
+impl std::fmt::Debug for FaceRuleKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("@font-face")
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
 pub(crate) struct FontCacheKey {
     font_identifier: FontIdentifier,
     font_descriptor: FontDescriptor,
+    #[ignore_malloc_size_of = "The originating face rule is counted by the font template."]
+    face_rule: Option<FaceRuleKey>,
 }
 
 #[derive(Debug, MallocSizeOf)]

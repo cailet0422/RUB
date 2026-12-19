@@ -28,49 +28,52 @@ pub(crate) enum Segment {
 pub(crate) fn visit(
     value: &PathOrShapeFunction,
     rect: LayoutRect,
+    zoom: f32,
     limit: usize,
     mut emit: impl FnMut(Point, Point, Segment) -> Option<()>,
 ) -> Option<()> {
-    let converted;
-    let commands = match value {
-        PathOrShapeFunction::Path(path) => {
-            if path.commands().len() > limit {
-                return None;
-            }
-            converted = path
-                .commands()
-                .iter()
-                .map(ShapeCommand::from)
-                .collect::<Vec<_>>();
-            converted.as_slice()
-        }
-        PathOrShapeFunction::Shape(shape) => shape.commands(),
+    // CSS shape() lengths have already been zoomed by style computation.
+    // Literal SVG path data is in unzoomed user units. Apply the scale
+    // before accumulating deltas, reflecting controls or constructing arcs.
+    let (len, scale) = match value {
+        PathOrShapeFunction::Path(path) => (path.commands().len(), zoom as f64),
+        PathOrShapeFunction::Shape(shape) => (shape.commands().len(), 1.),
     };
-    if commands.len() > limit {
+    if len > limit {
         return None;
     }
+    let px = |n: f32| n as f64 * scale;
     let w = Length::new(rect.width());
     let h = Length::new(rect.height());
     let pos = |p: &Position| {
         Point::new(
-            p.horizontal.resolve(w).px() as f64,
-            p.vertical.resolve(h).px() as f64,
+            px(p.horizontal.resolve(w).px()),
+            px(p.vertical.resolve(h).px()),
         )
     };
     let axis = |p: &AxisEndPoint, basis: Length, start: f64| match p {
-        AxisEndPoint::ToPosition(value) => value.resolve(basis).px() as f64,
-        AxisEndPoint::ByCoordinate(value) => start + value.resolve(basis).px() as f64,
+        AxisEndPoint::ToPosition(value) => px(value.resolve(basis).px()),
+        AxisEndPoint::ByCoordinate(value) => start + px(value.resolve(basis).px()),
     };
     let mut first = Point::ORIGIN;
     let mut current = Point::ORIGIN;
     let mut cubic: Option<Point> = None;
     let mut quadratic: Option<Point> = None;
-    for command in commands {
+    for i in 0..len {
+        // Avoid allocating and decoding an entire path on every repaint.
+        let converted;
+        let command = match value {
+            PathOrShapeFunction::Path(path) => {
+                converted = ShapeCommand::from(&path.commands()[i]);
+                &converted
+            }
+            PathOrShapeFunction::Shape(shape) => &shape.commands()[i],
+        };
         let start = current;
         let endpoint = |p: &CommandEndPoint| match p {
             CommandEndPoint::ToPosition(posn) => pos(posn),
             CommandEndPoint::ByCoordinate(d) => {
-                start + Vec2::new(d.x.resolve(w).px() as f64, d.y.resolve(h).px() as f64)
+                start + Vec2::new(px(d.x.resolve(w).px()), px(d.y.resolve(h).px()))
             }
         };
         let c = cubic.take();
@@ -107,8 +110,8 @@ pub(crate) fn visit(
                 };
                 origin
                     + Vec2::new(
-                        d.coord.x.resolve(w).px() as f64,
-                        d.coord.y.resolve(h).px() as f64,
+                        px(d.coord.x.resolve(w).px()),
+                        px(d.coord.y.resolve(h).px()),
                     )
             }
         };
@@ -167,7 +170,7 @@ pub(crate) fn visit(
                 let svg = SvgArc {
                     from: start,
                     to: end,
-                    radii: Vec2::new(rx as f64, ry as f64),
+                    radii: Vec2::new(px(rx), px(ry)),
                     x_rotation: rotate.radians64(),
                     large_arc: *arc_size == ArcSize::Large,
                     sweep: *arc_sweep == ArcSweep::Cw,
