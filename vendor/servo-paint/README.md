@@ -1,0 +1,19 @@
+# Servo Paint 0.9.0
+
+This directory contains the published Rust sources and normalized manifest from
+[servo-paint 0.9.0](https://crates.io/crates/servo-paint/0.9.0), under the
+[Mozilla Public License 2.0](LICENSE). The upstream source is
+[components/paint at d3c09dcb](https://github.com/servo/servo/tree/d3c09dcb1e33f1106af961a2bb2e9db953b1edf8/components/paint).
+
+The SHA-256 digest of the original crate archive is
+`3064ec11d6b5f140d12acfc96b5eee186ec23a1c59b8b3c13a23df59354c11d8`.
+
+## Local change
+
+RUB shares a WebRender document between tabs in each window. Upstream submits
+visibility changes asynchronously. A pending frame notification can therefore
+cause the new tab to paint, capture or hit-test its predecessor's scene.
+In `painter.rs`, `Painter::set_webview_hidden` calls
+`RenderApi::flush_scene_builder` on show to ensure that the backend processed
+the visibility changes. This also covers newly attached views that already
+start visible. Regular frame updates remain asynchronous.
