@@ -34,7 +34,7 @@ impl App {
             Src::Ui(w) => self.win(w).map(|w| &w.ui),
             Src::Popup => self.popup.wv.as_ref(),
             Src::Tab(id) => self.tab(id).and_then(|t| t.wv.as_ref()),
-            Src::ExtPopup => None,
+            Src::ExtPopup => self.ext_popup.wv.as_ref(),
         }
     }
 
@@ -1180,9 +1180,15 @@ impl App {
             }
 
             // ---------------------------------------------------- extensions
+            "get_extensions" if self.env.private => Some(json!([])),
+            cmd if self.env.private && cmd.starts_with("ext_") => Some(json!({"ok": false, "error": "private"})),
             "get_extensions" => {
                 self.refresh_extensions(reply);
                 None
+            }
+            "ext_review" if matches!(src, Src::Popup) => {
+                self.answer_extension_review(m);
+                ok
             }
             "ext_install" => {
                 self.ext_install(&s(m, "source"), &s(m, "value"), reply);
@@ -1237,14 +1243,8 @@ impl App {
                 ok
             }
             "ext_options" => {
-                let id = s(m, "id");
-                if let Some(e) = self.store.exts.items.iter().find(|e| e.id == id).cloned() {
-                    self.hide_popup();
-                    if !e.options.is_empty() {
-                        let u = format!("https://{}.rub-extension.invalid/{}", e.id, e.options.trim_start_matches('/'));
-                        self.new_tab(Some(&u), true, Some(self.active()));
-                    }
-                }
+                self.hide_popup();
+                self.open_extension_options(&s(m, "id"));
                 ok
             }
 

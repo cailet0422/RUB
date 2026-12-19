@@ -261,6 +261,10 @@ impl Painter {
                 enable_subpixel_aa: pref!(gfx_subpixel_text_antialiasing_enabled),
                 allow_texture_swizzling: pref!(gfx_texture_swizzling_enabled),
                 enable_dithering: true,
+                // Blur, masks and small filtered pictures otherwise allocate
+                // a 2048² surface each. Larger tasks still receive a target
+                // sized to their bounds instead of being downscaled.
+                max_shared_surface_size: if tile.is_some() { 512 } else { 1024 },
                 texture_cache_config: webrender::TextureCacheConfig {
                     color8_linear_texture_size: 1024,
                     color8_glyph_texture_size: 512,

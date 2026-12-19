@@ -1,5 +1,7 @@
 (function () {
   const { ic, t } = BRRR;
+  const lang = (ko, en, ja) => BRRR.lang === "en" ? en : BRRR.lang === "ja" ? ja : ko;
+  let previous = [], privateMode = true;
   const $ = (id) => document.getElementById(id);
   $("logo").innerHTML = ic("puzzle", 17);
   $("pcic").innerHTML = ic("folder", 18);
@@ -9,7 +11,13 @@
     const el = $(id);
     if (!res) { el.className = "status"; el.textContent = t("ext_installing"); return; }
     if (res.ok) { el.className = "status ok"; el.textContent = `${t("ext_installed")}: ${res.name || ""}`; }
-    else if (res.error !== "cancel") { el.className = "status err"; el.textContent = `${t("ext_failed")}: ${res.error === "already" ? t("ext_already") : res.error || ""}`; }
+    else if (res.error !== "cancel") {
+      el.className = "status err";
+      el.textContent = res.error === "already" ? t("ext_already")
+        : res.error === "unsupported" ? lang("지원되는 확장 화면이나 사이트 규칙이 없습니다.",
+          "No supported extension pages or site rules.", "対応する拡張機能の画面またはサイト設定がありません。")
+        : [t("ext_failed"), res.error].filter(Boolean).join(" · ");
+    }
     else el.textContent = "";
   }
 
@@ -27,6 +35,8 @@
   $("pick-folder").onclick = async () => { status("loc-st", null); status("loc-st", await BRRR.call("ext_pick", { folder: true })); };
 
   function render(list) {
+    if (privateMode || !Array.isArray(list)) return;
+    previous = list;
     const box = $("list");
     box.innerHTML = "";
     $("count").textContent = String(list.length);
@@ -52,10 +62,38 @@
       if (e.version) badge("v" + e.version);
       badge(e.source === "chrome" ? "Chrome" : e.source === "firefox" ? (e.converted ? t("e_converted") : "Firefox") : t("e_local_src"), e.source === "firefox" ? "accent" : "");
       c.querySelector(".ds").textContent = e.description || e.id;
+      const features = e.features || {};
       const sw = c.querySelector("input");
+      sw.setAttribute("aria-label", e.name || e.id);
       sw.checked = e.enabled !== false;
-      sw.onchange = async () => { await BRRR.call("ext_toggle", { id: e.id, on: sw.checked }); };
+      sw.disabled = !e.installed_ok || !features.supported;
+      sw.onchange = async () => {
+        sw.disabled = true;
+        const result = await BRRR.call("ext_toggle", { id: e.id, on: sw.checked });
+        if (!result?.ok) sw.checked = !!e.enabled;
+        sw.disabled = false;
+      };
+      if (sw.disabled) badge(lang("사용 불가", "Unavailable", "利用不可"), "warnb");
+      else if (features.limited) badge(lang("일부 지원", "Partial support", "一部対応"), "warnb");
       const bottom = c.querySelector(".bottom");
+      const capabilities = [];
+      if (features.popup) capabilities.push(lang("팝업", "Popup", "ポップアップ"));
+      if (features.newtab) capabilities.push(t("new_tab"));
+      if (features.storage) capabilities.push(lang("로컬 저장소", "Local storage", "ローカルストレージ"));
+      const info = document.createElement("div");
+      info.className = "ext-access";
+      if (capabilities.length) info.textContent = capabilities.join(" · ");
+      if (features.sites?.length) {
+        const label = document.createElement("strong");
+        label.textContent = lang("읽고 변경할 수 있는 사이트", "Read and change pages on", "読み取りと変更が可能なサイト");
+        info.append(label);
+        for (const site of features.sites) {
+          const code = document.createElement("code");
+          code.textContent = site;
+          info.append(code);
+        }
+      }
+      if (info.childNodes.length) c.insertBefore(info, bottom);
       const btn = (icon, label, fn, cls) => {
         const b = document.createElement("button");
         b.className = "btn sm " + (cls || "");
@@ -64,8 +102,8 @@
         b.onclick = fn;
         bottom.append(b);
       };
-      if (e.options) btn("settings", t("e_options"), () => BRRR.send("ext_options", { id: e.id }));
-      btn("pin", t(e.pinned ? "ext_unpin" : "ext_pin"), () => BRRR.send("ext_pin", { id: e.id }));
+      if (e.enabled && features.options) btn("settings", t("e_options"), () => BRRR.send("ext_options", { id: e.id }));
+      if (e.pinned || (e.enabled && (features.options || features.popup))) btn("pin", t(e.pinned ? "ext_unpin" : "ext_pin"), () => BRRR.send("ext_pin", { id: e.id }));
       const sp = document.createElement("span");
       sp.className = "spacer";
       bottom.append(sp);
@@ -75,18 +113,23 @@
   }
 
   BRRR.on("extensions", render);
-  BRRR.on("settings", (s) => { BRRR.applySettings(s); document.title = t("e_title"); });
-  BRRR.call("get_state").then((st) => {
-    BRRR.applySettings(st.settings);
+  function configure(settings) {
+    BRRR.applySettings(settings);
     document.title = t("e_title");
-    if (st.extensions === false) {
-      // Extensions are disabled in private profiles.
-      const n = document.createElement("div");
-      n.className = "muted";
-      n.style.cssText = "margin:12px 0 4px;padding:12px 14px;border-radius:10px;background:var(--surface-2,rgba(127,127,127,.12))";
-      n.textContent = t("linux_unsupported_ext");
-      document.querySelector(".topbar").after(n);
+    render(previous);
+  }
+  BRRR.on("settings", configure);
+  BRRR.call("get_state").then(st => {
+    privateMode = st.extensions !== true;
+    configure(st.settings);
+    if (privateMode) {
+      $("private").classList.remove("hidden");
+      document.querySelector(".section").classList.add("hidden");
+      document.querySelector("[data-i18n=e_note]").classList.add("hidden");
+      document.querySelector("[data-i18n=e_sub]").classList.add("hidden");
+      return;
     }
-    return BRRR.call("get_extensions");
-  }).then(render);
+    document.querySelector(".install-grid").classList.remove("hidden");
+    BRRR.call("get_extensions").then(render);
+  });
 })();

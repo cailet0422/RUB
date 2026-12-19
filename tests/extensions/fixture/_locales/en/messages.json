@@ -1,0 +1,4 @@
+{
+  "name": { "message": "RUB fixture" },
+  "visits": { "message": "Popup views $count$", "placeholders": { "count": { "content": "$1" } } }
+}

@@ -60,14 +60,14 @@ class Desktop(harness["Browser"]):
         time.sleep(self.args.settle)
         return output
 
-    def page_color(self, expected):
-        # import returns exactly one 8-bit RGB pixel from the visible PDF.
+    def page_color(self, expected, x=640, y=420):
+        # import returns exactly one 8-bit RGB pixel from the visible window.
         def match():
             self.alive()
-            pixel = subprocess.check_output(["import", "-window", self.window, "-crop", "1x1+640+420",
+            pixel = subprocess.check_output(["import", "-window", self.window, "-crop", f"1x1+{x}+{y}",
                                              "-depth", "8", "rgb:-"], timeout=5)
             return len(pixel) == 3 and all(abs(a - b) < 10 for a, b in zip(pixel, expected))
-        until(match, f"actual PDF canvas pixel {expected}", timeout=20)
+        until(match, f"pixel ({x},{y}) == {expected}", timeout=20)
 
     def documents(self):
         self.downloads = self.profile / "downloads"
@@ -111,6 +111,34 @@ class Desktop(harness["Browser"]):
             check(set(self.downloads.iterdir()) == {first, second}, "Unprompted download")
         print("Passed unsolicited download check", flush=True)
 
+    def theme(self):
+        self.configure(default_asked=True, theme="light", force_dark_web=True)
+        with self.running(self.url("/bright")):
+            self.hit("/bright")
+            self.page_color((0, 0, 0))
+            self.page_color((255, 0, 0), 100, 204)
+        with self.running(self.url("/native-dark")):
+            self.hit("/native-dark")
+            self.page_color((23, 69, 46))
+            self.page_color((255, 0, 0), 100, 204)
+        self.configure(force_dark_web=False)
+        with self.running(self.url("/bright")):
+            self.hit("/bright", 2)
+            self.page_color((255, 255, 255))
+        print("Passed forced dark mode, native dark preference and unfiltered canvas", flush=True)
+
+    def tools(self):
+        self.configure(default_asked=True)
+        page = Path(__file__).parent.parent / "tools/dom.cjs"
+        Site.tools = subprocess.check_output(["node", page], timeout=15) + b"""
+          <script>addEventListener("load",() => fetch("/report/tools", {
+            method: "POST", body: JSON.stringify({title:document.title, detail:document.getElementById("output").textContent})
+          }));</script>"""
+        with self.running(self.url("/tools")):
+            report = until(lambda: self.alive() and Site.reports.get("/report/tools"), "DOM regression page")
+            check(report["title"].endswith(" passed") and report["detail"].startswith("Passed"), str(report))
+            print(report["title"], flush=True)
+
     def platform(self):
         self.configure(default_asked=True, webrtc_data_channels=False)
         with self.running(self.url("/platform.html")):
@@ -132,7 +160,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--settle", type=float, default=1.2)
-    parser.add_argument("--only", choices=["platform", "documents"])
+    parser.add_argument("--only", choices=["platform", "documents", "tools", "theme"])
     parser.set_defaults(software=False)
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
@@ -140,7 +168,7 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for test in (["platform", "documents"] if not args.only else [args.only]):
+            for test in (["platform", "documents", "tools", "theme"] if not args.only else [args.only]):
                 with tempfile.TemporaryDirectory(prefix="rub-desktop-") as directory:
                     browser = Desktop(args, Path(directory), lambda path: f"http://127.0.0.1:{server.server_port}{path}")
                     getattr(browser, test)()

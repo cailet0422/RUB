@@ -258,7 +258,7 @@
     si.title = t(canDragUrl ? "site_info_drag" : "site_info");
     si.innerHTML = tab.internal ? '<div class="logo-mini"><img src="/shared/rub16.png" draggable="false" alt=""></div>' : tab.raw && tab.raw.startsWith("file:") ? ic("file", 15) : ic(tab.secure ? "lock" : tab.newtab ? "search" : "globe", 15);
     const tr = $("trbtn");
-    const showTr = !tab.internal && !tab.newtab && !!(tab.raw && /^https?:/.test(tab.raw));
+    const showTr = tab.web && !tab.newtab;
     tr.classList.toggle("hidden", !showTr);
     tr.classList.toggle("on", tab.translate === "done");
     tr.classList.toggle("busy", tab.translate === "translating");

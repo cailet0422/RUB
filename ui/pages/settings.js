@@ -26,7 +26,7 @@
     ] },
     { id: "appearance", icon: "sun", title: "s_appearance", kw: "appearance 외관 모양", rows: [
       { type: "seg", key: "theme", label: "s_theme", kw: "theme dark light system 다크모드 라이트 테마", options: () => [["system", t("s_theme_system")], ["light", t("s_theme_light")], ["dark", t("s_theme_dark")]] },
-      { type: "switch", key: "force_dark_web", label: "s_force_dark", desc: "s_force_dark_d", kw: "dark mode web 다크모드 웹페이지", restart: true, when: () => ST.os !== "linux" },
+      { type: "switch", key: "force_dark_web", label: "s_force_dark", desc: "s_force_dark_d", kw: "dark mode web 다크모드 웹페이지" },
     ] },
     { id: "theme", icon: "brush", title: "s_theme_custom", kw: "theme customize 테마 꾸미기", custom: (card) => ThemeEditor.build(card, S.ui || {}, (ui) => set({ ui: Object.assign({}, ui) })) },
     { id: "search", icon: "search", title: "s_search", kw: "search 검색", custom: engines },

@@ -65,6 +65,7 @@ pub struct Env {
     pub user_agent: String,
     pub accelerated: bool,
     pub private: bool,
+    pub(crate) force_dark: Rc<Cell<bool>>,
     scripts: Rc<ScriptSets>,
 }
 
@@ -83,7 +84,7 @@ impl ScriptSets {
         let web = Rc::new(UserContentManager::new(servo));
         let content = include_str!("content.js")
             .replace("/* gestures */", include_str!("../../ui/shared/mouse-gestures.js"));
-        for source in [include_str!("../tab_media_visibility.js").to_owned(), content] {
+        for source in [include_str!("../tab_media_visibility.js").to_owned(), include_str!("dark.js").to_owned(), content] {
             web.add_script(Rc::new(UserScript::new(source, None)));
         }
         if !private {
@@ -115,7 +116,8 @@ impl Env {
             .build();
         servo.set_delegate(Rc::new(delegate::BrowserDelegate));
         let scripts = Rc::new(ScriptSets::new(&servo, private));
-        let env = Self { servo, wake, user_agent, accelerated, private, scripts };
+        let force_dark = Rc::new(Cell::new(store.settings.force_dark_web));
+        let env = Self { servo, wake, user_agent, accelerated, private, force_dark, scripts };
         env.update_adblock_script(&store.settings);
         env
     }
@@ -244,9 +246,9 @@ impl WebView {
             Src::Ui(_) => Role::Chrome,
             Src::Popup => Role::Popup,
             Src::Tab(_) => Role::for_tab(&url),
-            Src::ExtPopup => Role::Web,
+            Src::ExtPopup => Role::Extension,
         };
-        if !role.permits(&url) || (related.is_some() && role != Role::Web) {
+        if !role.permits(&url) || (related.is_some() && role != Role::Web) || (role == Role::Extension && env.private) {
             return Err("Invalid address for this view".into());
         }
         let compositor = compositor(spec.parent)?;
@@ -261,6 +263,7 @@ impl WebView {
             proto: proto.clone(),
             layer: OnceCell::new(),
             epoch: Cell::new(0),
+            force_dark: env.force_dark.clone(),
             host_navigation: Cell::new(related.is_none() && matches!(url.scheme(), "http" | "https")),
             last_url: RefCell::new(url.clone()),
             bounds: Cell::new(spec.bounds),
@@ -272,8 +275,12 @@ impl WebView {
         } else {
             servo::WebViewBuilder::new(&env.servo, surface.context()).url(url)
         };
-        let scripts = if role == Role::Web { &env.scripts.web } else { &env.scripts.ui };
-        builder = builder.user_content_manager(scripts.clone());
+        let scripts = match role {
+            Role::Extension => crate::extensions::package_scripts(&env.servo, &delegate.last_url.borrow())?,
+            Role::Web => env.scripts.web.clone(),
+            _ => env.scripts.ui.clone(),
+        };
+        builder = builder.user_content_manager(scripts);
         let view = builder
             .hidpi_scale_factor(Scale::new(compositor.scale_factor() as f32))
             .delegate(delegate.clone())
@@ -283,6 +290,15 @@ impl WebView {
         let webview = Self { view, layer, delegate };
         hooks::set_theme(&webview, hooks::theme_of(spec.theme));
         Ok(webview)
+    }
+
+    pub(crate) fn set_theme(&self, requested: servo::Theme) {
+        let web = self.delegate.role == Role::Web;
+        let force = web && self.delegate.force_dark.get();
+        self.view.notify_theme_change(if force { servo::Theme::Dark } else { requested });
+        if web {
+            self.view.evaluate_javascript(&format!("window.__rubDark?.({force})"), |_| {});
+        }
     }
 
     pub fn take_activation(&self) -> Option<winit::event::MouseButton> {

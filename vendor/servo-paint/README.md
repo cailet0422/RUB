@@ -17,3 +17,9 @@ In `painter.rs`, `Painter::set_webview_hidden` calls
 `RenderApi::flush_scene_builder` on show to ensure that the backend processed
 the visibility changes. This also covers newly attached views that already
 start visible. Regular frame updates remain asynchronous.
+
+RUB also sizes texture pages, tiles and shared intermediate render targets
+according to the initial viewport. A small blur in a 100-pixel toolbar no
+longer needs a 2048 × 2048 render target. WebRender allocates extra pages
+or dedicated targets when necessary. Image resolution and hardware texture
+limits are unchanged.

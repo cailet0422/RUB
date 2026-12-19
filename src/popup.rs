@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::hooks::{self, Src, WinKind};
 use crate::protocol::ORIGIN;
 pub struct PopupWin {
+    pub(crate) review: Option<crate::extensions::Review>,
     pub(crate) control: Option<crate::engine::controls::ControlOwner>,
     pub hwnd: isize,
     pub wv: Option<WebView>,
@@ -24,6 +25,7 @@ pub struct PopupWin {
 impl PopupWin {
     pub fn new(hwnd: isize) -> Self {
         PopupWin {
+            review: None,
             control: None,
             hwnd,
             wv: None,
@@ -62,7 +64,7 @@ impl PopupWin {
 
 /// Kinds that toggle closed when their button is clicked again.
 fn toggles(kind: &str) -> bool {
-    !matches!(kind, "omni" | "toast" | "capture_region" | "find" | "engine_control")
+    !matches!(kind, "omni" | "toast" | "capture_region" | "find" | "engine_control" | "ext_review")
 }
 
 pub struct Origin {
@@ -139,7 +141,7 @@ impl App {
 
     /// anchor: [left, top, right, bottom] in main-window logical coordinates.
     pub fn open_popup(&mut self, kind: &str, data: Value, anchor: [f64; 4], align: &str, noactivate: bool) {
-        if self.popup.kind == "engine_control" { self.hide_popup(); }
+        if matches!(self.popup.kind.as_str(), "engine_control" | "ext_review") { self.hide_popup(); }
         if toggles(kind) {
             if let Some((k, t)) = &self.popup.closed {
                 if k == kind && t.elapsed().as_millis() < 350 {
@@ -278,6 +280,7 @@ impl App {
         }
         if !was_visible { self.popup.closed = Some((was_kind.clone(), Instant::now())); }
         if was_kind == "engine_control" { self.dismiss_control(); }
+        if was_kind == "ext_review" { self.cancel_extension_review(); }
         if was_kind == "find" {
             self.stop_find_highlight();
         }
@@ -347,7 +350,7 @@ impl App {
         self.open_popup("toast", data, [w - 12.0, top, w - 12.0, top + 4.0], "right", true);
     }
 
-    pub fn open_ext_popup(&mut self, id: &str, _anchor: [f64; 4]) {
-        self.open_extension_action(id);
+    pub fn open_ext_popup(&mut self, id: &str, anchor: [f64; 4]) {
+        self.open_extension_action(id, anchor);
     }
 }

@@ -1,0 +1,10 @@
+.ext-card .nm, .ext-card .ds, .ext-access, .install-card .status { overflow-wrap: anywhere; }
+.ext-card .row, .ext-card .bottom, .install-card .row { flex-wrap: wrap; }
+.ext-card.off { opacity: 1; }
+.ext-card.off .eico { opacity: .6; }
+.ext-access { font-size: 12px; line-height: 1.55; color: var(--text-2); }
+.ext-access strong { display: block; margin-top: 4px; color: var(--text); }
+.ext-access code { display: block; white-space: normal; user-select: text; }
+@media (max-width: 440px) {
+  .install-grid, .ext-list { grid-template-columns: minmax(0, 1fr); }
+}

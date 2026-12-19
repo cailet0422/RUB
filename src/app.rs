@@ -919,6 +919,12 @@ impl App {
                     match event {
                         WindowEvent::Focused(false) if self.popup_win == wid => self.hide_popups(),
                         WindowEvent::DroppedFile(path) => { self.cur = wid; self.open_file(&path); }
+                        WindowEvent::ThemeChanged(theme) if self.store.settings.theme == "system" => {
+                            let code = if theme == winit::window::Theme::Dark { 2 } else { 1 };
+                            if ctx().is_some_and(|c| c.dark.get() != code) {
+                                self.refresh_theme(code);
+                            }
+                        }
                         WindowEvent::CloseRequested => self.close_window(wid),
                         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                             self.layout_win(wid);
@@ -1244,7 +1250,8 @@ impl App {
             "id": t.id,
             "title": title,
             "url": protocol::to_display(t.saved_url()),
-            "raw": t.url,
+            "raw": t.saved_url(),
+            "web": is_web(&t.url),
             "favicon": t.favicon,
             "loading": t.loading,
             "audio": t.audio,
@@ -1491,7 +1498,7 @@ impl App {
         if prev_active != id && self.popup_win == win {
             self.hide_ext_popup();
         }
-        if prev_active != id && self.popup.visible && matches!(self.popup.kind.as_str(), "find" | "capture_region" | "nav_history" | "engine_control") {
+        if prev_active != id && self.popup.visible && matches!(self.popup.kind.as_str(), "find" | "capture_region" | "nav_history" | "engine_control" | "ext_review") {
             self.hide_popup();
         }
         let r = self.content_rect_of(win);
@@ -2164,6 +2171,9 @@ impl App {
     }
 
     pub fn on_tab_nav_start(&mut self, id: u64, url: String) {
+        if id == self.active() && self.popup.visible && self.popup.kind == "ext_review" {
+            self.hide_popup();
+        }
         self.session_dirty = true;
         if self.find_tab == Some(id) && self.popup.visible && self.popup.kind == "find" {
             self.popup_eval("P.findStats(0,0)");
@@ -2631,6 +2641,26 @@ impl App {
         }
     }
 
+    fn refresh_theme(&self, code: u8) {
+        if let Some(c) = ctx() {
+            c.dark.set(code);
+        }
+        self.env.force_dark.set(self.store.settings.force_dark_web);
+        for w in &self.wins {
+            hooks::set_theme(&w.ui, hooks::theme_of(code));
+            for t in &w.tabs {
+                if let Some(view) = &t.wv {
+                    hooks::set_theme(view, hooks::theme_of(code));
+                }
+            }
+            let _ = w.ui.set_background_color(Self::ui_bg(&self.store, code, w.kind));
+            self.apply_window_chrome(w.id);
+        }
+        if let Some(view) = &self.popup.wv {
+            hooks::set_theme(view, hooks::theme_of(code));
+        }
+    }
+
     /// Merge a settings patch, persist, and apply side effects.
     pub fn apply_settings(&mut self, patch: Value) {
         let mut cur = serde_json::to_value(&self.store.settings).unwrap_or(json!({}));
@@ -2697,34 +2727,8 @@ impl App {
                 }
             }
         }
-        if s.theme != old.theme {
-            let code = theme_code(&s.theme, &self.cw().window);
-            if let Some(c) = ctx() {
-                c.dark.set(code);
-            }
-            let th = hooks::theme_of(code);
-            for w in &self.wins {
-                hooks::set_theme(&w.ui, th);
-                for t in &w.tabs {
-                    if let Some(wv) = &t.wv {
-                        hooks::set_theme(wv, hooks::theme_of(code));
-                    }
-                }
-            }
-            if let Some(wv) = &self.popup.wv {
-                hooks::set_theme(wv, hooks::theme_of(code));
-            }
-        }
-        if s.theme != old.theme || s.ui != old.ui {
-            let code = ctx().map(|c| c.dark.get()).unwrap_or(1);
-            for w in &self.wins {
-                let bg = Self::ui_bg(&self.store, code, w.kind);
-                let _ = w.ui.set_background_color(bg);
-            }
-            let ids: Vec<u64> = self.wins.iter().map(|w| w.id).collect();
-            for id in ids {
-                self.apply_window_chrome(id);
-            }
+        if s.theme != old.theme || s.ui != old.ui || s.force_dark_web != old.force_dark_web {
+            self.refresh_theme(theme_code(&s.theme, &self.cw().window));
         }
         if s.ytdlp_path != old.ytdlp_path {
             self.tools.ytdlp = util::resolve_tool(&s.ytdlp_path, "yt-dlp");

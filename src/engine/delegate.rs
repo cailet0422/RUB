@@ -38,6 +38,7 @@ impl servo::ServoDelegate for BrowserDelegate {
 pub(super) struct Delegate {
     pub src: Src,
     pub role: Role,
+    pub force_dark: std::rc::Rc<Cell<bool>>,
     pub parent: isize,
     pub kind: WinKind,
     pub scope: Option<String>,
@@ -154,6 +155,9 @@ impl WebViewDelegate for Delegate {
             LoadStatus::Started => self.tab(&view, move |app, tab| app.on_tab_nav_start(tab, url.into())),
             LoadStatus::HeadParsed => {
                 self.host_navigation.set(false);
+                if self.role == Role::Web && self.kind != WinKind::Incognito {
+                    crate::extensions::head_parsed(&view, &url);
+                }
                 if self.role == Role::Web && self.muted.get() {
                     view.evaluate_javascript("window.__rubSetMuted?.(true)", |_| {});
                 }
@@ -161,6 +165,12 @@ impl WebViewDelegate for Delegate {
             LoadStatus::Complete | LoadStatus::Stopped => {
                 if self.role != Role::Web { self.drain_messages(&view); }
                 let finished = status == LoadStatus::Complete;
+                if finished && self.role == Role::Web && self.force_dark.get() {
+                    view.evaluate_javascript("window.__rubDark?.(true)", |_| {});
+                }
+                if finished && self.role == Role::Extension && matches!(self.src, Src::ExtPopup) {
+                    self.post(&view, |app, _| app.resize_extension_popup());
+                }
                 self.tab(&view, move |app, tab| {
                     if finished {
                         app.on_tab_load(tab, true, url.to_string());
@@ -184,6 +194,10 @@ impl WebViewDelegate for Delegate {
     }
 
     fn notify_closed(&self, view: View) {
+        if self.role == Role::Extension && matches!(self.src, Src::ExtPopup) {
+            self.post(&view, |app, _| app.hide_ext_popup());
+            return;
+        }
         self.tab(&view, |app, tab| app.close_tab(tab));
     }
 

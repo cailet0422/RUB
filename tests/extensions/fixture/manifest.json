@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_name__",
+  "default_locale": "en",
+  "version": "1.0",
+  "description": "Local popup, options, storage and timing checks for RUB.",
+  "action": { "default_popup": "popup.html" },
+  "options_ui": { "page": "options.html" },
+  "chrome_url_overrides": { "newtab": "options.html" },
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/rub-extension-fixture/*"],
+      "exclude_matches": ["http://127.0.0.1/rub-extension-fixture/skip/*"],
+      "js": ["start.js"], "css": ["fixture.css"], "run_at": "document_start"
+    },
+    {
+      "matches": ["http://127.0.0.1/rub-extension-fixture/*"],
+      "exclude_matches": ["http://127.0.0.1/rub-extension-fixture/skip/*"],
+      "js": ["end.js"], "run_at": "document_end"
+    },
+    {
+      "matches": ["http://127.0.0.1/rub-extension-fixture/*"],
+      "exclude_matches": ["http://127.0.0.1/rub-extension-fixture/skip/*"],
+      "js": ["idle.js"]
+    }
+  ]
+}

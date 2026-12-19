@@ -96,7 +96,7 @@ pub fn theme_of(v: u8) -> servo::Theme {
     if v == 2 { servo::Theme::Dark } else { servo::Theme::Light }
 }
 
-pub fn set_theme(view: &WebView, theme: servo::Theme) { view.inner().notify_theme_change(theme); }
+pub fn set_theme(view: &WebView, theme: servo::Theme) { view.set_theme(theme); }
 
 pub fn native_handle(window: &winit::window::Window, wid: u64) -> isize {
     #[cfg(windows)]

@@ -1039,6 +1039,68 @@
   function extIcon(e, size) {
     return e.icon && e.dir ? `<img src="/api/ext-icon?dir=${encodeURIComponent(e.dir)}&file=${encodeURIComponent(e.icon)}" alt="" width="${size}" height="${size}">` : ic("puzzle", size);
   }
+  R.ext_review = (d) => {
+    const seq = P.seq;
+    const lang = controlText;
+    const features = d.features || {};
+    const clean = text => String(text || "").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, 128);
+    root.style.width = "420px";
+    const head = el('<div class="head">' + ic("puzzle", 16) + '<span></span></div>');
+    head.querySelector("span").textContent = lang("확장앱 권한 확인", "Review extension access", "拡張機能の権限を確認");
+    const form = el('<div class="form"></div>');
+    form.style.cssText = "padding:4px 16px 12px;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere";
+    const text = (value, style, tag = "div") => {
+      const part = document.createElement(tag);
+      if (style) part.style.cssText = style;
+      part.textContent = value;
+      form.append(part);
+    };
+    text(clean(d.name), "font-size:15px;font-weight:700", "bdi");
+    const source = d.source === "chrome" ? "Chrome Web Store" : d.source === "firefox" ? "Firefox" : t("e_local_src");
+    text([source, clean(d.storeId), clean(d.version)].filter(Boolean).join(" · "), "color:var(--text-2)");
+    text("RUB ID " + d.id, "font-family:monospace;font-size:12px");
+    text(lang("서명을 확인하지 않았습니다. 신뢰하는 패키지만 허용하세요.",
+      "Signature unverified. Allow only packages you trust.",
+      "署名は未確認です。信頼するパッケージだけを許可してください。"), "font-weight:600;color:var(--danger)");
+    if (features.newtab) text(lang("새 탭의 첫 화면을 바꿉니다.", "Replaces the new tab page.", "新しいタブの画面を置き換えます。"));
+    if (features.storage) text(lang("확장 화면에서 설정을 기기에 저장합니다.", "Can save settings on this device from extension pages.", "拡張機能の設定をこの端末に保存できます。"));
+    if (features.sites?.length) {
+      text(lang("다음 사이트의 내용을 읽고 변경할 수 있습니다.", "Can read and change pages on these sites", "次のサイトの内容を読み取り、変更できます。"), "font-weight:600");
+      text(features.sites.join("\n"), "max-height:140px;overflow-y:auto;white-space:pre-wrap;font-family:monospace;user-select:text");
+    }
+    if (features.limited) text(lang("백그라운드 작업, 브라우저 제어, 전체 사이트 접근은 허용하지 않습니다.",
+      "Background tasks, browser control and access to all sites are unavailable.",
+      "バックグラウンド処理、ブラウザの制御、全サイトへのアクセスは許可されません。"), "color:var(--text-2)");
+    const buttons = el('<div class="btns"><button class="btn"></button><button class="btn primary"></button></div>');
+    const [cancel, allow] = buttons.children;
+    cancel.textContent = t("cancel");
+    allow.textContent = lang("확장앱 허용", "Allow extension", "拡張機能を許可");
+    const answer = (event, accept) => {
+      if (!event.isTrusted) return;
+      const keyboard = event.type === "keydown" && document.activeElement === allow;
+      cancel.disabled = allow.disabled = true;
+      BRRR.send("ext_review", { seq, nonce: d.nonce, accept, keyboard });
+    };
+    for (const button of [cancel, allow]) {
+      button.onclick = event => answer(event, button === allow);
+      button.onfocus = () => { button.style.outline = "2px solid var(--accent)"; };
+      button.onblur = () => { button.style.outline = ""; };
+      button.style.outlineOffset = "2px";
+      button.onkeydown = event => {
+        if (!event.isTrusted || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+        if (event.key === "Tab") {
+          event.preventDefault();
+          controlFocus(button === cancel ? allow : cancel);
+        } else if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (!event.repeat) answer(event, button === allow);
+        }
+      };
+    }
+    root.append(head, form, buttons);
+    cancel.focus();
+  };
+
   R.extensions = (d) => {
     const head = el(`<div class="head">${ic("puzzle", 16)}<span></span></div>`);
     head.children[1].textContent = t("ext_title");
