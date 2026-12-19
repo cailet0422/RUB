@@ -52,6 +52,34 @@ def fingerprint(db):
     return count, h.hexdigest()
 
 
+def pack():
+    """Keep a single, verified data-only snapshot for all three jobs."""
+    prefix = f"wpt-{REVISION}/"
+    checks = {False: {}, True: {}}
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar, \
+            tarfile.open("wpt.tar.gz", "w:gz", compresslevel=3) as out:
+        for item in tar:
+            if not item.isfile() or not item.name.startswith(prefix):
+                continue
+            name = item.name[len(prefix):]
+            if not allowed(name, item.size, True):
+                continue
+            import io
+            body = tar.extractfile(item).read()
+            checks[True][name] = sha256(body).digest()
+            if allowed(name, item.size, False):
+                checks[False][name] = checks[True][name]
+            out.addfile(item, io.BytesIO(body))
+    for plus, files in checks.items():
+        h = sha256()
+        for name in sorted(files):
+            h.update(name.encode("utf8") + b"\0" + files[name])
+        actual = len(files), h.hexdigest()
+        print("Packed WPT files", actual)
+        if actual != BODIES[plus]:
+            raise ValueError("WPT source snapshot mismatch")
+
+
 def prepare(archive, store, plus):
     prefix = f"wpt-{REVISION}/"
     with sqlite3.connect(store) as db:
@@ -145,4 +173,7 @@ def run(suites):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1:])
+    if sys.argv[1:] == ["--pack"]:
+        pack()
+    else:
+        run(sys.argv[1:])
