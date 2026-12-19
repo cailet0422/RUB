@@ -207,6 +207,7 @@ impl style_structs::Box {
             || self.scale != GenericScale::None
             || self.rotate != GenericRotate::None
             || self.translate != GenericTranslate::None
+            || !matches!(self.offset_path, crate::values::computed::OffsetPath::None)
             || self.perspective != Perspective::None
             || self.transform_style == TransformStyle::Preserve3d
     }

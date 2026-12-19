@@ -643,7 +643,8 @@ impl ComputedValuesExt for ComputedValues {
         !self.get_box().transform.0.is_empty() ||
             self.get_box().scale != GenericScale::None ||
             self.get_box().rotate != GenericRotate::None ||
-            self.get_box().translate != GenericTranslate::None
+            self.get_box().translate != GenericTranslate::None ||
+            !matches!(self.get_box().offset_path, style::values::computed::OffsetPath::None)
     }
 
     /// Returns true if this style has a transform or perspective property set, and
