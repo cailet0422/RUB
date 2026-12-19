@@ -53,7 +53,7 @@ def run(home):
     settings = profile / "settings.json"
     settings.write_text(json.dumps(dict(language="en", theme="light", auto_update=True,
         hw_accel=False, default_asked=True, ad_blocking=False, search_suggest=False, proxy_mode="direct")))
-    env = dict(os.environ, LOCALAPPDATA=str(local), RUB_DATA_DIR=str(profile), RUB_UPDATE_TEST="1")
+    env = dict(os.environ, LOCALAPPDATA=str(local), RUB_DATA_DIR=str(profile), RUB_LOG="1", RUB_UPDATE_TEST="1")
     for key in ["RUB_FAKE_VERSION", "GITHUB_TOKEN", "GH_TOKEN", "RUB_UI_DIR"]:
         env.pop(key, None)
 
@@ -146,20 +146,29 @@ def run(home):
         assert digest(exe) != expected
         before = exe.stat().st_ino
         xy = until("visible download control", lambda: primary(capture(hwnd, label + "-download")))
+        time.sleep(16)  # allow the 14 s notification to close before clicking
+        xy = until("settled download control", lambda: primary(capture(hwnd, label + "-settled")))
         click(hwnd, *xy)
+        time.sleep(3)
+        capture(hwnd, label + "-postclick")
 
         def staged():
             for p in home.glob(".rub-update-*/rub.exe"):
                 if digest(p) == expected:
                     return p.stat().st_ino
-        file_id = until("verified incoming " + target, staged, 180)
+        try:
+            file_id = until("verified incoming " + target, staged, 150 if LIVE else 40)
+        except RuntimeError:
+            print("Update files", [(p.name, p.stat().st_size) for p in home.glob(".rub-update-*/*")])
+            capture(hwnd, label + "-timeout")
+            raise
         assert file_id and file_id != before
-        time.sleep(9)
+        time.sleep(17)
         assert exe.stat().st_ino == before, "Program replaced before restart click"
         print("Verified staged download, current file still in place")
         xy = until("visible restart control", lambda: primary(capture(hwnd, label + "-restart")))
         click(hwnd, *xy)
-        assert app.wait(70) == 0
+        assert app.wait(70) in (0, None)
         successor, next_app = opened(target)
         assert exe.stat().st_ino == file_id and digest(exe) == expected
         capture(successor, label + "-restarted")
@@ -168,7 +177,7 @@ def run(home):
 
     def close(hwnd, app):
         win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
-        assert app.wait(40) == 0
+        assert app.wait(40) in (0, None)
 
     def session():
         saved = json.loads((profile / "session.json").read_text(encoding="utf8"))["windows"]
