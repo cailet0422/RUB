@@ -7,11 +7,13 @@
 use std::cmp::Ordering;
 use std::fmt::Debug;
 
-use html5ever::{LocalName, Namespace, Prefix};
+use html5ever::{LocalName, Namespace, Prefix, local_name, ns};
 use js::context::JSContext;
 use script_bindings::callback::{ExceptionHandling, RootedCallback};
 use script_bindings::codegen::GenericBindings::AttrBinding::AttrMethods;
-use script_bindings::codegen::GenericBindings::NodeBinding::{GetRootNodeOptions, NodeMethods};
+use script_bindings::codegen::GenericBindings::NodeBinding::{
+    GetRootNodeOptions, NodeConstants, NodeMethods,
+};
 use script_bindings::str::DOMString;
 use style::Atom;
 use style::dom::OpaqueNode;
@@ -66,8 +68,16 @@ impl xpath::Node for XPathWrapper<DomRoot<Node>> {
         self.0.GetTextContent().unwrap_or_default().into()
     }
 
+    /// <https://www.w3.org/TR/1999/REC-xpath-19991116/#function-lang>
     fn language(&self) -> Option<String> {
-        self.0.get_lang()
+        // XPath uses the nearest xml:lang, including for attribute contexts
+        // whose XPath parent is the owner element. HTML lang and a document's
+        // Content-Language metadata do not affect this function.
+        std::iter::successors(Some(self.clone()), Self::parent).find_map(|node| {
+            node.0
+                .downcast::<Element>()?
+                .get_attribute_string_value_with_namespace(&ns!(xml), &local_name!("lang"))
+        })
     }
 
     fn parent(&self) -> Option<Self> {
@@ -88,9 +98,12 @@ impl xpath::Node for XPathWrapper<DomRoot<Node>> {
     }
 
     fn compare_tree_order(&self, cx: &mut JSContext, other: &Self) -> Ordering {
-        if self == other {
+        // A node set can contain nodes from different trees. Use the DOM's
+        // consistent disconnected positions instead of treating both as later.
+        let position = self.0.CompareDocumentPosition(cx.no_gc(), &other.0);
+        if position == 0 {
             Ordering::Equal
-        } else if self.0.is_before(cx.no_gc(), &other.0) {
+        } else if position & NodeConstants::DOCUMENT_POSITION_FOLLOWING != 0 {
             Ordering::Less
         } else {
             Ordering::Greater

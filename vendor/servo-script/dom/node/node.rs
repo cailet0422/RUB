@@ -2114,7 +2114,7 @@ impl Node {
                         // > and it has a lang in no namespace attribute set
                         // >     Use the value of that attribute.
                         .or_else(|| {
-                            if element.namespace() == &ns!() || element.namespace() == &ns!(svg) {
+                            if element.is_html_element() || element.is_svg_element() {
                                 element.get_attribute_string_value(&local_name!("lang"))
                             } else {
                                 None
@@ -4437,6 +4437,15 @@ impl NodeMethods<crate::DomTypeHolder> for Node {
             return 0;
         }
 
+        // A sorted XPath node set frequently compares adjacent siblings.
+        // Their order is already known without walking the parent or ancestors.
+        if *self.next_sibling() == Some(other) {
+            return NodeConstants::DOCUMENT_POSITION_FOLLOWING;
+        }
+        if *self.prev_sibling() == Some(other) {
+            return NodeConstants::DOCUMENT_POSITION_PRECEDING;
+        }
+
         // Step 2. Let node1 be other and node2 be this.
         let mut node1 = Some(other);
         let mut node2 = Some(self);
@@ -4513,10 +4522,10 @@ impl NodeMethods<crate::DomTypeHolder> for Node {
         let node1_root = node1.map(|node| node.GetRootNode(&options));
         let node2_root = node2.map(|node| node.GetRootNode(&options));
         if node1_root.is_none() || node2_root.is_none() || node1_root != node2_root {
-            // Auto-deref and compare the addresses of GC-owned `&Node`s,
-            // more stable than addresses of SmallVec-owned `&Root<Dom<Node>>`
-            let pointer1 = node1.map(as_uintptr::<Node>).unwrap_or_default();
-            let pointer2 = node2.map(as_uintptr::<Node>).unwrap_or_default();
+            // Keep each disconnected tree together so that ordering is
+            // transitive. An attribute without an owner is its own root.
+            let pointer1 = as_uintptr(node1_root.as_deref().unwrap_or(other));
+            let pointer2 = as_uintptr(node2_root.as_deref().unwrap_or(self));
             let arbitrary_order = if pointer1 < pointer2 {
                 NodeConstants::DOCUMENT_POSITION_PRECEDING
             } else {

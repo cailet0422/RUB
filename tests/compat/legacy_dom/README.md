@@ -43,6 +43,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/pi-html.txt \
   --json /tmp/legacy-pi-html.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/language.txt \
+  --json /tmp/legacy-language.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/order.txt \
+  --json /tmp/legacy-order.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -75,6 +81,8 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `font-sources.html` | 글자 폭이 다른 두 내장 시험 글꼴로 확인하는 출처 우선순위와 대체 처리, 동일한 주소를 쓰는 여러 규칙과 잘못된 주소의 완료 상태 |
 | `tabindex.html` | HTML, SVG, MathML의 기본 탭 순서, 숫자 일부만 유효한 값과 정수 범위, details 요약 순서 변경 |
 | `math-presentation.html` | MathML의 표시 방식과 첨자 수준, 분수와 근호에서의 상속, 수학 기호의 이탤릭체 표시, 주석과 오류 요소의 기본 스타일 |
+| `language.html` | HTML·SVG에서 CSS가 적용하는 언어와 XPath의 xml:lang 규칙, XML의 상속과 속성 노드 |
+| `order.html` | 연결되지 않은 노드와 속성의 문서 순서, 형제 노드 이동과 XPath 조회. 시간 측정값은 합격 기준에 포함하지 않습니다. |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -100,10 +108,14 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `pi-html-wpt.txt`는 [HTML 파서](https://html.spec.whatwg.org/multipage/parsing.html#processing-instruction-open-state)의 처리 명령 인식, 줄 바꿈과 종료 문자, 직렬화를 확인합니다.
 
+`language-wpt.txt`는 [XPath의 lang 함수](https://www.w3.org/TR/1999/REC-xpath-19991116/#function-lang)를 사용하는 로컬 테스트에 더해 일치하는 노드가 없을 때 단일 노드 결과가 null인지 확인합니다.
+
+`order-wpt.txt`는 [DOM 노드의 상대 위치](https://dom.spec.whatwg.org/#dom-node-comparedocumentposition)를 확인합니다. `order-large-wpt.txt`는 1만 개가 넘는 노드를 포함한 XPath 정렬 검사로 별도로 실행합니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

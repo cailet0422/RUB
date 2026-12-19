@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko-KR">
+<meta charset="utf-8">
+<title>Language inheritance in HTML, SVG and XML</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+function lang(node, target) {
+  return node.ownerDocument.evaluate('lang("' + target + '")', node, null,
+    XPathResult.BOOLEAN_TYPE, null).booleanValue;
+}
+const xml = "http://www.w3.org/XML/1998/namespace";
+const container = document.createElement("div");
+const child = document.createElement("span");
+container.append(child);
+document.body.append(container);
+check("HTML lang determines CSS language, while XPath uses xml:lang", () => {
+  equal(child.matches(":lang(ko)"), true);
+  equal(lang(child, "ko"), false);
+  container.lang = "es-MX";
+  equal(child.matches(":lang(es)"), true);
+  equal(lang(child, "es"), false);
+});
+check("XPath inherits xml:lang across ordinary HTML lang changes", () => {
+  container.setAttributeNS(xml, "xml:lang", "ja-JP");
+  child.lang = "fr";
+  equal(lang(child, "ja"), true);
+  equal(lang(child, "FR"), false);
+  child.setAttributeNS(xml, "xml:lang", "fr-CA");
+  equal(lang(child, "fr"), true);
+  equal(lang(child, "ja"), false);
+  child.removeAttributeNS(xml, "lang");
+  equal(lang(child, "ja"), true);
+});
+check("an XML language chain ignores attributes in no namespace", () => {
+  const doc = new DOMParser().parseFromString(
+    "<r xml:lang='he-IL'><item lang='ar' id='local'>text</item></r>", "application/xml");
+  const item = doc.documentElement.firstChild;
+  equal(lang(item, "he"), true);
+  equal(lang(item, "ar"), false);
+  equal(lang(item.firstChild, "he"), true);
+});
+check("an attribute context inherits xml:lang from the owner", () => {
+  const doc = new DOMParser().parseFromString(
+    "<r xml:lang='es-MX'><item id='local'/></r>", "application/xml");
+  const item = doc.documentElement.firstChild;
+  const id = item.getAttributeNode("id");
+  equal(lang(id, "es"), true);
+  item.setAttributeNS(xml, "xml:lang", "de");
+  equal(lang(id, "de"), true);
+});
+check("the nearest empty xml:lang stops a search", () => {
+  const doc = new DOMParser().parseFromString(
+    "<r xml:lang='ko-KR'><item xml:lang=''/></r>", "application/xml");
+  const item = doc.documentElement.firstChild;
+  equal(lang(item, "ko"), false);
+  item.removeAttributeNS(xml, "lang");
+  equal(lang(item, "KO"), true);
+  equal(lang(item, "k"), false);
+});
+check("SVG lang is visible to selectors, while XPath needs xml:lang", () => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  el.innerHTML = "<g lang='el'><text>X</text></g>";
+  document.body.append(el);
+  const text = el.firstChild.firstChild;
+  equal(text.matches(":lang(el)"), true);
+  equal(lang(text, "el"), false);
+  el.setAttributeNS(xml, "xml:lang", "vi");
+  equal(lang(text, "vi"), true);
+});
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>
+</html>

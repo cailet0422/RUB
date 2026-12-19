@@ -1,0 +1,96 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Document position consistency and ordered XPath results</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    const timing = fn();
+    rows.push([label, 0, timing ? JSON.stringify(timing) : ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+function before(a, b) {
+  return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+function order(node, expression) {
+  return document.evaluate(expression, node, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+}
+check("detached attributes have inverse positions", () => {
+  const a = document.createAttribute("a");
+  const b = document.createAttribute("b");
+  equal(before(a, b), !before(b, a));
+  equal(a.compareDocumentPosition(a), 0);
+  equal(Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_DISCONNECTED), true);
+});
+check("disconnected trees each keep a contiguous document order", () => {
+  const x = document.createDocumentFragment();
+  const y = document.createDocumentFragment();
+  for (let i = 0; i < 8; ++i) {
+    x.append(document.createElement("span"));
+    y.append(document.createElement("span"));
+  }
+  for (const a of x.children) {
+    for (const b of y.children) {
+      equal(before(a, b), before(x, y));
+      equal(before(a, b), !before(b, a));
+    }
+  }
+});
+check("attribute and child positions follow ownership and reordering", () => {
+  const parent = document.createElement("article");
+  parent.setAttribute("a", "first");
+  parent.setAttribute("b", "second");
+  parent.innerHTML = "<div></div><span></span>";
+  const [first, second] = parent.children;
+  const attr = parent.getAttributeNode("a");
+  equal(before(parent, attr), true);
+  equal(before(attr, first), true);
+  equal(before(first, second), true);
+  parent.append(first);
+  equal(before(second, first), true);
+  const nodes = order(parent, ". | @* | ./*");
+  equal(nodes.snapshotLength, 5);
+  equal(nodes.snapshotItem(0), parent);
+  equal(nodes.snapshotItem(1), attr);
+  equal(nodes.snapshotItem(3), second);
+  equal(nodes.snapshotItem(4), first);
+});
+for (const count of [512, 1024]) {
+  check("adjacent order and XPath on " + count + " siblings", () => {
+    const parent = document.createElement("section");
+    const ids = [];
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < count; ++i) {
+      const el = document.createElement("span");
+      el.id = "entry" + i;
+      ids.push(el.id);
+      fragment.append(el);
+    }
+    parent.append(fragment);
+    document.body.append(parent);
+    try {
+      const start = performance.now();
+      for (let el = parent.firstChild; el.nextSibling; el = el.nextSibling) {
+        equal(before(el, el.nextSibling), true);
+      }
+      const mid = performance.now();
+      const result = order(parent, 'id("' + ids.join(" ") + '")');
+      const end = performance.now();
+      equal(result.snapshotLength, count);
+      equal(result.snapshotItem(0), parent.firstChild);
+      equal(result.snapshotItem(count - 1), parent.lastChild);
+      return {adjacentMs: mid - start, xpathMs: end - mid};
+    } finally {
+      parent.remove();
+    }
+  });
+}
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>
