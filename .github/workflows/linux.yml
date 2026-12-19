@@ -47,6 +47,14 @@ jobs:
           persist-credentials: false
       - name: Install native libraries and test tools
         run: bash packaging/linux/dependencies.sh --tests
+      # Debian 13 ships Pillow 11.1 without the AVIF encoder.
+      - name: Verify AVIF, WebP and X11 image support before building
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rub-tests"
+          source "$RUNNER_TEMP/rub-tests/bin/activate"
+          python3 -m pip install --require-hashes --only-binary=:all: -r tests/compat/images/requirements-linux.txt
+          python3 -B -c "from PIL import features; assert all(features.check(x) for x in ('avif','webp','xcb'))"
+          echo "$RUNNER_TEMP/rub-tests/bin" >> "$GITHUB_PATH"
       - name: Build the pinned static VVdeC library
         run: |
           python3 -B packaging/media/build-vvdec.py "$RUNNER_TEMP/rub-vvdec"

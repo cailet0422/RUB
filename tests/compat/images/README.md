@@ -5,6 +5,16 @@ xdotool and Pillow 11.3+ built with XCB, AVIF and animated WebP support.
 The shared [harness](../harness.py) starts each browser in a fresh profile
 and virtual display. Chromium uses its normal sandbox.
 
+Debian 13 ships an older Pillow without AVIF support. In the x86-64
+test environment created by `packaging/linux/dependencies.sh --tests`,
+use the same isolated environment as the Linux package build.
+
+```sh
+python3 -m venv /tmp/rub-tests
+. /tmp/rub-tests/bin/activate
+python3 -m pip install --require-hashes --only-binary=:all: -r tests/compat/images/requirements-linux.txt
+```
+
 ```sh
 python3 -B tests/compat/images/run.py target/release/rub --json /tmp/rub-images.json
 python3 -B tests/compat/images/run.py /usr/bin/chromium --chromium --json /tmp/chromium-images.json
