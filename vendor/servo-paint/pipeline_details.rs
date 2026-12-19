@@ -5,14 +5,14 @@
 use std::collections::VecDeque;
 
 use euclid::Scale;
-use paint_api::display_list::{PaintTimingInfo, ScrollTree};
+use paint_api::display_list::{PaintTimingInfo, ScrollTree, ScrollType};
 use paint_api::{CompositionPipeline, PipelineExitSource};
 use rustc_hash::FxHashMap;
 use servo_base::Epoch;
 use servo_base::id::{ContainerTimingID, LCPCandidateID, PipelineId, ScrollTreeNodeId};
 use style_traits::CSSPixel;
 use webrender_api::units::{DevicePixel, LayoutRect};
-use webrender_api::{Epoch as WebRenderEpoch, PipelineId as WebRenderPipelineId};
+use webrender_api::{Epoch as WebRenderEpoch, ExternalScrollId, PipelineId as WebRenderPipelineId};
 
 use crate::painter::PaintMetricState;
 use crate::web_content_animation::PipelineAnimations;
@@ -44,6 +44,11 @@ pub(crate) struct PipelineDetails {
     /// The `Paint`-side [ScrollTree]. This is used to allow finding and scrolling
     /// nodes in `Paint` before forwarding new offsets to WebRender.
     pub scroll_tree: ScrollTree,
+
+    /// Only asynchronous input can be newer than the latest layout snapshot.
+    /// Count outstanding messages per scroller so an older frame cannot undo
+    /// a wheel gesture. Acknowledgements share the display-list channel.
+    pending_scrolls: FxHashMap<ExternalScrollId, usize>,
 
     /// The paint metric status of the first paint.
     pub first_paint_metric: PaintMetricState,
@@ -100,6 +105,7 @@ impl PipelineDetails {
             animation_callbacks_running: false,
             throttled: false,
             scroll_tree: ScrollTree::default(),
+            pending_scrolls: FxHashMap::default(),
             first_paint_metric: PaintMetricState::Waiting,
             first_contentful_paint_metric: PaintMetricState::Waiting,
             lcp_candidates: VecDeque::new(),
@@ -110,14 +116,36 @@ impl PipelineDetails {
         }
     }
 
+    pub(crate) fn scroll_state_sent(&mut self, node: ExternalScrollId) {
+        *self.pending_scrolls.entry(node).or_default() += 1;
+    }
+
+    pub(crate) fn scroll_state_applied(&mut self, node: ExternalScrollId) {
+        if let Some(count) = self.pending_scrolls.get_mut(&node) {
+            *count -= 1;
+            if *count == 0 {
+                self.pending_scrolls.remove(&node);
+            }
+        }
+    }
+
     pub(crate) fn install_new_scroll_tree_and_iframes(
         &mut self,
-        new_scroll_tree: ScrollTree,
+        mut new_scroll_tree: ScrollTree,
         iframes: FxHashMap<WebRenderPipelineId, (ScrollTreeNodeId, LayoutRect)>,
     ) {
-        let old_scroll_offsets = self.scroll_tree.scroll_offsets();
+        // A synchronous layout query can clamp a scroll offset while content
+        // is briefly shorter. Restoring every old compositor offset at this
+        // point would paint a different location than DOM hit testing uses.
+        // Most frames have no pending input and require no transfer or map.
+        for &id in self.pending_scrolls.keys() {
+            if let Some(offset) = self.scroll_tree.scroll_offset(id) {
+                new_scroll_tree.set_scroll_offset_for_node_with_external_scroll_id(
+                    id, offset, ScrollType::Script,
+                );
+            }
+        }
         self.scroll_tree = new_scroll_tree;
-        self.scroll_tree.set_all_scroll_offsets(&old_scroll_offsets);
         self.iframes = iframes;
     }
 }

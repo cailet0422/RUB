@@ -267,11 +267,11 @@ impl WebViewRenderer {
     }
 
     pub(crate) fn send_scroll_positions_to_layout_for_pipeline(
-        &self,
+        &mut self,
         pipeline_id: PipelineId,
         scrolled_node: ExternalScrollId,
     ) {
-        let Some(details) = self.pipelines.get(&pipeline_id) else {
+        let Some(details) = self.pipelines.get_mut(&pipeline_id) else {
             return;
         };
 
@@ -285,7 +285,7 @@ impl WebViewRenderer {
             return;
         }
 
-        let _ = self.embedder_to_constellation_sender.send(
+        let sent = self.embedder_to_constellation_sender.send(
             EmbedderToConstellationMessage::SetScrollStates(
                 pipeline_id,
                 ScrollStateUpdate {
@@ -294,6 +294,9 @@ impl WebViewRenderer {
                 },
             ),
         );
+        if sent.is_ok() {
+            details.scroll_state_sent(scrolled_node);
+        }
     }
 
     pub(crate) fn set_frame_tree_on_pipeline_details(

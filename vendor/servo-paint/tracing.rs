@@ -37,6 +37,7 @@ mod from_constellation {
                 Self::PipelineExited(..) => target!("PipelineExited"),
                 Self::SendInitialTransaction(..) => target!("SendInitialTransaction"),
                 Self::ScrollNodeByDelta(..) => target!("ScrollNodeByDelta"),
+                Self::ScrollStateApplied(..) => target!("ScrollStateApplied"),
                 Self::ScrollViewportByDelta(..) => target!("ScrollViewportByDelta"),
                 Self::UpdateEpoch { .. } => target!("UpdateEpoch"),
                 Self::SendDisplayList { .. } => target!("SendDisplayList"),

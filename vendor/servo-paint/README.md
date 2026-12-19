@@ -23,3 +23,12 @@ according to the initial viewport. A small blur in a 100-pixel toolbar no
 longer needs a 2048 × 2048 render target. WebRender allocates extra pages
 or dedicated targets when necessary. Image resolution and hardware texture
 limits are unchanged.
+
+A layout query during DOM mutation can reduce a scroller's range, and layout
+can clamp its position before generating the next display list. Restoring all
+prior compositor offsets onto that list moved the picture without moving DOM
+hit targets. RUB preserves compositor offsets only for nodes with native input
+that layout has yet to acknowledge. Ordinary display lists keep their layout
+offsets and no longer allocate two temporary maps of scroll positions.
+[The regression test](../../tests/platform/scroll.html) changes both axes,
+resets a scroller to zero and exercises wheel input during repeated reflows.

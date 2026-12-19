@@ -96,3 +96,7 @@ on reset or unload. Appended bytes are copied before returning to JavaScript.
 Parser replies and update events run on the media element task source.
 See [the media tests and scope](../../docs/media.md) for supported containers,
 limits and the isolated `inline_media_source` test.
+
+- After applying compositor scroll positions to layout, acknowledge the input
+  on the display list channel. This allows [Paint](../servo-paint/README.md)
+  to distinguish pending input from an authoritative layout change.

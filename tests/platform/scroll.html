@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RUB scroll and hit testing</title>
+<style>
+body { margin: 0; display: flex; }
+.box { overflow: hidden; width: 260px; height: 340px; margin: 20px; background: #efa; }
+.before { height: 650px; background: #aef; }
+.after { height: 170px; }
+button { display: block; width: 64px; height: 44px; margin-left: 45px;
+         border: 0; padding: 0; background: rgb(210, 17, 188); }
+#zero .before { height: 180px; }
+#zero .after { height: 216px; }
+#horizontal { display: flex; align-items: center; }
+#horizontal > * { flex: none; margin: 0; }
+#horizontal .before { width: 500px; height: 44px; }
+#horizontal .after { width: 135px; }
+#wheel { overflow-y: auto; }
+#wheel .after { height: 400px; }
+#tick { height: 1px; position: absolute; left: 0; top: 0; }
+</style>
+<body>
+<div id="tick"></div>
+<script>
+const post = (phase, value) => fetch("/report/scroll/" + phase, {method:"POST", body:JSON.stringify(value)});
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const boxes = ["vertical", "zero", "horizontal", "wheel"].map(id => {
+    const box = document.createElement("div");
+    box.className = "box";
+    box.id = id;
+    box.innerHTML = '<div class="before"></div><button></button><div class="after"></div>';
+    document.body.append(box);
+    return box;
+});
+const wheel = boxes[3];
+let clicks = 0;
+document.addEventListener("click", event => {
+    post("click-" + (++clicks), {id:event.target.parentNode.id, tag:event.target.tagName});
+});
+const snapshot = box => {
+    const rect = box.querySelector("button").getBoundingClientRect();
+    return [box.scrollLeft, box.scrollTop, rect.left, rect.top];
+};
+addEventListener("load", async () => {
+    for (const box of boxes) {
+        box.scrollTop = 5000;
+        box.scrollLeft = 5000;
+    }
+    for (let i = 0; i < 4; i++) await frame();
+    const initial = boxes.map(snapshot);
+    // Force layout at a shorter size and grow again before another paint.
+    // Restoring stale offsets would put the pixels and hit targets apart.
+    boxes[0].lastElementChild.style.height = "85px";
+    boxes[1].lastElementChild.style.height = "40px";
+    boxes[2].lastElementChild.style.width = "65px";
+    const clamped = boxes.map(snapshot);
+    for (const box of boxes) box.lastElementChild.removeAttribute("style");
+    // Also force a synchronous layout after restoring the original styles.
+    const restored = boxes.map(snapshot);
+    for (let i = 0; i < 5; i++) await frame();
+    const final = boxes.map(snapshot);
+    post("ready", {initial, clamped, restored, final});
+
+    // Ensure new display lists overlap native wheel events. The main thread
+    // must not replace input which is still in transit with an old position.
+    let running = true;
+    const tick = document.getElementById("tick");
+    function mutate(i) {
+        tick.style.width = 2 + i % 8 + "px";
+        if (running && i < 1500) requestAnimationFrame(() => mutate(i + 1));
+    }
+    // Keep the initial test static. Redraws must not rely on animations.
+    document.addEventListener("click", () => {
+        if (clicks === 3) mutate(0);
+    });
+    let report, delta = 0, count = 0;
+    wheel.addEventListener("wheel", e => {
+        delta += e.deltaY;
+        count++;
+    });
+    wheel.addEventListener("scroll", () => {
+        if (wheel.scrollTop >= initial[3][1]) return;
+        clearTimeout(report);
+        report = setTimeout(async () => {
+            running = false;
+            for (let i = 0; i < 3; i++) await frame();
+            post("wheel", {position:snapshot(wheel), delta, count});
+        }, 250);
+    });
+});
+</script>

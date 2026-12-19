@@ -101,6 +101,7 @@ servo-script-bindings = { path = "vendor/servo-script-bindings" }
 servo-media-webrtc = { path = "vendor/servo-media-webrtc" }
 servo-media-player = { path = "vendor/servo-media-player" }
 servo-paint = { path = "vendor/servo-paint" }
+servo-paint-api = { path = "vendor/servo-paint-api" }
 servo-net = { path = "vendor/servo-net" }
 servo-media-gstreamer = { path = "vendor/servo-media-gstreamer" }
 

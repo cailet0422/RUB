@@ -150,6 +150,40 @@ class Desktop(harness["Browser"]):
             self.page_color((0, 255, 255), x=1110)
             print("Passed CSS dimensions, font variations and backdrop compositing", flush=True)
 
+    def scroll(self):
+        self.configure(default_asked=True, force_dark_web=False, show_bookmark_bar=True)
+        with self.running(self.url("/scroll.html")):
+            def report(phase):
+                return until(lambda: self.alive() and Site.reports.get("/report/scroll/" + phase),
+                             "scroll report " + phase, timeout=18)
+
+            def verify(index, name, position):
+                # A blank 64x44 magenta button. Check the actual color at the
+                # center returned by layout, then send a native pointer click.
+                x, y = round(position[2]) + 32, 114 + round(position[3]) + 22
+                self.page_color((210, 17, 188), x, y)
+                self.tap(x, y)
+                hit = report("click-" + str(index))
+                check(hit == {"id": name, "tag": "BUTTON"}, f"Expected {name}, got {hit}")
+
+            result = report("ready")
+            print("Scroll clamping", result, flush=True)
+            check(result["initial"][0][1] - result["clamped"][0][1] == 85, "Vertical clamp")
+            check(result["initial"][1][1] > 0 == result["clamped"][1][1], "Back to top")
+            check(result["initial"][2][0] - result["clamped"][2][0] == 70, "Horizontal clamp")
+            check(result["clamped"] == result["restored"] == result["final"], "Lost synchronous clamp")
+            for i, name in enumerate(("vertical", "zero", "horizontal")):
+                verify(i + 1, name, result["final"][i])
+
+            subprocess.run(["xdotool", "mousemove", "--window", self.window, "980", "270",
+                            "click", "--repeat", "2", "--delay", "60", "4"], check=True, timeout=6)
+            wheel = report("wheel")
+            print("Native wheel", wheel, flush=True)
+            movement = result["final"][3][1] - wheel["position"][1]
+            check(wheel["count"] and movement > 0 and movement == abs(wheel["delta"]), f"Wheel delta lost {wheel}")
+            verify(4, "wheel", wheel["position"])
+            print("Passed vertical, horizontal, zero and wheel offsets with native hit testing", flush=True)
+
     def platform(self):
         self.configure(default_asked=True, webrtc_data_channels=False)
         with self.running(self.url("/platform.html")):
@@ -171,7 +205,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--settle", type=float, default=1.2)
-    parser.add_argument("--only", choices=["platform", "documents", "tools", "theme", "layout"])
+    parser.add_argument("--only", choices=["platform", "documents", "tools", "theme", "layout", "scroll"])
     parser.set_defaults(software=False)
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
@@ -179,7 +213,7 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for test in (["platform", "documents", "tools", "theme", "layout"] if not args.only else [args.only]):
+            for test in (["platform", "documents", "tools", "theme", "layout", "scroll"] if not args.only else [args.only]):
                 with tempfile.TemporaryDirectory(prefix="rub-desktop-") as directory:
                     browser = Desktop(args, Path(directory), lambda path: f"http://127.0.0.1:{server.server_port}{path}")
                     getattr(browser, test)()

@@ -852,7 +852,7 @@
     return t("up_downloading") + " · " + percent + "%";
   }
 
-  function updateRows(card, u) {
+  function updateRows(card, u, rows = card) {
     // Build identity and the selected update feed can legitimately differ.
     const build = u.buildChannel || "beta";
     const channel = u.channel || S.update_channel || build;
@@ -867,7 +867,7 @@
       note.innerHTML = '<div class="lbl"><b></b><small></small></div>';
       note.querySelector("b").textContent = current;
       note.querySelector("small").textContent = t("up_private");
-      card.append(note);
+      rows.append(note);
       return;
     }
     const channelRow = document.createElement("div");
@@ -912,7 +912,7 @@
       };
       group.append(button);
     }
-    card.append(channelRow);
+    rows.append(channelRow);
 
     const version = document.createElement("div");
     version.className = "set-row update-row update-version";
@@ -950,19 +950,21 @@
     else if (u.state === "available") action(switching ? "up_download_" + channel : "up_download", "update_download", true);
     else if (u.state === "manual") action("up_page", "update_page", true);
     action("up_check", "update_check").disabled = !!u.installing || u.state === "checking" || pending;
-    card.append(version);
+    rows.append(version);
     const auto = row({ type: "switch", key: "auto_update", label: "up_auto", desc: "up_auto_d", kw: "auto update 자동 업데이트" });
     auto.querySelector("input").disabled = !!u.installing;
     auto.querySelector("input").setAttribute("aria-label", t("up_auto"));
-    card.append(auto);
+    rows.append(auto);
   }
 
   function system(card) {
     sysCard = card;
     const focusedChannel = card.contains(document.activeElement) && document.activeElement.dataset.channel;
-    card.innerHTML = "";
-    updateRows(card, UP || {});
-    if (focusedChannel) card.querySelector('[data-channel="' + focusedChannel + '"]')?.focus();
+    // Keep the complete height until all rows are ready. Focusing a control
+    // mid-rebuild can force layout with the last row missing and clamp the
+    // settings scroller before the new buttons have been painted.
+    const rows = document.createDocumentFragment();
+    updateRows(card, UP || {}, rows);
     // default browser
     const r3 = document.createElement("div");
     r3.className = "set-row";
@@ -991,7 +993,11 @@
       ok.innerHTML = ic("check", 16);
       r3.querySelector(".ctl").append(ok);
     }
-    card.append(r3);
+    rows.append(r3);
+    card.replaceChildren(rows);
+    if (focusedChannel) {
+      card.querySelector('[data-channel="' + focusedChannel + '"]')?.focus({ preventScroll: true });
+    }
   }
 
   BRRR.on("update", (u) => {

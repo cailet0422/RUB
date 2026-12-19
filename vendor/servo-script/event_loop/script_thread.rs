@@ -2042,6 +2042,11 @@ impl ScriptThread {
             },
         );
 
+        self.paint_api.scroll_state_applied(
+            window.webview_id(),
+            pipeline_id,
+            scroll_states.scrolled_node,
+        );
         window
             .Document()
             .event_handler()
