@@ -494,6 +494,58 @@ function writeBench(whole) {
     return {timesMs: times, checksum};
 }
 
+function gradientCases(canvas, name) {
+    canvas.width = 100;
+    canvas.height = 50;
+    const ctx = canvas.getContext("2d");
+    function draw(gradient) {
+        ctx.clearRect(0, 0, 100, 50);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 100, 50);
+    }
+    function sample(label, x, expected) {
+        const actual = Array.from(ctx.getImageData(x, 25, 1, 1).data);
+        cases.push({id: name + " " + label, actual, expected,
+                    ok: actual.every((channel, i) => Math.abs(channel - expected[i]) <= 3)});
+    }
+    // The midpoint of transparent yellow and opaque blue retains both hues.
+    for (const [type, gradient] of [
+        ["linear", ctx.createLinearGradient(0, 0, 100, 0)],
+        ["radial", ctx.createRadialGradient(0, 25.5, 0, 0, 25.5, 100)],
+    ]) {
+        gradient.addColorStop(1, "blue");
+        gradient.addColorStop(0, "rgba(255,255,0,0)");
+        draw(gradient);
+        sample(type + " transparent transition", 50, [126, 126, 129, 129]);
+    }
+
+    // Identical endpoint colors expressed in legacy and modern syntax use
+    // different interpolation spaces. Cache reuse must preserve that choice.
+    for (const [label, endpoint, expected] of [
+        ["legacy", "lime", [126, 129, 0, 255]],
+        ["relative", "rgb(from red g r b)", [208, 170, 0, 255]],
+        ["legacy again", "#0f0", [126, 129, 0, 255]],
+    ]) {
+        const gradient = ctx.createLinearGradient(0, 0, 100, 0);
+        gradient.addColorStop(0, "red");
+        gradient.addColorStop(1, endpoint);
+        draw(gradient);
+        sample(label + " gradient", 50, expected);
+    }
+
+    ctx.fillStyle = "lime";
+    ctx.fillRect(0, 0, 100, 50);
+    ctx.font = "48px sans-serif";
+    const empty = ctx.createLinearGradient(1, 1, 1, 1);
+    empty.addColorStop(0, "red");
+    empty.addColorStop(1, "red");
+    ctx.fillStyle = ctx.strokeStyle = empty;
+    ctx.fillText("W", 0, 42);
+    ctx.strokeText("W", 50, 42);
+    const data = ctx.getImageData(0, 0, 100, 50).data;
+    check(name + " zero-size gradient text", data.every((byte, i) => byte === (i % 2 ? 255 : 0)), true);
+}
+
 function shadowCases(canvas, name) {
     const red = [255, 0, 0, 255], blue = [0, 0, 255, 255], green = [0, 255, 0, 255];
     const blank = [0, 0, 0, 0];
@@ -728,6 +780,10 @@ addEventListener("load", async () => {
         }
         const timings = options.has("bench") ? bench() : {};
         let writes, updates, shadows;
+        if (options.has("gradients")) {
+            gradientCases(canvas, "HTMLCanvasElement");
+            gradientCases(new OffscreenCanvas(100, 50), "OffscreenCanvas");
+        }
         if (options.has("shadows")) {
             shadowCases(canvas, "HTMLCanvasElement");
             shadowCases(new OffscreenCanvas(128, 64), "OffscreenCanvas");

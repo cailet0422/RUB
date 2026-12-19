@@ -146,6 +146,9 @@ impl<DrawTarget: GenericDrawTarget> CanvasData<DrawTarget> {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
+        if fill_or_stroke_style.is_zero_size_gradient() {
+            return;
+        }
         self.maybe_bound_shape_with_pattern(
             fill_or_stroke_style,
             composition_options,
@@ -169,6 +172,9 @@ impl<DrawTarget: GenericDrawTarget> CanvasData<DrawTarget> {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
+        if fill_or_stroke_style.is_zero_size_gradient() {
+            return;
+        }
         self.maybe_bound_shape_with_pattern(
             fill_or_stroke_style,
             composition_options,

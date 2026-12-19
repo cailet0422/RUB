@@ -54,6 +54,7 @@ def main():
     parser.add_argument("--writes", action="store_true", help="exercise full canvas replacements")
     parser.add_argument("--incremental", action="store_true", help="draw between pixel readbacks")
     parser.add_argument("--crop", action="store_true", help="clip out-of-bounds drawImage sources")
+    parser.add_argument("--gradients", action="store_true", help="check gradient stop interpolation")
     parser.add_argument("--shadows", action="store_true", help="check shadow alpha and compositing")
     parser.add_argument("--bench", action="store_true")
     parser.add_argument("--chromium", action="store_true")
@@ -73,7 +74,7 @@ def main():
             flags = (("bench", args.bench), ("limits", args.limits), ("fonts", args.fonts),
                      ("transfer", args.transfer), ("writes", args.writes),
                      ("incremental", args.incremental), ("crop", args.crop),
-                     ("shadows", args.shadows))
+                     ("shadows", args.shadows), ("gradients", args.gradients))
             url = server.origin + "/#" + "&".join(key for key, enabled in flags if enabled)
             with launch(args.binary, url, chromium=args.chromium) as browser:
                 result = wait_until(lambda: browser.alive() and server.result, "canvas pixel results")

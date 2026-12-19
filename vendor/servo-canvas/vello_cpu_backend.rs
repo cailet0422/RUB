@@ -752,25 +752,8 @@ impl Convert<vello_cpu::PaintType> for FillOrStrokeStyle {
         use servo_canvas_traits::canvas::FillOrStrokeStyle::*;
         match self {
             Color(absolute_color) => vello_cpu::PaintType::Solid(absolute_color.convert()),
-            LinearGradient(style) => {
-                let start = kurbo::Point::new(style.x0, style.y0);
-                let end = kurbo::Point::new(style.x1, style.y1);
-                let mut gradient = peniko::Gradient::new_linear(start, end);
-                gradient.stops = style.stops.convert();
-                vello_cpu::PaintType::Gradient(gradient)
-            },
-            RadialGradient(style) => {
-                let center1 = kurbo::Point::new(style.x0, style.y0);
-                let center2 = kurbo::Point::new(style.x1, style.y1);
-                let mut gradient = peniko::Gradient::new_two_point_radial(
-                    center1,
-                    style.r0 as f32,
-                    center2,
-                    style.r1 as f32,
-                );
-                gradient.stops = style.stops.convert();
-                vello_cpu::PaintType::Gradient(gradient)
-            },
+            LinearGradient(style) => vello_cpu::PaintType::Gradient(style.convert()),
+            RadialGradient(style) => vello_cpu::PaintType::Gradient(style.convert()),
             Surface(surface_style) => {
                 let pixmap = snapshot_as_pixmap(surface_style.surface_data.to_owned());
                 vello_cpu::PaintType::Image(vello_cpu::Image {

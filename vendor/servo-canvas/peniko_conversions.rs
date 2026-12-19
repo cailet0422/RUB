@@ -206,25 +206,8 @@ impl Convert<peniko::Brush> for FillOrStrokeStyle {
         use servo_canvas_traits::canvas::FillOrStrokeStyle::*;
         match self {
             Color(absolute_color) => peniko::Brush::Solid(absolute_color.convert()),
-            LinearGradient(style) => {
-                let start = kurbo::Point::new(style.x0, style.y0);
-                let end = kurbo::Point::new(style.x1, style.y1);
-                let mut gradient = peniko::Gradient::new_linear(start, end);
-                gradient.stops = style.stops.convert();
-                peniko::Brush::Gradient(gradient)
-            },
-            RadialGradient(style) => {
-                let center1 = kurbo::Point::new(style.x0, style.y0);
-                let center2 = kurbo::Point::new(style.x1, style.y1);
-                let mut gradient = peniko::Gradient::new_two_point_radial(
-                    center1,
-                    style.r0 as f32,
-                    center2,
-                    style.r1 as f32,
-                );
-                gradient.stops = style.stops.convert();
-                peniko::Brush::Gradient(gradient)
-            },
+            LinearGradient(style) => peniko::Brush::Gradient(style.convert()),
+            RadialGradient(style) => peniko::Brush::Gradient(style.convert()),
             Surface(surface_style) => {
                 let snapshot = &surface_style.surface_data;
                 peniko::Brush::Image(peniko::ImageBrush {
@@ -270,15 +253,42 @@ impl Convert<peniko::ColorStop> for CanvasGradientStop {
     }
 }
 
-impl Convert<peniko::ColorStops> for Vec<CanvasGradientStop> {
-    fn convert(self) -> peniko::ColorStops {
-        let mut stops = peniko::ColorStops(self.into_iter().map(|item| item.convert()).collect());
-        // https://www.w3.org/html/test/results/2dcontext/annotated-spec/canvas.html#testrefs.2d.gradient.interpolate.overlap
-        stops
-            .0
-            .sort_by(|a, b| a.offset.partial_cmp(&b.offset).unwrap());
-        stops
+impl Convert<peniko::Gradient> for LinearGradientStyle {
+    fn convert(self) -> peniko::Gradient {
+        let start = kurbo::Point::new(self.x0, self.y0);
+        let end = kurbo::Point::new(self.x1, self.y1);
+        canvas_gradient(peniko::Gradient::new_linear(start, end), self.stops)
     }
+}
+
+impl Convert<peniko::Gradient> for RadialGradientStyle {
+    fn convert(self) -> peniko::Gradient {
+        let center1 = kurbo::Point::new(self.x0, self.y0);
+        let center2 = kurbo::Point::new(self.x1, self.y1);
+        let gradient = peniko::Gradient::new_two_point_radial(
+            center1,
+            self.r0 as f32,
+            center2,
+            self.r1 as f32,
+        );
+        canvas_gradient(gradient, self.stops)
+    }
+}
+
+fn canvas_gradient(
+    mut gradient: peniko::Gradient,
+    stops: Vec<CanvasGradientStop>,
+) -> peniko::Gradient {
+    // Canvas interpolates straight color and alpha independently. A gradient
+    // consisting entirely of legacy CSS colors retains its sRGB interpolation.
+    gradient.interpolation_alpha_space = peniko::InterpolationAlphaSpace::Unpremultiplied;
+    if stops.iter().any(|stop| !stop.color.is_legacy_syntax()) {
+        gradient.interpolation_cs = peniko::color::ColorSpaceTag::Oklab;
+    }
+    gradient.stops = peniko::ColorStops(stops.into_iter().map(|stop| stop.convert()).collect());
+    // Preserve insertion order at equal offsets, including hard edges.
+    gradient.stops.0.sort_by(|a, b| a.offset.partial_cmp(&b.offset).unwrap());
+    gradient
 }
 
 impl Convert<peniko::ImageQuality> for Filter {
