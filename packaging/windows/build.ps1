@@ -14,6 +14,20 @@ if (Test-Path "$gst\bin\pkg-config.exe") { $env:PKG_CONFIG = "$gst\bin\pkg-confi
 if (-not $env:LIBCLANG_PATH -and (Test-Path "$env:ProgramFiles\LLVM\bin\libclang.dll")) {
     $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
 }
+# clang-sys loads libclang.dll using LIBCLANG_PATH, while bindgen asks
+# clang.exe for its include paths. The VS developer shell can place a
+# different major version of clang on PATH, breaking intrinsic headers.
+if ($env:LIBCLANG_PATH) {
+    $llvm = $env:LIBCLANG_PATH
+    if (Test-Path -LiteralPath $llvm -PathType Leaf) { $llvm = Split-Path $llvm -Parent }
+    $env:CLANG_PATH = Join-Path $llvm "clang.exe"
+    if (-not (Test-Path $env:CLANG_PATH)) {
+        throw "Install clang.exe beside libclang.dll, or point LIBCLANG_PATH to a full LLVM bin directory."
+    }
+    $env:PATH = "$llvm;$env:PATH"
+    & $env:CLANG_PATH --version
+    & $env:CLANG_PATH -print-resource-dir
+}
 $buildArgs = @("build", "--locked", "--message-format=json-render-diagnostics")
 if (-not $DebugBuild) { $buildArgs += "--release" }
 # Use this build's Cargo messages. An older target tree can contain multiple
