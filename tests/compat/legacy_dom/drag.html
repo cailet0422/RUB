@@ -1,0 +1,89 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Synthetic drag event inheritance and data transfer isolation</title>
+<body>
+<div><span>드래그</span></div>
+<script>
+"use strict";
+const rows = [];
+function check(label, fn) {
+  try {
+    const result = fn();
+    rows.push([label, result === true ? 0 : 1, result === true ? "" : String(result)]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+const target = document.querySelector("span");
+const container = target.parentNode;
+const data = new DataTransfer();
+data.setData("text", "문자열");
+const init = { dataTransfer: data, bubbles: true, cancelable: true, composed: true,
+  view: window, detail: 4, screenX: 112, screenY: 320, clientX: 16, clientY: 28,
+  ctrlKey: true, shiftKey: true, altKey: true, metaKey: true, button: 1, buttons: 4,
+  relatedTarget: container };
+check("default drag event has no data store or trust", () => {
+  const e = new DragEvent("drop");
+  return e instanceof MouseEvent && e instanceof UIEvent && e.dataTransfer === null &&
+    !e.isTrusted && !e.cancelable && !e.bubbles && !e.composed;
+});
+check("constructing a mouse event still preserves its dictionary", () => {
+  const e = new MouseEvent("mousedown", init);
+  return e.type === "mousedown" && e.detail === 4 && e.clientX === 16 && e.screenY === 320 &&
+    e.button === 1 && e.buttons === 4 && e.composed && !e.isTrusted && !("dataTransfer" in e);
+});
+check("drag initialization agrees with mouse initialization", () => {
+  const mouse = new MouseEvent("drag", init);
+  const drag = new DragEvent("drag", init);
+  return Object.keys(init).filter(k => k !== "dataTransfer").every(k => drag[k] === mouse[k]) &&
+    drag.pageX === mouse.pageX && drag.pageY === mouse.pageY && drag.which === mouse.which &&
+    drag.dataTransfer === data && drag.dataTransfer.files.length === 0;
+});
+check("caller data is shared but no user gesture is granted", () => {
+  const e = new DragEvent("dragover", { ...init, relatedTarget: null });
+  let observed = false;
+  container.addEventListener("dragover", ev => {
+    observed = ev === e && ev.target === target && !ev.isTrusted && ev.dataTransfer === data &&
+      ev.dataTransfer.getData("text/plain") === "문자열";
+    ev.preventDefault();
+  }, {once: true});
+  const result = target.dispatchEvent(e);
+  data.setData("text", "수정");
+  return !result && observed && !e.isTrusted && e.defaultPrevented &&
+    e.dataTransfer.getData("text") === "수정";
+});
+check("caller supplied transfer survives reinitialization", () => {
+  const e = new DragEvent("drag", init);
+  e.initEvent("drop", false, false);
+  return e.dataTransfer === data && e.type === "drop" && !e.isTrusted;
+});
+check("drag subclasses preserve prototype, read-only data and brand checks", () => {
+  class CustomDrag extends DragEvent {}
+  const e = new CustomDrag("drag", init);
+  if (!(e instanceof CustomDrag) || Object.getPrototypeOf(e) !== CustomDrag.prototype ||
+      Reflect.set(e, "dataTransfer", null) || e.dataTransfer !== data) return false;
+  try {
+    Object.getOwnPropertyDescriptor(DragEvent.prototype, "dataTransfer").get.call(new MouseEvent("drag"));
+  } catch (error) { return error instanceof TypeError; }
+  return false;
+});
+check("constructing with an impostor transfer fails", () => {
+  try { new DragEvent("drag", {dataTransfer: Object.create(DataTransfer.prototype)}); }
+  catch (error) { return error instanceof TypeError; }
+  return false;
+});
+check("legacy URL alias skips comments without altering the URI list", () => {
+  const list = "# note\r\n\nhttps://example.invalid/%EA%B2%BD%EB%A1%9C#part\nhttps://example.invalid/2";
+  data.setData("URL", list);
+  return data.getData("Url") === "https://example.invalid/%EA%B2%BD%EB%A1%9C#part" &&
+    data.getData("text/uri-list") === list && data.getData("text") === "수정";
+});
+check("legacy URL returns empty for comments and after clearData", () => {
+  data.setData("text/uri-list", "\n#1\r\n#2\n");
+  if (data.getData("URL") !== "") return false;
+  data.setData("text/uri-list", "https://example.invalid/");
+  data.clearData("Url");
+  return data.getData("text/uri-list") === "" && data.getData("URL") === "";
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

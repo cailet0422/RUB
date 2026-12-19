@@ -19,6 +19,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/editing.txt \
   --json /tmp/legacy-editing.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/drag.txt \
+  --json /tmp/legacy-drag.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -34,6 +37,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `link-color.html`, `link-color-render.html` | `document.linkColor`와 `body.link`의 속성 반영과 본문 교체, CSS 우선순위를 검사하고 한글 링크의 실제 색상을 정적 화면과 비교합니다. 방문 기록은 조회하지 않습니다. |
 | `named-overrides.html`, `form-groups.html` | 폼과 데이터 속성이 내장 메서드와 같은 이름을 쓸 때의 우선순위, 폼 소유권 이동, 이전 이름, 읽기 전용 속성, 128회 이름 변경 후 그룹 동일성, iframe의 프로토타입과 별도 수신 객체 |
 | `editing.html` | 폼 소유자가 바뀔 때 자동 대문자화와 자동 교정 설정, 숨김 입력란의 autocomplete 토큰, 한글 섹션 이름, 링크와 이미지의 draggable 기본값, 속성 변경 콜백 |
+| `drag.html` | 스크립트가 만든 DragEvent의 MouseEvent 상속과 신뢰 상태, 이벤트 취소, 호출자가 제공한 DataTransfer의 동일성과 URL 목록 읽기 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -43,10 +47,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `editing-wpt.txt`는 [자동 완성 속성](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-autocomplete), `autocapitalize`, `autocorrect`, `draggable`의 DOM 동작을 확인합니다. 운영체제의 키보드나 자동 완성 데이터 저장은 검사하지 않습니다.
 
+`drag-wpt.txt`는 [DragEvent 생성자와 DataTransfer](https://html.spec.whatwg.org/multipage/dnd.html#the-dragevent-interface)를 검사합니다. 스크립트가 만든 이벤트는 신뢰 상태가 거짓입니다. 실제 포인터 끌기와 운영체제의 파일 전달은 검사하지 않습니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

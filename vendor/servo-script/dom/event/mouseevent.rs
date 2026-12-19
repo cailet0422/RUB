@@ -129,46 +129,7 @@ impl MouseEvent {
         related_target: Option<&EventTarget>,
         point_in_target: Option<Point2D<f32, CSSPixel>>,
     ) -> DomRoot<MouseEvent> {
-        Self::new_with_proto(
-            cx,
-            window,
-            None,
-            event_type,
-            can_bubble,
-            cancelable,
-            view,
-            detail,
-            screen_point,
-            client_point,
-            page_point,
-            modifiers,
-            button,
-            buttons,
-            related_target,
-            point_in_target,
-        )
-    }
-
-    #[expect(clippy::too_many_arguments)]
-    fn new_with_proto(
-        cx: &mut JSContext,
-        window: &Window,
-        proto: Option<HandleObject>,
-        event_type: Atom,
-        can_bubble: EventBubbles,
-        cancelable: EventCancelable,
-        view: Option<&Window>,
-        detail: i32,
-        screen_point: Point2D<i32, CSSPixel>,
-        client_point: Point2D<i32, CSSPixel>,
-        page_point: Point2D<i32, CSSPixel>,
-        modifiers: Modifiers,
-        button: MouseButton,
-        buttons: MouseButtons,
-        related_target: Option<&EventTarget>,
-        point_in_target: Option<Point2D<f32, CSSPixel>>,
-    ) -> DomRoot<MouseEvent> {
-        let ev = MouseEvent::new_uninitialized_with_proto(cx, window, proto);
+        let ev = Self::new_uninitialized(cx, window);
         ev.initialize_mouse_event(
             event_type,
             can_bubble,
@@ -185,6 +146,40 @@ impl MouseEvent {
             point_in_target,
         );
         ev
+    }
+
+    /// Shared initialization for script-constructed MouseEvent and DragEvent.
+    pub(crate) fn initialize_from_dict(
+        &self,
+        cx: &mut JSContext,
+        window: &Window,
+        event_type: DOMString,
+        init: &MouseEventBinding::MouseEventInit,
+    ) {
+        let bubbles = EventBubbles::from(init.parent.parent.parent.bubbles);
+        let cancelable = EventCancelable::from(init.parent.parent.parent.cancelable);
+        let scroll_offset = window.scroll_offset(cx);
+        let page_point = Point2D::new(
+            (scroll_offset.x as i32).wrapping_add(init.clientX),
+            (scroll_offset.y as i32).wrapping_add(init.clientY),
+        );
+        self.initialize_mouse_event(
+            event_type.into(),
+            bubbles,
+            cancelable,
+            init.parent.parent.view.as_deref(),
+            init.parent.parent.detail,
+            Point2D::new(init.screenX, init.screenY),
+            Point2D::new(init.clientX, init.clientY),
+            page_point,
+            init.parent.modifiers(),
+            init.button.into(),
+            MouseButtons::from_bits_retain(init.buttons),
+            init.relatedTarget.as_deref(),
+            None,
+        );
+        self.upcast::<Event>()
+            .set_composed(init.parent.parent.parent.composed);
     }
 
     /// <https://w3c.github.io/pointerevents/#initialize-a-mouseevent>
@@ -478,34 +473,8 @@ impl MouseEventMethods<crate::DomTypeHolder> for MouseEvent {
         event_type: DOMString,
         init: &MouseEventBinding::MouseEventInit,
     ) -> Fallible<DomRoot<MouseEvent>> {
-        let bubbles = EventBubbles::from(init.parent.parent.parent.bubbles);
-        let cancelable = EventCancelable::from(init.parent.parent.parent.cancelable);
-        let scroll_offset = window.scroll_offset(cx);
-        let page_point = Point2D::new(
-            scroll_offset.x as i32 + init.clientX,
-            scroll_offset.y as i32 + init.clientY,
-        );
-        let event = MouseEvent::new_with_proto(
-            cx,
-            window,
-            proto,
-            event_type.into(),
-            bubbles,
-            cancelable,
-            init.parent.parent.view.as_deref(),
-            init.parent.parent.detail,
-            Point2D::new(init.screenX, init.screenY),
-            Point2D::new(init.clientX, init.clientY),
-            page_point,
-            init.parent.modifiers(),
-            init.button.into(),
-            MouseButtons::from_bits_retain(init.buttons),
-            init.relatedTarget.as_deref(),
-            None,
-        );
-        event
-            .upcast::<Event>()
-            .set_composed(init.parent.parent.parent.composed);
+        let event = Self::new_uninitialized_with_proto(cx, window, proto);
+        event.initialize_from_dict(cx, window, event_type, init);
         Ok(event)
     }
 

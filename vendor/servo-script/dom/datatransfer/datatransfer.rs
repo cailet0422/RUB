@@ -210,7 +210,13 @@ impl DataTransferMethods<crate::DomTypeHolder> for DataTransfer {
             // Step 9 If convert-to-URL is true, then parse result as appropriate for text/uri-list data,
             // and then set result to the first URL from the list, if any, or the empty string otherwise.
             if convert_to_url {
-                // TODO parse uri-list as [RFC2483]
+                // RFC 2483 section 5. Never navigate, normalize or resolve the URL.
+                // Only the legacy "url" alias selects a single non-comment line.
+                return result
+                    .str()
+                    .split(['\r', '\n'])
+                    .find(|line| !line.is_empty() && !line.starts_with('#'))
+                    .map_or_else(DOMString::new, DOMString::from);
             }
 
             // Step 10 Return result.

@@ -1,0 +1,9 @@
+html/editing/dnd/synthetic/001.html
+html/editing/dnd/datastore/datatransfer-constructor-001.html
+html/editing/dnd/datastore/datatransfer-getdata-url.html
+html/editing/dnd/datastore/datatransfer-text-plain-prefix-format.html
+html/editing/dnd/datastore/datatransfer-types.html
+html/editing/dnd/datastore/datatransferitemlist-clear.html
+html/editing/dnd/datastore/datatransferitemlist-indexed-getter.html
+html/editing/dnd/datastore/datatransferitemlist-remove.html
+html/editing/dnd/datastore/datatransferitemlist-remove-file.html
