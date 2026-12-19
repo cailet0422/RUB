@@ -121,7 +121,13 @@ def installer_check(home):
                     dialogs.append((hwnd, buffer.value))
                 static = win32gui.FindWindowEx(hwnd, static, "Static", None)
             return True
-        win32gui.EnumWindows(visit, None)
+        try:
+            win32gui.EnumWindows(visit, None)
+        except win32gui.error as error:
+            # A previous prompt can close while its child text is being read.
+            if error.winerror != 1400:
+                raise
+            return None
         return dialogs[0] if dialogs else None
 
     for prompt, answer in [("Install RUB in this folder", win32con.IDYES),
