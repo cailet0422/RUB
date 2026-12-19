@@ -589,7 +589,7 @@ impl App {
             .collect();
         static HELLO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let hello = *HELLO.get_or_init(hello_available);
-        json!({ "items": items, "never": self.store.vault.never, "offer": self.store.settings.pw_offer_save, "autofill": false, "hello": hello })
+        json!({ "items": items, "never": self.store.vault.never, "offer": self.store.settings.pw_offer_save, "hello": hello })
     }
 
     /// Run `f` after the user confirmed with Windows Hello (cached for a minute).

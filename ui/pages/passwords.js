@@ -99,16 +99,22 @@
   function options() {
     const box = $("opts");
     box.innerHTML = "";
-    [["pw_offer_save", "pw_offer", data.offer], ["pw_autofill", "pw_autofill", data.autofill]].forEach(([k, label, v]) => {
-      const r = document.createElement("div");
-      r.className = "set-row";
-      r.innerHTML = `<div class="lbl"><b></b></div><div class="ctl"><label class="switch"><input type="checkbox"><span></span></label></div>`;
-      r.querySelector("b").textContent = t(label);
-      const c = r.querySelector("input");
-      c.checked = !!v;
-      c.onchange = () => BRRR.send("set_settings", { patch: { [k]: c.checked } });
-      box.append(r);
-    });
+    const offer = document.createElement("div");
+    offer.className = "set-row";
+    offer.innerHTML = `<div class="lbl"><b></b></div><div class="ctl"><label class="switch"><input type="checkbox"><span></span></label></div>`;
+    offer.querySelector("b").textContent = t("pw_offer");
+    const checkbox = offer.querySelector("input");
+    checkbox.setAttribute("aria-label", t("pw_offer"));
+    checkbox.checked = !!data.offer;
+    checkbox.onchange = () => BRRR.send("set_settings", { patch: { pw_offer_save: checkbox.checked } });
+    // The stable channel's autofill preference must survive a round trip.
+    // Servo only releases a password after an explicit account selection.
+    const usage = document.createElement("div");
+    usage.className = "set-row";
+    usage.innerHTML = `<div class="lbl"><b></b><small></small></div>`;
+    usage.querySelector("b").textContent = t("pw_manual_fill");
+    usage.querySelector("small").textContent = t("pw_manual_hint");
+    box.append(offer, usage);
   }
 
   function row(it) {
