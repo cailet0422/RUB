@@ -50,7 +50,7 @@ function check(id, label, expected) {
       if (id === "cancel" && playing && video.currentTime > .25) finish(true);
     };
     video.onended = () => finish(expected && playing && video.videoWidth === 160 &&
-      video.videoHeight === 96 && video.currentTime > (id === "ts" ? 2.5 : 5.5));
+      video.videoHeight === 96 && video.currentTime > (id === "ts" || id === "range-ts" ? 2.5 : 5.5));
     video.appendChild(source);
     video.play().catch(() => finish(!expected && !playing));
   });
@@ -61,6 +61,24 @@ function check(id, label, expected) {
   for (const args of [
     ["ts", "MPEG-TS 세그먼트", true],
     ["master", "마스터 목록과 분할 MP4 세그먼트", true],
+    ["range-ts", "MPEG-TS 구간과 연속 오프셋", true],
+    ["range-mp4", "분할 MP4의 초기화 정보와 영상 구간", true],
+    ["range-full", "전체 응답에서 요청한 구간만 재생", true],
+    ["no-offset", "첫 구간의 오프셋 누락", false],
+    ["other-file", "다른 파일의 오프셋 이어쓰기 차단", false],
+    ["too-big", "16 MiB 초과 구간 차단", false],
+    ["overflow", "파일 위치 범위 초과", false],
+    ["bad-map", "초기화 정보의 오프셋 누락", false],
+    ["cross-range", "다른 출처의 구간 요청 차단", false],
+    ["policy-range", "구간 요청의 미디어 보안 정책 적용", false],
+    ["shifted", "응답 구간 불일치", false],
+    ["bad-total", "응답의 전체 길이 오류", false],
+    ["duplicate", "응답 구간 중복", false],
+    ["short", "잘린 응답 거부", false],
+    ["no-size", "길이 없는 구간 응답 거부", false],
+    ["short-full", "요청보다 짧은 전체 응답 거부", false],
+    ["redirect-map", "초기화 구간 리디렉션 차단", false],
+    ["wrong-map", "초기화 구간 오류", false],
     ["cross", "다른 출처 세그먼트 차단", false],
     ["redirect", "다른 출처 리디렉션 차단", false],
     ["policy", "페이지의 미디어 보안 정책 적용", false],
@@ -72,7 +90,8 @@ function check(id, label, expected) {
   tests.push(result("일반 fetch에서 원본 목록 유지", body.startsWith("#EXTM3U")));
   await new Promise(resolve => setTimeout(resolve, 1500));
   const status = tests.every(Boolean) ? "pass" : "fail";
-  const reply = await fetch("/" + status, {method: "POST"});
+  const failed = Array.from(document.querySelectorAll(".fail"), item => item.textContent);
+  const reply = await fetch("/" + status, {method:"POST", body:failed.join(", ")});
   const ok = result("서버의 요청 경로와 쿠키 검사", reply.ok);
   document.title = "RUB HLS " + (ok && status === "pass" ? "PASS" : "FAIL");
 })().catch(() => { document.title = "RUB HLS FAIL"; });

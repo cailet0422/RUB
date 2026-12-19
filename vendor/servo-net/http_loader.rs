@@ -2181,21 +2181,116 @@ impl Drop for ResponseEndTimer {
     }
 }
 
-/// HTMLMediaElement receives each byte via Data::Payload. For no-store
-/// responses there is no cache entry to replay. Retain the usual response
-/// buffer for preload, integrity checks and other callers that need it.
-fn stream_media_without_copy(request: &Request, response: &Response) -> bool {
-    !cfg!(feature = "devtools") &&
-        matches!(request.destination, Destination::Audio | Destination::Video) &&
-        request.method == Method::GET &&
-        request.pipeline_id.is_some() &&
-        request.headers.contains_key(RANGE) &&
-        !request.synchronous &&
-        request.preload_id.is_none() &&
-        request.integrity_metadata.is_empty() &&
-        (response.status == StatusCode::OK || response.status == StatusCode::PARTIAL_CONTENT) &&
-        (request.cache_mode == CacheMode::NoStore ||
-            response.headers.typed_get::<CacheControl>().is_some_and(|cc| cc.no_store()))
+/// HTMLMediaElement receives each byte via Data::Payload. Avoid a second
+/// body for responses we already know cannot be replayed by the HTTP cache.
+/// Keep ordinary buffering for consumers that need it, including preload,
+/// integrity checks, devtools and script-initiated requests.
+fn stream_media_without_copy(request: &mut Request, response: &Response) -> bool {
+    if cfg!(feature = "devtools") ||
+        !matches!(request.destination, Destination::Audio | Destination::Video) ||
+        request.method != Method::GET ||
+        request.pipeline_id.is_none() ||
+        !request.headers.contains_key(RANGE) ||
+        request.synchronous ||
+        request.preload_id.is_some() ||
+        !request.integrity_metadata.is_empty() ||
+        !(response.status == StatusCode::OK || response.status == StatusCode::PARTIAL_CONTENT)
+    {
+        return false;
+    }
+
+    // For 206 this is the current range's length, not the whole file's.
+    // Small and unknown-length cacheable responses use normal EOF accounting.
+    let no_store = request.cache_mode == CacheMode::NoStore ||
+        response.headers.typed_get::<CacheControl>().is_some_and(|cc| cc.no_store());
+    let too_large = response.headers.typed_get::<ContentLength>()
+        .is_some_and(|length| length.0 > crate::http_cache::URL_BUDGET as u64);
+    if !no_store && !too_large {
+        return false;
+    }
+
+    // Headers have already gone over the wire. Skip the caller's cache insert
+    // before returning the response so no concurrent fetch can see an empty
+    // replay buffer. Keep URL, headers and request identity unchanged.
+    request.cache_mode = CacheMode::NoStore;
+    true
+}
+
+#[cfg(all(test, not(feature = "devtools")))]
+mod streaming_media_tests {
+    use super::*;
+    use servo_base::id::{Index, PipelineId, PipelineNamespaceId};
+
+    const LIMIT: u64 = crate::http_cache::URL_BUDGET as u64;
+
+    fn media() -> (Request, Response) {
+        let url = ServoUrl::parse("https://example.test/video.mp4").unwrap();
+        let mut request = Request::new(
+            Default::default(),
+            UrlWithBlobClaim::new(url.clone(), None),
+            None,
+            Referrer::NoReferrer,
+            Some(PipelineId {
+                namespace_id: PipelineNamespaceId(1),
+                index: Index::new(1).unwrap(),
+            }),
+            None,
+        );
+        request.destination = Destination::Video;
+        request.headers.insert(RANGE, HeaderValue::from_static("bytes=0-"));
+        let response = Response::new(url, ResourceFetchTiming::new(ResourceTimingType::None));
+        (request, response)
+    }
+
+    #[test]
+    fn oversized_streams_never_enter_the_cache() {
+        for status in [StatusCode::OK, StatusCode::PARTIAL_CONTENT] {
+            let (mut request, mut response) = media();
+            response.status = status.into();
+            response.headers.typed_insert(CacheControl::new().with_public());
+            let original = request.clone();
+            assert!(!stream_media_without_copy(&mut request, &response));
+            response.headers.typed_insert(ContentLength(LIMIT));
+            assert!(!stream_media_without_copy(&mut request, &response));
+            assert_eq!(request.cache_mode, CacheMode::Default);
+            response.headers.typed_insert(ContentLength(LIMIT + 1));
+            assert!(stream_media_without_copy(&mut request, &response));
+            assert_eq!(request.cache_mode, CacheMode::NoStore);
+            assert_eq!(request.id, original.id);
+            assert_eq!(request.headers, original.headers);
+            assert_eq!(request.current_url(), original.current_url());
+        }
+    }
+
+    #[test]
+    fn no_store_audio_streams_but_replay_consumers_keep_the_body() {
+        let (mut request, mut response) = media();
+        request.destination = Destination::Audio;
+        response.headers.typed_insert(CacheControl::new().with_no_store());
+        assert!(stream_media_without_copy(&mut request, &response));
+        response.headers.clear();
+        assert!(stream_media_without_copy(&mut request, &response));
+
+        let (mut request, mut response) = media();
+        response.headers.typed_insert(ContentLength(LIMIT + 1));
+        for change in [
+            (|r: &mut Request| r.preload_id = Some(Default::default())) as fn(&mut Request),
+            |r| r.integrity_metadata = "sha256-...".into(),
+            |r| r.destination = Destination::None,
+            |r| r.pipeline_id = None,
+            |r| r.synchronous = true,
+            |r| r.method = Method::POST,
+            |r| r.headers.clear(),
+        ] {
+            let mut copy = request.clone();
+            change(&mut copy);
+            assert!(!stream_media_without_copy(&mut copy, &response));
+            assert_eq!(copy.cache_mode, CacheMode::Default);
+        }
+        response.status = StatusCode::NOT_MODIFIED.into();
+        assert!(!stream_media_without_copy(&mut request, &response));
+        assert_eq!(request.cache_mode, CacheMode::Default);
+    }
 }
 
 /// [HTTP network fetch](https://fetch.spec.whatwg.org/#http-network-fetch)

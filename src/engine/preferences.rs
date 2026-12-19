@@ -41,7 +41,7 @@ fn web_preferences(settings: &Settings, cpus: u64) -> Preferences {
         thread_pool_webrender_workers_max: (cpus / 2).clamp(1, 2),
         thread_pool_async_runtime_workers_max: cpus.clamp(1, 3),
         thread_pool_canvas_workers: cpus.saturating_sub(1).min(2),
-        // This is a weight, not a byte limit. Entries may be large.
+        // URL limit. The network layer also caps retained HTTP body allocations.
         network_http_cache_size: 512,
         network_max_content_length: 512 * 1024,
         // Keep one nearby page live in each direction. Older entries reload.

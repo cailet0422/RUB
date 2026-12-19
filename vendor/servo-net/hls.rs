@@ -77,11 +77,117 @@ fn allowed(base: &ServoUrl, child: &ServoUrl) -> bool {
             .is_some_and(|host| !host.trim_end_matches('.').ends_with(".invalid"))
 }
 
+// Byte offsets refer to the identity representation. Keep the end exclusive
+// for slicing and convert to the HTTP inclusive end only on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ByteRange {
+    start: u64,
+    end: u64,
+}
+
+fn decimal(value: &str) -> Option<u64> {
+    (value.len() <= 20 && value.bytes().all(|b| b.is_ascii_digit())).then(|| value.parse().ok())?
+}
+
+impl ByteRange {
+    fn parse(value: &str, previous_end: Option<u64>) -> Option<Self> {
+        let (length, start) = match value.split_once('@') {
+            Some((length, offset)) => (length, decimal(offset)?),
+            None => (value, previous_end?),
+        };
+        let length = decimal(length)?;
+        if !(1..=MAX_SEGMENT as u64).contains(&length) {
+            return None;
+        }
+        Some(Self {
+            start,
+            end: start.checked_add(length)?,
+        })
+    }
+
+    // The server may ignore Range. Only accept an entire, exactly sized
+    // representation within our normal per-response limit in that case.
+    // Never issue a second request to obtain missing bytes.
+    fn window(self, status: StatusCode, headers: &http::HeaderMap) -> Option<Window> {
+        if headers.contains_key(header::TRANSFER_ENCODING)
+            || headers
+                .get_all(header::CONTENT_ENCODING)
+                .iter()
+                .any(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
+        {
+            return None;
+        }
+        let mut lengths = headers.get_all(header::CONTENT_LENGTH).iter();
+        let size = decimal(lengths.next()?.to_str().ok()?)?;
+        if lengths.next().is_some() || size == 0 || size > MAX_SEGMENT as u64 {
+            return None;
+        }
+        let mut ranges = headers.get_all(header::CONTENT_RANGE).iter();
+        let (start, end) = match status {
+            StatusCode::PARTIAL_CONTENT => {
+                let value = ranges.next()?.to_str().ok()?;
+                let (unit, value) = value.split_once(' ')?;
+                let (range, total) = value.split_once('/')?;
+                let (start, last) = range.split_once('-')?;
+                if !unit.eq_ignore_ascii_case("bytes")
+                    || ranges.next().is_some()
+                    || decimal(start)? != self.start
+                    || decimal(last)? != self.end - 1
+                    || decimal(total)? < self.end
+                    || size != self.end - self.start
+                {
+                    return None;
+                }
+                (0, size)
+            }
+            StatusCode::OK if ranges.next().is_none() && self.end <= size => (self.start, self.end),
+            _ => return None,
+        };
+        Some(Window {
+            start: start as usize,
+            end: end as usize,
+            size: size as usize,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Window {
+    start: usize,
+    end: usize,
+    size: usize,
+}
+
+struct Resource {
+    url: ServoUrl,
+    range: Option<ByteRange>,
+}
+
+// RFC 8216 §4.3.2.5. Parse the two quoted attributes in either order.
+// A URI can itself contain commas. No previous media segment exists for
+// the initial MAP, so its range must supply an explicit offset.
+fn map_attributes(mut input: &str) -> Option<(&str, Option<ByteRange>)> {
+    let (mut uri, mut range) = (None, None);
+    loop {
+        let (key, value) = input.split_once("=\"")?;
+        let (value, rest) = value.split_once('"')?;
+        match key {
+            "URI" if uri.is_none() => uri = Some(value),
+            "BYTERANGE" if range.is_none() => range = Some(ByteRange::parse(value, None)?),
+            _ => return None,
+        }
+        if rest.is_empty() {
+            return Some((uri?, range));
+        }
+        input = rest.strip_prefix(',')?;
+    }
+}
+
 enum Playlist {
     Master(ServoUrl),
     Media {
-        init: Option<ServoUrl>,
-        segments: Vec<(ServoUrl, f64)>,
+        init: Option<Resource>,
+        segments: Vec<(Resource, f64)>,
     },
 }
 
@@ -103,24 +209,49 @@ fn parse(text: &[u8], base: &ServoUrl) -> Option<Playlist> {
         allowed(base, &child).then_some(child)
     };
     let mut init = None;
-    let mut segments = Vec::new();
+    let mut segments: Vec<(Resource, f64)> = Vec::new();
+    let mut pending_range = None;
     let mut duration = None;
     let mut master = None;
     let mut variant = false;
     let mut ended = false;
     for line in lines.filter(|s| !s.is_empty()) {
         if let Some(value) = line.strip_prefix("#EXT-X-STREAM-INF:") {
-            if value.contains("AUDIO=") || value.contains("VIDEO=") || variant || ended {
+            if value.contains("AUDIO=")
+                || value.contains("VIDEO=")
+                || variant
+                || ended
+                || pending_range.is_some()
+                || duration.is_some()
+                || !segments.is_empty()
+                || init.is_some()
+            {
                 return None;
             }
             variant = true;
-        } else if let Some(value) = line.strip_prefix("#EXT-X-MAP:URI=\"") {
-            if init.is_some() || !segments.is_empty() || ended {
+        } else if let Some(value) = line.strip_prefix("#EXT-X-MAP:") {
+            if init.is_some()
+                || !segments.is_empty()
+                || ended
+                || variant
+                || master.is_some()
+                || pending_range.is_some()
+                || duration.is_some()
+            {
                 return None;
             }
-            init = Some(resolve(value.strip_suffix('"')?)?);
+            let (uri, range) = map_attributes(value)?;
+            init = Some(Resource {
+                url: resolve(uri)?,
+                range,
+            });
+        } else if let Some(value) = line.strip_prefix("#EXT-X-BYTERANGE:") {
+            if pending_range.is_some() || variant || master.is_some() || ended {
+                return None;
+            }
+            pending_range = Some(value);
         } else if let Some(value) = line.strip_prefix("#EXTINF:") {
-            if duration.is_some() || ended {
+            if duration.is_some() || ended || variant || master.is_some() {
                 return None;
             }
             let seconds: f64 = value.split(',').next()?.parse().ok()?;
@@ -129,6 +260,10 @@ fn parse(text: &[u8], base: &ServoUrl) -> Option<Playlist> {
             }
             duration = Some(seconds);
         } else if line == "#EXT-X-ENDLIST" {
+            if ended || duration.is_some() || pending_range.is_some() || variant || master.is_some()
+            {
+                return None;
+            }
             ended = true;
         } else if line.starts_with("#EXT-X-")
             && ![
@@ -143,7 +278,7 @@ fn parse(text: &[u8], base: &ServoUrl) -> Option<Playlist> {
             .iter()
             .any(|s| line.starts_with(s))
         {
-            // Encryption, alternate tracks, byte ranges, discontinuities,
+            // Encryption, alternate tracks, discontinuities,
             // variable substitution and low-latency extensions are unsupported.
             return None;
         } else if !line.starts_with('#') {
@@ -155,11 +290,24 @@ fn parse(text: &[u8], base: &ServoUrl) -> Option<Playlist> {
                 if segments.len() >= MAX_SEGMENTS || ended {
                     return None;
                 }
-                segments.push((resolve(line)?, duration.take()?));
+                let url = resolve(line)?;
+                let range = if let Some(value) = pending_range.take() {
+                    // An omitted offset continues the immediately preceding
+                    // byte range, only on the exact same resolved resource.
+                    let previous = segments
+                        .last()
+                        .filter(|(last, _)| last.url == url)
+                        .and_then(|(last, _)| last.range)
+                        .map(|r| r.end);
+                    Some(ByteRange::parse(value, previous)?)
+                } else {
+                    None
+                };
+                segments.push((Resource { url, range }, duration.take()?));
             }
         }
     }
-    if duration.is_some() || variant {
+    if duration.is_some() || pending_range.is_some() || variant {
         return None;
     }
     if let Some(url) = master {
@@ -173,12 +321,25 @@ struct Collector<'a> {
     target: Target<'a>,
     cancel: &'a CancellationListener,
     limit: usize,
+    range: Option<ByteRange>,
+    window: Option<Window>,
+    seen: usize,
     data: Vec<u8>,
 }
 
 impl FetchTaskTarget for Collector<'_> {
     fn process_request_body(&mut self, _: &Request) {}
     fn process_response(&mut self, _: &Request, response: &Response) {
+        if let Some(range) = self.range {
+            self.window = response
+                .status
+                .try_code()
+                .and_then(|status| range.window(status, &response.headers));
+            if self.window.is_none() {
+                self.cancel.cancel();
+            }
+            return;
+        }
         if response
             .headers
             .get(header::CONTENT_LENGTH)
@@ -195,17 +356,31 @@ impl FetchTaskTarget for Collector<'_> {
         self.target.process_csp_violations(self.parent, violations);
     }
     fn process_response_chunk(&mut self, _: &Request, chunk: Bytes) {
-        if self.cancel.cancelled() || chunk.len() > self.limit - self.data.len() {
+        let window = self.window.unwrap_or(Window {
+            start: 0,
+            end: self.limit,
+            size: self.limit,
+        });
+        if self.cancel.cancelled() || chunk.len() > window.size.saturating_sub(self.seen) {
             self.cancel.cancel();
-        } else {
-            self.data.extend_from_slice(&chunk);
+            return;
         }
+        // A 200 fallback may have an unrelated prefix or suffix. Count
+        // every received byte but only retain the requested intersection.
+        let next = self.seen + chunk.len();
+        let start = self.seen.max(window.start);
+        let end = next.min(window.end);
+        if start < end {
+            self.data
+                .extend_from_slice(&chunk[start - self.seen..end - self.seen]);
+        }
+        self.seen = next;
     }
 }
 
 enum Part {
     Manifest,
-    Segment,
+    Segment(Option<ByteRange>),
 }
 
 async fn download(
@@ -214,10 +389,10 @@ async fn download(
     target: Target<'_>,
     ctx: &FetchContext,
     part: Part,
-) -> Option<Bytes> {
-    let limit = match part {
-        Part::Manifest => MAX_MANIFEST,
-        Part::Segment => MAX_SEGMENT,
+) -> Option<(Bytes, usize)> {
+    let (limit, range) = match part {
+        Part::Manifest => (MAX_MANIFEST, None),
+        Part::Segment(range) => (MAX_SEGMENT, range),
     };
     if ctx.cancellation_listener.cancelled() || !allowed(&parent.current_url(), url) {
         return None;
@@ -235,14 +410,19 @@ async fn download(
     child.redirect_mode = RedirectMode::Error;
     child.cache_mode = CacheMode::NoStore;
     child.headers.clear();
-    child
-        .headers
-        .insert(header::RANGE, HeaderValue::from_static("bytes=0-"));
+    let request_range = match range {
+        Some(r) => HeaderValue::from_str(&format!("bytes={}-{}", r.start, r.end - 1)).ok()?,
+        None => HeaderValue::from_static("bytes=0-"),
+    };
+    child.headers.insert(header::RANGE, request_range);
     let mut collector = Collector {
         parent,
         target,
         cancel: &ctx.cancellation_listener,
         limit,
+        range,
+        window: None,
+        seen: 0,
         data: Vec::new(),
     };
     let response = fetch(child, &mut collector, ctx).await;
@@ -257,6 +437,13 @@ async fn download(
     let size = collector.data.len();
     if size == 0 {
         return None;
+    }
+    if range.is_some() {
+        let window = collector.window?;
+        if collector.seen != window.size || size != window.end - window.start {
+            return None;
+        }
+        return Some((Bytes::from(collector.data), window.size - size));
     }
     if !response.headers.contains_key(header::CONTENT_ENCODING)
         && let Some(length) = response.headers.get(header::CONTENT_LENGTH)
@@ -294,7 +481,20 @@ async fn download(
     } else if response.status != StatusCode::OK {
         return None;
     }
-    Some(Bytes::from(collector.data))
+    Some((Bytes::from(collector.data), 0))
+}
+
+async fn wait(ctx: &FetchContext, start: Instant, due: f64) -> Option<()> {
+    loop {
+        if ctx.cancellation_listener.cancelled() {
+            return None;
+        }
+        let remaining = due - start.elapsed().as_secs_f64();
+        if remaining <= 0.0 {
+            return Some(());
+        }
+        tokio::time::sleep(Duration::from_secs_f64(remaining.min(0.04))).await;
+    }
 }
 
 async fn stream(
@@ -306,13 +506,17 @@ async fn stream(
 ) -> Option<()> {
     let mut base = parent.current_url();
     let mut playlist = parse(
-        &download(parent, &base, target, ctx, Part::Manifest).await?,
+        &download(parent, &base, target, ctx, Part::Manifest)
+            .await?
+            .0,
         &base,
     )?;
     if let Playlist::Master(url) = playlist {
         base = url;
         playlist = parse(
-            &download(parent, &base, target, ctx, Part::Manifest).await?,
+            &download(parent, &base, target, ctx, Part::Manifest)
+                .await?
+                .0,
             &base,
         )?;
     }
@@ -320,9 +524,9 @@ async fn stream(
         return None;
     };
     let mp4 = init.is_some();
-    let mut init = if let Some(url) = init {
-        let bytes = download(parent, &url, target, ctx, Part::Segment).await?;
-        if !matches!(bytes.get(4..8), Some(b"ftyp" | b"moov")) {
+    let mut init = if let Some(map) = init {
+        let bytes = download(parent, &map.url, target, ctx, Part::Segment(map.range)).await?;
+        if !matches!(bytes.0.get(4..8), Some(b"ftyp" | b"moov")) {
             return None;
         }
         Some(bytes)
@@ -330,12 +534,20 @@ async fn stream(
         None
     };
     let start = Instant::now();
-    // Keep about three seconds queued. A slow server must not cause a long
-    // burst of catch-up data. Check cancellation during waits and between
-    // chunks so changing sources stops further requests.
-    let mut time: f64 = 0.0;
-    for (url, duration) in segments {
-        let data = download(parent, &url, target, ctx, Part::Segment).await?;
+    // A duration tag is untrusted. Limit the burst to four MiB and charge
+    // discarded bytes from a range-ignoring server against the same budget.
+    const BYTES_PER_SECOND: f64 = (16 * 1024 * 1024) as f64;
+    let (mut media_time, mut byte_time) = (0f64, 0f64);
+    for (segment, duration) in segments {
+        wait(ctx, start, (media_time - 3.0).max(byte_time - 0.25)).await?;
+        let (data, skipped) = download(
+            parent,
+            &segment.url,
+            target,
+            ctx,
+            Part::Segment(segment.range),
+        )
+        .await?;
         if mp4 {
             if !matches!(data.get(4..8), Some(b"moof" | b"styp" | b"sidx" | b"emsg")) {
                 return None;
@@ -357,28 +569,26 @@ async fn stream(
             );
             target.process_response(parent, response);
             *started = true;
-            if let Some(bytes) = init.take() {
-                target.process_response_chunk(parent, bytes);
-            }
         }
-        time = time.max(start.elapsed().as_secs_f64());
-        for offset in (0..data.len()).step_by(65536) {
-            let due = time + duration * offset as f64 / data.len() as f64 - 3.0;
-            while start.elapsed().as_secs_f64() < due {
-                if ctx.cancellation_listener.cancelled() {
-                    return None;
-                }
-                tokio::time::sleep(Duration::from_millis(40)).await;
+        let map = init.take().map(|(data, skipped)| (data, skipped, 0.0));
+        for (data, skipped, span) in map
+            .into_iter()
+            .chain(std::iter::once((data, skipped, duration)))
+        {
+            media_time = media_time.max(start.elapsed().as_secs_f64());
+            byte_time =
+                byte_time.max(start.elapsed().as_secs_f64()) + skipped as f64 / BYTES_PER_SECOND;
+            for offset in (0..data.len()).step_by(65536) {
+                let due = media_time + span * offset as f64 / data.len() as f64 - 3.0;
+                wait(ctx, start, due.max(byte_time - 0.25)).await?;
+                let end = (offset + 65536).min(data.len());
+                // A queued 64 KiB message must not retain an entire segment.
+                target.process_response_chunk(parent, Bytes::copy_from_slice(&data[offset..end]));
+                byte_time = byte_time.max(start.elapsed().as_secs_f64())
+                    + (end - offset) as f64 / BYTES_PER_SECOND;
             }
-            if ctx.cancellation_listener.cancelled() {
-                return None;
-            }
-            target.process_response_chunk(
-                parent,
-                data.slice(offset..(offset + 65536).min(data.len())),
-            );
+            media_time += span;
         }
-        time += duration;
     }
     Some(())
 }
@@ -406,4 +616,81 @@ pub(crate) async fn play(parent: Request, target: Target<'_>, ctx: &FetchContext
     }
     target.process_response_eof(&parent, &response);
     response
+}
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn continuation_is_per_resource() {
+        let base = ServoUrl::parse("https://example.org/path/list.m3u8").unwrap();
+        let media = "#EXTM3U\n#EXT-X-MAP:BYTERANGE=\"10@0\",URI=\"a,b.mp4\"\n#EXTINF:2,\n#EXT-X-BYTERANGE:9@10\na,b.mp4\n#EXTINF:1,\n#EXT-X-BYTERANGE:7\n./a,b.mp4\n#EXT-X-ENDLIST\n";
+        let Some(Playlist::Media { init, segments }) = parse(media.as_bytes(), &base) else {
+            panic!("range playlist");
+        };
+        assert_eq!(init.unwrap().range, Some(ByteRange { start: 0, end: 10 }));
+        assert_eq!(segments[1].0.range, Some(ByteRange { start: 19, end: 26 }));
+        for bad in [
+            media.replace("9@10", "9"),
+            media.replace("./a,b.mp4", "other.mp4"),
+            media.replace("a,b.mp4\"", "a,b.mp4\",URI=\"c.mp4\""),
+            media.replace("10@0", "10"),
+            media.replace("9@10", "16777217@0"),
+            media.replace("9@10", "0@2"),
+            media.replace("9@10", "9@18446744073709551615"),
+            media.replace("9@10", "9@+1"),
+            media.replace("9@10", "9@1\n#EXT-X-BYTERANGE:3@2"),
+            media.replace("#EXT-X-ENDLIST", "#EXT-X-BYTERANGE:5\n#EXT-X-ENDLIST"),
+        ] {
+            assert!(parse(bad.as_bytes(), &base).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn responses_must_match_the_requested_window() {
+        let wanted = ByteRange::parse("10@10", None).unwrap();
+        let status = StatusCode::PARTIAL_CONTENT;
+        let mut headers = http::HeaderMap::new();
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("10"));
+        for bad in [
+            "bytes 10-19/*",
+            "bytes 10-19/19",
+            "bytes 9-18/20",
+            "bytes 10-20/21",
+            "bytes 10-19/20,21-22/24",
+        ] {
+            headers.insert(header::CONTENT_RANGE, HeaderValue::from_static(bad));
+            assert!(wanted.window(status, &headers).is_none());
+        }
+        headers.insert(
+            header::CONTENT_RANGE,
+            HeaderValue::from_static("bytes 10-19/20"),
+        );
+        assert_eq!(
+            wanted.window(status, &headers),
+            Some(Window {
+                start: 0,
+                end: 10,
+                size: 10
+            })
+        );
+        headers.append(
+            header::CONTENT_RANGE,
+            HeaderValue::from_static("bytes 10-19/20"),
+        );
+        assert!(wanted.window(status, &headers).is_none());
+        headers.remove(header::CONTENT_RANGE);
+        assert!(wanted.window(StatusCode::OK, &headers).is_none());
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("40"));
+        assert_eq!(
+            wanted.window(StatusCode::OK, &headers),
+            Some(Window {
+                start: 10,
+                end: 20,
+                size: 40
+            })
+        );
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        assert!(wanted.window(StatusCode::OK, &headers).is_none());
+    }
 }

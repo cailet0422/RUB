@@ -65,7 +65,7 @@ Linux에서는 종료 중 충돌을 일으킬 수 있는 `va`와 `vaapi` 플러�
 
 실제 디코더를 확인하려면 표준 오류를 볼 수 있는 환경에서 `RUB_LOG=1`을 설정한 뒤 RUB를 실행하고 영상을 재생하세요. 일반 재생과 MSE는 첫 프레임을 출력한 시점에 `RUB media first frame`과 디코더 이름을, WebCodecs는 `RUB WebCodecs first sample`과 디코더 이름을 기록합니다. 하드웨어 분류는 플러그인의 등록 정보에 따르며 실제 장치 사용량은 해당 시스템에서 따로 확인하세요.
 
-플레이어의 버퍼링 목표는 16 MiB·2초이며, 입력 대기열은 8 MiB부터 데이터를 충분히 받았다는 신호를 보냅니다. 서버가 저장을 금지한 미디어 응답은 조건이 맞으면 네트워크 스레드가 이미 전달한 데이터를 끝까지 복사해 두지 않습니다. 무결성 검사, 사전 로드와 캐시가 필요한 응답은 기존 처리 방식을 유지합니다. 이 설정은 브라우저 전체의 메모리 상한이 아닙니다.
+플레이어의 버퍼링 목표는 16 MiB·2초이며, 입력 대기열은 8 MiB부터 데이터를 충분히 받았다는 신호를 보냅니다. 일반적인 오디오·비디오 범위 요청에서는 응답의 `Content-Length`가 8 MiB를 초과하거나 저장이 금지된 경우 재생 중 HTTP 캐시에 사본을 쌓지 않습니다. 개발자 도구 빌드, 무결성 검사, 사전 로드와 스크립트 요청은 이 최적화 대상에서 제외합니다. 이 설정은 브라우저 전체의 메모리 상한이 아닙니다.
 
 ## 재현 방법
 
@@ -87,11 +87,39 @@ cargo test convert_downloaded_video_surfaces -- --ignored --nocapture
 
 - `python3 -m http.server --bind 127.0.0.1 --directory tests/media 8765` 실행 후 [기본 재생 검사](http://127.0.0.1:8765/?autoplay=1)를 엽니다. `<source type>` 선택, 재생 시작, 크기, 재생 시간과 종료 이벤트를 확인합니다. 성공하면 제목에 `RUB media PASS`가 표시됩니다. 같은 서버에서 [오디오 검사](http://127.0.0.1:8765/?audio=1&autoplay=1)를 열면 AAC, Opus, Vorbis, MP3, FLAC을 확인합니다.
 - `python3 tests/media/stream.py --once` 실행 후 [분할 MP4 검사](http://127.0.0.1:8766/)를 엽니다. 서버는 6초 분량의 영상 중 3초만 먼저 보내고 웹뷰가 재생 진행을 알려야 나머지를 보냅니다. AV1·HEVC·VVC가 모두 끝까지 재생되면 제목이 `RUB stream PASS`로 바뀌고 서버가 종료 코드 0을 반환합니다.
-- `python3 tests/media/hls.py --once` 실행 후 [HLS 검사](http://127.0.0.1:8767/)를 엽니다. 정상 재생과 차단 검사가 모두 통과하면 제목에 `RUB HLS PASS`가 표시됩니다.
+- `python3 tests/media/hls.py --once` 실행 후 [HLS 검사](http://127.0.0.1:8767/)를 엽니다. MPEG-TS와 분할 MP4의 구간 재생, 범위 요청에 대한 HTTP 206·200 응답 처리와 잘못된 응답 이후 요청 중단을 검사합니다. 재생과 보안 정책 검사가 모두 통과하면 제목에 `RUB HLS PASS`가 표시됩니다.
 
 샘플은 [generate.sh](../tests/media/generate.sh)로 합성한 영상과 440 Hz 테스트 음입니다. 재생에는 인코더가 필요 없습니다. 다시 만들 때는 FFmpeg의 libaom, libx264, libx265, libvpx, libopus, libvorbis, libmp3lame과 VVenC의 `vvencapp`이 필요합니다.
 
 Linux에서 `python3 tests/media/stream_memory.py target/debug/rub`를 실행하면 별도 프로필과 Xvfb에서 64 Mbit/s의 9초짜리 합성 MP4를 재생합니다. FFmpeg의 libx264, Xvfb, xauth, xdotool과 `/proc` 읽기 권한이 필요합니다. 영상 전송 중 약 150 ms 간격으로 RUB 프로세스와 자식 프로세스의 메모리를 합산합니다. PSS는 공유 영역을 사용하는 프로세스 간에 분배하며 RSS 합계에는 중복이 있을 수 있습니다. 같은 환경과 빌드 설정을 사용해 비교하세요.
+
+기본 검사는 길이를 미리 알 수 없는 `no-store` 응답을 보냅니다. 명령 끝에 `--cache-status 200` 또는 `--cache-status 206`을 붙이면 캐시가 허용된 전체 응답 또는 부분 응답을 보내고 길이를 명시합니다. 모든 모드에서 영상 요소를 제거한 뒤 3~5초 사이의 PSS 중앙값도 기록합니다.
+
+### 미디어 메모리 A/B 측정
+
+Debian 13 x86-64, Xvfb, 소프트웨어 렌더링, GStreamer 1.26.2, FFmpeg 7.1.5에서 각 릴리스 빌드에 같은 68.29 MiB 영상을 전송했습니다. A는 커밋 `ceae9b968f216691d297be5c901fc9b55a0e8afa`, B는 여기에 HLS 구간 지원과 HTTP 캐시·미디어 스트리밍 변경을 적용한 시험 빌드입니다. 각 실행에서 요청한 범위는 `bytes=0-`이며 영상 요청 1회로 끝까지 재생했습니다.
+
+| 응답 | 전송 중 최대 PSS A | 전송 중 최대 PSS B | 영상 제거 후 PSS A | 영상 제거 후 PSS B |
+| --- | ---: | ---: | ---: | ---: |
+| HTTP 200 | 383.6 MiB | 309.7 MiB | 384.7 MiB | 288.5 MiB |
+| HTTP 206 | 362.3 MiB | 317.8 MiB | 361.2 MiB | 300.3 MiB |
+
+조합별 1회 측정값입니다. 최대 PSS는 영상 전송 중의 표본만 사용하므로 이후 수치가 더 클 수 있습니다. 프로세스 시작 시점, 공유 메모리와 시스템 부하에 따라 값이 달라집니다. 이 결과로 다른 장치나 사이트의 사용량을 예측할 수 없습니다.
+
+두 실행 파일을 각각 `rub-a`와 `rub-b`로 준비한 뒤 같은 버전의 측정 스크립트로 비교합니다.
+
+```sh
+for status in 206 200; do
+    for binary in ./rub-b ./rub-a; do
+        python3 -B tests/media/stream_memory.py "$binary" --cache-status "$status"
+    done
+done
+```
+
+측정한 실행 파일의 SHA-256은 다음과 같습니다.
+
+- A `b9322ce456fbfa88e76976b1323785ba147a7881115cd9b1d51342a6a52aa218`
+- B `517f59d20b8d567fd2479ee17c1a4931e95b2eabd75f86209c32ccf19146457a`
 
 ## WebCodecs의 MP4 설정 정보 검사
 
@@ -128,6 +156,7 @@ cargo test --features mse inline_media_source -- --ignored --nocapture
 
 - 위 검사는 암호화되지 않은 파일과 HTTP 분할 MP4의 순차 재생을 확인합니다. 재생 시간이나 탐색 색인이 없는 분할 MP4는 임의 위치로 이동하지 못할 수 있습니다.
 - HTML 미디어 요소에서 현재 문서와 출처가 같은 HTTP(S) `.m3u8`을 열면 암호화되지 않은 HLS VOD의 MPEG-TS 또는 분할 MP4를 순서대로 재생합니다. 마스터 재생목록은 첫 번째 자체 완결형 스트림을 사용합니다. 각 요청에 Servo의 Fetch 정책이 적용되며 다른 출처의 조각과 리디렉션을 허용하지 않습니다. 재생목록은 512 KiB, 각 조각은 16 MiB, 재생목록당 4,096개로 제한합니다. 조각 길이는 0.1~120초 범위입니다.
-- HLS 라이브·자동 화질 전환·별도 오디오 트랙·바이트 범위·불연속 구간과 EME 기반 DRM은 지원하지 않습니다. 위 검사로 Media Source Extensions나 WebCodecs를 사용하는 사이트 또는 MPEG-DASH의 호환성을 판단할 수 없습니다.
+- HLS의 `EXT-X-BYTERANGE`와 분할 MP4의 `EXT-X-MAP` 구간을 지원합니다. 첫 구간과 초기화 정보에는 시작 위치를 명시해야 합니다. 같은 URL의 직전 구간을 바로 이어 읽을 때만 시작 위치를 생략할 수 있습니다. 압축되지 않은 응답의 길이와 요청 범위를 대조합니다. 서버가 범위 요청을 무시하면 길이가 16 MiB 이하로 명시된 전체 응답에서 해당 구간만 사용합니다. 범위나 길이가 틀리면 추가 요청 없이 중단합니다.
+- HLS 라이브·자동 화질 전환·별도 오디오 트랙·불연속 구간과 EME 기반 DRM은 지원하지 않습니다. 위 검사로 Media Source Extensions나 WebCodecs를 사용하는 사이트 또는 MPEG-DASH의 호환성을 판단할 수 없습니다.
 - 별도 다운로드 기능은 사용자가 미디어 목록을 열 때 HLS 정보를 조회합니다. 일반 탭에서 현재 문서와 출처가 같은 대상에 한해 쿠키 경로를 확인합니다. 리디렉션이 다른 출처로 넘어가면 인증 정보를 전달하지 않으며 시크릿 탭에서는 일반 프로필 쿠키를 읽지 않습니다.
 - GStreamer 1.26.2에서 재생 준비 중 바로 창을 닫거나 탐색이 진행 중일 때는 종료 처리와 관련한 경고가 기록될 수 있습니다.

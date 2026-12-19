@@ -7,8 +7,9 @@
 //! A memory cache implementing the logic specified in <http://tools.ietf.org/html/rfc7234>
 //! and <http://tools.ietf.org/html/rfc7232>.
 
+use std::collections::VecDeque;
 use std::ops::Bound;
-use std::sync::Arc as StdArc;
+use std::sync::{Arc as StdArc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -283,14 +284,85 @@ pub enum HttpCacheAssignment {
     Private,
 }
 
-/// A simple memory cache.
-/// Elements will be evicted based on the cache heuristic. We weight elements
-/// by the number of entries per given url. We evict currently a whole url.
-/// The cache makes extensive use of `Arc::unwrap_or_clone or` and `Arc::into_inner`
-/// to modify the cached entries. This is ok because `CachedResource` are cheap to clone
+// quick_cache weighs URLs when inserted, *before* streamed bodies arrive. Its
+// weighter must stay constant. Track completed allocations separately at EOF,
+// including all Range and Vary variants. A weak handle never keeps a body alive.
+const BODY_BUDGET: usize = 32 * 1024 * 1024;
+pub(crate) const URL_BUDGET: usize = 8 * 1024 * 1024;
+const MIN_VARIANT_CHARGE: usize = 32 * 1024;
+
+#[derive(Default)]
+struct BodyBudget {
+    lru: VecDeque<(Weak<TokioRwLock<Vec<CachedResource>>>, usize)>,
+}
+
+impl BodyBudget {
+    // Called after notifying consumers, with exclusive access to this URL.
+    // Keep active producers and any body needed to wake a pending consumer.
+    fn charge(resource: &CachedResource) -> usize {
+        match &*resource.body.lock() {
+            ResponseBody::Done(bytes) => bytes.capacity().max(MIN_VARIANT_CHARGE),
+            ResponseBody::Empty => MIN_VARIANT_CHARGE,
+            ResponseBody::Receiving(_) => 0,
+        }
+    }
+
+    fn release_finished(resources: &mut Vec<CachedResource>, mut excess: usize) {
+        resources.retain(|resource| {
+            if excess == 0 || !resource.awaiting_body.lock().is_empty() {
+                return true;
+            }
+            let charge = Self::charge(resource);
+            excess = excess.saturating_sub(charge);
+            charge == 0
+        });
+    }
+
+    fn weight(resources: &[CachedResource]) -> usize {
+        resources.iter().map(Self::charge).fold(0, usize::saturating_add)
+    }
+
+    fn record(&mut self, entry: &CacheEntry, bytes: usize) {
+        let handle = StdArc::downgrade(entry);
+        let mut total = bytes;
+        self.lru.retain(|(old, size)| {
+            if old.ptr_eq(&handle) || old.strong_count() == 0 {
+                return false;
+            }
+            total = total.saturating_add(*size);
+            true
+        });
+
+        // Never block on a different URL while holding the accounting lock.
+        // Busy entries are retried on a subsequent completion or cache hit.
+        if total > BODY_BUDGET {
+            self.lru.retain_mut(|(old, size)| {
+                if total > BODY_BUDGET {
+                    let Some(other) = old.upgrade() else {
+                        total = total.saturating_sub(*size);
+                        return false;
+                    };
+                    if let Ok(mut resources) = other.try_write() {
+                        Self::release_finished(&mut resources, total - BODY_BUDGET);
+                        total = total.saturating_sub(*size);
+                        *size = Self::weight(&resources);
+                        total = total.saturating_add(*size);
+                    }
+                }
+                *size != 0
+            });
+        }
+        if bytes != 0 {
+            self.lru.push_back((handle, bytes));
+        }
+    }
+}
+
+/// In-memory HTTP responses, limited both by URL count and retained body size.
 pub struct HttpCache {
     /// cached responses.
     entries: QuickCache,
+    bodies: ParkingLotMutex<BodyBudget>,
     disk_cache: Option<std::sync::Arc<DiskCache>>,
 }
 
@@ -330,6 +402,7 @@ impl HttpCache {
 
         Self {
             entries: memory_cache,
+            bodies: ParkingLotMutex::default(),
             disk_cache,
         }
     }
@@ -1040,7 +1113,7 @@ impl HttpCache {
 
         // Ensure we only wake-up consumers of relevant resources,
         // ie we don't want to wake-up 200 awaiting consumers with a 206.
-        let lock = cached_resources.read().await;
+        let mut lock = cached_resources.write().await;
         let relevant_cached_resources = lock.iter().filter(|resource| {
             if actual_response.is_network_error() {
                 return *resource.body.lock() == ResponseBody::Empty;
@@ -1071,6 +1144,13 @@ impl HttpCache {
                 let _ = done_sender.send(to_send.clone());
             }
         }
+
+        let mut bytes = BodyBudget::weight(&lock);
+        if bytes > URL_BUDGET {
+            BodyBudget::release_finished(&mut lock, bytes - URL_BUDGET);
+            bytes = BodyBudget::weight(&lock);
+        }
+        self.bodies.lock().record(&cached_resources, bytes);
     }
 
     /// Returns descriptors for cache entries currently stored in this cache.
@@ -1084,6 +1164,7 @@ impl HttpCache {
     /// Clear the contents of this cache.
     pub(crate) fn clear(&self) {
         self.entries.clear();
+        self.bodies.lock().lru.clear();
         if let Some(disk_cache) = &self.disk_cache {
             disk_cache.clear();
         }
