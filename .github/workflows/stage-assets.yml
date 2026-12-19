@@ -1,0 +1,93 @@
+name: Stage verified RUB release assets
+
+on:
+  push:
+    branches: [release/rub-stage]
+    paths: ['.github/workflows/stage-assets.yml']
+
+# One repository-owned draft only. No checkout, external actions, execution
+# of artifacts, publication, tag creation, overwrites or latest changes.
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  stage:
+    if: github.repository == 'cailet0422/RUB' && github.actor == 'cailet0422'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Match source runs, archives, checksums and the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIG: '{"v":"0.4.7","sha":"b12f3ef79648100106b928097d38f241d1427e3f","release":489103006,"branch":"release/rub-0.4.7-channel","beta":false,"runs":{"windows":{"digest":"sha256:3448e0f9184c5d81c64c6a32aebd14b56eb0a58d83bca8f28e8420686a37e842","name":"rub-stable-windows","id":50490839684,"art":17310968607},"linux":{"digest":"sha256:ebd63a9e2da853cde45c6ac91a8c054b0b53a1eac45a98c4e810204832e4681d","name":"rub-linux","id":50490839703,"art":17311660009}}}'
+        shell: python
+        run: |
+          import hashlib, json, os, pathlib, subprocess, zipfile
+          from pathlib import Path
+          spec = json.loads(os.environ['CONFIG'])
+          repo = os.environ['GITHUB_REPOSITORY']
+          base = 'repos/' + repo
+          tag = 'v' + spec['v']
+          pre = spec['beta']
+          def check(ok, key):
+              if not ok:
+                  raise RuntimeError('Verification failed: ' + key)
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',base+path]))
+          def digest(f):
+              with open(f,'rb') as stream:
+                  return hashlib.file_digest(stream, 'sha256').hexdigest()
+          def draft():
+              d = api('/releases/' + str(spec['release']))
+              check(d['draft'] and d['tag_name']==tag and d['target_commitish']==spec['sha']
+                    and d['prerelease']==pre and d['author']['login']=='cailet0422','draft')
+              return {a['name']:a['digest'] for a in d['assets']}
+          draft()
+          result = {}
+          for osname, run in spec['runs'].items():
+              job = api('/actions/runs/'+str(run['id']))
+              check(job['event']=='push' and job['conclusion']=='success'
+                    and job['head_sha']==spec['sha'] and job['head_branch']==spec['branch']
+                    and job['head_repository']['full_name']==repo and job['actor']['login']=='cailet0422'
+                    and job['path']=='.github/workflows/'+osname+'.yml',osname+' build')
+              a = '/actions/artifacts/' + str(run['art'])
+              info = api(a)
+              check(info['name']==run['name'] and info['workflow_run']['id']==run['id']
+                    and info['digest']==run['digest'] and not info['expired'],osname+' artifact')
+              archive = osname+'.zip'
+              with open(archive,'xb') as fp:
+                  subprocess.run(['gh','api',base+a+'/zip'],stdout=fp,check=True)
+              check('sha256:'+digest(archive)==run['digest'],osname+' archive')
+              if osname=='windows':
+                  raw = 'rub-beta.exe' if pre else 'rub.exe'
+                  portable = 'RUB-'+tag+'-portable-windows-x64.zip'
+                  installer = 'RUB-Setup-'+tag+'-windows-x64.exe'
+                  sums = 'SHA256SUMS-windows.txt'
+              else:
+                  raw = 'rub-beta-linux-x64' if pre else 'rub-linux-x64'
+                  portable = 'RUB-'+tag+'-portable-linux-x64.tar.gz'
+                  installer = 'rub_'+spec['v'].replace('-beta.','~beta.')+'_amd64.deb'
+                  sums = 'SHA256SUMS-linux.txt' if pre else 'SHA256SUMS.txt'
+              folder = 'dist/' if osname=='linux' and not pre else ''
+              files = [raw,portable,installer,sums]
+              with zipfile.ZipFile(archive) as z:
+                  for name in files:
+                      member = folder+name
+                      check(z.namelist().count(member)==1,member)
+                      z.extract(member)
+                      f = Path(member)
+                      result[name]=(str(f),'sha256:'+digest(f))
+              lines = Path(result[sums][0]).read_text().splitlines()
+              check(len(lines)==3 and set(lines)=={result[n][1].split(':')[1]+'  '+n for n in files[:3]},sums)
+              if osname=='windows':
+                  check(result[raw][1]==result[installer][1],'matching installer')
+          for name,(path,sha) in result.items():
+              existing = draft()
+              if name in existing:
+                  check(sha==existing[name],name)
+                  continue
+              subprocess.run(['gh','release','upload',tag,'--repo',repo,path],check=True)
+              check(draft().get(name)==sha,name)
+              print(sha,name,flush=True)
+          check(draft()=={n:x[1] for n,x in result.items()},'complete asset list')
