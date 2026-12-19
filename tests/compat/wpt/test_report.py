@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from report import combine, compare
+from trend import trend
 
 
 class CombinedReport(unittest.TestCase):
@@ -56,6 +57,39 @@ class CombinedReport(unittest.TestCase):
         self.assertEqual(result["total"]["second"]["pagesWith404"], 1)
         self.assertEqual(result["withoutRequestOrRunErrors"]["first"]["pages"], 1)
         self.assertEqual(result["withoutRequestOrRunErrors"]["first"]["failed"], 1)
+
+    def test_trend_pairs_duplicate_names_and_excludes_faults_from_clean_subset(self):
+        base = combine([self.run_file("base", [self.page, self.visual])])
+        changed = {**self.page, "result": {"type": "script", "status": 0, "rows": [
+            ["duplicate", 1, ""], ["duplicate", 0, ""], ["third", 0, ""]]}}
+        other = {**base, "cases": [changed, {**self.visual, "result": {"type": "blank"}}]}
+        new = {**base, "cases": [{**changed, "missing": ["/missing"]}, self.visual]}
+        data = trend({"base": base, "other": other, "new": new})
+        shared = data["total"]["shared"]
+        self.assertEqual(shared["pairedAssertions"], 2)
+        self.assertEqual(shared["unpairedAssertions"], 1)
+        self.assertEqual(shared.get("pairedReferences", 0), 0)
+        self.assertEqual(data["total"]["results"]["base"]["missingAssertions"], 1)
+        self.assertEqual(data["total"]["results"]["new"]["passed"], 1)
+        self.assertEqual(data["withoutRequestOrRunErrors"]["shared"], {})
+
+    def test_trend_rejects_incompatible_or_incomplete_runs(self):
+        base = combine([self.run_file("base", [self.page, self.visual])])
+        for change in ({"wpt": "new"}, {"capture": "new"}, {"complete": False},
+                       {"suiteSha256": "new"}, {"cases": [self.page]},
+                       {"cases": [self.page, {**self.visual, "ref": "/new"}]}):
+            with self.assertRaises(ValueError):
+                trend({"left": base, "right": {**base, **change}})
+
+    def test_trend_separates_script_and_reference_results(self):
+        base = combine([self.run_file("base", [self.page, self.visual])])
+        miss = {**self.visual, "result": {"type": "visual", "ok": False}}
+        clean = trend({"left": base, "right": {**base, "cases": [self.page, miss]}})[
+            "withoutRequestOrRunErrors"]
+        self.assertEqual(clean["shared"]["pairedReferences"], 1)
+        self.assertEqual(clean["results"]["left"]["matched"], 1)
+        self.assertEqual(clean["results"]["right"]["matched"], 0)
+        self.assertEqual(clean["results"]["right"]["passed"], 1)
 
 
 if __name__ == "__main__":
