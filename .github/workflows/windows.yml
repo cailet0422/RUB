@@ -20,7 +20,9 @@ concurrency:
 
 jobs:
   windows:
-    runs-on: windows-2025
+    # VS 2026 STL requires a newer libclang than the default runner pairs
+    # with mozangle. Use the matched VS 2022 and LLVM toolchain here.
+    runs-on: windows-2022
     timeout-minutes: 120
     env:
       CARGO_BUILD_JOBS: 3
@@ -40,4 +42,5 @@ jobs:
           & "$root\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           rustup default stable-x86_64-pc-windows-msvc
           rustc --version
+          clang --version
           ./packaging/windows/build.ps1 -DebugBuild -RunTests
