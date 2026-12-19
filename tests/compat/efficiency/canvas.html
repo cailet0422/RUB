@@ -355,6 +355,60 @@ function incremental(canvas, name, size) {
     check(name + " source-in", [at(13), at(25), at(35)], [clear, green, clear]);
 }
 
+function interleavedCanvases() {
+    const element = document.createElement("canvas");
+    element.width = 1024;
+    element.height = 576;
+    const a = element.getContext("2d");
+    const b = new OffscreenCanvas(1001, 619).getContext("2d");
+    const c = new OffscreenCanvas(851, 733).getContext("2d");
+    const at = (ctx, x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data);
+    const blue = [0, 0, 255, 255], red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const clear = [0, 0, 0, 0];
+    // Leave the first canvas clipped across reads while the others draw.
+    a.save();
+    a.translate(16, 24);
+    a.beginPath();
+    a.rect(0, 0, 32, 32);
+    a.clip();
+    a.fillStyle = "blue";
+    a.fillRect(-16, -24, 1024, 576);
+    check("first clipped read", [at(a, 20, 30), at(a, 0, 0)], [blue, clear]);
+    for (const [index, ctx] of [b, c, b].entries()) {
+        const {width, height} = ctx.canvas;
+        ctx.fillStyle = index === 1 ? "lime" : "red";
+        ctx.fillRect(0, 0, width, height);
+        const expected = index === 1 ? green : red;
+        check("interleaved corners " + index, [at(ctx, 0, 0), at(ctx, width - 1, height - 1)],
+              [expected, expected]);
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(element, 16, 24, 32, 32, width - 32, height - 32, 32, 32);
+        check("interleaved source " + index, [at(ctx, 0, 0), at(ctx, width - 1, height - 1)],
+              [clear, blue]);
+    }
+    a.fillStyle = "lime";
+    a.fillRect(-16, -24, 1024, 576);
+    check("clip survives other sizes", [at(a, 20, 30), at(a, 1023, 575)], [green, clear]);
+    a.restore();
+    a.fillStyle = "red";
+    a.fillRect(1023, 575, 1, 1);
+    check("restore after other draws", [at(a, 1023, 575), at(a, 20, 30)], [red, green]);
+
+    // Each clear abandons an unflushed scene, then the next context must
+    // start with its own transform and brush.
+    for (const [index, ctx] of [b, a, c].entries()) {
+        const {width, height} = ctx.canvas;
+        ctx.setTransform(-1, 0, 0, -1, width, height);
+        ctx.fillRect(0, 0, width, height);
+        ctx.clearRect(0, 0, width, height);
+        ctx.resetTransform();
+        ctx.fillStyle = "lime";
+        ctx.fillRect(0, 0, 3, 3);
+        check("reset after pending scene " + index, [at(ctx, 1, 1), at(ctx, width - 1, height - 1)],
+              [green, clear]);
+    }
+}
+
 function writeBench(whole) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 512;
@@ -500,6 +554,7 @@ addEventListener("load", async () => {
         if (options.has("incremental")) {
             incremental(canvas, "HTMLCanvasElement", 512);
             incremental(new OffscreenCanvas(64, 64), "OffscreenCanvas", 64);
+            interleavedCanvases();
             if (options.has("bench")) updates = writeBench(false);
         }
         fetch("/results", {method: "POST", body: JSON.stringify({cases, timings, writes, updates})});

@@ -55,7 +55,9 @@ is active and verifies that subsequent draws still respect that clip.
 Use `--transfer` to check both putImageData overloads after transferring
 the backing buffer to another object.
 The `--incremental` checks combine partial clears, transparency and
-compositing with repeated pixel reads. The `--crop` checks compare every
+compositing with repeated pixel reads. They interleave clipped and unclipped
+draws on canvases of different sizes and verify that each keeps its own
+transform and backing pixels. The `--crop` checks compare every
 pixel of clipped drawImage calls, including negative source and destination
 dimensions. They also draw an uninitialized canvas using six composition modes.
 
@@ -98,7 +100,7 @@ HTML canvas. Use `--count` to choose a different number of contexts.
 After warming up both types, the test measures blank contexts, one-pixel
 writes, a first full draw, complete clears, sparse writes after a clear,
 clipped redraws, width changes and a final draw. Each step reports
-anonymous memory, PSS, total process threads, cumulative minor faults
+anonymous memory, PSS, process peak RSS, thread count, cumulative minor faults
 and elapsed JavaScript time. Compare each memory sample with the
 `before` reading in that run. Some work moves to the first draw when
 the canvas defers allocating its backing store. Timing excludes the

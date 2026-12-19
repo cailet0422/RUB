@@ -60,9 +60,12 @@ def resources(pid):
         if line.startswith(("Pss:", "Anonymous:")):
             name, amount, _ = line.split()
             values[name] = round(int(amount) / 1024, 1)
+    status = (proc / "status").read_text().splitlines()
+    high_water = next(int(line.split()[1]) for line in status if line.startswith("VmHWM:"))
     stat = (proc / "stat").read_bytes().rsplit(b") ", 1)[1].split()
     return dict(anonMiB=values["Anonymous:"], pssMiB=values["Pss:"],
-                threads=int(stat[17]), minorFaults=int(stat[7]))
+                peakRssMiB=round(high_water / 1024, 1), threads=int(stat[17]),
+                minorFaults=int(stat[7]))
 
 
 def check(browser, server):

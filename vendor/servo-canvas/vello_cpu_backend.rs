@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::cell::Cell;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use euclid::default::{Point2D, Rect, Size2D, Transform2D};
@@ -39,26 +41,56 @@ pub(crate) struct VelloCPUDrawTarget {
     // Blank canvases need neither a backing buffer nor a Vello worker pool.
     // Direct pixel transfers only need the backing buffer.
     pixmap: Option<vello_cpu::Pixmap>,
-    rasterizer: Option<Box<Rasterizer>>,
+    rasterizer: RasterizerSlot,
+    resources: vello_cpu::Resources,
+}
+
+// Each multithreaded RenderContext owns a Rayon pool. The canvas thread
+// serializes rendering, so keep just one idle context between flushes. There
+// is no strong thread-local reference keeping workers alive after the last
+// participating canvas goes away. Pixels and glyph resources stay per canvas.
+#[derive(Default)]
+struct IdleRasterizer(Cell<Option<Box<Rasterizer>>>);
+
+impl IdleRasterizer {
+    fn local() -> Rc<Self> {
+        thread_local! {
+            static IDLE: Cell<Weak<IdleRasterizer>> = const { Cell::new(Weak::new()) };
+        }
+        IDLE.with(|slot| {
+            let idle = slot.take().upgrade().unwrap_or_default();
+            slot.set(Rc::downgrade(&idle));
+            idle
+        })
+    }
+
+    fn take(&self, size: Size2D<u16>, num_threads: u16) -> Box<Rasterizer> {
+        if let Some(mut rasterizer) = self.0.take() {
+            debug_assert!(rasterizer.clips.is_empty());
+            if rasterizer.ctx.width() != size.width || rasterizer.ctx.height() != size.height {
+                rasterizer.ctx.reset_and_resize(size.width, size.height);
+            }
+            return rasterizer;
+        }
+        Box::new(Rasterizer::new(size, num_threads))
+    }
 }
 
 struct Rasterizer {
     // Each command establishes its own transform, paint and stroke. Restore
     // the identity paint transform and nonzero fill rule after use.
     ctx: vello_cpu::RenderContext,
-    resources: vello_cpu::Resources,
     clips: Vec<(Path, kurbo::Affine, peniko::Fill)>,
 }
 
 impl Rasterizer {
-    fn new(size: Size2D<u16>) -> Self {
+    fn new(size: Size2D<u16>, num_threads: u16) -> Self {
         let settings = RenderSettings {
-            num_threads: worker_thread_count(&size),
+            num_threads,
             ..Default::default()
         };
         Self {
             ctx: vello_cpu::RenderContext::new_with(size.width, size.height, settings),
-            resources: vello_cpu::Resources::new(),
             clips: Vec::new(),
         }
     }
@@ -95,14 +127,41 @@ impl Rasterizer {
     }
 }
 
-impl VelloCPUDrawTarget {
-    fn rasterizer(&mut self) -> &mut Rasterizer {
-        let size = self.size;
-        self.rasterizer
-            .get_or_insert_with(|| Box::new(Rasterizer::new(size)))
+#[derive(Default)]
+struct RasterizerSlot {
+    active: Option<Box<Rasterizer>>,
+    idle: Option<Rc<IdleRasterizer>>,
+}
+
+impl RasterizerSlot {
+    fn get(&mut self, size: Size2D<u16>) -> &mut Rasterizer {
+        self.active.get_or_insert_with(|| {
+            let workers = worker_thread_count(&size);
+            if workers == 0 {
+                return Box::new(Rasterizer::new(size, 0));
+            }
+            self.idle
+                .get_or_insert_with(IdleRasterizer::local)
+                .take(size, workers)
+        })
     }
 
-    fn ensure_drawing(&mut self) -> &mut Rasterizer {
+    fn finish(&mut self, render: impl FnOnce(&mut Rasterizer)) {
+        let rasterizer = self.active.as_mut().expect("pending canvas commands");
+        rasterizer.ignore_clips(|target| {
+            render(target);
+            target.ctx.reset();
+        });
+        // Open clip layers have just been restored. Keep their context
+        // exclusive to the original canvas until the clip stack is empty.
+        if let Some(idle) = &self.idle && rasterizer.clips.is_empty() {
+            idle.0.set(self.active.take());
+        }
+    }
+}
+
+impl VelloCPUDrawTarget {
+    fn ensure_drawing(&mut self) -> (&mut Rasterizer, &mut vello_cpu::Resources) {
         self.state = match self.state {
             State::Drawing(_) => self.state,
             State::Blank => State::Drawing(CompositeMode::Replace),
@@ -110,7 +169,7 @@ impl VelloCPUDrawTarget {
             // cloning and painting the entire previous frame.
             State::Rendered => State::Drawing(CompositeMode::SrcOver),
         };
-        self.rasterizer()
+        (self.rasterizer.get(self.size), &mut self.resources)
     }
 
     fn pixmap(&mut self) -> &mut vello_cpu::Pixmap {
@@ -126,18 +185,16 @@ impl VelloCPUDrawTarget {
             vello_cpu::Pixmap::from_parts(bytemuck::cast_vec(bytes), size.width, size.height)
         });
         if let State::Drawing(composite_mode) = self.state {
-            let rasterizer = self.rasterizer.as_mut().expect("pending canvas commands");
-            rasterizer.ignore_clips(|target| {
+            self.rasterizer.finish(|target| {
                 target.ctx.flush();
                 target.ctx.render_with(
                     &mut *pixmap,
-                    &mut target.resources,
+                    &mut self.resources,
                     RasterizerSettings {
                         composite_mode,
                         ..Default::default()
                     },
                 );
-                target.ctx.reset();
             });
         }
         self.state = State::Rendered;
@@ -151,7 +208,7 @@ impl VelloCPUDrawTarget {
     fn is_viewport_cleared(&self, rect: &Rect<f32>, transform: Transform2D<f64>) -> bool {
         // A clip can have holes, and a rotated or skewed rectangle can miss
         // corners even if its bounding box covers the entire viewport.
-        if self.rasterizer.as_ref().is_some_and(|r| !r.clips.is_empty()) ||
+        if self.rasterizer.active.as_ref().is_some_and(|r| !r.clips.is_empty()) ||
             transform.m12 != 0.0 ||
             transform.m21 != 0.0
         {
@@ -165,9 +222,9 @@ impl VelloCPUDrawTarget {
 }
 
 fn worker_thread_count(size: &Size2D<u16>) -> u16 {
-    // TODO: Somewhat arbitrary chosen, should be based on a benchmark,
-    // measuring where we start to benefit from multithreading
-    const SMALL_CANVAS_SIZE: u32 = 512 * 512;
+    // Synchronizing worker queues cost more than rasterizing small targets
+    // in the 640x480 fill benchmark. Keep parallel drawing for larger scenes.
+    const SMALL_CANVAS_SIZE: u32 = 512 * 1024;
     // For small sizes single-threaded is better.
     if u32::from(size.width) * u32::from(size.height) < SMALL_CANVAS_SIZE {
         0
@@ -185,7 +242,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
             size: size.cast(),
             state: State::Blank,
             pixmap: None,
-            rasterizer: None,
+            rasterizer: RasterizerSlot::default(),
+            resources: vello_cpu::Resources::new(),
         }
     }
 
@@ -206,12 +264,12 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         }
         if self.is_viewport_cleared(rect, transform) {
             if matches!(self.state, State::Drawing(_)) {
-                self.rasterizer().ctx.reset();
+                self.rasterizer.finish(|_| {});
             }
             self.state = State::Blank;
             return;
         }
-        let rasterizer = self.ensure_drawing();
+        let (rasterizer, _) = self.ensure_drawing();
         let transform_before_clear = *rasterizer.ctx.transform();
         let fill_before_clear = *rasterizer.ctx.fill_rule();
         // A clip layer isolates its contents. To erase previously drawn pixels,
@@ -258,7 +316,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
             surface = match Arc::try_unwrap(surface) {
                 Ok(replacement) => {
                     if let State::Drawing(_) = self.state {
-                        self.rasterizer().ignore_clips(|target| target.ctx.reset());
+                        self.rasterizer.finish(|_| {});
                     }
                     self.pixmap = Some(replacement);
                     self.state = State::Rendered;
@@ -294,7 +352,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        let rasterizer = self.ensure_drawing();
+        let (rasterizer, _) = self.ensure_drawing();
         let scale_up = dest.size.width > source.size.width || dest.size.height > source.size.height;
         if composition_options.alpha != 1.0 {
             Arc::get_mut(&mut surface)
@@ -336,7 +394,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        let rasterizer = self.ensure_drawing();
+        let (rasterizer, _) = self.ensure_drawing();
         rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_fill_rule(fill_rule.convert());
@@ -353,7 +411,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        let rasterizer = self.ensure_drawing();
+        let (rasterizer, resources) = self.ensure_drawing();
         rasterizer
             .ctx
             .set_paint(paint(style, composition_options.alpha));
@@ -363,7 +421,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
                 with_canvas_font(&text_run.font, |font| {
                     self_
                         .ctx
-                        .glyph_run(&mut self_.resources, font)
+                        .glyph_run(resources, font)
                         .font_size(text_run.pt_size)
                         .fill_glyphs(text_run.glyphs_and_positions.iter().map(
                             |glyph_and_position| vello_cpu::Glyph {
@@ -384,7 +442,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        let rasterizer = self.ensure_drawing();
+        let (rasterizer, _) = self.ensure_drawing();
         rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_paint(paint(style, composition_options.alpha));
@@ -397,7 +455,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
     }
 
     fn pop_clip(&mut self) {
-        if let Some(rasterizer) = &mut self.rasterizer &&
+        if let Some(rasterizer) = &mut self.rasterizer.active &&
             rasterizer.clips.pop().is_some()
         {
             rasterizer.ctx.pop_layer();
@@ -405,7 +463,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
     }
 
     fn push_clip(&mut self, path: &Path, fill_rule: FillRule, transform: Transform2D<f64>) {
-        let rasterizer = self.rasterizer();
+        let rasterizer = self.rasterizer.get(self.size);
         let affine = transform.cast().into();
         let fill = fill_rule.convert();
         rasterizer.ctx.set_transform(affine);
@@ -435,7 +493,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        let rasterizer = self.ensure_drawing();
+        let (rasterizer, _) = self.ensure_drawing();
         rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_paint(paint(style, composition_options.alpha));
@@ -452,7 +510,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        let rasterizer = self.ensure_drawing();
+        let (rasterizer, resources) = self.ensure_drawing();
         rasterizer
             .ctx
             .set_paint(paint(style, composition_options.alpha));
@@ -463,7 +521,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
                 with_canvas_font(&text_run.font, |font| {
                     self_
                         .ctx
-                        .glyph_run(&mut self_.resources, font)
+                        .glyph_run(resources, font)
                         .font_size(text_run.pt_size)
                         .stroke_glyphs(text_run.glyphs_and_positions.iter().map(
                             |glyph_and_position| vello_cpu::Glyph {
@@ -485,7 +543,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         composition_options: CompositionOptions,
         transform: Transform2D<f64>,
     ) {
-        let rasterizer = self.ensure_drawing();
+        let (rasterizer, _) = self.ensure_drawing();
         rasterizer.with_composition(composition_options.composition_operation, |self_| {
             self_.ctx.set_transform(transform.cast().into());
             self_.ctx.set_paint(paint(style, composition_options.alpha));
