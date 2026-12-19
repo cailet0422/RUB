@@ -894,6 +894,28 @@ async function fontCases() {
         check(kind + " font stroke", result[2] > 0, true);
         check(kind + " repeat text", draw(name), result);
 
+        // axis.ttf at 40px has a 32px ascent and 8px descent. Its A inks
+        // only the 28px above the alphabetic baseline. The ink and font
+        // boxes must stay distinct when the selected baseline changes.
+        ctx.save();
+        for (const [baseline, offset] of [
+            ["alphabetic", 0], ["top", 32], ["middle", 12], ["bottom", -8],
+        ]) {
+            ctx.textBaseline = baseline;
+            const m = ctx.measureText("A");
+            check(kind + " font and ink extents " + baseline,
+                  [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent,
+                   m.actualBoundingBoxAscent, m.actualBoundingBoxDescent,
+                   m.alphabeticBaseline],
+                  [32 - offset, 8 + offset, 28 - offset, offset, -offset]);
+            ctx.clearRect(0, 0, 64, 48);
+            ctx.fillText("A", 0, 36 - offset);
+            const alpha = ctx.getImageData(5, 0, 1, 48).data;
+            check(kind + " vertical anchor pixels " + baseline,
+                  [7, 8, 35, 36].map(y => alpha[y * 4 + 3]), [0, 255, 255, 0]);
+        }
+        ctx.restore();
+
         // At 16px each A advances 9.6px. Integer rounding per glyph would
         // add 16px to this line. Allow up to one app unit per character.
         const line = document.createElement("span");

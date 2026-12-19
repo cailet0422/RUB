@@ -31,73 +31,46 @@ pub(crate) struct TextMetrics {
     ideographicBaseline: Finite<f64>,
 }
 
-#[expect(non_snake_case)]
-impl TextMetrics {
-    #[expect(clippy::too_many_arguments)]
-    fn new_inherited(
-        width: f64,
-        actualBoundingBoxLeft: f64,
-        actualBoundingBoxRight: f64,
-        fontBoundingBoxAscent: f64,
-        fontBoundingBoxDescent: f64,
-        actualBoundingBoxAscent: f64,
-        actualBoundingBoxDescent: f64,
-        emHeightAscent: f64,
-        emHeightDescent: f64,
-        hangingBaseline: f64,
-        alphabeticBaseline: f64,
-        ideographicBaseline: f64,
-    ) -> TextMetrics {
-        TextMetrics {
-            reflector_: Reflector::new(),
-            width: Finite::wrap(width),
-            actualBoundingBoxLeft: Finite::wrap(actualBoundingBoxLeft),
-            actualBoundingBoxRight: Finite::wrap(actualBoundingBoxRight),
-            fontBoundingBoxAscent: Finite::wrap(fontBoundingBoxAscent),
-            fontBoundingBoxDescent: Finite::wrap(fontBoundingBoxDescent),
-            actualBoundingBoxAscent: Finite::wrap(actualBoundingBoxAscent),
-            actualBoundingBoxDescent: Finite::wrap(actualBoundingBoxDescent),
-            emHeightAscent: Finite::wrap(emHeightAscent),
-            emHeightDescent: Finite::wrap(emHeightDescent),
-            hangingBaseline: Finite::wrap(hangingBaseline),
-            alphabeticBaseline: Finite::wrap(alphabeticBaseline),
-            ideographicBaseline: Finite::wrap(ideographicBaseline),
-        }
-    }
+/// Named fields keep glyph ink, font extents and em-box dimensions distinct.
+#[derive(Default)]
+pub(crate) struct TextMetricsValues {
+    pub(crate) width: f64,
+    pub(crate) actual_bounding_box_left: f64,
+    pub(crate) actual_bounding_box_right: f64,
+    pub(crate) font_bounding_box_ascent: f64,
+    pub(crate) font_bounding_box_descent: f64,
+    pub(crate) actual_bounding_box_ascent: f64,
+    pub(crate) actual_bounding_box_descent: f64,
+    pub(crate) em_height_ascent: f64,
+    pub(crate) em_height_descent: f64,
+    pub(crate) hanging_baseline: f64,
+    pub(crate) alphabetic_baseline: f64,
+    pub(crate) ideographic_baseline: f64,
+}
 
-    #[expect(clippy::too_many_arguments)]
+impl TextMetrics {
     pub(crate) fn new(
         global: &GlobalScope,
         cx: &mut JSContext,
-        width: f64,
-        actualBoundingBoxLeft: f64,
-        actualBoundingBoxRight: f64,
-        fontBoundingBoxAscent: f64,
-        fontBoundingBoxDescent: f64,
-        actualBoundingBoxAscent: f64,
-        actualBoundingBoxDescent: f64,
-        emHeightAscent: f64,
-        emHeightDescent: f64,
-        hangingBaseline: f64,
-        alphabeticBaseline: f64,
-        ideographicBaseline: f64,
+        values: TextMetricsValues,
     ) -> DomRoot<TextMetrics> {
         reflect_dom_object(
             cx,
-            Box::new(TextMetrics::new_inherited(
-                width,
-                actualBoundingBoxLeft,
-                actualBoundingBoxRight,
-                fontBoundingBoxAscent,
-                fontBoundingBoxDescent,
-                actualBoundingBoxAscent,
-                actualBoundingBoxDescent,
-                emHeightAscent,
-                emHeightDescent,
-                hangingBaseline,
-                alphabeticBaseline,
-                ideographicBaseline,
-            )),
+            Box::new(TextMetrics {
+                reflector_: Reflector::new(),
+                width: Finite::wrap(values.width),
+                actualBoundingBoxLeft: Finite::wrap(values.actual_bounding_box_left),
+                actualBoundingBoxRight: Finite::wrap(values.actual_bounding_box_right),
+                fontBoundingBoxAscent: Finite::wrap(values.font_bounding_box_ascent),
+                fontBoundingBoxDescent: Finite::wrap(values.font_bounding_box_descent),
+                actualBoundingBoxAscent: Finite::wrap(values.actual_bounding_box_ascent),
+                actualBoundingBoxDescent: Finite::wrap(values.actual_bounding_box_descent),
+                emHeightAscent: Finite::wrap(values.em_height_ascent),
+                emHeightDescent: Finite::wrap(values.em_height_descent),
+                hangingBaseline: Finite::wrap(values.hanging_baseline),
+                alphabeticBaseline: Finite::wrap(values.alphabetic_baseline),
+                ideographicBaseline: Finite::wrap(values.ideographic_baseline),
+            }),
             global,
         )
     }
@@ -124,7 +97,7 @@ impl TextMetricsMethods<crate::DomTypeHolder> for TextMetrics {
         self.fontBoundingBoxAscent
     }
 
-    /// <https://html.spec.whatwg.org/multipage/#dom-textmetrics-fontboundingboxascent>
+    /// <https://html.spec.whatwg.org/multipage/#dom-textmetrics-fontboundingboxdescent>
     fn FontBoundingBoxDescent(&self) -> Finite<f64> {
         self.fontBoundingBoxDescent
     }

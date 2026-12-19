@@ -16,8 +16,7 @@ use cssparser::color::clamp_unit_f32;
 use euclid::default::{Point2D, Rect, Size2D, Transform2D};
 use euclid::{Vector2D, vec2};
 use fonts::{
-    FontBaseline, FontContext, FontGroup, FontIdentifier, FontMetrics, FontRef, ShapingFlags,
-    ShapingOptions,
+    FontBaseline, FontContext, FontGroup, FontIdentifier, FontRef, ShapingFlags, ShapingOptions,
 };
 use icu_locale_core::LanguageIdentifier;
 use js::context::{JSContext, NoGC};
@@ -89,7 +88,7 @@ use crate::dom::imagedata::ImageData;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::offscreencanvas::OffscreenCanvas;
 use crate::dom::paintworkletglobalscope::PaintWorkletGlobalScope;
-use crate::dom::textmetrics::TextMetrics;
+use crate::dom::textmetrics::{TextMetrics, TextMetricsValues};
 
 const HANGING_BASELINE_DEFAULT: f64 = 0.8;
 const IDEOGRAPHIC_BASELINE_DEFAULT: f64 = 0.5;
@@ -1657,10 +1656,8 @@ impl CanvasState {
         let font_group = font_context.font_group(font_style);
         let Some(font) = font_group.first(font_context) else {
             warn!("Could not measure canvas text, because there was no first font.");
-            return TextMetrics::new(global, cx, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.);
+            return TextMetrics::new(global, cx, TextMetricsValues::default());
         };
-        let ascent = font.metrics().ascent.to_f64_px();
-        let descent = font.metrics().descent.to_f64_px();
         // Only drawing needs glyph positions and transferable font data.
         // Accumulate the same run metrics without retaining any draw commands.
         let mut total_advance = 0.0;
@@ -1673,42 +1670,29 @@ impl CanvasState {
         });
         let bounding_box = bounds.unwrap_or_default();
 
-        let baseline = font.baseline().unwrap_or_else(|| FontBaseline {
-            hanging_baseline: (ascent * HANGING_BASELINE_DEFAULT) as f32,
-            ideographic_baseline: (-descent * IDEOGRAPHIC_BASELINE_DEFAULT) as f32,
-            alphabetic_baseline: 0.,
-        });
-        let ideographic_baseline = baseline.ideographic_baseline as f64;
-        let alphabetic_baseline = baseline.alphabetic_baseline as f64;
-        let hanging_baseline = baseline.hanging_baseline as f64;
-
         let align = self.resolved_text_align(cx, canvas);
-        let anchor_x = Self::text_anchor_x(align, f64::from(total_advance));
-        let state = self.state.borrow();
-        let anchor_y = match state.text_baseline {
-            CanvasTextBaseline::Top => ascent,
-            CanvasTextBaseline::Hanging => hanging_baseline,
-            CanvasTextBaseline::Ideographic => ideographic_baseline,
-            CanvasTextBaseline::Middle => (ascent - descent) / 2.,
-            CanvasTextBaseline::Alphabetic => alphabetic_baseline,
-            CanvasTextBaseline::Bottom => -descent,
-        };
+        let width = f64::from(total_advance);
+        let anchor_x = Self::text_anchor_x(align, width);
+        let vertical = VerticalMetrics::new(&font);
+        let anchor_y = vertical.anchor_y(self.text_baseline());
 
         TextMetrics::new(
             global,
             cx,
-            total_advance as f64,
-            anchor_x - bounding_box.min_x(),
-            bounding_box.max_x() - anchor_x,
-            bounding_box.max_y() - anchor_y,
-            anchor_y - bounding_box.min_y(),
-            ascent - anchor_y,
-            descent + anchor_y,
-            ascent - anchor_y,
-            descent + anchor_y,
-            hanging_baseline - anchor_y,
-            alphabetic_baseline - anchor_y,
-            ideographic_baseline - anchor_y,
+            TextMetricsValues {
+                width,
+                actual_bounding_box_left: anchor_x - bounding_box.min_x(),
+                actual_bounding_box_right: bounding_box.max_x() - anchor_x,
+                font_bounding_box_ascent: vertical.ascent - anchor_y,
+                font_bounding_box_descent: vertical.descent + anchor_y,
+                actual_bounding_box_ascent: bounding_box.max_y() - anchor_y,
+                actual_bounding_box_descent: anchor_y - bounding_box.min_y(),
+                em_height_ascent: vertical.em_ascent - anchor_y,
+                em_height_descent: vertical.em_descent + anchor_y,
+                hanging_baseline: f64::from(vertical.baselines.hanging_baseline) - anchor_y,
+                alphabetic_baseline: f64::from(vertical.baselines.alphabetic_baseline) - anchor_y,
+                ideographic_baseline: f64::from(vertical.baselines.ideographic_baseline) - anchor_y,
+            },
         )
     }
 
@@ -2508,11 +2492,9 @@ impl CanvasState {
         }
 
         // > Step 7: Find the anchor point for the line of text.
-        let start = self.find_anchor_point_for_line_of_text(
-            origin,
-            first_font.metrics(),
-            total_advance,
-            align,
+        let start = origin + Vector2D::new(
+            -Self::text_anchor_x(align, total_advance),
+            VerticalMetrics::new(&first_font).anchor_y(self.text_baseline()),
         );
 
         // > Step 8: Let result be an array constructed by iterating over each glyph in the inline box
@@ -2524,9 +2506,8 @@ impl CanvasState {
             for glyph_and_position in text_run.glyphs_and_positions.iter_mut() {
                 glyph_and_position.point += Vector2D::new(start.x as f32, start.y as f32);
             }
-            bounds
-                .get_or_insert(text_run.bounds)
-                .union(&text_run.bounds);
+            let previous = bounds.get_or_insert(text_run.bounds);
+            *previous = previous.union(&text_run.bounds);
         }
 
         Some((
@@ -2648,29 +2629,54 @@ impl CanvasState {
             _ => 0.,
         }
     }
+}
 
-    /// Find the *anchor_point* for the given parameters of a line of text.
-    /// See <https://html.spec.whatwg.org/multipage/#text-preparation-algorithm>.
-    fn find_anchor_point_for_line_of_text(
-        &self,
-        origin: Point2D<f64>,
-        metrics: &FontMetrics,
-        width: f64,
-        align: CanvasTextAlign,
-    ) -> Point2D<f64> {
-        let anchor_x = -Self::text_anchor_x(align, width);
+/// Resolve vertical anchors identically for drawing and measureText.
+/// Coordinates here increase upward from the font baseline.
+struct VerticalMetrics {
+    ascent: f64,
+    descent: f64,
+    em_ascent: f64,
+    em_descent: f64,
+    baselines: FontBaseline,
+}
+
+impl VerticalMetrics {
+    fn new(font: &FontRef) -> Self {
+        let metrics = font.metrics();
         let ascent = metrics.ascent.to_f64_px();
         let descent = metrics.descent.to_f64_px();
-        let anchor_y = match self.text_baseline() {
-            CanvasTextBaseline::Top => ascent,
-            CanvasTextBaseline::Hanging => ascent * HANGING_BASELINE_DEFAULT,
-            CanvasTextBaseline::Ideographic => -descent * IDEOGRAPHIC_BASELINE_DEFAULT,
-            CanvasTextBaseline::Middle => (ascent - descent) / 2.,
-            CanvasTextBaseline::Alphabetic => 0.,
-            CanvasTextBaseline::Bottom => -descent,
+        let em = metrics.em_size.to_f64_px();
+        // Font extents need not sum to one em. Preserve their ratio while
+        // scaling the em box to exactly the used font size.
+        let em_ascent = if ascent + descent > 0. {
+            em * ascent / (ascent + descent)
+        } else {
+            em / 2.
         };
+        let baselines = font.baseline().unwrap_or_else(|| FontBaseline {
+            hanging_baseline: (ascent * HANGING_BASELINE_DEFAULT) as f32,
+            ideographic_baseline: (-descent * IDEOGRAPHIC_BASELINE_DEFAULT) as f32,
+            alphabetic_baseline: 0.,
+        });
+        Self {
+            ascent,
+            descent,
+            em_ascent,
+            em_descent: em - em_ascent,
+            baselines,
+        }
+    }
 
-        origin + Vector2D::new(anchor_x, anchor_y)
+    fn anchor_y(&self, baseline: CanvasTextBaseline) -> f64 {
+        match baseline {
+            CanvasTextBaseline::Top => self.em_ascent,
+            CanvasTextBaseline::Hanging => f64::from(self.baselines.hanging_baseline),
+            CanvasTextBaseline::Ideographic => f64::from(self.baselines.ideographic_baseline),
+            CanvasTextBaseline::Middle => (self.em_ascent - self.em_descent) / 2.,
+            CanvasTextBaseline::Alphabetic => f64::from(self.baselines.alphabetic_baseline),
+            CanvasTextBaseline::Bottom => -self.em_descent,
+        }
     }
 }
 
@@ -2702,7 +2708,9 @@ impl UnshapedTextRun<'_> {
     }
 
     fn script_and_font_compatible(&self, script: Script, other_font: &Option<FontRef>) -> bool {
-        if self.script != script {
+        // Combining marks inherit the script of their base. Keep them
+        // together so shaping can position marks relative to that base.
+        if self.script != script && script != Script::Inherited {
             return false;
         }
 
@@ -2749,17 +2757,20 @@ impl UnshapedTextRun<'_> {
             out.reserve(glyphs.size_hint().0);
         }
         for glyph in glyphs {
-            let x = previous_advance + advance;
+            let offset = glyph.offset().unwrap_or(Point2D::zero());
+            let x = previous_advance + advance + offset.x.to_f32_px();
+            let y = offset.y.to_f32_px();
             if let Some(out) = &mut positions {
-                let glyph_offset = glyph.offset().unwrap_or(Point2D::zero());
                 out.push(GlyphAndPosition {
                     id: glyph.id(),
-                    point: Point2D::new(x, glyph_offset.y.to_f32_px()),
+                    point: Point2D::new(x, y),
                 });
             }
+            // Shaper offsets and drawing use a downward y axis. Font
+            // ink bounds are measured upwards from the alphabetic baseline.
             let rect = font
                 .typographic_bounds(glyph.id())
-                .translate(Vector2D::new(x, 0.0));
+                .translate(Vector2D::new(x, -y));
             bounds = Some(bounds.get_or_insert(rect).union(&rect));
             advance += glyph.advance().to_f32_px();
         }
