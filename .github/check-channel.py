@@ -14,7 +14,6 @@ import psutil
 import win32api
 import win32con
 import win32gui
-import win32job
 import win32process
 
 STABLE = "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa"
@@ -134,7 +133,7 @@ def run(home):
         label = "select-" + target
         image = capture(hwnd, label)
         print(label, image.size, image.getpixel((490, 305)))
-        click(hwnd, 1057 if target == "beta" else 993, 247)
+        click(hwnd, 1057 if target == "beta" else 993, 247 if target == "beta" else 279)
         time.sleep(3)
         capture(hwnd, label + "-selected")
         until("user channel " + target, lambda: selected() == target, 6)
