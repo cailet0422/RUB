@@ -1,0 +1,68 @@
+{
+  "av1": {
+    "sha256": "bb0a8d94bb74130bd665da5e9ca005c7f7cad143cfa0adaeb677ca675741db05",
+    "description": [
+      551,
+      16
+    ],
+    "packet": [
+      886,
+      980
+    ]
+  },
+  "av1p10": {
+    "sha256": "bf407f9dbe0d4b18ee31866c39062fcd834144545f53638093a2d97bc9d68ab7",
+    "description": [
+      551,
+      16
+    ],
+    "packet": [
+      886,
+      945
+    ]
+  },
+  "hvc1": {
+    "sha256": "bfd7bcd4ef9d46017c505f21d66af42d404795d5ee017a64712060e6887c68cd",
+    "description": [
+      547,
+      109
+    ],
+    "packet": [
+      1079,
+      1638
+    ]
+  },
+  "hevc10": {
+    "sha256": "b58ad9fd7bf2f6de0703b2d1c837bde7c31a5688e5369ef60858776d035977f5",
+    "description": [
+      547,
+      111
+    ],
+    "packet": [
+      1097,
+      1645
+    ]
+  },
+  "vvc1": {
+    "sha256": "c1f0d2acc4334c09274131452479c9f538b9677ed2261e2b69cebe7fd86ed2b8",
+    "description": [
+      551,
+      77
+    ],
+    "packet": [
+      901,
+      672
+    ]
+  },
+  "vvi1": {
+    "sha256": "3eb5cf0644feb4de1bfb1a2d974766fe2d1537ac3fe9e7c2e4d86e28de60268d",
+    "description": [
+      551,
+      77
+    ],
+    "packet": [
+      901,
+      672
+    ]
+  }
+}

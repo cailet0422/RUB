@@ -2,6 +2,8 @@ use super::*;
 
 #[test]
 fn ranks_preserve_software_fallback_and_driver_policy() {
+    let preferred_rank =
+        |rank, enabled, custom| hardware_rank(rank, enabled, custom, Some(true), true);
     assert_eq!(preferred_rank(Rank::NONE, true, false), Rank::NONE);
     assert_eq!(preferred_rank(Rank::SECONDARY, true, true), Rank::SECONDARY);
     assert!(preferred_rank(Rank::SECONDARY, true, false) > Rank::PRIMARY);
@@ -10,6 +12,31 @@ fn ranks_preserve_software_fallback_and_driver_policy() {
         Rank::PRIMARY + 50
     );
     assert_eq!(preferred_rank(Rank::PRIMARY, false, true), Rank::NONE);
+}
+
+#[test]
+fn rank_respects_downloadable_frames_and_unknown_capabilities() {
+    init(false).unwrap();
+    let parse = |text: &str| text.parse::<gst::Caps>().unwrap();
+    let gpu = parse("video/x-raw(memory:D3D11Memory),format=NV12");
+    let cpu = parse("video/x-raw,format=P010_10LE");
+    let both = parse("video/x-raw(memory:D3D12Memory),format=NV12;video/x-raw,format=NV12");
+    assert_eq!(system_memory_output([gpu.clone()]), Some(false));
+    assert_eq!(system_memory_output([both]), Some(true));
+    assert_eq!(system_memory_output([gpu.clone(), cpu]), Some(true));
+    assert_eq!(system_memory_output([gpu, gst::Caps::new_any()]), None);
+    assert_eq!(system_memory_output([parse("video/x-raw(ANY)")]), None);
+    assert_eq!(system_memory_output([]), None);
+    let rank = Rank::SECONDARY;
+    assert_eq!(hardware_rank(rank, true, false, None, true), rank);
+    assert_eq!(hardware_rank(rank, true, false, Some(false), false), rank);
+    assert_eq!(
+        hardware_rank(rank, true, false, Some(false), true),
+        Rank::NONE
+    );
+    assert_eq!(hardware_rank(rank, true, true, Some(false), true), rank);
+    assert_eq!(hardware_rank(rank, false, true, None, true), Rank::NONE);
+    assert!(hardware_rank(rank, true, false, Some(true), true) > Rank::PRIMARY);
 }
 
 #[test]
@@ -34,9 +61,18 @@ fn mime_checks_respect_containers_and_the_active_registry() {
 
     let report = diagnostics();
     assert_eq!(report["hardwareAcceleration"], false);
+    assert_eq!(report["decoderPolicy"]["hardwareAllowed"], false);
+    assert_eq!(report["decoderPolicy"]["hardwareVideoCandidateCount"], 0);
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        report["decoderPolicy"]["excludedPlugins"],
+        json!(["va", "vaapi"])
+    );
     for codec in report["codecs"].as_array().unwrap() {
         let decoders = codec["decoders"].as_array().unwrap();
         assert!(decoders.iter().all(|d| d["hardware"] == false));
+        assert_eq!(codec["hardwareCandidate"], false);
+        assert_eq!(codec["softwareCandidate"], !decoders.is_empty());
         if decoders.is_empty() {
             for mime in codec["types"].as_array().unwrap() {
                 assert_eq!(mime["canPlayType"], "", "{codec}");
@@ -73,6 +109,7 @@ fn decode(file: &str, mime: &str, has_audio: bool) {
     )
     .unwrap();
     let video = sink("video/x-raw,format=BGRA,pixel-aspect-ratio=1/1");
+
     let audio = sink("audio/x-raw,format=S16LE");
     let pipeline = ElementFactory::make("playbin3")
         .property(
@@ -182,5 +219,64 @@ fn decode_media_fixtures() {
             "{file} missing codec or demuxer"
         );
         decode(file, mime, audio);
+    }
+}
+
+// Direct3D decoders can return downloadable 8-bit NV12 or 10-bit P010
+// surfaces. Check the conversion paths even on the software-only CI host.
+#[test]
+#[ignore = "requires GStreamer app and videoconvert plugins"]
+fn convert_downloaded_video_surfaces() {
+    init(false).unwrap();
+    for input in ["NV12", "P010_10LE"] {
+        for output in ["BGRA", "RGBA"] {
+            let raw: gst::Caps =
+                format!("video/x-raw,format={input},width=16,height=8,framerate=1/1")
+                    .parse()
+                    .unwrap();
+            let source = ElementFactory::make("appsrc")
+                .property("caps", raw)
+                .build()
+                .unwrap();
+            let convert = ElementFactory::make("videoconvert").build().unwrap();
+            let sink = sink(&format!("video/x-raw,format={output}"));
+            let pipeline = gst::Pipeline::new();
+            pipeline.add_many([&source, &convert, &sink]).unwrap();
+            gst::Element::link_many([&source, &convert, &sink]).unwrap();
+            let mut bytes = Vec::new();
+            for pixel in 0..(16 * 12) {
+                // Black and white halves followed by neutral chroma.
+                let value: u8 = match pixel {
+                    0..64 => 16,
+                    64..128 => 235,
+                    _ => 128,
+                };
+                if input == "P010_10LE" {
+                    bytes.extend_from_slice(&(u16::from(value) << 8).to_le_bytes());
+                } else {
+                    bytes.push(value);
+                }
+            }
+            pipeline.set_state(gst::State::Playing).unwrap();
+            source
+                .emit_by_name::<gst::FlowReturn>(
+                    "push-buffer",
+                    &[&gst::Buffer::from_mut_slice(bytes)],
+                )
+                .into_result()
+                .unwrap();
+            source
+                .emit_by_name::<gst::FlowReturn>("end-of-stream", &[])
+                .into_result()
+                .unwrap();
+            let frame =
+                sink.emit_by_name::<Option<gst::Sample>>("try-pull-sample", &[&2_000_000_000_u64]);
+            pipeline.set_state(gst::State::Null).unwrap();
+            let frame = frame.unwrap_or_else(|| panic!("no output for {input} to {output}"));
+            let data = frame.buffer().unwrap().map_readable().unwrap();
+            assert_eq!(data.size(), 16 * 8 * 4);
+            assert!(data[0] < 12 && data[4 * 64] > 240);
+            assert!(data.chunks_exact(4).all(|rgba| rgba[3] == 255));
+        }
     }
 }

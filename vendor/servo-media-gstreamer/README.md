@@ -29,6 +29,9 @@ The original crate archive has SHA-256 digest
   After pipeline shutdown and an ownership check, the final reference is
   released from the caller to avoid a double dispose on GStreamer 1.26.
   Retain Servo's forced join when a clean shutdown cannot be verified.
+- When `RUB_LOG` is set, a one-shot probe on each video decoder's source
+  pad logs the first output buffer's decoder, hardware classification and
+  pixel format. Failed decoder candidates do not produce this log.
 
 See [media setup and tests](../../docs/media.md) for reproducible checks.
 

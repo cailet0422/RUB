@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_tungstenite::WebSocketStream;
-use async_tungstenite::tokio::{ConnectStream, client_async_tls_with_connector_and_config};
+use async_tungstenite::tokio::{ClientStream, client_async_tls_with_connector_and_config};
 use futures::stream::StreamExt;
 use headers::{
     Authorization, Connection, HeaderMapExt, SecWebsocketKey, SecWebsocketVersion, Upgrade,
@@ -28,7 +28,7 @@ use net_traits::{CookieSource, MessageData, WebSocketDomAction, WebSocketNetwork
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
 use servo_base::generic_channel::CallbackSetter;
 use servo_url::ServoUrl;
-use tokio::net::TcpStream;
+use hyper_util::rt::TokioIo;
 use tokio::select;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_rustls::TlsConnector;
@@ -38,9 +38,8 @@ use tungstenite::protocol::CloseFrame;
 use tungstenite::{ClientRequestBuilder, Message};
 
 use crate::async_runtime::spawn_task;
-use crate::connector::TlsConfig;
+use crate::connector::{Gateway, ProxyConnector, TlsConfig};
 use crate::cookie::ServoCookie;
-use crate::hosts::replace_host;
 use crate::http_loader::HttpState;
 
 /// Create a Request object for the initial HTTP request.
@@ -216,7 +215,7 @@ fn setup_dom_listener(
 async fn run_ws_loop(
     mut dom_receiver: UnboundedReceiver<DomMsg>,
     resource_event_sender: ProfileGenericCallback<WebSocketNetworkEvent>,
-    mut stream: WebSocketStream<ConnectStream>,
+    mut stream: WebSocketStream<ClientStream<TokioIo<Gateway>>>,
 ) {
     loop {
         select! {
@@ -322,24 +321,18 @@ pub(crate) async fn start_websocket(
     let mut dom_receiver = setup_dom_listener(dom_action_receiver, initiated_close.clone());
 
     let url = client.url();
-    let host = replace_host(url.host_str().expect("URL has no host"));
-    let mut net_url = client.url().into_url();
-    net_url
-        .set_host(Some(&host))
-        .map_err(|e| Error::Url(UrlError::UnableToConnect(e.to_string())))?;
-
-    let domain = net_url
-        .host()
-        .ok_or_else(|| Error::Url(UrlError::NoHostName))?;
-    let port = net_url
-        .port_or_known_default()
-        .ok_or_else(|| Error::Url(UrlError::UnableToConnect("Unknown port".into())))?;
+    // Hyper's bypass matching and default port selection expect HTTP(S).
+    // Keep the actual WebSocket handshake and TLS name on the original URL.
+    let mut target = client.url().into_url();
+    let scheme = if matches!(target.scheme(), "https" | "wss") { "https" } else { "http" };
+    target.set_scheme(scheme).map_err(|_| Error::Url(UrlError::NoHostName))?;
+    let target = target.as_str().parse::<http::Uri>()
+        .map_err(|err| Error::Url(UrlError::UnableToConnect(err.to_string())))?;
 
     // Race the entire connection attempt (including DNS, TCP and TLS) against
     // cancellation, so a stalled handshake cannot retain the DOM callback.
     let connection = async {
-        let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
-        let socket = try_socket.map_err(Error::Io)?;
+        let socket = ProxyConnector::websocket(&tls_config, target).await.map_err(Error::Io)?;
         let connector = TlsConnector::from(Arc::new(tls_config));
 
         // TODO(pylbrecht): move request conversion to a separate function

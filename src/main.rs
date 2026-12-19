@@ -22,6 +22,8 @@ mod downloads;
 mod extensions;
 mod filter_updates;
 mod hooks;
+mod http_policy;
+mod network_policy;
 mod icon;
 #[cfg(windows)]
 mod instance;
@@ -71,7 +73,14 @@ fn main() {
     if updater::handle_helper(&args, || engine::media::init(false).is_ok()) { return; }
     if let [flag, token, ..] = args.as_slice() && flag == "--content-process" {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let _ = engine::media::init(std::env::var_os("RUB_SOFTWARE").is_none());
+        // Defer until Servo receives the parent's frozen preferences. RUB's
+        // master hardware switch controls both WebGPU and media acceleration.
+        servo_media_gstreamer::set_content_policy(|| {
+            let enabled = servo::prefs::get().dom_webgpu_enabled;
+            if let Err(error) = engine::media::init(enabled) {
+                eprintln!("Content process media initialization failed. {error}");
+            }
+        });
         servo::run_content_process(token.clone());
         return;
     }

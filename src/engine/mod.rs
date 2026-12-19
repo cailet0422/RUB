@@ -103,6 +103,7 @@ impl Env {
             eprintln!("GStreamer initialization failed: {error}");
         }
         let (opts, prefs) = preferences::build(store, kind);
+        crate::http_policy::install(&prefs);
         let user_agent = prefs.user_agent.clone();
         let wake = Waker { proxy: proxy.clone(), pending: Arc::default() };
         let events = proxy.clone();

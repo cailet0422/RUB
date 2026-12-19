@@ -1321,19 +1321,22 @@ impl App {
                 std::thread::spawn(move || {
                     let started = std::time::Instant::now();
                     let res = if mode == "pac" {
-                        let u = pac.trim();
-                        if !(u.starts_with("http://") || u.starts_with("https://")) {
-                            Err("PAC URL은 http:// 또는 https://로 시작해야 합니다".to_string())
-                        } else {
+                        if !cfg!(windows) {
+                            Err("이 플랫폼은 PAC를 지원하지 않습니다.".to_string())
+                        } else if let Some(u) = crate::network_policy::validated_pac(&pac) {
                             let agent = ureq::Agent::new_with_config(
                                 ureq::config::Config::builder()
+                                    .max_redirects(0)
                                     .timeout_global(Some(std::time::Duration::from_secs(4)))
                                     .build(),
                             );
-                            match agent.get(u).call() {
-                                Ok(r) => Ok(format!("HTTP {}", r.status().as_u16())),
+                            match agent.get(&u).call() {
+                                Ok(r) if r.status().is_success() => Ok(format!("HTTP {}", r.status().as_u16())),
+                                Ok(r) => Err(format!("HTTP {}", r.status().as_u16())),
                                 Err(e) => Err(e.to_string()),
                             }
+                        } else {
+                            Err("인증 정보가 없는 HTTP 또는 HTTPS PAC 주소를 입력하세요.".to_string())
                         }
                     } else {
                         let h = host.trim();

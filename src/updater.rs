@@ -33,6 +33,7 @@ fn agent() -> ureq::Agent {
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
     ureq::Agent::config_builder()
+        .middleware(crate::http_policy::route)
         .tls_config(tls)
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(15)))
@@ -108,11 +109,30 @@ impl UpdateState {
     }
 }
 
-fn restart_command(path: &Path, restart: bool) -> Command {
-    let mut command = Command::new(path);
+// Leave the private launcher environment before executing a different version.
+// Stable builds expect the user's original tool path on the first restart.
+fn prepare_successor(command: &mut Command) {
     command
         .env_remove("RUB_BUNDLE_EXE")
         .env_remove("RUB_UPDATE_PREVIOUS");
+    #[cfg(windows)]
+    if util::bundle_exe().is_some() {
+        if let Some(path) = std::env::var_os("RUB_USER_PATH") {
+            command.env("PATH", path).env_remove("RUB_USER_PATH");
+        }
+        for name in [
+            "GST_PLUGIN_SYSTEM_PATH",
+            "GST_PLUGIN_SCANNER",
+            "GST_REGISTRY",
+        ] {
+            command.env_remove(name).env_remove(format!("{name}_1_0"));
+        }
+    }
+}
+
+fn restart_command(path: &Path, restart: bool) -> Command {
+    let mut command = Command::new(path);
+    prepare_successor(&mut command);
     let pid = std::process::id().to_string();
     if restart {
         command.args(["--after-update", &pid, "--restore"]);

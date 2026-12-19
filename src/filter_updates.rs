@@ -204,6 +204,7 @@ fn persist(dir: &Path, old: &Manifest, next: &Manifest) -> Fallible<()> {
 
 fn download() -> Fallible<Lists> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .middleware(crate::http_policy::route)
         .https_only(true)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(45)))

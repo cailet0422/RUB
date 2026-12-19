@@ -142,6 +142,11 @@
     THEME_VARS.forEach((k) => st.removeProperty(k));
     const dark = document.documentElement.dataset.theme === "dark";
     const v = themeValues(ui, opts.kind);
+    const palette = JSON.stringify([dark, v]);
+    if (palette !== iconPalette) {
+      iconPalette = palette;
+      queueIcons(document.documentElement);
+    }
     const set = (k, val) => { if (val != null && val !== "") st.setProperty(k, val); };
     if (v.accent && hexRgb(v.accent)) {
       set("--accent", v.accent);
@@ -196,6 +201,54 @@
     }
   }
 
+
+  // Servo serializes inline SVG into a separate image. Give currentColor
+  // an explicit source in that image, including after a live theme change.
+  // Batch reads before writes and only visit changed parts of RUB's UI.
+  let iconPalette;
+  const iconRoots = new Set();
+  function queueIcons(root) {
+    if (!root || root.nodeType !== 1 || !root.isConnected || iconRoots.has(document.documentElement)) return;
+    if (!root.childElementCount && !root.matches("svg.ic")) return;
+    if (!iconRoots.size) requestAnimationFrame(paintIcons);
+    // Hidden pages can defer animation frames for a long time. Keep their
+    // pending list bounded even when a list is repeatedly rebuilt.
+    if (root === document.documentElement || iconRoots.size >= 96) {
+      iconRoots.clear();
+      root = document.documentElement;
+    }
+    iconRoots.add(root);
+  }
+  function paintIcons() {
+    const icons = new Set();
+    for (const root of iconRoots) {
+      if (!root.isConnected) continue;
+      if (root.matches("svg.ic")) icons.add(root);
+      else root.querySelectorAll("svg.ic").forEach(icon => icons.add(icon));
+    }
+    iconRoots.clear();
+    const changes = [];
+    for (const icon of icons) {
+      const color = getComputedStyle(icon).color;
+      if (color && icon.getAttribute("color") !== color) changes.push([icon, color]);
+    }
+    for (const [icon, color] of changes) icon.setAttribute("color", color);
+  }
+  new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === "childList") {
+        for (const child of record.addedNodes) queueIcons(child);
+      } else if (record.target !== document.body && record.target !== document.documentElement) {
+        queueIcons(record.target);
+      }
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, attributeFilter: ["class", "aria-pressed"] });
+  for (const type of ["mouseover", "mouseout"]) {
+    document.addEventListener(type, event => {
+      const control = event.target.closest?.("button,.mi,.nv");
+      if (control && !control.contains(event.relatedTarget)) queueIcons(control);
+    });
+  }
 
   function ic(name, size = 16, cls = "") {
     const body = ICONS[name] || ICONS.globe;

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>RUB WebCodecs MP4</title>
+<style>
+body {font: 16px system-ui; color: #192c41; margin: 3rem auto; width: min(92%, 720px)}
+li {margin-block: 1em} canvas {vertical-align: middle; margin-inline-end: 1em}
+</style>
+<h1>WebCodecs MP4 재생 검사</h1>
+<ol id="results"></ol>
+<p id="status" role="status">검사 중…</p>
+<script>
+"use strict";
+const rows = [/* SAMPLES */];
+const decoded = [];
+const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+const supported = async config => (await VideoDecoder.isConfigSupported(config)).supported;
+
+async function run({codec, box, description, data}) {
+  const config = {codec, description: bytes(description), codedWidth: 160, codedHeight: 96};
+  check(await supported(config), codec + " unsupported");
+  const packet = bytes(data);
+  if (box === "vvcC") {
+    for (const end of [1, 5, 12, config.description.length - 1]) {
+      check(!await supported({...config, description:config.description.subarray(0, end)}),
+            "accepted truncated vvcC");
+    }
+    const invalid = config.description.slice();
+    invalid[0] = 0xfd;
+    check(!await supported({...config, description:invalid}), "accepted invalid VVC NAL length");
+    if (codec === "vvi1") {
+      const body = new Uint8Array(4 + config.description.length);
+      body.set(config.description, 4);
+      config.description = body;
+    }
+  }
+  const frames = [];
+  const errors = [];
+  const decoder = new VideoDecoder({output:f => frames.push(f), error:e => errors.push(e)});
+  try {
+    decoder.configure(config);
+    const chunk = data => new EncodedVideoChunk({timestamp:-51, duration:125000, type:"key", data});
+    if (box === "av1C") {
+      // The fixture starts with the sequence header repeated after av1C's four bytes.
+      let bad;
+      try { decoder.decode(chunk(packet.subarray(config.description.length - 4))); }
+      catch (e) { bad = e.name; }
+      check(bad === "DataError", "av1C replaced a mandatory key-frame sequence header");
+    }
+    decoder.decode(chunk(packet));
+    await decoder.flush();
+    check(frames.length === 1 && !errors.length, "unexpected frame count");
+    const frame = frames[0];
+    check(frame.timestamp === -51 && frame.duration === 125000 &&
+          frame.codedWidth === 160 && frame.codedHeight === 96, "unexpected dimensions or timing");
+    const rgba = new Uint8Array(frame.allocationSize());
+    await frame.copyTo(rgba);
+    check(rgba[0] > 85 && rgba[0] < 175 && rgba[1] < 50 && rgba[2] > 190 &&
+          rgba[3] === 255, "unexpected pixel");
+    decoded.push({codec, box, pixel:Array.from(rgba.slice(0,4))});
+    const item = document.createElement("li");
+    const canvas = document.createElement("canvas");
+    canvas.width = 160; canvas.height = 96;
+    canvas.getContext("2d").drawImage(frame, 0, 0);
+    item.append(canvas, codec + " · " + box);
+    document.getElementById("results").append(item);
+  } finally {
+    if (decoder.state !== "closed") decoder.close();
+    for (const frame of frames) frame.close();
+  }
+}
+
+(async () => {
+  let verdict = "pass", message = "RUB records PASS";
+  try {
+    for (const row of rows) await run(row);
+  } catch (error) {
+    verdict = "fail"; message = "RUB records FAIL " + String(error);
+  }
+  document.title = message;
+  document.getElementById("status").textContent = message;
+  if (location.pathname === "/records.html") {
+    await fetch("/report/records", {method:"POST", body: JSON.stringify({verdict, message, decoded})});
+  } else {
+    await fetch("/" + verdict, {method:"POST", body: message});
+  }
+})();
+</script></html>

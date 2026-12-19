@@ -71,6 +71,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--link); text-decoration: none; }
 .hidden { display: none !important; }
 svg { flex-shrink: 0; }
+/* Keep the page's live CSS color independent of the standalone SVG image. */
+:where(svg.ic) { color: inherit; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }

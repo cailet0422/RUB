@@ -409,6 +409,7 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 fn ext_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        .middleware(crate::http_policy::route)
         .https_only(true)
         .timeout_connect(Some(std::time::Duration::from_secs(20)))
         .timeout_recv_response(Some(std::time::Duration::from_secs(60)))

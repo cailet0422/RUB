@@ -1,6 +1,6 @@
 # RUB 미디어 재생
 
-RUB의 HTML `<video>`·`<audio>`는 Servo의 미디어 백엔드와 시스템 GStreamer를 이용합니다. Rust 코드가 재생 요청, 코덱 검사, 버퍼 설정과 화면 표시를 연결합니다. 실제 디코딩에는 설치된 네이티브 플러그인과 장치 드라이버가 필요합니다.
+RUB의 HTML `<video>`·`<audio>`는 Servo의 미디어 백엔드와 GStreamer를 이용합니다. Windows용 베타 배포본에는 GStreamer 런타임이 포함됩니다. Linux에서는 시스템 런타임을 사용합니다. Rust 코드가 재생 요청, 코덱 검사, 버퍼 설정과 화면 표시를 연결합니다. 실제 디코딩에는 설치된 네이티브 플러그인과 장치 드라이버가 필요합니다.
 
 ## 이 컴퓨터에서 확인하기
 
@@ -15,7 +15,8 @@ Windows에서 콘솔 출력이 보이지 않으면 PowerShell에서 `.\rub.exe -
 
 - `optionalFeatures.mediaSource`와 `optionalFeatures.webCodecs`는 컴파일된 웹 API를 표시합니다. 특정 사이트나 미디어 파일의 재생 성공 여부는 별도로 확인하세요.
 - `version`은 GStreamer 런타임 버전입니다. `missingElements`에 표시된 구성 요소가 없으면 해당 형식의 재생이 실패할 수 있습니다.
-- `codecs[].decoders`에는 등록된 디코더, 플러그인 이름, 하드웨어 분류와 우선순위가 표시됩니다. `parsers`는 비트스트림을 분석하는 후보 목록입니다.
+- `hardwareAcceleration`과 `decoderPolicy.hardwareAllowed`는 이 실행에서 하드웨어 디코더를 허용했는지 표시합니다. `decoderPolicy.hardwareVideoCandidateCount`는 자동 선택 대상인 동영상 하드웨어 디코더의 수이며 `excludedPlugins`에는 안정성을 위해 제외한 플러그인이 나옵니다. 허용 상태에서도 후보가 0개일 수 있습니다.
+- `codecs[].decoders`에는 등록된 디코더, 플러그인 이름, 하드웨어 분류와 우선순위가 표시됩니다. `hardwareCandidate`와 `softwareCandidate`는 해당 코덱에 선택 가능한 후보가 있는지 나타냅니다. `systemMemoryVideoOutput`은 동영상 디코더가 시스템 메모리의 원시 영상을 출력할 수 있다고 등록했는지 표시합니다. 정보가 불확실하거나 음성 디코더면 `null`입니다. `parsers`는 비트스트림을 분석하는 후보 목록입니다.
 - `types[].canPlayType`은 실제 웹뷰와 같은 MIME 검사의 결과입니다. `probably`는 해당 형식의 디코더와 필요한 컨테이너 처리가 등록된 경우, `maybe`는 코덱을 지정하지 않은 형식을 인식한 경우에 표시됩니다. 빈 문자열은 해당 형식을 지원한다고 응답할 수 없다는 뜻입니다. 파일의 프로필·비트 심도·해상도와 드라이버 작동 여부는 실제 재생으로 확인해야 합니다.
 
 | 형식 | 검사한 컨테이너 및 코덱 표기 | 필요한 구성 요소 예시 |
@@ -36,7 +37,7 @@ gst-inspect-1.0 avdec_h266
 
 ## 설치
 
-- Windows x64에서는 [GStreamer 다운로드](https://gstreamer.freedesktop.org/download/)에서 MSVC x86_64 런타임을 설치하고 플러그인을 포함하는 전체 설치를 선택합니다. 실행 환경에서 같은 설치의 `bin` 디렉터리를 찾을 수 있어야 합니다. 직접 빌드할 때는 같은 버전과 아키텍처의 개발 패키지도 필요합니다.
+- Windows 베타 실행 파일은 별도 설치가 필요 없습니다. 개발자가 Windows x64에서 소스 코드를 직접 빌드할 때는 [GStreamer 다운로드](https://gstreamer.freedesktop.org/download/)에서 MSVC x86_64 런타임을 설치하고 플러그인을 포함하는 전체 설치를 선택합니다. 실행 환경에서 같은 설치의 `bin` 디렉터리를 찾을 수 있어야 합니다. 같은 버전과 아키텍처의 개발 패키지도 필요합니다.
 - Debian 계열에서 사용할 수 있는 패키지 예시는 다음과 같습니다. 실제 제공 버전과 플러그인은 배포판마다 다릅니다.
 
 ```sh
@@ -54,9 +55,15 @@ python packaging/media/verify_runtime.py target\release\rub.exe --expect-version
 
 ## 가속과 메모리
 
-가속을 켜면 GStreamer가 자동 선택할 수 있는 하드웨어 동영상 디코더의 우선순위를 높입니다. 소프트웨어 디코더는 그대로 두므로 장치가 스트림을 받지 못할 때 대체 후보가 남습니다. 재생 중 드라이버 오류까지 자동 복구하지는 않습니다. `GST_PLUGIN_FEATURE_RANK` 환경 변수가 설정돼 있으면 가속 모드에서 사용자의 순위를 유지합니다. 비활성화된 플러그인을 강제로 켜지 않습니다.
+가속을 켜면 시스템 메모리로 원시 영상을 출력할 수 있는 하드웨어 디코더의 우선순위를 높입니다. 소프트웨어 후보를 유지하며 출력 능력을 확인할 수 없으면 플러그인 기본 순위를 따릅니다. `GST_PLUGIN_FEATURE_RANK` 환경 변수가 설정돼 있으면 가속 모드에서 사용자의 순위를 유지합니다. 비활성화된 플러그인을 강제로 켜지 않습니다.
 
-Linux에서는 종료 중 충돌을 일으킬 수 있는 `va`와 `vaapi` 플러그인을 제외하는 [Servo의 우회 조치](https://github.com/servo/servo/issues/42395)를 유지합니다. GPU 화면 합성, WebGPU와 비디오 디코더는 각각 별도 기능입니다. 실제 GPU를 사용했는지 확인하려면 해당 장치에서 재생 중 디코더 선택 로그와 GPU 사용량을 함께 확인하세요.
+Windows에서는 GStreamer가 장치에 맞게 등록한 Direct3D 12·11 디코더를 사용할 수 있습니다. 두 디코더의 NV12·P010 출력은 시스템 메모리를 거쳐 일반 재생과 MSE에서는 BGRA, WebCodecs에서는 RGBA로 변환됩니다. Windows 기본 순위에서 GPU 전용 표면만 출력하는 디코더는 제외합니다. Direct3D 텍스처를 화면에 직접 전달하는 경로는 지원하지 않습니다.
+
+일반 재생과 MSE는 GStreamer의 [decodebin3](https://github.com/GStreamer/gstreamer/blob/1.26.11/subprojects/gst-plugins-base/gst/playback/gstdecodebin3.c)가 디코더 생성, 초기화 또는 입력 형식 확인에 실패하면 다음 후보를 시도합니다. WebCodecs의 자동 선택 모드에서는 하드웨어 디코더가 첫 프레임 출력 전에 실패하면 소프트웨어 후보로 한 번 다시 시도합니다. 이때 초기 입력은 최대 16개, 합계 16 MiB까지만 참조합니다. 하드웨어 또는 소프트웨어를 명시적으로 요청하면 해당 종류만 사용합니다. 재생 중 장치 오류는 자동 복구하지 않습니다.
+
+Linux에서는 종료 중 충돌을 일으킬 수 있는 `va`와 `vaapi` 플러그인을 제외하는 [Servo의 우회 조치](https://github.com/servo/servo/pull/46489)를 유지합니다. [기존 충돌 보고](https://github.com/servo/servo/issues/42395)에는 최신 계열인 `libgstva.so`도 포함됩니다. GPU 화면 합성, WebGPU와 비디오 디코더는 각각 별도 기능입니다.
+
+실제 디코더를 확인하려면 표준 오류를 볼 수 있는 환경에서 `RUB_LOG=1`을 설정한 뒤 RUB를 실행하고 영상을 재생하세요. 일반 재생과 MSE는 첫 프레임을 출력한 시점에 `RUB media first frame`과 디코더 이름을, WebCodecs는 `RUB WebCodecs first sample`과 디코더 이름을 기록합니다. 하드웨어 분류는 플러그인의 등록 정보에 따르며 실제 장치 사용량은 해당 시스템에서 따로 확인하세요.
 
 플레이어의 버퍼링 목표는 16 MiB·2초이며, 입력 대기열은 8 MiB부터 데이터를 충분히 받았다는 신호를 보냅니다. 서버가 저장을 금지한 미디어 응답은 조건이 맞으면 네트워크 스레드가 이미 전달한 데이터를 끝까지 복사해 두지 않습니다. 무결성 검사, 사전 로드와 캐시가 필요한 응답은 기존 처리 방식을 유지합니다. 이 설정은 브라우저 전체의 메모리 상한이 아닙니다.
 
@@ -68,11 +75,13 @@ Linux에서는 종료 중 충돌을 일으킬 수 있는 `va`와 `vaapi` 플러�
 cargo test decode_media_fixtures -- --ignored --nocapture
 cargo test inline_media_and_fragmented_mp4 -- --ignored --nocapture
 cargo test inline_hls_vod_and_request_policy -- --ignored --nocapture
+cargo test convert_downloaded_video_surfaces -- --ignored --nocapture
 ```
 
 1. 파일별 동영상 디코딩 결과에서 160×96 크기의 BGRA 프레임 12개가 나오고 화상이 바뀌는지 확인합니다. 음성 트랙과 오디오 전용 파일은 PCM 데이터에 실제 신호가 있는지 검사합니다.
 2. Python 3과 FFmpeg 7.1 이상으로 루프백 서버를 열어 Servo 웹뷰에서 영상 8개와 오디오 5개를 재생하고 분할 MP4 3종의 화면 픽셀 변화를 확인합니다.
 3. HLS VOD 재생과 다른 출처·리디렉션·암호화·페이지 보안 정책에 따른 차단을 확인합니다. Python 실행 파일을 지정하려면 `PYTHON` 환경 변수를 사용하세요.
+4. 합성한 8비트 NV12 및 10비트 P010 흑백 영상을 BGRA와 RGBA로 변환하고 픽셀을 확인합니다. 이 검사는 GPU가 없는 환경에서도 실행할 수 있습니다.
 
 직접 RUB 창에서 확인하려면 다음 중 하나를 사용하세요.
 
@@ -83,6 +92,17 @@ cargo test inline_hls_vod_and_request_policy -- --ignored --nocapture
 샘플은 [generate.sh](../tests/media/generate.sh)로 합성한 영상과 440 Hz 테스트 음입니다. 재생에는 인코더가 필요 없습니다. 다시 만들 때는 FFmpeg의 libaom, libx264, libx265, libvpx, libopus, libvorbis, libmp3lame과 VVenC의 `vvencapp`이 필요합니다.
 
 Linux에서 `python3 tests/media/stream_memory.py target/debug/rub`를 실행하면 별도 프로필과 Xvfb에서 64 Mbit/s의 9초짜리 합성 MP4를 재생합니다. FFmpeg의 libx264, Xvfb, xauth, xdotool과 `/proc` 읽기 권한이 필요합니다. 영상 전송 중 약 150 ms 간격으로 RUB 프로세스와 자식 프로세스의 메모리를 합산합니다. PSS는 공유 영역을 사용하는 프로세스 간에 분배하며 RSS 합계에는 중복이 있을 수 있습니다. 같은 환경과 빌드 설정을 사용해 비교하세요.
+
+## WebCodecs의 MP4 설정 정보 검사
+
+`python3 -B tests/media/records.py --once`를 실행하고 RUB로 [WebCodecs 검사](http://127.0.0.1:8769/)를 여세요. 여섯 개의 합성 MP4에서 추출한 첫 키 프레임을 디코딩하고 타임스탬프, 크기와 픽셀을 확인합니다. 모두 통과하면 제목에 `RUB records PASS`가 표시됩니다. 검사 서버는 Python 표준 라이브러리와 `records.json`의 파일별 SHA-256·바이트 위치를 사용합니다. 검사 영상을 새로 만들 때만 FFmpeg 7.1 이상의 `ffprobe`로 `python3 -B tests/media/records.py --refresh`를 실행해 인덱스를 갱신하세요.
+
+실행 파일 전체를 검사하려면 Windows에서 `python -B tests/platform/packaged.py target/release/rub-beta.exe`, Linux 데스크톱에서 `python3 -B tests/platform/packaged.py target/release/rub`를 실행하세요. 같은 브라우저와 임시 프로필로 웹 기능, WGSL 계산, WebGL 2 픽셀, 동영상 8개, 오디오 5개, 창과 워커의 WebCodecs, MP4 설정 정보를 차례로 확인합니다. `--software`를 추가하면 WebGPU가 비활성화됐는지도 검사합니다. 기본 모드에서 어댑터를 찾지 못하면 `no_adapter`로 기록합니다.
+
+- HEVC는 `hvcC`와 길이 접두사가 있는 Main 및 Main 10 데이터를 검사합니다. 10비트 하드웨어 후보는 입력 프로필과 시스템 메모리로 내보낼 수 있는 10비트 출력 형식을 확인합니다. 기기별 지원은 실제 드라이버에 따라 다릅니다.
+- VVC의 `vvc1`과 `vvi1`은 `vvcC`의 설정 레코드에서 SPS와 PPS를 읽습니다. 검사할 때 영상 데이터에 중복된 매개 변수 세트를 제거하므로 설정 정보가 실제로 필요합니다. 버전과 플래그가 모두 0인 FullBox 본문도 받습니다. 현재 범위는 4:2:0 Main 10 단일 영상이며 모든 VVC 프로필과 코덱 문자열을 해석하지는 않습니다.
+- 8비트와 10비트 AV1 Main은 [W3C의 WebCodecs AV1 등록 규격](https://w3c.github.io/webcodecs/av1_codec_registration.html)에 따라 `description`에 넣은 `av1C`를 사용하지 않습니다. 키 프레임에는 시퀀스 헤더가 있어야 합니다. 이 검사에는 헤더를 뺀 입력이 거부되는지도 포함됩니다.
+- WebCodecs로 읽어 들인 10비트 영상도 현재 출력은 채널당 8비트인 RGBA입니다. HDR 화면 출력이나 10비트 원본의 보존을 확인하는 검사는 아닙니다.
 
 ## Media Source Extensions 실험 기능
 

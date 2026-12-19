@@ -175,9 +175,8 @@ impl Stage {
             .current_dir(self.dir.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .env_remove("RUB_BUNDLE_EXE")
-            .env_remove(BACKUP_ENV);
+            .stderr(Stdio::null());
+        super::prepare_successor(&mut command);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -336,3 +335,7 @@ mod tests {
         assert_eq!(dir.path().read_dir().unwrap().count(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/updates/roundtrip.rs"]
+mod roundtrip;

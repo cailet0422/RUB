@@ -211,7 +211,7 @@ fn run(rx: mpsc::Receiver<Job>, state: Arc<WorkerState>) {
                 Ok(job) => job,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if let Some(p) = &mut pipeline
-                        && let Err(e) = p.drain(notify, cancelled, false)
+                        && let Err(e) = p.poll(notify, cancelled)
                     {
                         state.fail(notify, e);
                         break;
@@ -244,7 +244,7 @@ fn run(rx: mpsc::Receiver<Job>, state: Arc<WorkerState>) {
                     let size = chunk.as_ref().len();
                     stream.push(chunk, &notify, cancelled)?;
                     notify(Reply::Dequeued(size));
-                    stream.drain(&notify, cancelled, false)?;
+                    stream.poll(&notify, cancelled)?;
                 }
                 Command::Flush => {
                     if let Some(mut stream) = pipeline.take() {
@@ -264,7 +264,18 @@ fn run(rx: mpsc::Receiver<Job>, state: Arc<WorkerState>) {
     }
 }
 
+// Hardware can report an unsupported profile asynchronously, after a successful
+// state change. Keep a bounded reference to the initial access units, only
+// until the first picture. The payload is already charged to STORAGE.
+struct StartupRetry {
+    software: Config,
+    units: Vec<Chunk>,
+    bytes: usize,
+}
+
 struct Pipeline {
+    retry: Option<StartupRetry>,
+    decoder: &'static str,
     gst: gst::Pipeline,
     src: AppSrc,
     sink: AppSink,
@@ -281,6 +292,27 @@ impl Drop for Pipeline {
 
 impl Pipeline {
     fn open(config: &Settings) -> Result<Self, Failure> {
+        let backup = match config {
+            Settings::Video(v) => v.fallback(),
+            Settings::Audio(_) => None,
+        };
+        let Some(software) = backup else {
+            return Self::build(config);
+        };
+        match Self::build(config) {
+            Ok(mut pipeline) => {
+                pipeline.retry = Some(StartupRetry {
+                    software,
+                    units: Vec::new(),
+                    bytes: 0,
+                });
+                Ok(pipeline)
+            }
+            Err(_) => Self::build(&Settings::Video(software)),
+        }
+    }
+
+    fn build(config: &Settings) -> Result<Self, Failure> {
         let pipeline = gst::Pipeline::new();
         let (parser, decoder, convert, caps) = match config {
             Settings::Video(v) => (v.parser, v.decoder, "videoconvert", v.caps()),
@@ -324,6 +356,8 @@ impl Pipeline {
         let bus = pipeline.bus().ok_or(Failure::Encoding)?;
         let result = Self {
             gst: pipeline,
+            decoder,
+            retry: None,
             src,
             sink,
             bus,
@@ -338,7 +372,59 @@ impl Pipeline {
         Ok(result)
     }
 
+    // Never retry after a frame was delivered, on quota/cancellation, or when
+    // script explicitly requested a particular acceleration mode. Replaying
+    // internally must not emit a second Dequeued event to the script thread.
+    fn retry_startup(
+        &mut self,
+        error: Failure,
+        notify: &Notify,
+        cancelled: &AtomicBool,
+    ) -> Result<(), Failure> {
+        if self.produced || !matches!(error, Failure::Encoding) || cancelled.load(Ordering::Acquire)
+        {
+            return Err(error);
+        }
+        let retry = self.retry.take().ok_or(error)?;
+        let _ = self.gst.set_state(gst::State::Null);
+        *self = Self::build(&Settings::Video(retry.software))?;
+        for unit in retry.units {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(error);
+            }
+            self.push_unit(unit, notify, cancelled)?;
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self, notify: &Notify, cancelled: &AtomicBool) -> Result<(), Failure> {
+        if let Err(e) = self.drain(notify, cancelled, false) {
+            self.retry_startup(e, notify, cancelled)?;
+        }
+        Ok(())
+    }
+
     fn push(
+        &mut self,
+        chunk: Chunk,
+        notify: &Notify,
+        cancelled: &AtomicBool,
+    ) -> Result<(), Failure> {
+        if let Some(retry) = self.retry.as_mut() {
+            if retry.units.len() < 16 && chunk.as_ref().len() <= MAX_CHUNK - retry.bytes {
+                retry.bytes += chunk.as_ref().len();
+                retry.units.push(chunk.clone());
+            } else {
+                self.retry = None;
+            }
+        }
+        if let Err(e) = self.push_unit(chunk, notify, cancelled) {
+            self.retry_startup(e, notify, cancelled)?;
+        }
+        Ok(())
+    }
+
+    fn push_unit(
         &mut self,
         chunk: Chunk,
         notify: &Notify,
@@ -377,6 +463,14 @@ impl Pipeline {
     }
 
     fn finish(&mut self, notify: &Notify, cancelled: &AtomicBool) -> Result<(), Failure> {
+        if let Err(e) = self.flush(notify, cancelled) {
+            self.retry_startup(e, notify, cancelled)?;
+            self.flush(notify, cancelled)?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self, notify: &Notify, cancelled: &AtomicBool) -> Result<(), Failure> {
         self.src.end_of_stream().map_err(|_| Failure::Encoding)?;
         self.drain(notify, cancelled, true)?;
         if !self.produced {
@@ -414,7 +508,11 @@ impl Pipeline {
                 } else {
                     notify(Reply::Frame(Self::copy_frame(sample, timing)?));
                 }
+                if !self.produced && std::env::var_os("RUB_LOG").is_some() {
+                    eprintln!("RUB WebCodecs first sample decoder={}", self.decoder);
+                }
                 self.produced = true;
+                self.retry = None;
             } else if !eos || self.sink.is_eos() {
                 return Ok(());
             }

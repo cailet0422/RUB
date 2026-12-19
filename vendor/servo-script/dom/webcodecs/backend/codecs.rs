@@ -28,9 +28,12 @@ enum Codec {
     Vvc,
 }
 
+#[derive(Clone)]
 pub(crate) struct Config {
     pub(super) parser: Option<&'static str>,
     pub(super) decoder: &'static str,
+    backup: Option<&'static str>,
+    packet_format: &'static str,
     codec: Codec,
     description: Vec<u8>,
 }
@@ -74,7 +77,7 @@ impl Codec {
             {
                 Some(Vp9)
             }
-            ["av01", "0", tier, "08"]
+            ["av01", "0", tier, "08" | "10"]
                 if tier.len() == 3
                     && matches!(tier.as_bytes()[2], b'M' | b'H')
                     && decimal(&tier[..2], 2)
@@ -131,11 +134,46 @@ impl Codec {
 
     fn factories(self) -> &'static [&'static str] {
         match self {
-            Self::Vp8 => &["d3d11vp8dec", "vavp8dec", "vp8dec", "avdec_vp8"],
-            Self::Vp9 => &["d3d11vp9dec", "vavp9dec", "vp9dec", "avdec_vp9"],
-            Self::Av1 => &["d3d11av1dec", "vaav1dec", "dav1ddec", "av1dec", "avdec_av1"],
-            Self::Avc => &["d3d11h264dec", "vah264dec", "avdec_h264", "openh264dec"],
-            Self::Hevc => &["d3d11h265dec", "vah265dec", "avdec_h265"],
+            Self::Vp8 => &[
+                "d3d12vp8dec",
+                "d3d11vp8dec",
+                "nvvp8dec",
+                "vavp8dec",
+                "vp8dec",
+                "avdec_vp8",
+            ],
+            Self::Vp9 => &[
+                "d3d12vp9dec",
+                "d3d11vp9dec",
+                "nvvp9dec",
+                "vavp9dec",
+                "vp9dec",
+                "avdec_vp9",
+            ],
+            Self::Av1 => &[
+                "d3d12av1dec",
+                "d3d11av1dec",
+                "nvav1dec",
+                "vaav1dec",
+                "dav1ddec",
+                "av1dec",
+                "avdec_av1",
+            ],
+            Self::Avc => &[
+                "d3d12h264dec",
+                "d3d11h264dec",
+                "nvh264dec",
+                "vah264dec",
+                "avdec_h264",
+                "openh264dec",
+            ],
+            Self::Hevc => &[
+                "d3d12h265dec",
+                "d3d11h265dec",
+                "nvh265dec",
+                "vah265dec",
+                "avdec_h265",
+            ],
             Self::Vvc => &["avdec_h266"],
         }
     }
@@ -147,11 +185,37 @@ impl Config {
         if description.len() > MAX_DESCRIPTION {
             return None;
         }
+        // AV1 WebCodecs registration §3 ignores description. An av1C record
+        // may accompany demuxed data but the key chunk must carry its own
+        // sequence header. Do not treat it as a length-prefixed NAL record.
+        let description = match codec {
+            Codec::Av1 => &[][..],
+            // Some demuxers return the FullBox body with its version and
+            // flags. Only version zero with reserved flags clear is defined.
+            Codec::Vvc if description.starts_with(&[0; 4]) && description.len() > 4 => {
+                &description[4..]
+            }
+            _ => description,
+        };
         if !description.is_empty() && !valid_record(codec, description) {
             return None;
         }
         gst::init().ok()?;
         let parser = codec.parser();
+        let packet_format = match id.split('.').next()? {
+            "vvc1" => "vvc1",
+            "vvi1" => "vvi1",
+            "hev1" => "hev1",
+            "hvc1" => "hvc1",
+            "avc3" => "avc3",
+            "avc1" => "avc",
+            _ => "byte-stream",
+        };
+        let hevc_main10 = codec == Codec::Hevc
+            && (id.split('.').nth(1) == Some("2")
+                || description.get(1).is_some_and(|profile| profile & 31 == 2)
+                || description.get(17).is_some_and(|depth| depth & 7 == 2));
+        let ten_bit = hevc_main10 || (codec == Codec::Av1 && id.ends_with(".10"));
         for required in [
             Some("appsrc"),
             Some("appsink"),
@@ -163,7 +227,26 @@ impl Config {
         {
             gst::ElementFactory::find(required)?;
         }
+        // The destination is a CPU-readable RGBA sample. A decoder exposing
+        // only GPU-specific surfaces cannot link to this conversion chain.
+        let raw = if ten_bit {
+            gst::Caps::builder("video/x-raw")
+                .field(
+                    "format",
+                    gst::List::new(["P010_10LE", "P010_10BE", "I420_10LE", "P016_LE"]),
+                )
+                .build()
+        } else {
+            gst::Caps::new_empty_simple("video/x-raw")
+        };
+        let main10 = hevc_main10.then(|| {
+            gst::Caps::builder("video/x-h265")
+                .field("profile", "main-10")
+                .build()
+        });
         let mut best = None;
+        let mut software = None;
+        let mut software_rank = gst::Rank::NONE;
         let mut rank = gst::Rank::NONE;
         for &name in codec.factories() {
             let Some(factory) = gst::ElementFactory::find(name) else {
@@ -172,30 +255,51 @@ impl Config {
             let hw = factory.has_type(gst::ElementFactoryType::HARDWARE);
             if (preference == Preference::Software && hw)
                 || (preference == Preference::Hardware && !hw)
-                || factory.rank() <= rank
+                || factory.rank() == gst::Rank::NONE
+                || (hw && !factory.can_src_any_caps(&raw))
+                || main10
+                    .as_ref()
+                    .is_some_and(|caps| !factory.can_sink_any_caps(caps))
             {
                 continue;
             }
-            rank = factory.rank();
-            best = Some(name);
+            if !hw && factory.rank() > software_rank {
+                software_rank = factory.rank();
+                software = Some(name);
+            }
+            if factory.rank() > rank {
+                rank = factory.rank();
+                best = Some(name);
+            }
         }
         Some(Self {
             parser,
             decoder: best?,
+            packet_format,
+            backup: software.filter(|&name| Some(name) != best),
             codec,
             description: description.into(),
         })
     }
 
+    pub(super) fn fallback(&self) -> Option<Self> {
+        Some(Self {
+            decoder: self.backup?,
+            backup: None,
+            ..self.clone()
+        })
+    }
+
     pub(crate) fn key(&self) -> Key {
-        let index = match self.codec {
-            Codec::Avc => 4,
-            Codec::Hevc => 21,
-            _ => 0,
+        let field = match self.codec {
+            Codec::Avc => self.description.get(4).copied(),
+            Codec::Hevc => self.description.get(21).copied(),
+            Codec::Vvc => self.description.first().map(|b| b >> 1),
+            _ => None,
         };
         Key {
             codec: self.codec,
-            length: self.description.get(index).map(|b| usize::from(b & 3) + 1),
+            length: field.map(|b| usize::from(b & 3) + 1),
         }
     }
 
@@ -219,10 +323,8 @@ impl Config {
             _ => {
                 let format = if self.description.is_empty() {
                     "byte-stream"
-                } else if self.codec == Codec::Avc {
-                    "avc"
                 } else {
-                    "hvc1"
+                    self.packet_format
                 };
                 caps = caps.field("alignment", "au").field("stream-format", format);
                 if !self.description.is_empty() {
@@ -293,7 +395,9 @@ impl Key {
             let (kind, sps, pps, irap) = match self.codec {
                 Codec::Avc => (first & 31, 7, 8, 5..=5),
                 Codec::Hevc => ((first >> 1) & 63, 33, 34, 16..=21),
-                Codec::Vvc if nal.len() >= 2 => (nal[1] >> 3, 15, 16, 7..=10),
+                Codec::Vvc if nal.len() >= 3 && first & 0x40 == 0 && nal[1] & 7 != 0 => {
+                    (nal[1] >> 3, 15, 16, 7..=10)
+                }
                 _ => return false,
             };
             have_sps |= kind == sps;
@@ -307,6 +411,7 @@ impl Key {
 }
 
 fn av1_sequence(mut data: &[u8]) -> bool {
+    let mut reduced_header = None;
     for _ in 0..256 {
         let Some((&header, mut rest)) = data.split_first() else {
             return false;
@@ -337,8 +442,15 @@ fn av1_sequence(mut data: &[u8]) -> bool {
         let Some(tail) = rest.get(len..) else {
             return false;
         };
-        if header >> 3 == 1 {
-            return len > 0;
+        match header >> 3 {
+            1 if len > 0 => reduced_header = Some(rest[0] & 0x08 != 0),
+            // OBU_FRAME_HEADER or OBU_FRAME. A regular key frame begins
+            // with show_existing_frame=0, frame_type=0 and show_frame=1.
+            3 | 6 => {
+                return len > 0
+                    && reduced_header.is_some_and(|reduced| reduced || rest[0] >> 4 == 1);
+            }
+            _ => (),
         }
         data = tail;
     }
@@ -348,6 +460,9 @@ fn av1_sequence(mut data: &[u8]) -> bool {
 // Check each length before the decoder sees an avcC or hvcC configuration.
 // Require at least one sequence and picture parameter set for this subset.
 fn valid_record(codec: Codec, record: &[u8]) -> bool {
+    if codec == Codec::Vvc {
+        return vvc_record(record).is_some();
+    }
     if record.first() != Some(&1) {
         return false;
     }
@@ -401,5 +516,161 @@ fn valid_record(codec: Codec, record: &[u8]) -> bool {
             sps && pps && bytes.is_empty()
         }
         _ => false,
+    }
+}
+
+// ISO/IEC 14496-15 VvcDecoderConfigurationRecord. Callers supply the record,
+// without the vvcC FullBox header. Require complete SPS/PPS data for the
+// supported subset. The native h266parse element consumes the validated record.
+fn vvc_record(bytes: &[u8]) -> Option<()> {
+    fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (data, rest) = bytes.split_at_checked(n)?;
+        *bytes = rest;
+        Some(data)
+    }
+    fn word(bytes: &mut &[u8]) -> Option<u16> {
+        Some(u16::from_be_bytes(take(bytes, 2)?.try_into().ok()?))
+    }
+    let (&header, mut bytes) = bytes.split_first()?;
+    if header & 0xf8 != 0xf8 || (header >> 1) & 3 == 2 {
+        return None;
+    }
+    if header & 1 != 0 {
+        let ptl = take(&mut bytes, 6)?;
+        let layers = (ptl[1] >> 4) & 7;
+        let constraints = ptl[3] & 63;
+        if layers == 0
+            || ptl[1] & 3 != 1
+            || ptl[2] & 31 != 31
+            || ptl[2] >> 5 > 2
+            || constraints == 0
+            || ptl[3] >> 6 != 0
+            || ptl[4] >> 1 != 1
+        {
+            return None;
+        }
+        take(&mut bytes, usize::from(constraints))?;
+        if layers > 1 {
+            let flags = take(&mut bytes, 1)?[0];
+            if flags & ((1 << (9 - layers)) - 1) != 0 {
+                return None;
+            }
+            take(&mut bytes, flags.count_ones() as usize)?;
+        }
+        let profiles = take(&mut bytes, 1)?[0];
+        take(&mut bytes, usize::from(profiles) * 4)?;
+        let (width, height) = (word(&mut bytes)?, word(&mut bytes)?);
+        if !super::valid_size(u32::from(width), u32::from(height)) {
+            return None;
+        }
+        take(&mut bytes, 2)?; // average frame rate
+    }
+
+    let arrays = take(&mut bytes, 1)?[0];
+    let (mut sps, mut pps) = (false, false);
+    for _ in 0..arrays {
+        let entry = take(&mut bytes, 1)?[0];
+        let kind = entry & 31;
+        if entry & 0x60 != 0 || !matches!(kind, 12..=17 | 23 | 24) {
+            return None;
+        }
+        // OPI and DCI consist of one NAL unit without a count field.
+        let count = if matches!(kind, 12 | 13) {
+            1
+        } else {
+            word(&mut bytes)?
+        };
+        if count == 0 || count > 256 {
+            return None;
+        }
+        for _ in 0..count {
+            let length = word(&mut bytes)?;
+            let unit = take(&mut bytes, usize::from(length))?;
+            if unit.len() < 3 || unit[0] & 0xc0 != 0 || unit[1] & 7 == 0 || unit[1] >> 3 != kind {
+                return None;
+            }
+            sps |= kind == 15;
+            pps |= kind == 16;
+        }
+    }
+    (sps && pps && bytes.is_empty()).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, mpsc};
+
+    use super::super::{Chunk, Notify, Pipeline, Reply, Settings, Storage, Timing};
+    use super::*;
+
+    #[test]
+    fn validate_packet_records_and_key_headers() {
+        // Structure-only SPS/PPS examples without a profile-tier-level record.
+        let record = [
+            0xfe, 2, 0x8f, 0, 1, 0, 3, 0, 0x79, 0x80, 0x90, 0, 1, 0, 3, 0, 0x81, 0x80,
+        ];
+        assert!(valid_record(Codec::Vvc, &record));
+        for n in 0..record.len() {
+            assert!(!valid_record(Codec::Vvc, &record[..n]));
+        }
+        for (index, value) in [(0, 0xfc), (1, 3), (2, 0xaf), (6, 9), (8, 0x78), (10, 0x8f)] {
+            let mut invalid = record;
+            invalid[index] = value;
+            assert!(!valid_record(Codec::Vvc, &invalid));
+        }
+        assert!(av1_sequence(&[0x0a, 1, 0, 0x32, 1, 0x10]));
+        assert!(!av1_sequence(&[0x32, 1, 0x10]));
+        assert!(!av1_sequence(&[0x0a, 1, 0, 0x32, 1, 0x80]));
+        assert!(!av1_sequence(&[0x0a, 1, 0]));
+    }
+
+    #[test]
+    #[ignore = "requires GStreamer VP8, app, coreelements and videoconvert"]
+    fn startup_failure_replays_once() {
+        // One synthetic solid red, 64x48 VP8 key frame.
+        let frame: &[u8] = &[
+            0x90, 0x03, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x00, 0x30, 0x00, 0x00, 0x47, 0x08, 0x85,
+            0x85, 0x88, 0x85, 0x84, 0x88, 0x02, 0x02, 0x02, 0x75, 0xaa, 0x03, 0xf8, 0x03, 0xfa,
+            0x02, 0x07, 0x3b, 0x79, 0xe2, 0xcf, 0x33, 0x1e, 0x5e, 0x00, 0xfe, 0xfd, 0x6e, 0xf3,
+            0xff, 0xe3, 0x99, 0x37, 0x30, 0xc4, 0xff, 0x8e, 0x6d, 0xff, 0xf1, 0x61, 0x3c, 0x0e,
+            0x28, 0xc8, 0xff, 0xf1, 0x51, 0x00,
+        ];
+        // Missing factory fails synchronously. Identity links, then fails
+        // asynchronously when it tries to send VP8 to videoconvert.
+        for broken in ["missing-rub-decoder", "identity"] {
+            let mut config = Config::probe("vp8", &[], Preference::Software).unwrap();
+            assert!(config.fallback().is_none());
+            let software = config.decoder;
+            config.backup = Some(software);
+            config.decoder = broken;
+            let mut pipeline = Pipeline::open(&Settings::Video(config)).unwrap();
+            assert_eq!(pipeline.retry.is_some(), broken == "identity");
+            let (tx, rx) = mpsc::channel();
+            let notify: Notify = Box::new(move |msg| tx.send(msg).unwrap());
+            let mut data = Storage::zeroed(frame.len()).unwrap();
+            data.bytes_mut().copy_from_slice(frame);
+            let chunk = Chunk {
+                key: true,
+                timing: Timing {
+                    timestamp: -42,
+                    duration: Some(1234),
+                },
+                data: Arc::new(data),
+            };
+            let cancelled = AtomicBool::new(false);
+            pipeline.push(chunk, &notify, &cancelled).unwrap();
+            pipeline.finish(&notify, &cancelled).unwrap();
+            assert_eq!(pipeline.decoder, software);
+            assert!(pipeline.retry.is_none());
+            let Reply::Frame(output) = rx.try_recv().unwrap() else {
+                panic!("expected a decoded frame")
+            };
+            assert_eq!(
+                (output.width, output.height, output.timing.timestamp),
+                (64, 48, -42)
+            );
+            assert!(rx.try_recv().is_err());
+        }
     }
 }

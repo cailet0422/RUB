@@ -61,27 +61,15 @@ fn web_preferences(settings: &Settings, cpus: u64) -> Preferences {
         dom_storage_manager_api_enabled: true,
         dom_permissions_enabled: true,
         dom_exec_command_enabled: true,
-        dom_async_clipboard_enabled: false,
+        // Patched plain text writes require a focused top-level trusted gesture.
+        // Programmatic clipboard reads reject without accessing the OS.
+        dom_async_clipboard_enabled: true,
         // Registering a script that outlives its owning view needs a separate
         // permission/partition model and a way to clear its storage.
         dom_serviceworker_enabled: false,
         ..Preferences::default()
     };
-    match settings.proxy_mode.as_str() {
-        "direct" => {
-            prefs.network_http_proxy_uri.clear();
-            prefs.network_https_proxy_uri.clear();
-            prefs.network_http_no_proxy.clear();
-        }
-        "manual" => {
-            if let Some(uri) = settings.proxy_url() {
-                prefs.network_http_proxy_uri = uri.clone();
-                prefs.network_https_proxy_uri = uri;
-                prefs.network_http_no_proxy = settings.proxy_exceptions();
-            }
-        }
-        _ => {}
-    }
+    crate::network_policy::configure(settings, &mut prefs);
     prefs
 }
 

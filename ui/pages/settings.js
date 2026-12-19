@@ -59,7 +59,7 @@
       { type: "switch", key: "pw_offer_save", label: "pw_offer", kw: "password save 비밀번호 저장" },
       { type: "button", label: "s_pw_open", desc: "pw_hello_off", btn: "open", kw: "password manager windows hello 비밀번호 관리자", fn: () => BRRR.send("open_page", { name: "passwords" }) },
     ] },
-    { id: "network", icon: "globe", title: "s_network", kw: "network proxy socks5 socks4 http https pac vpn 프록시 네트워크 서버", custom: network, when: () => ST.os === "windows" },
+    { id: "network", icon: "globe", title: "s_network", kw: "network proxy socks5 socks4 http https pac vpn 프록시 네트워크 서버", custom: network },
     { id: "privacy", icon: "lock", title: "s_privacy", kw: "privacy 프라이버시 개인정보", custom: privacy },
     { id: "system", icon: "download", title: "s_system", kw: "system 시스템", custom: system },
     { id: "about", icon: "info", title: "s_about", kw: "about 정보", custom: about },
@@ -520,11 +520,13 @@
 
   let proxyDirty = false;
   let proxyTestState = null;
-  let netCard = null;
   function network(card) {
-    netCard = card;
     card.innerHTML = "";
-    const mode = S.proxy_mode || "system";
+    const windows = ST.os === "windows";
+    const mode = S.proxy_mode ?? "system";
+    const supportsPac = windows && mode === "pac";
+    const testable = mode === "manual" || supportsPac;
+    let refreshStatus;
     const markProxy = (patch, rerender) => {
       proxyDirty = true;
       proxyTestState = null;
@@ -533,29 +535,39 @@
         network(card);
         applySearch(false);
       } else {
+        refreshStatus?.();
         const rb = card.querySelector(".proxy-restart");
-        if (rb) rb.classList.remove("hidden");
+        if (rb) rb.style.display = "";
       }
     };
 
     // 1. Proxy mode selector
     const rMode = document.createElement("div");
     rMode.className = "set-row";
-    rMode.dataset.kw = "proxy mode system direct manual pac socks5 http https 프록시 모드";
+    rMode.dataset.kw = "proxy mode system direct manual pac socks4 socks5 http https 프록시 모드";
     rMode.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
     rMode.querySelector("b").textContent = t("s_proxy_mode");
     rMode.querySelector("small").textContent = t("s_proxy_mode_d");
+    rMode.querySelector("small").style.color = "var(--text-2)";
     const sel = document.createElement("select");
     sel.className = "input";
-    [
+    const modes = [
       ["system", t("s_proxy_system")],
       ["direct", t("s_proxy_direct")],
       ["manual", t("s_proxy_manual")],
-      ["pac", t("s_proxy_pac")],
-    ].forEach(([val, lbl]) => {
+    ];
+    if (windows) modes.push(["pac", t("s_proxy_pac")]);
+    // An imported, unsupported configuration blocks external connections.
+    // Preserve its value visibly until the user chooses a supported mode.
+    if (!modes.some(([value]) => value === mode)) {
+      modes.push([mode, mode === "pac" ? t("s_proxy_pac") : t("s_proxy_invalid"), true]);
+      rMode.querySelector("small").textContent = t(mode === "pac" ? "s_proxy_pac_unsupported" : "s_proxy_invalid_d");
+    }
+    modes.forEach(([val, lbl, disabled]) => {
       const o = document.createElement("option");
       o.value = val;
       o.textContent = lbl;
+      o.disabled = !!disabled;
       if (val === mode) o.selected = true;
       sel.append(o);
     });
@@ -566,29 +578,36 @@
     if (mode === "system") {
       const rSys = document.createElement("div");
       rSys.className = "set-row";
-      rSys.dataset.kw = "windows system proxy 시스템 프록시 설정";
+      rSys.dataset.kw = "system proxy 시스템 프록시 설정";
       rSys.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
-      rSys.querySelector("b").textContent = t("s_proxy_sys_open");
-      rSys.querySelector("small").textContent = t("s_proxy_sys_open_d");
-      const b = document.createElement("button");
-      b.className = "btn sm";
-      b.textContent = t("open");
-      b.onclick = () => BRRR.send("open_system_proxy");
-      rSys.querySelector(".ctl").append(b);
+      rSys.querySelector("b").textContent = t(windows ? "s_proxy_sys_open" : "s_proxy_linux");
+      rSys.querySelector("small").textContent = t(windows ? "s_proxy_windows_d" : "s_proxy_linux_d");
+      if (windows) {
+        const b = document.createElement("button");
+        b.className = "btn sm";
+        b.textContent = t("open");
+        b.onclick = () => BRRR.send("open_system_proxy");
+        rSys.querySelector(".ctl").append(b);
+      }
       card.append(rSys);
     } else if (mode === "manual") {
       const rProto = document.createElement("div");
       rProto.className = "set-row";
       rProto.dataset.kw = "proxy protocol http https socks5 socks4 프로토콜";
-      rProto.innerHTML = `<div class="lbl"><b></b></div><div class="ctl"></div>`;
+      rProto.innerHTML = `<div class="lbl"><b></b><small></small></div><div class="ctl"></div>`;
       rProto.querySelector("b").textContent = t("s_proxy_scheme");
+      rProto.querySelector("small").textContent = t("s_proxy_scheme_d");
       const psel = document.createElement("select");
       psel.className = "input";
-      [["http", "HTTP"], ["https", "HTTPS"], ["socks5", "SOCKS5"], ["socks4", "SOCKS4"]].forEach(([val, lbl]) => {
+      const protocols = ["http", "https", "socks5", "socks4"];
+      const scheme = S.proxy_scheme ?? "http";
+      const choices = protocols.includes(scheme) ? protocols : [...protocols, scheme];
+      choices.forEach(val => {
         const o = document.createElement("option");
         o.value = val;
-        o.textContent = lbl;
-        if (val === (S.proxy_scheme || "http")) o.selected = true;
+        o.disabled = !protocols.includes(val);
+        o.textContent = o.disabled ? t("s_proxy_invalid") : val.toUpperCase();
+        if (val === scheme) o.selected = true;
         psel.append(o);
       });
       psel.onchange = () => markProxy({ proxy_scheme: psel.value }, false);
@@ -621,7 +640,7 @@
       portInp.onchange = () => markProxy({ proxy_port: portInp.value.trim() }, false);
       rSrv.querySelector(".ctl").append(hostInp, colon, portInp);
       card.append(rSrv);
-    } else if (mode === "pac") {
+    } else if (supportsPac) {
       const rPac = document.createElement("div");
       rPac.className = "set-row";
       rPac.dataset.kw = "proxy pac script url 자동 구성";
@@ -638,7 +657,7 @@
       card.append(rPac);
     }
 
-    if (mode === "manual" || mode === "pac") {
+    if (testable) {
       const rByp = document.createElement("div");
       rByp.className = "set-row";
       rByp.dataset.kw = "proxy bypass local exception 예외 주소";
@@ -655,7 +674,7 @@
       card.append(rByp);
     }
 
-    if (mode === "manual" || mode === "pac" || proxyDirty) {
+    if (testable || proxyDirty) {
       const rAct = document.createElement("div");
       rAct.className = "set-row";
       rAct.dataset.kw = "proxy test restart apply 연결 확인 재시작";
@@ -664,7 +683,7 @@
       const renderStatus = () => {
         if (!proxyTestState) {
           stEl.style.color = "";
-          stEl.textContent = t("s_proxy_apply_hint");
+          stEl.textContent = t(proxyDirty ? "s_proxy_apply_hint" : "s_proxy_test_hint");
         } else if (proxyTestState.busy) {
           stEl.style.color = "";
           stEl.textContent = t("s_proxy_testing");
@@ -676,9 +695,10 @@
           stEl.textContent = `${t("s_proxy_fail")}: ${proxyTestState.error || ""}`;
         }
       };
+      refreshStatus = renderStatus;
       renderStatus();
       const ctl = rAct.querySelector(".ctl");
-      if (mode === "manual" || mode === "pac") {
+      if (testable) {
         const testBtn = document.createElement("button");
         testBtn.className = "btn sm";
         testBtn.textContent = t("s_proxy_test");
@@ -694,18 +714,20 @@
             const u = inputs[0].value.trim();
             if (u !== (S.proxy_pac_url || "")) markProxy({ proxy_pac_url: u }, false);
           }
-          proxyTestState = { busy: true };
+          const request = { busy: true };
+          proxyTestState = request;
           renderStatus();
           testBtn.disabled = true;
           try {
-            proxyTestState = await BRRR.call("proxy_test", {
+            const result = await BRRR.call("proxy_test", {
               mode,
               host: S.proxy_host || "",
               port: S.proxy_port || "",
               pac: S.proxy_pac_url || "",
             });
+            if (proxyTestState === request) proxyTestState = result;
           } catch (e) {
-            proxyTestState = { ok: false, error: String(e) };
+            if (proxyTestState === request) proxyTestState = { ok: false, error: String(e) };
           }
           testBtn.disabled = false;
           renderStatus();
@@ -713,7 +735,8 @@
         ctl.append(testBtn);
       }
       const restartBtn = document.createElement("button");
-      restartBtn.className = "btn sm primary proxy-restart" + (proxyDirty ? "" : " hidden");
+      restartBtn.className = "btn sm primary proxy-restart";
+      if (!proxyDirty) restartBtn.style.display = "none";
       restartBtn.textContent = t("s_restart_now");
       restartBtn.onclick = () => BRRR.send("action", { name: "restart_browser" });
       ctl.append(restartBtn);
@@ -1178,6 +1201,19 @@
     spy();
   }
 
+  function scrollToSection(id, smooth = true) {
+    const section = $("sec-" + id);
+    if (!section) return;
+    const content = $("content");
+    // Servo's scrollIntoView can place a heading behind the sticky search
+    // bar. Measure it here so a wrapped toolbar is also accounted for.
+    const toolbar = content.querySelector(".settings-topbar");
+    const offset = toolbar.getBoundingClientRect().height + 10;
+    const top = content.scrollTop + section.getBoundingClientRect().top - content.getBoundingClientRect().top - offset;
+    if (smooth) content.scrollTo({ top, behavior: "smooth" });
+    else content.scrollTop = top;
+  }
+
   function build() {
     document.title = t("s_title");
     $("title").textContent = t("s_title");
@@ -1193,10 +1229,7 @@
       a.innerHTML = `${ic(sec.icon, 16)}<span></span>`;
       a.querySelector("span").textContent = t(sec.title);
       a.dataset.id = sec.id;
-      a.onclick = () => {
-        const el = document.getElementById("sec-" + sec.id);
-        if (el) el.scrollIntoView({ behavior: "smooth" });
-      };
+      a.onclick = () => scrollToSection(sec.id);
       nav.append(a);
       const s = document.createElement("section");
       s.className = "section";
@@ -1212,10 +1245,7 @@
     });
     content.scrollTop = scrollY;
     applySearch(false);
-    if (location.hash && !build.done) {
-      const el = document.getElementById("sec-" + location.hash.slice(1));
-      if (el) el.scrollIntoView();
-    }
+    if (location.hash && !build.done) scrollToSection(location.hash.slice(1), false);
     build.done = true;
   }
 
@@ -1257,8 +1287,7 @@
       $("q").value = "";
       applySearch(false);
     }
-    const el = document.getElementById("sec-" + id);
-    if (el) el.scrollIntoView({ behavior: "smooth" });
+    scrollToSection(id);
   });
   BRRR.on("bookmarks", (b) => {
     BM = b;

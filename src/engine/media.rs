@@ -10,14 +10,59 @@ use servo_media_gstreamer::{SupportsMediaType, apply_registry_workarounds, query
 
 static HARDWARE_ACCELERATION: OnceLock<bool> = OnceLock::new();
 
-fn preferred_rank(rank: Rank, accelerated: bool, custom_ranks: bool) -> Rank {
-    if !accelerated {
-        Rank::NONE
-    } else if custom_ranks || rank < Rank::MARGINAL {
-        // Respect GST_PLUGIN_FEATURE_RANK and drivers disabled by the plugin.
-        rank
-    } else {
-        rank.max(Rank::PRIMARY + 1)
+// Some hardware decoders only expose a device surface. An absent, wildcard
+// or dynamic template is inconclusive and must preserve the plugin's rank.
+fn system_memory_output(caps: impl IntoIterator<Item = gst::Caps>) -> Option<bool> {
+    let mut device_only = false;
+    let mut unknown = false;
+    for caps in caps {
+        if caps.is_any() || caps.is_empty() {
+            unknown = true;
+        }
+        for (entry, features) in caps.iter_with_features() {
+            if entry.name() != "video/x-raw" {
+                continue;
+            }
+            if features.is_any() {
+                unknown = true;
+            } else if features.is_empty() || features.contains("memory:SystemMemory") {
+                return Some(true);
+            } else if features.iter().any(|f| f.starts_with("memory:")) {
+                device_only = true;
+            } else {
+                unknown = true;
+            }
+        }
+    }
+    (device_only && !unknown).then_some(false)
+}
+
+fn decoder_output(factory: &ElementFactory) -> Option<bool> {
+    system_memory_output(
+        factory
+            .static_pad_templates()
+            .iter()
+            .filter(|p| p.direction() == gst::PadDirection::Src)
+            .map(|p| p.caps()),
+    )
+}
+
+fn hardware_rank(
+    rank: Rank,
+    enabled: bool,
+    custom: bool,
+    output: Option<bool>,
+    windows: bool,
+) -> Rank {
+    match output {
+        _ if !enabled => Rank::NONE,
+        // Respect GST_PLUGIN_FEATURE_RANK and driver-disabled decoders.
+        _ if custom || rank < Rank::MARGINAL => rank,
+        // The Windows player requires downloadable BGRA frames. decodebin3
+        // cannot retry a decoder after the output negotiation already failed.
+        Some(false) if windows => Rank::NONE,
+        Some(true) => rank.max(Rank::PRIMARY + 1),
+        _ => rank,
     }
 }
 
@@ -30,15 +75,25 @@ pub fn init(hardware_acceleration: bool) -> Result<(), String> {
         let custom_ranks = std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_some();
         let decoders =
             ElementFactory::factories_with_type(Kind::DECODER | Kind::MEDIA_VIDEO, Rank::NONE);
+        let mut hardware_candidates = 0;
         for factory in decoders {
             if factory.has_type(Kind::HARDWARE) {
                 // Never lower the rank of software decoders. decodebin still
                 // needs them when no hardware decoder accepts the stream.
-                let rank = preferred_rank(factory.rank(), hardware_acceleration, custom_ranks);
+                let rank = hardware_rank(
+                    factory.rank(), hardware_acceleration, custom_ranks,
+                    decoder_output(&factory), cfg!(windows),
+                );
+                if rank >= Rank::MARGINAL {
+                    hardware_candidates += 1;
+                }
                 if rank != factory.rank() {
                     factory.set_rank(rank);
                 }
             }
+        }
+        if std::env::var_os("RUB_LOG").is_some() {
+            eprintln!("RUB media pid={} hardware_allowed={hardware_acceleration} hardware_candidates={hardware_candidates}", std::process::id());
         }
         hardware_acceleration
     });
@@ -151,6 +206,7 @@ pub fn diagnostics() -> Value {
                     "plugin": factory.plugin_name().as_deref(),
                     "hardware": factory.has_type(Kind::HARDWARE),
                     "rank": i32::from(factory.rank()),
+                    "systemMemoryVideoOutput": (kind == video).then(|| decoder_output(factory)).flatten(),
                 })
             })
             .collect();
@@ -170,6 +226,8 @@ pub fn diagnostics() -> Value {
             .collect();
         codecs.push(json!({
             "name": name,
+            "hardwareCandidate": candidates.iter().any(|d| d["hardware"] == true),
+            "softwareCandidate": candidates.iter().any(|d| d["hardware"] == false),
             "decoders": candidates,
             "parsers": parsers,
             "types": answers,
@@ -195,11 +253,25 @@ pub fn diagnostics() -> Value {
     .into_iter()
     .filter(|name| ElementFactory::find(name).is_none())
     .collect();
+    let hardware_video = decoders
+        .iter()
+        .filter(|d| d.has_type(Kind::MEDIA_VIDEO) && d.has_type(Kind::HARDWARE))
+        .count();
+    let excluded_plugins: &[&str] = if cfg!(target_os = "linux") {
+        &["va", "vaapi"]
+    } else {
+        &[]
+    };
     let (major, minor, micro, _) = gst::version();
     json!({
         "backend": "GStreamer",
         "version": format!("{major}.{minor}.{micro}"),
         "hardwareAcceleration": hardware_acceleration,
+        "decoderPolicy": {
+            "hardwareAllowed": hardware_acceleration,
+            "hardwareVideoCandidateCount": hardware_video,
+            "excludedPlugins": excluded_plugins,
+        },
         "optionalFeatures": {
             "mediaSource": cfg!(feature = "mse"),
             "webCodecs": cfg!(feature = "webcodecs"),

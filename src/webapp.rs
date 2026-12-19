@@ -250,6 +250,7 @@ fn metadata(page: Page, address: Url, favicon: Option<&str>) -> (WebApp, Option<
         .flatten();
     // Same-origin fetches use bounded bodies and no browser credentials or redirects.
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .middleware(crate::http_policy::route)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(7)))
         .build()

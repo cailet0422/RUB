@@ -127,12 +127,23 @@ pub fn query_media_type(media_type: &str) -> SupportsMediaType {
     }
 }
 
+/// A child receives its preferences from the parent over IPC after spawn.
+/// Apply the embedder policy before the registry's first MIME scan.
+static CONTENT_POLICY: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+pub fn set_content_policy(policy: fn()) {
+    CONTENT_POLICY.set(policy).expect("Content policy registered twice");
+}
+
 impl GStreamerBackend {
     pub fn init_with_plugins<'a, T: AsRef<str>>(
         plugin_dir: PathBuf,
         plugins: &'a [T],
     ) -> Result<Box<dyn Backend>, ErrorLoadingPlugins<'a>> {
         gstreamer::init().unwrap();
+        if let Some(apply) = CONTENT_POLICY.get() {
+            apply();
+        }
 
         // GStreamer between 1.19.1 and 1.22.7 will not send messages like "end of stream"
         // to GstPlayer unless there is a GLib main loop running somewhere. We should remove

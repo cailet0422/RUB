@@ -453,6 +453,7 @@ pub fn agent() -> ureq::Agent {
     AGENT
         .get_or_init(|| {
             ureq::Agent::config_builder()
+                .middleware(crate::http_policy::route)
                 .timeout_connect(Some(Duration::from_secs(15)))
                 .timeout_recv_response(Some(Duration::from_secs(30)))
                 .max_idle_connections(16)

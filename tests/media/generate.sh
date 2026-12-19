@@ -18,6 +18,13 @@ tone=(-f lavfi -i "sine=frequency=440:duration=1.5:sample_rate=48000")
     -x265-params log-level=error:pools=none:frame-threads=1:info=0 -tag:v hvc1 -movflags +faststart fixtures/hvc1.mp4
 "${encode[@]}" -i fixtures/hvc1.mp4 -c copy -tag:v hev1 -movflags +faststart fixtures/hev1.mp4
 
+# WebCodecs Main10 samples retain their av1C and hvcC configuration records.
+pattern=(-f lavfi -i testsrc2=size=160x96:rate=8:duration=1.5 -pix_fmt yuv420p10le)
+"${encode[@]}" "${pattern[@]}" -c:v libaom-av1 -cpu-used 8 -threads 1 -crf 40 -b:v 0 \
+    -movflags +faststart fixtures/av1p10.mp4
+"${encode[@]}" "${pattern[@]}" -c:v libx265 -preset veryfast -crf 32 \
+    -x265-params log-level=error:pools=none:frame-threads=1:info=0 -tag:v hvc1 -movflags +faststart fixtures/hevc10.mp4
+
 # All-intra frames allow assigning exact 8 fps timestamps when muxing the raw stream.
 vvencapp -i "$work/pattern.yuv" -s 160x96 -r 8 --preset faster --threads 1 -q 40 \
     --intraperiod 1 -o "$work/pattern.266"
@@ -37,3 +44,6 @@ done
 "${encode[@]}" "${tone[@]}" -ar 16000 -c:a libvorbis -q:a 1 fixtures/vorbis.ogg
 "${encode[@]}" "${tone[@]}" -ar 16000 -c:a libmp3lame -b:a 32k fixtures/tone.mp3
 "${encode[@]}" "${tone[@]}" -ar 16000 -c:a flac -metadata_header_padding 0 fixtures/tone.flac
+
+# Refresh the exact MP4 sample offsets and checksums for the packaged smoke test.
+python3 -B records.py --refresh

@@ -520,6 +520,40 @@ fn ensure_download_directory() -> bool {
     }
 }
 
+// Report the decoder which actually emitted a frame. A factory added by
+// decodebin may fail negotiation, so logging the element alone is misleading.
+// The probe drops itself after one buffer and never logs media URLs or bytes.
+fn trace_video_decoder(pipeline: &gstreamer::Element, source: &'static str) {
+    if std::env::var_os("RUB_LOG").is_none() {
+        return;
+    }
+    let Some(bin) = pipeline.downcast_ref::<gstreamer::Bin>() else {
+        return;
+    };
+    bin.connect_deep_element_added(move |_, _, element| {
+        use gstreamer::ElementFactoryType as Kind;
+        let Some(factory) = element.factory() else { return; };
+        if !factory.has_type(Kind::DECODER | Kind::MEDIA_VIDEO) {
+            return;
+        }
+        let Some(pad) = element.static_pad("src") else { return; };
+        let decoder = factory.name();
+        let hardware = factory.has_type(Kind::HARDWARE);
+        pad.add_probe(gstreamer::PadProbeType::BUFFER, move |pad, _| {
+            let caps = pad.current_caps();
+            let format = caps.as_ref()
+                .and_then(|caps| caps.structure(0))
+                .and_then(|s| s.get::<&str>("format").ok())
+                .unwrap_or("unknown");
+            eprintln!(
+                "RUB media first frame pid={} source={source} decoder={decoder} hardware={hardware} format={format}",
+                std::process::id()
+            );
+            gstreamer::PadProbeReturn::Remove
+        });
+    });
+}
+
 impl GStreamerPlayer {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -582,6 +616,14 @@ impl GStreamerPlayer {
             }
         });
         let pipeline = player.pipeline();
+        let source_kind = match self.stream_type {
+            #[cfg(feature = "mse")]
+            StreamType::MediaSource(_) => "mse",
+            StreamType::Stream => "mediastream",
+            StreamType::Seekable => "media",
+        };
+        trace_video_decoder(&pipeline, source_kind);
+
 
         // FIXME(#43421): The progressive downloading breaks playback on Android.
         if !cfg!(target_os = "android") &&
