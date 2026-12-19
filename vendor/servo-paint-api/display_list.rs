@@ -509,6 +509,25 @@ pub struct ScrollTree {
     scroll_ids: OnceCell<FxHashMap<ExternalScrollId, ScrollTreeNodeId>>,
 }
 
+/// A style change selected a new snap target. Script advances the animation
+/// on the document clock, after the synchronous layout has finished.
+#[derive(Clone, Copy)]
+pub struct ResnapAnimation {
+    pub start: LayoutVector2D,
+    pub destination: LayoutVector2D,
+    pub targets: [Option<u64>; 2],
+}
+
+/// Layout may rebuild the scroll tree more than once before returning to
+/// script. Only the last tree can supply current scroll ids or destinations.
+#[derive(Default)]
+pub struct ScrollAdjustments {
+    pub moved: FxHashMap<ExternalScrollId, LayoutVector2D>,
+    pub animations: FxHashMap<ExternalScrollId, ResnapAnimation>,
+    pub allow_smooth: bool,
+    pub updating: Option<ExternalScrollId>,
+}
+
 impl ScrollTree {
     /// Add a scroll node to this ScrollTree returning the id of the new node.
     pub fn add_scroll_tree_node(
@@ -742,23 +761,53 @@ impl ScrollTree {
     pub fn restore_scroll_offsets(
         &mut self,
         old: Option<&Self>,
-        resnapped: &mut FxHashMap<ExternalScrollId, LayoutVector2D>,
+        adjustments: &mut ScrollAdjustments,
     ) {
         // Several container-query passes may rebuild the tree during one
         // reflow. Preserve the original offsets but only report movement
         // for frames still present in the final tree.
-        let earlier = std::mem::take(resnapped);
+        let earlier = std::mem::take(&mut adjustments.moved);
+        let animations = std::mem::take(&mut adjustments.animations);
         for index in 0..self.nodes.len() {
             let SpatialTreeNodeInfo::Scroll(info) = &mut self.nodes[index].info else { continue };
             let old = old.and_then(|tree| tree.scroll_info(info.external_id));
             if old.is_none() && info.snap.is_none() { continue; }
             let requested = old.map_or_else(LayoutVector2D::zero, |old| old.offset);
-            let intent = match old.and_then(|old| old.snap.as_ref()) {
-                Some(snap) if snap.interpolating => ScrollIntent::Interpolate,
-                Some(snap) => ScrollIntent::Layout(snap.selected),
-                None => ScrollIntent::Layout([None; 2]),
+            let pending = animations.get(&info.external_id);
+            let intent = match (pending, old.and_then(|old| old.snap.as_ref())) {
+                (Some(animation), _) => ScrollIntent::Layout(animation.targets),
+                (_, Some(snap)) if snap.interpolating => ScrollIntent::Interpolate,
+                (_, Some(snap)) => ScrollIntent::Layout(snap.selected),
+                _ => ScrollIntent::Layout([None; 2]),
             };
-            let changed = info.scroll_to_offset(requested, ScrollType::Script, intent).is_some();
+            let mut changed = info.scroll_to_offset(requested, ScrollType::Script, intent).is_some();
+
+            // Preserve the current target immediately when only its layout
+            // moved. For a newly selected target, use this scrollport's own
+            // behavior. A direct API request supersedes any implicit motion.
+            if old.is_some() && adjustments.allow_smooth &&
+                adjustments.updating != Some(info.external_id) &&
+                info.offset != requested &&
+                let ScrollIntent::Layout(previous) = intent &&
+                let Some(snap) = &info.snap && snap.smooth &&
+                snap.selected.iter().any(Option::is_some) &&
+                (pending.is_some() || snap.selected.iter().zip(previous)
+                    .any(|(new, old)| new.is_some() && *new != old))
+            {
+                let destination = info.offset;
+                let targets = snap.selected;
+                let (min, max) = info.scroll_range();
+                if requested.max(min).min(max) != destination {
+                    changed |= info.scroll_to_offset(
+                        requested, ScrollType::Script, ScrollIntent::Interpolate,
+                    ).is_some();
+                    adjustments.animations.insert(info.external_id, ResnapAnimation {
+                        start: info.offset,
+                        destination,
+                        targets,
+                    });
+                }
+            }
             // Layout can also clamp an ordinary scroller when its contents
             // shrink. Queue the resulting movement just like a resnap.
             if old.is_some() {
@@ -766,7 +815,7 @@ impl ScrollTree {
                 if before != info.offset {
                     // Only forward IDs from this newly built layout tree.
                     // IDs in previous snapshots never become event targets.
-                    resnapped.insert(info.external_id, before);
+                    adjustments.moved.insert(info.external_id, before);
                 }
             }
             if changed {

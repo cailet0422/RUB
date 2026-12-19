@@ -685,6 +685,8 @@ pub struct ReflowResult {
     pub pending_accessibility_actions: Vec<AccessibilityActionRequest>,
     /// Existing scroll frames moved by clamping or snapping during this reflow.
     pub resnapped: Vec<ExternalScrollId>,
+    /// Smooth transitions to snap positions chosen during the last layout pass.
+    pub resnap_animations: FxHashMap<ExternalScrollId, paint_api::display_list::ResnapAnimation>,
     /// The containers whose painted area grew during this layout pass, if any.
     pub container_timing_records: Vec<ContainerTimingRecord>,
 }

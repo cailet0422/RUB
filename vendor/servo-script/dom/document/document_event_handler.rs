@@ -2384,11 +2384,27 @@ impl DocumentEventHandler {
         self.queue_scroll_event(scrolled_node, true);
     }
 
+    /// Resolve only a scroll frame supplied by the active pipeline. Pseudo
+    /// elements dispatch events to their originating element.
+    #[expect(unsafe_code)]
+    pub(crate) fn element_for_scroll_frame(
+        &self,
+        scrolled_node: ExternalScrollId,
+    ) -> Option<DomRoot<Element>> {
+        if scrolled_node.is_root() {
+            return None;
+        }
+        let node_id = node_id_from_scroll_id(scrolled_node.0 as usize);
+        let node = unsafe {
+            node::from_untrusted_node_address(UntrustedNodeAddress::from_id(node_id))
+        };
+        node.inclusive_ancestors(ShadowIncluding::Yes)
+            .find_map(DomRoot::downcast::<Element>)
+    }
+
     /// A layout-induced adjustment queues the same events as user input,
     /// but does not set a new relative scrolling direction.
-    #[expect(unsafe_code)]
     pub(crate) fn queue_scroll_event(&self, scrolled_node: ExternalScrollId, relative: bool) {
-        // If it is a viewport scroll.
         let document = self.window.Document();
         if relative {
             // Direct user input takes over an active scripted scroll.
@@ -2399,21 +2415,7 @@ impl DocumentEventHandler {
                 document.mark_relative_scroll(None);
             }
             document.handle_viewport_scroll_event();
-        } else {
-            // Otherwise, check whether it is for a relevant element within the document. For a `::before` or `::after`
-            // pseudo element we follow Gecko or Chromium's behavior to ensure that the event reaches the originating
-            // node.
-            let node_id = node_id_from_scroll_id(scrolled_node.0 as usize);
-            let node = unsafe {
-                node::from_untrusted_node_address(UntrustedNodeAddress::from_id(node_id))
-            };
-            let Some(element) = node
-                .inclusive_ancestors(ShadowIncluding::Yes)
-                .find_map(DomRoot::downcast::<Element>)
-            else {
-                return;
-            };
-
+        } else if let Some(element) = self.element_for_scroll_frame(scrolled_node) {
             if relative {
                 document.mark_relative_scroll(Some(&element));
             }

@@ -57,11 +57,13 @@ python3 tests/compat/scroll/run.py target/debug/rub --lookup --json /tmp/rub-loo
 
 ## Smooth scrolling
 
-`--smooth` runs 61 checks on the CSS default and explicit DOM behaviors for the
+`--smooth` runs 70 checks on the CSS default and explicit DOM behaviors for the
 viewport and elements. It checks intermediate offsets, exact endpoints,
 independent animations, interruption by an instant or a replacement scroll,
 nested and repeated `scrollIntoView` requests, focus, layout clamping, mandatory
-snap targets and the number of `scrollend` events.
+snap targets and the number of `scrollend` events. When a style change selects
+a new snap target, the scroll box follows its own `scroll-behavior`. A layout
+change that moves the same selected target should update its position immediately.
 Run this mode with reduced motion disabled to check the animation path.
 
 ```sh
@@ -74,8 +76,8 @@ python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --smooth --json 
 `--anchor` checks whether visible content keeps its position when siblings
 resize, appear or disappear. It also checks `overflow-anchor` exclusions,
 explicit scrolling, a zero offset, changes in computed style, scroll padding,
-independent nested scroll boxes, transitions into and out of flow, a vertical
-writing mode and the viewport.
+independent nested scroll boxes, transitions into and out of flow, positioned
+descendants, text moving between lines, a vertical writing mode and the viewport.
 
 ```sh
 python3 tests/compat/scroll/run.py target/debug/rub --anchor --json /tmp/rub-anchor.json

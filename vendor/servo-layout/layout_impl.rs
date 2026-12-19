@@ -34,7 +34,9 @@ use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use net_traits::image_cache::ImageCache;
 use paint_api::CrossProcessPaintApi;
-use paint_api::display_list::{AxesScrollSensitivity, PaintDisplayListInfo, ScrollType};
+use paint_api::display_list::{
+    AxesScrollSensitivity, PaintDisplayListInfo, ScrollAdjustments, ScrollType,
+};
 use parking_lot::{Mutex, RwLock};
 use profile_traits::mem::{Report, ReportKind};
 use profile_traits::time::{
@@ -757,7 +759,7 @@ impl Layout for LayoutThread {
             {
                 return;
             }
-            self.build_stacking_context_tree(viewport_details, &mut FxHashMap::default());
+            self.build_stacking_context_tree(viewport_details, &mut ScrollAdjustments::default());
         })
     }
 
@@ -1197,7 +1199,14 @@ impl LayoutThread {
         // Resolve nested @container rules against measured content boxes
         // before paint, scrolling or accessibility consume the resulting tree.
         // Bound work on cyclic, deeply nested or deliberately unstable pages.
-        let mut resnapped = FxHashMap::default();
+        let mut resnapped = ScrollAdjustments {
+            allow_smooth: self.device().reduced_motion() != PrefersReducedMotion::Reduce,
+            updating: match &reflow_request.reflow_goal {
+                ReflowGoal::UpdateScrollNode(id, ..) => Some(*id),
+                _ => None,
+            },
+            ..Default::default()
+        };
         const MAX_CONTAINER_PASSES: usize = 8;
         if reflow_request.restyle.is_some() {
             let mut ran_layout = reflow_phases_run.contains(ReflowPhasesRun::RanLayout);
@@ -1297,7 +1306,8 @@ impl LayoutThread {
             changed_web_fonts,
             lcp_candidate,
             pending_accessibility_actions,
-            resnapped: resnapped.into_keys().collect(),
+            resnapped: resnapped.moved.into_keys().collect(),
+            resnap_animations: resnapped.animations,
             container_timing_records: std::mem::take(
                 &mut *self.pending_container_timing_records.borrow_mut(),
             ),
@@ -1834,7 +1844,7 @@ impl LayoutThread {
     fn build_stacking_context_tree_for_reflow(
         &self,
         reflow_request: &ReflowRequest,
-        resnapped: &mut FxHashMap<ExternalScrollId, LayoutVector2D>,
+        resnapped: &mut ScrollAdjustments,
     ) -> bool {
         if !ReflowPhases::necessary(&reflow_request.reflow_goal)
             .contains(ReflowPhases::StackingContextTreeConstruction)
@@ -1852,7 +1862,7 @@ impl LayoutThread {
     fn build_stacking_context_tree(
         &self,
         viewport_details: ViewportDetails,
-        resnapped: &mut FxHashMap<ExternalScrollId, LayoutVector2D>,
+        resnapped: &mut ScrollAdjustments,
     ) -> bool {
         let Some(fragment_tree) = &*self.fragment_tree.borrow() else {
             return false;
@@ -1886,7 +1896,7 @@ impl LayoutThread {
             new_stacking_context_tree.anchors.adjust(
                 &mut old.anchors,
                 &mut new_stacking_context_tree.paint_info.scroll_tree,
-                resnapped,
+                &mut resnapped.moved,
                 viewport_details.hidpi_scale_factor.get(),
             );
         }

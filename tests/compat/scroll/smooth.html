@@ -117,6 +117,25 @@ async function run() {
   check("layout.clamped", a.scrollTop, 0);
   for (let n = 0; n < 6; n++) await frame();
   check("layout.events", events.join(","), "scroll,scrollend");
+
+  // Selecting a new snap target follows CSS scroll-behavior. Movement of
+  // the already selected target is reflected immediately on relayout.
+  a.innerHTML = '<div style="height:420px"></div><div style="height:90px"></div>' +
+    '<div style="height:500px"></div>';
+  a.style.scrollBehavior = "smooth";
+  a.style.scrollSnapType = "y mandatory";
+  await frame();
+  await frame();
+  await watch("resnap.align", a, () => { a.children[1].style.scrollSnapAlign = "start"; }, 420);
+  a.children[0].style.height = "320px";
+  check("resnap.sameTarget", a.scrollTop, 320);
+  await frame();
+  await frame();
+  a.style.scrollSnapType = "none";
+  a.scrollTo({top:100, behavior:"instant"});
+  await frame();
+  await frame();
+  await watch("resnap.enable", a, () => { a.style.scrollSnapType = "y mandatory"; }, 320);
   await send(cases);
 }
 window.addEventListener("load", () => {

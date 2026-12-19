@@ -2758,29 +2758,7 @@ impl Window {
         {
             let destination = self.layout().scroll_destination(scroll_id, requested, intent);
             if let Some((start, destination)) = destination && start != destination {
-                let first = {
-                    let mut active = self.smooth_scrolls.borrow_mut();
-                    // Repeating the same request from a timer must not restart
-                    // the animation before it ever advances.
-                    if active.get(&scroll_id.0).is_some_and(|s| s.destination == destination) {
-                        return;
-                    }
-                    let first = active.is_empty();
-                    let distance = (destination - start).length();
-                    active.insert(scroll_id.0, SmoothScroll {
-                        element: element.map(Dom::from_ref),
-                        start,
-                        destination,
-                        previous: start,
-                        intent,
-                        started_ms: None,
-                        duration_ms: (110. + 8. * f64::from(distance).sqrt()).clamp(140., 450.),
-                    });
-                    first
-                };
-                if first {
-                    self.Document().notify_smooth_scroll_started();
-                }
+                self.start_smooth_scroll(scroll_id, element, start, destination, intent);
                 return;
             }
         }
@@ -2789,6 +2767,39 @@ impl Window {
         let moved = self.apply_scroll_offset(cx, scroll_id, requested, element, intent);
         if interrupted && !moved {
             self.queue_scroll_end(element);
+        }
+    }
+
+    fn start_smooth_scroll(
+        &self,
+        scroll_id: ExternalScrollId,
+        element: Option<&Element>,
+        start: LayoutVector2D,
+        destination: LayoutVector2D,
+        intent: ScrollIntent,
+    ) {
+        let first = {
+            let mut active = self.smooth_scrolls.borrow_mut();
+            // Repeating the same request from a timer must not restart
+            // the animation before it ever advances.
+            if active.get(&scroll_id.0).is_some_and(|s| s.destination == destination) {
+                return;
+            }
+            let first = active.is_empty();
+            let distance = (destination - start).length();
+            active.insert(scroll_id.0, SmoothScroll {
+                element: element.map(Dom::from_ref),
+                start,
+                destination,
+                previous: start,
+                intent,
+                started_ms: None,
+                duration_ms: (110. + 8. * f64::from(distance).sqrt()).clamp(140., 450.),
+            });
+            first
+        };
+        if first {
+            self.Document().notify_smooth_scroll_started();
         }
     }
 
@@ -3076,6 +3087,22 @@ impl Window {
         // Resolve only scroll IDs from this synchronous layout before any
         // post-reflow callback can run script. Actual events run later in
         // the document's scroll steps and are coalesced with API scrolls.
+        for (id, animation) in reflow_result.resnap_animations {
+            if id.pipeline_id() != pipeline_id.root_scroll_id().pipeline_id() {
+                continue;
+            }
+            let element = document.event_handler().element_for_scroll_frame(id);
+            if !id.is_root() && element.is_none() {
+                continue;
+            }
+            self.start_smooth_scroll(
+                id,
+                element.as_deref(),
+                animation.start,
+                animation.destination,
+                ScrollIntent::Layout(animation.targets),
+            );
+        }
         for id in reflow_result.resnapped {
             if id.pipeline_id() == pipeline_id.root_scroll_id().pipeline_id() {
                 document.event_handler().queue_scroll_event(id, false);

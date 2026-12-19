@@ -127,6 +127,7 @@ pub struct SnapContainer {
     port: LayoutRect,
     enabled: [bool; 2],
     mandatory: bool,
+    pub(crate) smooth: bool,
     /// Monotone point positions with no orthogonal visibility changes or intervening stops.
     ordered: bool,
     oversized: [bool; 2],
@@ -165,6 +166,7 @@ impl SnapContainer {
             port,
             enabled,
             mandatory: snap.strictness == ScrollSnapStrictness::Mandatory,
+            smooth: style.get_box().scroll_behavior == style::values::computed::ScrollBehavior::Smooth,
             ordered: enabled != [true, true],
             oversized: [false; 2],
             vertical,
