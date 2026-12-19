@@ -2,8 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::cell::Cell;
-
 use euclid::Size2D;
 use paint_api::display_list::{
     AxesScrollSensitivity, OverscrollPolicy, ScrollChainResult, ScrollTree, ScrollType,
@@ -39,7 +37,6 @@ fn add_mock_scroll_node(tree: &mut ScrollTree) -> (ScrollTreeNodeId, ExternalScr
             overscroll: OverscrollPolicy::default(),
             snap: None,
             offset: LayoutVector2D::zero(),
-            offset_changed: Cell::new(false),
         }),
     );
     (scroll_node_id, external_id)
@@ -109,7 +106,6 @@ fn test_scroll_tree_simple_scroll_chaining() {
             overscroll: OverscrollPolicy::default(),
             snap: None,
             offset: LayoutVector2D::zero(),
-            offset_changed: Cell::new(false),
         }),
     );
 
@@ -277,4 +273,58 @@ fn test_scroll_tree_chain_through_overflow_hidden() {
         scroll_tree.get_node(overflow_hidden_id).offset(),
         Some(LayoutVector2D::new(0.0, 0.0))
     );
+}
+
+#[test]
+fn test_scroll_lookup_survives_growth_reset_and_relayout() {
+    let mut tree = ScrollTree::default();
+    let mut nodes = Vec::new();
+    for _ in 0..64 {
+        nodes.push(add_mock_scroll_node(&mut tree));
+    }
+    let (_, middle) = nodes[32];
+    let (leaf, end) = nodes[63];
+    let origin = webrender_api::units::LayoutPoint::zero();
+    let position = |tree: &ScrollTree| {
+        tree.cumulative_node_to_root_transform(leaf)
+            .transform_point2d(origin)
+            .unwrap()
+    };
+
+    assert_eq!(position(&tree), origin);
+    let delta = LayoutVector2D::new(12., 24.);
+    tree.set_scroll_offset_for_node_with_external_scroll_id(middle, delta, ScrollType::Script);
+    assert_eq!(position(&tree), origin - delta);
+    // A second lookup shares the index, but adding a frame must invalidate it.
+    assert_eq!(tree.scroll_offset(end), Some(LayoutVector2D::zero()));
+    let (_, added) = add_mock_scroll_node(&mut tree);
+    assert_eq!(tree.scroll_offset(added), Some(LayoutVector2D::zero()));
+    assert_eq!(tree.scroll_offset(ExternalScrollId(999, PipelineId(0, 0))), None);
+
+    let old = tree.clone();
+    tree.reset_all_scroll_offsets();
+    assert_eq!(position(&tree), origin);
+    tree.restore_scroll_offsets(Some(&old), &mut Default::default());
+    assert_eq!(position(&tree), origin - delta);
+    let mut updates = tree.scroll_offsets();
+    updates.insert(end, delta);
+    tree.set_all_scroll_offsets(&updates);
+    assert_eq!(position(&tree), origin - delta - delta);
+}
+
+#[test]
+fn test_deep_scroll_chain_has_bounded_stack_use() {
+    let mut tree = ScrollTree::default();
+    let (_, mut leaf) = add_mock_scroll_node(&mut tree);
+    for _ in 0..16_384 {
+        leaf = add_mock_scroll_node(&mut tree).1;
+    }
+    assert!(matches!(
+        tree.scroll_chain(leaf, ScrollLocation::Start, ScrollType::InputEvents),
+        ScrollChainResult::Propagate(ScrollLocation::Start)
+    ));
+    assert!(matches!(
+        tree.scroll_chain(leaf, ScrollLocation::End, ScrollType::InputEvents),
+        ScrollChainResult::Scrolled(actual, _) if actual == leaf
+    ));
 }

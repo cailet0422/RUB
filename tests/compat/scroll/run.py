@@ -45,7 +45,7 @@ class Site(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def inspect(browser, messages, chain):
+def inspect(browser, messages, args):
 
     def capture():
         browser.alive()
@@ -59,11 +59,17 @@ def inspect(browser, messages, chain):
         y, x = divmod(offset // 3, image.width)
         return x, y
 
-    path, data = messages.get(timeout=30)
+    path, data = messages.get(timeout=60 if args.lookup else 30)
+    if args.lookup:
+        if path != "/results" or not isinstance(data, list) or not data:
+            raise RuntimeError(data)
+        for row in data:
+            print(f"{row['id']:18} {row['iterations']:5} iterations  {row['ms']:.3f} ms")
+        return data
     if path != "/ready":
         raise RuntimeError(data)
     x, y = wait_until(marker, "the wheel scroller")
-    if chain:
+    if args.chain:
         count = 0
         while path == "/ready":
             if data not in ("wheel", "space") or count >= 40:
@@ -99,18 +105,19 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--extended", action="store_true", help="also check resnap events and competing targets")
     modes.add_argument("--chain", action="store_true", help="test overscroll with wheel and keyboard input")
+    modes.add_argument("--lookup", action="store_true", help="time offset and transform queries on sibling frames")
     args = parser.parse_args()
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"
-        server.page = "chain.html" if args.chain else "index.html"
+        server.page = "lookup.html" if args.lookup else "chain.html" if args.chain else "index.html"
         server.messages = queue.Queue()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
             url = server.origin + ("/#extended" if args.extended else "/")
             with launch(args.binary, url, chromium=args.chromium) as browser:
-                cases = inspect(browser, server.messages, args.chain)
+                cases = inspect(browser, server.messages, args)
         finally:
             server.shutdown()
             worker.join()

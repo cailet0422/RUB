@@ -4,7 +4,7 @@
 
 //! Defines data structures which are consumed by `Paint`.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 
 use crate::scroll_snap::{ScrollIntent, SnapContainer};
@@ -298,10 +298,6 @@ pub struct ScrollableNodeInfo {
 
     /// The current offset of this scroll node.
     pub offset: LayoutVector2D,
-
-    /// Whether or not the scroll offset of this node has changed and it needs it's
-    /// cached transformations invalidated.
-    pub offset_changed: Cell<bool>,
 }
 
 impl ScrollableNodeInfo {
@@ -352,12 +348,7 @@ impl ScrollableNodeInfo {
             }
         }
 
-        if self.offset != original_layer_scroll_offset {
-            self.offset_changed.set(true);
-            Some(self.offset)
-        } else {
-            None
-        }
+        (self.offset != original_layer_scroll_offset).then_some(self.offset)
     }
 
     fn scroll_to_webrender_location(
@@ -498,24 +489,6 @@ impl ScrollTreeNode {
             },
         };
     }
-
-    fn invalidate_cached_transforms(&self, scroll_tree: &ScrollTree, ancestors_invalid: bool) {
-        let node_invalid = match &self.info {
-            SpatialTreeNodeInfo::Scroll(info) => info.offset_changed.take(),
-            _ => false,
-        };
-
-        let invalid = node_invalid || ancestors_invalid;
-        if invalid {
-            self.transformation_cache.set(None);
-        }
-
-        for child_id in &self.children {
-            scroll_tree
-                .get_node(*child_id)
-                .invalidate_cached_transforms(scroll_tree, invalid);
-        }
-    }
 }
 
 /// A tree of spatial nodes, which mirrors the spatial nodes in the WebRender
@@ -527,6 +500,11 @@ pub struct ScrollTree {
     /// of WebRender spatial nodes, used by `Paint` to scroll the
     /// contents of the display list.
     pub nodes: Vec<ScrollTreeNode>,
+
+    /// Derived from the immutable external ids after construction. The layout
+    /// and compositor copies build this independently only on demand.
+    #[serde(skip)]
+    scroll_ids: OnceCell<FxHashMap<ExternalScrollId, ScrollTreeNodeId>>,
 }
 
 impl ScrollTree {
@@ -536,6 +514,7 @@ impl ScrollTree {
         parent: Option<ScrollTreeNodeId>,
         info: SpatialTreeNodeInfo,
     ) -> ScrollTreeNodeId {
+        self.scroll_ids.take();
         self.nodes.push(ScrollTreeNode {
             parent,
             children: Vec::new(),
@@ -565,6 +544,9 @@ impl ScrollTree {
 
     /// Get a mutable reference to the node with the given index.
     pub fn get_node_mut(&mut self, id: ScrollTreeNodeId) -> &mut ScrollTreeNode {
+        // Construction callers can change the external id. Offset-only updates
+        // below keep the index valid.
+        self.scroll_ids.take();
         &mut self.nodes[id.index]
     }
 
@@ -621,14 +603,14 @@ impl ScrollTree {
     ) -> ScrollChainResult {
         let mut next = self.node_with_external_scroll_node_id(external_id);
         while let Some(id) = next {
-            let node = self.get_node_mut(id);
+            let node = &mut self.nodes[id.index];
             next = node.parent;
             let SpatialTreeNodeInfo::Scroll(info) = &mut node.info else {
                 continue;
             };
             if let Some(offset) = info.scroll_to_webrender_location(location, context) {
                 let scrolled_id = info.external_id;
-                self.invalidate_cached_transforms();
+                self.invalidate_cached_transforms(id);
                 return ScrollChainResult::Scrolled(scrolled_id, offset);
             }
             if context.intersects(ScrollType::InputEvents | ScrollType::Touch) {
@@ -645,15 +627,31 @@ impl ScrollTree {
         &self,
         external_id: ExternalScrollId,
     ) -> Option<ScrollTreeNodeId> {
-        self.nodes
-            .iter()
-            .enumerate()
-            .find_map(|(index, node)| match &node.info {
-                SpatialTreeNodeInfo::Scroll(info) if info.external_id == external_id => {
-                    Some(ScrollTreeNodeId { index })
-                },
-                _ => None,
-            })
+        // Most trees are small. The common viewport lookup also usually
+        // ends at the second node, immediately after the root reference frame.
+        if self.nodes.len() <= 32 || external_id.0 == 0 {
+            return self.nodes.iter()
+                .position(|node| node.external_id() == Some(external_id))
+                .map(|index| ScrollTreeNodeId { index });
+        }
+        let ids = self.scroll_ids.get_or_init(|| {
+            let mut ids = FxHashMap::default();
+            for (index, node) in self.nodes.iter().enumerate() {
+                if let Some(id) = node.external_id() {
+                    ids.entry(id).or_insert(ScrollTreeNodeId { index });
+                }
+            }
+            ids
+        });
+        ids.get(&external_id).copied()
+    }
+
+    fn scroll_info(&self, external_id: ExternalScrollId) -> Option<&ScrollableNodeInfo> {
+        let id = self.node_with_external_scroll_node_id(external_id)?;
+        match &self.get_node(id).info {
+            SpatialTreeNodeInfo::Scroll(info) => Some(info),
+            _ => None,
+        }
     }
 
     /// Look up the [`TouchAction`] and the structurally scrollable axes
@@ -663,10 +661,7 @@ impl ScrollTree {
         &self,
         external_id: ExternalScrollId,
     ) -> Option<(TouchAction, bool, bool)> {
-        let node_id = self.node_with_external_scroll_node_id(external_id)?;
-        let SpatialTreeNodeInfo::Scroll(scroll_node_info) = &self.get_node(node_id).info else {
-            return None;
-        };
+        let scroll_node_info = self.scroll_info(external_id)?;
         let (min_scroll_range, max_scroll_range) = scroll_node_info.scroll_range();
         Some((
             scroll_node_info.touch_action,
@@ -709,20 +704,13 @@ impl ScrollTree {
         context: ScrollType,
         intent: ScrollIntent,
     ) -> Option<LayoutVector2D> {
-        let result = self.nodes.iter_mut().find_map(|node| match node.info {
-            SpatialTreeNodeInfo::Scroll(ref mut scroll_info)
-                if scroll_info.external_id == external_scroll_id =>
-            {
-                scroll_info.scroll_to_offset(offset, context, intent)
-            },
-            _ => None,
-        });
-
-        if result.is_some() {
-            self.invalidate_cached_transforms();
-        }
-
-        result
+        let id = self.node_with_external_scroll_node_id(external_scroll_id)?;
+        let SpatialTreeNodeInfo::Scroll(info) = &mut self.nodes[id.index].info else {
+            return None;
+        };
+        let result = info.scroll_to_offset(offset, context, intent)?;
+        self.invalidate_cached_transforms(id);
+        Some(result)
     }
 
     /// Given a set of all scroll offsets coming from the Servo renderer, update all of the offsets
@@ -734,20 +722,15 @@ impl ScrollTree {
         offsets: &FxHashMap<ExternalScrollId, LayoutVector2D>,
     ) -> FxHashMap<ExternalScrollId, LayoutVector2D> {
         let mut result = FxHashMap::default();
-        for node in self.nodes.iter_mut() {
-            if let SpatialTreeNodeInfo::Scroll(ref mut scroll_info) = node.info &&
-                let Some(offset) = offsets.get(&scroll_info.external_id) &&
-                let Some(result_offset) =
-                    scroll_info.scroll_to_offset(*offset, ScrollType::Script, ScrollIntent::Absolute)
+        for index in 0..self.nodes.len() {
+            if let SpatialTreeNodeInfo::Scroll(info) = &mut self.nodes[index].info &&
+                let Some(offset) = offsets.get(&info.external_id) &&
+                let Some(actual) = info.scroll_to_offset(*offset, ScrollType::Script, ScrollIntent::Absolute)
             {
-                result.insert(scroll_info.external_id, result_offset);
+                result.insert(info.external_id, actual);
+                self.invalidate_cached_transforms(ScrollTreeNodeId { index });
             }
         }
-
-        if !result.is_empty() {
-            self.invalidate_cached_transforms();
-        }
-
         result
     }
 
@@ -762,23 +745,14 @@ impl ScrollTree {
         // reflow. Preserve the original offsets but only report movement
         // for frames still present in the final tree.
         let earlier = std::mem::take(resnapped);
-        let mut previous = FxHashMap::default();
-        if let Some(old) = old {
-            for node in &old.nodes {
-                if let SpatialTreeNodeInfo::Scroll(info) = &node.info {
-                    previous.insert(info.external_id, info);
-                }
-            }
-        }
-        let mut changed = false;
-        for node in &mut self.nodes {
-            let SpatialTreeNodeInfo::Scroll(info) = &mut node.info else { continue };
-            let old = previous.get(&info.external_id);
+        for index in 0..self.nodes.len() {
+            let SpatialTreeNodeInfo::Scroll(info) = &mut self.nodes[index].info else { continue };
+            let old = old.and_then(|tree| tree.scroll_info(info.external_id));
             if old.is_none() && info.snap.is_none() { continue; }
             let requested = old.map_or_else(LayoutVector2D::zero, |old| old.offset);
             let selected = old.and_then(|old| old.snap.as_ref())
                 .map_or([None; 2], |snap| snap.selected);
-            changed |= info.scroll_to_offset(
+            let changed = info.scroll_to_offset(
                 requested, ScrollType::Script, ScrollIntent::Layout(selected),
             ).is_some();
             if old.is_some() && let Some(snap) = &info.snap &&
@@ -791,9 +765,9 @@ impl ScrollTree {
                     resnapped.insert(info.external_id, before);
                 }
             }
-        }
-        if changed {
-            self.invalidate_cached_transforms();
+            if changed {
+                self.invalidate_cached_transforms(ScrollTreeNodeId { index });
+            }
         }
     }
 
@@ -813,13 +787,13 @@ impl ScrollTree {
 
     /// Set the offsets of all scrolling nodes in this tree to 0.
     pub fn reset_all_scroll_offsets(&mut self) {
-        for node in self.nodes.iter_mut() {
-            if let SpatialTreeNodeInfo::Scroll(ref mut scroll_info) = node.info {
-                scroll_info.scroll_to_offset(LayoutVector2D::zero(), ScrollType::Script, ScrollIntent::Absolute);
+        for index in 0..self.nodes.len() {
+            if let SpatialTreeNodeInfo::Scroll(info) = &mut self.nodes[index].info &&
+                info.scroll_to_offset(LayoutVector2D::zero(), ScrollType::Script, ScrollIntent::Absolute).is_some()
+            {
+                self.invalidate_cached_transforms(ScrollTreeNodeId { index });
             }
         }
-
-        self.invalidate_cached_transforms();
     }
 
     /// Collect all of the scroll offsets of the scrolling nodes of this tree into a
@@ -836,10 +810,7 @@ impl ScrollTree {
     /// Get the scroll offset for the given [`ExternalScrollId`] or `None` if that node cannot
     /// be found in the tree.
     pub fn scroll_offset(&self, id: ExternalScrollId) -> Option<LayoutVector2D> {
-        self.nodes.iter().find_map(|node| match node.info {
-            SpatialTreeNodeInfo::Scroll(ref info) if info.external_id == id => Some(info.offset),
-            _ => None,
-        })
+        self.scroll_info(id).map(|info| info.offset)
     }
 
     /// Find a transformation that can convert a point in the node coordinate system to a
@@ -1019,11 +990,25 @@ impl ScrollTree {
     }
 
     #[servo_tracing::instrument(name = "ScrollTree::invalidate_cached_transforms", skip_all)]
-    fn invalidate_cached_transforms(&self) {
-        let Some(root_node) = self.nodes.first() else {
+    fn invalidate_cached_transforms(&self, id: ScrollTreeNodeId) {
+        // Computing a cached transform always populates all ancestors first.
+        // An uncached node therefore prunes its whole subtree. No sibling
+        // scrollers or ancestors depend on this node's offset.
+        if self.get_node(id).transformation_cache.take().is_none() {
             return;
-        };
-        root_node.invalidate_cached_transforms(self, false /* ancestors_invalid */);
+        }
+        let mut pending = Vec::new();
+        let mut current = id;
+        loop {
+            for &child in &self.get_node(current).children {
+                let node = self.get_node(child);
+                if node.transformation_cache.take().is_some() && !node.children.is_empty() {
+                    pending.push(child);
+                }
+            }
+            let Some(next) = pending.pop() else { break };
+            current = next;
+        }
     }
 
     fn external_scroll_id_for_scroll_tree_node(
@@ -1262,7 +1247,6 @@ impl PaintDisplayListInfo {
                 touch_action: TouchAction::Auto,
                 snap: None,
                 offset: LayoutVector2D::zero(),
-                offset_changed: Cell::new(false),
             }),
         );
 

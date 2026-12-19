@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -375,7 +374,6 @@ impl StackingContextTree {
                 overscroll: OverscrollPolicy::new(style, scroll_sensitivity),
                 snap: SnapContainer::new(style, clip_rect),
                 offset: LayoutVector2D::zero(),
-                offset_changed: Cell::new(false),
             }),
         )
     }

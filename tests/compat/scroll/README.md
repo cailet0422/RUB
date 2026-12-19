@@ -42,6 +42,19 @@ touch input, diagonal deltas and restricted axes across multiple levels.
 Servo has no local edge glow or bounce, so `chain` and `auto` allow the same
 ancestor movement, while `contain` and `none` both prevent it.
 
+## Scroll tree lookup checks
+
+`--lookup` checks offset reads and writes with 16 and 2,048 sibling frames.
+Each batch reports elapsed milliseconds along with a value that must match
+exactly. The checks include repeated hits, misses, moving content, a sticky
+descendant and removal of a scroll frame during relayout. Compare medians of
+multiple runs on the same machine and build profile. Timings are diagnostic
+and have no pass threshold.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --lookup --json /tmp/rub-lookup.json
+```
+
 ## Pinned scroll snap tests
 
 The pinned WPT runner can exercise the wider snap suite. Pass the matching WPT

@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scroll offset and transform queries</title>
+<style>
+  .frame { overflow:auto; width:80px; height:40px }
+  .track { height:240px }
+  #marker { position:sticky; top:0; width:2px; height:8px; background:green }
+</style>
+<div id="list"></div>
+<script>
+"use strict";
+const cases = [];
+const send = value => fetch("/results", {method:"POST", body:JSON.stringify(value)});
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+function measure(id, iterations, fn, expected) {
+  const start = performance.now();
+  let actual = 0;
+  for (let n = 0; n < iterations; n++) actual += fn(n);
+  cases.push({id, iterations, actual, expected, ok:actual === expected, ms:performance.now() - start});
+}
+
+async function run() {
+  const list = document.getElementById("list");
+  for (const count of [16, 2048]) {
+    list.innerHTML = '<div class="frame"><div class="track"></div></div>'.repeat(count);
+    const nodes = Array.from(list.children);
+    const first = nodes[0], last = nodes[count - 1];
+    const track = last.firstChild;
+    track.innerHTML = '<div id="marker"></div>';
+    const marker = document.getElementById("marker");
+    last.scrollTop = 19;
+    first.scrollTop = 17;
+    await frame();
+    await frame();
+
+    const prefix = count + ".";
+    measure(prefix + "first", 4096, () => first.scrollTop, 17 * 4096);
+    measure(prefix + "last", 4096, () => last.scrollTop, 19 * 4096);
+    // The stride visits every frame before repeating.
+    measure(prefix + "cycle", 4096, i => nodes[(i * 17) % count].scrollTop, 36 * 4096 / count);
+    measure(prefix + "missing", 4096, () => marker.scrollTop, 0);
+    measure(prefix + "write", 256, i => {
+      last.scrollTop = i % 100;
+      return last.scrollTop;
+    }, 11440);
+
+    const before = last.getBoundingClientRect().top;
+    measure(prefix + "track", 100, i => {
+      last.scrollTop = i;
+      return track.getBoundingClientRect().top - before;
+    }, -4950);
+    measure(prefix + "sticky", 100, i => {
+      last.scrollTop = i;
+      return marker.getBoundingClientRect().top - before;
+    }, 0);
+    // A new tree must not reuse an id after the corresponding frame vanishes.
+    last.style.overflow = "visible";
+    measure(prefix + "changed", 1, () => last.scrollTop, 0);
+  }
+  await send(cases);
+}
+run().catch(error => send({error:String(error), stack:error.stack}));
+</script>
