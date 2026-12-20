@@ -15,7 +15,7 @@ On Linux, it uses **WebKitGTK**. This keeps RUB small enough to ship as a single
 | Screenshots | Capture a selected area (`Ctrl+Shift+S`), the visible part of a page, or the full page. Copy the result to the clipboard. |
 | Download organizer | Group files by type, add color labels, star favorites, search, organize files into folders, and move files to the trash. |
 | Start page | The default background is white in light mode and black in dark mode. Choose Naver Whale–style backgrounds and shortcuts, custom buttons for 65 popular sites, and quick links to Gemini, ChatGPT, and Claude. |
-| Search | Use Google by default or choose another provider such as NAVER, DuckDuckGo, Bing, or Daum. Get suggestions as you type. |
+| Search | Type in the address bar or the new tab search box to see up to six suggestions from your selected search engine. Click one or use ↑ and ↓, then press Enter. You can turn off suggestions in Settings. Incognito windows and custom search engines skip online suggestions. |
 | Page zoom | Hold `Ctrl` and scroll the mouse wheel, or use the menu. RUB shows the zoom level next to the address bar and remembers it for each site. |
 | Find in page | Open the built-in find bar with `Ctrl+F`, see the match count, and turn on case-sensitive search. Use `F3` or `Ctrl+G` to go forward and `Shift+F3` to go back. |
 | Bookmarks | Right-click the bookmarks bar for more options. Drag links or URLs onto the bar, reorder bookmarks, or move them into folders. Bookmark all tabs with `Ctrl+Shift+D`. Import from Naver Whale, Chrome, or Edge, or import and export HTML files. |
