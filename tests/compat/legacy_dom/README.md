@@ -35,6 +35,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/font-load.txt \
   --json /tmp/legacy-font-load.json
 python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/columns.txt \
+  --json /tmp/legacy-columns.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/math-style.txt \
   --json /tmp/legacy-math-style.json
 python3 -B tests/compat/wpt/run.py target/release/rub \
@@ -83,6 +86,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `mathml.html` | MathML 네임스페이스의 요소 인터페이스, 데이터 속성, 포커스와 이벤트, 색상과 글자 크기 등 표시 속성 |
 | `inline-if.html` | CSS `if()`의 조건 결합, 순환 참조, 선택되지 않은 분기, 등록한 사용자 정의 속성, 형제 순서 변경, 속성값에 의한 이미지 선택 차단을 검사합니다. 관련 WPT 파일은 `inline-if-wpt.txt`에 있습니다. |
 | `system-fonts.html` | CSS 시스템 글꼴 키워드 6종을 Canvas와 OffscreenCanvas, FontFaceSet으로 검사합니다. RUB는 플랫폼의 system-ui 글꼴과 설정한 기본 글자 크기를 사용합니다. 기본 크기에 대해 small-caption은 x-small, 그 외 키워드는 small을 적용합니다. OS 테마의 세부 크기와 차이가 날 수 있습니다. |
+| `column-edges.html` | 다단 레이아웃에서 블록, 플렉스, 그리드의 테두리와 안쪽 여백, 쓰기 방향, 분할 회피, 장식 복제에 따른 각 조각의 위치와 크기를 확인합니다. |
 | `font-load.html` | 내장 시험 글꼴과 손상된 데이터로 확인하는 CSS 글꼴의 로드 결과와 이벤트, 삭제와 재삽입 |
 | `font-demand.html` | CSS 글꼴을 선택한 문자 범위와 글꼴 이름에 맞춰 불러오는지 확인합니다. 직접 요청, 캔버스, 규칙 삭제와 추가도 검사합니다. |
 | `font-onload.html` | 문서의 load 이벤트가 사용된 CSS 글꼴의 완료나 실패를 기다리고, 삭제된 규칙과 쓰지 않는 글꼴은 기다리지 않는지 확인합니다. |
@@ -138,6 +142,8 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `math-fraction-wpt.txt`는 [분수 조판](https://w3c.github.io/mathml-core/#fractions-mfrac)의 글꼴 수치와 분수선 두께, 동적 갱신, 배치를 확인합니다. 오프라인 검사기에 없는 `TestRendered` 이벤트와 `reftest-wait.js`가 필요한 문서는 제외합니다. 텍스트의 실제 획 경계에 따른 간격과 늘어나는 연산자는 별도입니다.
 
+`column-edges-wpt.txt`는 [CSS 조각화](https://drafts.csswg.org/css-break/)의 장식과 단 나눔을 대조 이미지와 비교합니다. `css/reference`의 XHTML 파일이 포함된 WPT 데이터가 필요합니다. 여러 자식 요소, 부동 요소와 줄 상자의 분할 등 아직 구현되지 않은 경우도 포함합니다.
+
 `font-load-wpt.txt`는 [CSS 글꼴 로딩](https://drafts.csswg.org/css-font-loading/)의 완료와 실패 이벤트, 스타일시트 변경을 확인합니다. 오류 처리 검사 두 개가 의도적으로 없는 `/fonts/does-not-exist.ttf`를 요청하므로 실행기는 이를 누락된 파일로 기록합니다.
 
 `math-style-wpt.txt`는 MathML 요소에 연결된 인라인 스타일과 Typed OM을 확인합니다.
@@ -159,7 +165,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt math-operator-wpt math-dictionary-wpt math-fraction-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt math-operator-wpt math-dictionary-wpt math-fraction-wpt column-edges-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

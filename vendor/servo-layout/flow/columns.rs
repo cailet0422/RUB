@@ -6,7 +6,9 @@
 //! Balance by searching the measured break positions. Keep logical coordinates
 //! until fragment conversion so RTL and vertical flows progress correctly.
 
+use style::computed_values::box_decoration_break::T as BoxDecorationBreak;
 use style::logical_geometry::WritingMode;
+use style::properties::longhands::box_sizing::computed_value::T as BoxSizing;
 use style::values::computed::box_::BreakBetween;
 use style::values::computed::column::ColumnWrap;
 use style::values::computed::length::NonNegativeLengthOrAuto;
@@ -15,6 +17,7 @@ use style::values::generics::length::LengthPercentageOrNormal;
 
 use super::*;
 use crate::fragment_tree::{ColumnRow, SpecificLayoutInfo};
+use crate::geom::PhysicalSides;
 
 struct Columns {
     width: Au,
@@ -80,7 +83,32 @@ struct Unit {
     start: Au,
     end: Au,
     forced: bool,
-    splittable: bool,
+    edges: Option<Edges>,
+}
+
+/// Amount of unbreakable border and padding at each edge of a box.
+/// Repeated edges consume extra space when the specified size applies
+/// to content. A definite border-box size already includes decoration.
+#[derive(Clone, Copy)]
+struct Edges {
+    before: Au,
+    after: Au,
+    repeated: Au,
+    avoid: bool,
+}
+
+impl Edges {
+    fn minimum(self) -> Au {
+        self.before.max(self.after).max(Au(1))
+    }
+}
+
+impl Unit {
+    fn minimum(&self) -> Au {
+        self.edges
+            .filter(|e| !e.avoid)
+            .map_or(self.end - self.start, Edges::minimum)
+    }
 }
 
 fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -> Vec<Unit> {
@@ -92,7 +120,7 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -
             let mut start = item.logical_rect.start_corner.block;
             let mut end = start + item.logical_rect.size.block;
             let mut forced = std::mem::take(&mut break_after);
-            let mut splittable = false;
+            let mut edges = None;
             if let Some(b) = item.fragment.retrieve_box_fragment() {
                 let sides = LogicalSides::from_physical(&(b.padding() + b.border()), mode);
                 start -= sides.block_start;
@@ -100,15 +128,14 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -
                 let style = b.style();
                 forced |= force(*style.get_break_before());
                 break_after = force(*style.get_break_after());
-                // A plain, in-flow block can occupy any remaining space in the
-                // column. Atomic boxes and unsliced child trees move as a unit.
+                // Only split a leaf. Containers with tracks, rules or
+                // child fragments require their own continuation layout.
                 use style::values::computed::BreakWithin;
-                splittable = can_slice
+                if can_slice
                     && matches!(item.fragment, Fragment::Box(_))
-                    && matches!(*style.get_display(), Display::Block | Display::FlowRoot)
                     && matches!(
-                        style.get_break_inside(),
-                        BreakWithin::Auto | BreakWithin::AvoidPage
+                        *style.get_display(),
+                        Display::Block | Display::FlowRoot | Display::Flex | Display::Grid
                     )
                     && !b
                         .base
@@ -116,16 +143,42 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -
                         .intersects(FragmentFlags::IS_REPLACED | FragmentFlags::IS_WIDGET)
                     && !style.establishes_scroll_container(b.base.flags)
                     && b.children.is_empty()
-                    && b.specific_layout_info().is_none()
                     && style.writing_mode.is_vertical() == mode.is_vertical()
-                    && sides.block_start == Au(0)
-                    && sides.block_end == Au(0);
+                    && match b.specific_layout_info().as_deref() {
+                        None => true,
+                        Some(SpecificLayoutInfo::Grid(grid)) => {
+                            grid.info.rows.positions.len() <= 1
+                                && grid.info.columns.positions.len() <= 1
+                        }
+                        Some(SpecificLayoutInfo::FlexRules(lines)) => lines.is_empty(),
+                        _ => false,
+                    }
+                {
+                    let clone =
+                        style.get_border().box_decoration_break == BoxDecorationBreak::Clone;
+                    let total = sides.block_start + sides.block_end;
+                    let repeated =
+                        if clone && style.get_position().box_sizing == BoxSizing::ContentBox {
+                            total
+                        } else {
+                            Au(0)
+                        };
+                    edges = Some(Edges {
+                        before: if clone { total } else { sides.block_start },
+                        after: if clone { total } else { sides.block_end },
+                        repeated,
+                        avoid: !matches!(
+                            style.get_break_inside(),
+                            BreakWithin::Auto | BreakWithin::AvoidPage
+                        ),
+                    });
+                }
             }
             Unit {
                 start,
                 end,
                 forced,
-                splittable,
+                edges,
             }
         })
         .collect()
@@ -151,43 +204,54 @@ fn distribute(units: &[Unit], limit: Au, mut place: Option<impl FnMut(usize, Pie
     let mut has_content = false;
     let mut budget = MAX_SLICES;
     for (index, item) in units.iter().enumerate() {
-        let split = item.splittable
-            && limit > Au(0)
-            && budget > 0
-            && item.start >= column_start
-            && item.end > item.start;
+        // Keep avoid boxes together unless the entire column is too
+        // small. In that case drop avoidance before overflowing content.
+        let split = item.edges.filter(|edges| {
+            budget > 0
+                && item.start >= column_start
+                && item.end - item.start > edges.after
+                && limit > edges.before
+                && limit >= edges.after
+                && (!edges.avoid || item.end - item.start > limit)
+        });
         if has_content
             && (item.forced
                 || (item.end - column_start > limit
-                    && (!split || item.start - column_start >= limit)))
+                    && split.is_none_or(|e| item.start - column_start + e.before >= limit)))
         {
             column_start = item.start;
             column += 1;
             has_content = false;
         }
         let mut start = item.start;
-        if split && item.end - column_start > limit {
-            // An exact multiple of limit ends in the preceding column.
-            let extra = ((item.end - column_start).0.saturating_sub(1) / limit.0).min(budget);
+        if let Some(edges) = split
+            && item.end - column_start > limit
+        {
+            // Successive cuts advance by the usable space. Reserve the
+            // final border and padding together if the last cut is close.
+            let stride = limit - edges.repeated;
+            let capacity = (item.end - column_start - limit).0;
+            let extra = (1 + (capacity - 1) / stride.0).min(budget);
+            let last_cut = item.end - edges.after;
             if let Some(emit) = place.as_mut() {
                 for _ in 0..extra {
-                    let end = column_start + limit;
+                    let next = (column_start + stride).min(last_cut);
                     emit(
                         index,
                         Piece {
                             column,
                             column_start,
                             start,
-                            end,
+                            end: next + edges.repeated,
                         },
                     );
                     column += 1;
-                    start = end;
-                    column_start = end;
+                    start = next;
+                    column_start = next;
                 }
             } else {
                 column += extra;
-                column_start += limit * extra;
+                column_start = (column_start + stride * extra).min(last_cut);
             }
             budget -= extra;
             max_height = max_height.max(limit);
@@ -211,8 +275,39 @@ fn distribute(units: &[Unit], limit: Au, mut place: Option<impl FnMut(usize, Pie
 
 /// Give every slice its own physical rect and retain the common DOM tag for
 /// getClientRects, painting and hit testing. Never modify the cached original.
-fn slice_box(source: &BoxFragment, logical_rect: LogicalRect<Au>) -> FragmentAndLogicalRect {
+fn slice_box(
+    source: &BoxFragment,
+    mut logical_rect: LogicalRect<Au>,
+    mode: WritingMode,
+    first: bool,
+    last: bool,
+) -> FragmentAndLogicalRect {
     let style = source.style().clone();
+    let clone = style.get_border().box_decoration_break == BoxDecorationBreak::Clone;
+    let trim = |sides: PhysicalSides<Au>, repeat: bool| {
+        if repeat {
+            return sides;
+        }
+        let mut logical = LogicalSides::from_physical(&sides, mode);
+        if !first {
+            logical.block_start = Au(0);
+        }
+        if !last {
+            logical.block_end = Au(0);
+        }
+        logical.to_physical(mode)
+    };
+    let sides = PhysicalBoxSides {
+        padding: trim(source.padding(), clone),
+        border: trim(source.border(), clone),
+        margin: trim(source.margin(), false),
+    };
+    // Breaks are in border-box coordinates. The fragment tree stores content
+    // rects, including when the last piece consists only of end decoration.
+    let edges = LogicalSides::from_physical(&(sides.padding + sides.border), mode);
+    logical_rect.start_corner.block += edges.block_start;
+    logical_rect.size.block =
+        (logical_rect.size.block - edges.block_start - edges.block_end).max(Au(0));
     let content = PhysicalRect::new(
         PhysicalPoint::zero(),
         logical_rect.size.to_physical_size(style.writing_mode),
@@ -225,12 +320,14 @@ fn slice_box(source: &BoxFragment, logical_rect: LogicalRect<Au>) -> FragmentAnd
         style,
         FragmentChildren::default(),
         content,
-        PhysicalBoxSides {
-            padding: source.padding(),
-            border: source.border(),
-            margin: source.margin(),
+        sides,
+        // Preserve the first fragment's CSSOM grid information without
+        // multiplying track metadata by the number of continuations.
+        if first {
+            source.specific_layout_info().as_deref().cloned()
+        } else {
+            None
         },
-        None,
     );
     part.position_hidden = source.position_hidden;
     part.background_mode = source.background_mode.clone();
@@ -239,12 +336,12 @@ fn slice_box(source: &BoxFragment, logical_rect: LogicalRect<Au>) -> FragmentAnd
 
 fn balance(units: &[Unit], count: i32, full: Au, cap: Option<Au>) -> Au {
     let mut high = cap.unwrap_or(full).min(full).max(Au(0));
-    if count == 1 || units.is_empty() || (units.len() == 1 && !units[0].splittable) {
+    if count == 1 || units.is_empty() || (units.len() == 1 && units[0].edges.is_none()) {
         return high;
     }
     let mut low = units
         .iter()
-        .map(|u| if u.splittable { Au(1) } else { u.end - u.start })
+        .map(Unit::minimum)
         .max()
         .unwrap_or_default()
         .max(Au(0))
@@ -409,7 +506,13 @@ pub(super) fn layout(
                         rect.start_corner.block = part.start;
                         rect.start_corner += shift;
                         rect.size.block = part.end - part.start;
-                        let new = slice_box(source, rect);
+                        let new = slice_box(
+                            source,
+                            rect,
+                            mode,
+                            part.start == units[i].start,
+                            part.end == units[i].end,
+                        );
                         owners[i].borrow().with_base(|base| {
                             if part.start == units[i].start {
                                 base.clear_fragments();

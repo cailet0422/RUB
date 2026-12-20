@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Border slices and continuation edges in CSS columns</title>
+<style>
+.region { width:200px; height:50px; columns:4; column-gap:0; column-fill:auto }
+.box { box-sizing:border-box; border:3px solid green; padding:5px; width:50px; height:100px; background:teal }
+.vertical { writing-mode:vertical-rl; width:50px; height:200px }
+.vertical .box { width:100px; height:50px }
+</style>
+<div class="region"><div class="box"></div></div>
+<script>
+"use strict";
+const rows = [];
+const region = document.querySelector(".region");
+const box = document.querySelector(".box");
+function eq(name, a, b) {
+    rows.push([name, Math.abs(a-b)<.1 ? 0 : 1, b + " expected, got " + a]);
+}
+function check(name, fragments, vertical = false, rtl = false) {
+    const area = region.getBoundingClientRect();
+    const rects = box.getClientRects();
+    eq(name + " count", rects.length, fragments.length);
+    for (const [i, [start, extent]] of fragments.entries()) {
+        const part = rects[i];
+        eq(name + " column " + i, vertical ? part?.y-area.y : rtl ? area.right-part?.right : part?.x-area.x, i*50);
+        eq(name + " block start " + i, vertical ? area.right-part?.right : part?.y-area.y, start);
+        eq(name + " height " + i, vertical ? part?.width : part?.height, extent);
+        eq(name + " width " + i, vertical ? part?.height : part?.width, 50);
+    }
+}
+for (const display of ["block", "flow-root", "flex", "grid"]) {
+    box.style.display = display;
+    check(display, [[0,50], [0,50]]);
+    region.dir = "rtl";
+    check(display + " RTL", [[0,50], [0,50]], false, true);
+    region.dir = "ltr";
+    region.classList.add("vertical");
+    check(display + " vertical", [[0,50], [0,50]], true);
+    region.classList.remove("vertical");
+}
+box.style.display = "block";
+box.style.boxDecorationBreak = "clone";
+check("repeated decorations with border-box sizing", [[0,50], [0,50]]);
+box.style.boxSizing = "content-box";
+box.style.width = "34px";
+check("repeated decorations with content-box sizing", [[0,50], [0,50], [0,48]]);
+box.style.boxDecorationBreak = "slice";
+box.style.height = "85px";
+check("keep end decorations together", [[0,50], [0,43], [0,8]]);
+box.style.cssText = "";
+box.style.height = "145px";
+check("three fragments", [[0,50], [0,50], [0,45]]);
+box.style.height = "40px";
+check("fits in a column", [[0,40]]);
+box.style.height = "100px";
+const first = document.createElement("div");
+first.style.height = "14px";
+region.prepend(first);
+check("partly filled first column", [[14,36], [0,50], [0,14]]);
+box.style.height = "40px";
+box.style.breakInside = "avoid";
+const after = box.getClientRects();
+eq("avoid splits when space allows", after.length, 1);
+eq("move unsplit box to next column", after[0]?.x-region.getBoundingClientRect().x, 50);
+first.remove();
+box.style.height = "100px";
+check("oversized break avoid", [[0,50], [0,50]]);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>
