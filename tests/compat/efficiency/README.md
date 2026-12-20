@@ -212,3 +212,11 @@ and retain each raw sample. The 48-label and two-line phases are warm.
 The 480-label phase mixes cold entries with later passes. Scheduling and
 GC can perturb individual batches, so report per-run spread as well as
 typical times. Compare cumulative widths before comparing speed.
+
+The repeated-label workload uses one generic family and a fixed locale.
+Short labels that need font fallback and named families that may be
+replaced by downloaded fonts bypass the canvas measurement cache.
+Compare the `labels` batches with `distinct`, which cycles through more
+labels than the cache can hold, and `lines`, which exercises long text.
+The `canvas.py --text --fonts` checks include changing fonts and anchors,
+reusing labels after eviction, and adding and removing a web font.

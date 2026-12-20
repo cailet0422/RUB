@@ -99,7 +99,7 @@ pub trait PlatformFontMethods: Sized {
             FontIdentifier::Web(_) | FontIdentifier::ArrayBuffer(_) => Self::new_from_data(
                 font_identifier,
                 data.as_ref()
-                    .expect("Should never create a web font without data."),
+                    .ok_or("Missing data for web font template")?,
                 pt_size,
             ),
         }
@@ -885,12 +885,32 @@ impl FontGroup {
     /// `codepoint`. If no such font is found, returns the first available font or fallback font
     /// (which will cause a "glyph not found" character to be rendered). If no font at all can be
     /// found, returns None.
+    #[inline]
     pub fn find_by_codepoint(
         &self,
         font_context: &FontContext,
         codepoint: char,
         next_codepoint: Option<char>,
         language: Language,
+    ) -> Option<FontRef> {
+        self.find_by_codepoint_tracking_fallback(
+            font_context,
+            codepoint,
+            next_codepoint,
+            language,
+            &mut false,
+        )
+    }
+
+    /// Like [`Self::find_by_codepoint`], setting the supplied flag if the
+    /// configured font families could not satisfy this character.
+    pub fn find_by_codepoint_tracking_fallback(
+        &self,
+        font_context: &FontContext,
+        codepoint: char,
+        next_codepoint: Option<char>,
+        language: Language,
+        used_fallback: &mut bool,
     ) -> Option<FontRef> {
         // Tab characters are converted into spaces when rendering.
         // TODO: We should not render a tab character. Instead they should be converted into tab stops
@@ -936,6 +956,7 @@ impl FontGroup {
             return font_or_synthesized_small_caps(font);
         }
 
+        *used_fallback = true;
         let fallback_key = FallbackKey::new(&options);
         if let Some(fallback) = self.fallbacks.read().get(&fallback_key) &&
             char_in_template(fallback.template.clone()) &&

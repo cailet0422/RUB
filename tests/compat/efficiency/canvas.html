@@ -637,6 +637,48 @@ function textCases(canvas, name) {
               measure("left", "A\tB\r\nC\fD"), measure("left", "A B  C D"));
     }
 
+    // Reuse the same label while moving between fonts, alignments and
+    // baselines. Compare against a second context in the same state.
+    const control = canvas instanceof HTMLCanvasElement ?
+        document.createElement("canvas").getContext("2d") :
+        new OffscreenCanvas(1, 1).getContext("2d");
+    const probe = "Report 12.34";
+    const read = target => {
+        const m = target.measureText(probe);
+        return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight,
+                m.actualBoundingBoxAscent, m.actualBoundingBoxDescent,
+                m.fontBoundingBoxAscent, m.fontBoundingBoxDescent];
+    };
+    const fresh = () => {
+        control.canvas.width = 1;
+        control.font = ctx.font;
+        control.direction = ctx.direction;
+        control.textAlign = ctx.textAlign;
+        control.textBaseline = ctx.textBaseline;
+        return read(control);
+    };
+    ctx.save();
+    ctx.direction = "ltr";
+    for (const [index, font] of ["20px sans-serif", "bold 20px sans-serif", "italic 24px serif",
+                        "16px monospace", "20px sans-serif"].entries()) {
+        const id = name + " style " + index;
+        ctx.font = font;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        const original = read(ctx);
+        check(id + " initial label " + font, original, fresh());
+        for (let i = 0; i < 4; ++i) {
+            ctx.textAlign = ["left", "right", "center", "left"][i];
+            ctx.textBaseline = ["top", "bottom", "middle", "alphabetic"][i];
+            const expected = fresh();
+            check(id + " label reanchor " + font + " " + i, read(ctx), expected);
+        }
+        check(id + " repeat label " + font, read(ctx), original);
+    }
+    for (let i = 0; i < 80; ++i) ctx.measureText("Product " + i + " • 10.00 USD");
+    check(name + " remeasure earlier label", read(ctx), fresh());
+    ctx.restore();
+
     if (canvas instanceof HTMLCanvasElement) {
         ctx.direction = "inherit";
         canvas.dir = "rtl";
@@ -946,6 +988,28 @@ async function fontCases() {
         line.remove();
         document.fonts.delete(face);
     }
+    const temporary = "LateWebFont";
+    ctx.save();
+    ctx.font = "40px " + temporary + ", monospace";
+    const capture = () => {
+        const m = ctx.measureText("AA");
+        return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
+    };
+    const missing = capture();
+    check("repeat before loading a web font", capture(), missing);
+    const late = new FontFace(temporary, bytes);
+    await late.load();
+    document.fonts.add(late);
+    await document.fonts.load("40px " + temporary, "AA");
+    const loaded = capture();
+    check("late web font changed extents", loaded.slice(1), [28, 0]);
+    check("late web font replaced fallback", JSON.stringify(missing) !== JSON.stringify(loaded), true);
+    check("repeat after loading a web font", capture(), loaded);
+    document.fonts.delete(late);
+    const removed = capture();
+    check("removed web font", removed, missing);
+    ctx.restore();
+
     check("system font after custom fonts", draw("sans-serif"), local);
 }
 

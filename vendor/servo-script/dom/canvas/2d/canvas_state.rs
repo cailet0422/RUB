@@ -8,11 +8,12 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use app_units::Au;
 use cssparser::Parser;
 use cssparser::color::clamp_unit_f32;
+use hashlink::LruCache;
 use euclid::default::{Point2D, Rect, Size2D, Transform2D};
 use euclid::{Vector2D, vec2};
 use fonts::{
@@ -217,6 +218,8 @@ pub(super) struct CanvasState {
     #[no_trace]
     size: Cell<Size2D<u64>>,
     state: DomRefCell<CanvasContextState>,
+    #[no_trace]
+    labels: DomRefCell<Option<Box<LabelCache>>>,
     origin_clean: Cell<bool>,
     #[ignore_malloc_size_of = "ImageCache"]
     #[no_trace]
@@ -313,6 +316,7 @@ impl CanvasState {
             canvas_id,
             size: Cell::new(size),
             state: DomRefCell::new(CanvasContextState::new()),
+            labels: DomRefCell::new(None),
             origin_clean: Cell::new(true),
             image_cache: global.image_cache(),
             base_url: global.api_base_url(),
@@ -416,6 +420,7 @@ impl CanvasState {
 
         // Step 4. Reset everything that drawing state consists of to their initial values.
         *self.state.borrow_mut() = CanvasContextState::new();
+        *self.labels.borrow_mut() = None;
 
         // <https://html.spec.whatwg.org/multipage/#security-with-canvas-elements>
         // The flag can be reset in certain situations; for example, when changing the value of the
@@ -1658,24 +1663,16 @@ impl CanvasState {
         let style = self.resolved_text_style(cx, canvas);
         let font_context = &global.font_context();
         let font_style = self.font_style();
+        // The single generic family resolves only to local system fonts.
+        // Named families can be replaced by web fonts or script aliases.
+        let generic = font_style.font_family.families.single_generic().is_some();
         let font_group = font_context.font_group(font_style);
         let Some(font) = font_group.first(font_context) else {
             warn!("Could not measure canvas text, because there was no first font.");
             return TextMetrics::new(global, cx, TextMetricsValues::default());
         };
-        // Only drawing needs glyph positions and transferable font data.
-        // Accumulate the same run metrics without retaining any draw commands.
-        let mut total_advance = 0.0;
-        let mut bounds: Option<Rect<f64>> = None;
-        Self::for_each_text_run(font_context, &text, &font_group, &style.language, |run| {
-            if let Some((_, advance, rect)) = run.shape(total_advance, None) {
-                total_advance += advance;
-                bounds = Some(bounds.map_or(rect, |previous| previous.union(&rect)));
-            }
-        });
-        let bounding_box = bounds.unwrap_or_default();
-
-        let width = f64::from(total_advance);
+        let LabelMetrics { width, ink: bounding_box } =
+            self.measure_label(font_context, &font_group, &text, &style, generic);
         let anchor_x = Self::text_anchor_x(style.align, width);
         let vertical = VerticalMetrics::new(&font);
         let anchor_y = vertical.anchor_y(self.text_baseline());
@@ -2532,13 +2529,60 @@ impl CanvasState {
         ))
     }
 
+    fn measure_label(
+        &self,
+        font_context: &FontContext,
+        group: &Arc<FontGroup>,
+        text: &str,
+        style: &ResolvedTextStyle,
+        generic: bool,
+    ) -> LabelMetrics {
+        // Canvas shaping currently uses zero letter/word spacing and no
+        // feature overrides. Include them in the key if made configurable.
+        let short = generic && !text.is_empty() && text.len() <= 256 && style.language.len() <= 64;
+        if short &&
+            let Some(cache) = self.labels.borrow_mut().as_mut() &&
+            cache.matches(group, style) &&
+            let Some(metrics) = cache.get(text)
+        {
+            return metrics;
+        }
+        let mut total_advance = 0.0;
+        let mut bounds: Option<Rect<f64>> = None;
+        let used_fallback = Self::for_each_text_run(
+            font_context,
+            text,
+            group,
+            &style.language,
+            |run| {
+                if let Some((_, advance, rect)) = run.shape(total_advance, None) {
+                    total_advance += advance;
+                    bounds = Some(bounds.map_or(rect, |previous| previous.union(&rect)));
+                }
+            },
+        );
+        let metrics = LabelMetrics {
+            width: f64::from(total_advance),
+            ink: bounds.unwrap_or_default(),
+        };
+        // Fallback selection can evolve independently of the CSS families
+        // as the system learns about other characters in a script.
+        if short && !used_fallback {
+            self.labels.borrow_mut().get_or_insert_with(Box::default).insert(
+                group, style, text, metrics,
+            );
+        }
+        metrics
+    }
+
     fn for_each_text_run<'text>(
         font_context: &FontContext,
         text: &'text str,
         font_group: &FontGroup,
         language: &Atom,
         mut visit: impl FnMut(UnshapedTextRun<'text>),
-    ) {
+    ) -> bool {
+        let mut used_fallback = false;
         let language_for_fallback = LanguageIdentifier::try_from_locale_bytes(language.as_bytes())
             .unwrap_or(LanguageIdentifier::UNKNOWN)
             .language;
@@ -2554,14 +2598,30 @@ impl CanvasState {
             matches!(c as u32, 0xFE00..=0xFE0F | 0xE0100..=0xE01EF)
         }
 
+        // A repeated ASCII letter or digit in this same font and script
+        // run needs no second glyph lookup. Leave selectors, joiners,
+        // controls and fallback resolution on the full matching path.
+        let mut resolved_ascii = 0_u128;
         for (index, character) in text.char_indices() {
             let next_char = text[index + character.len_utf8()..].chars().next();
+            let bit = if character.is_ascii_alphanumeric() &&
+                next_char.is_none_or(|next| next.is_ascii())
+            {
+                1_u128 << u32::from(character)
+            } else {
+                0
+            };
+            if resolved_ascii & bit != 0 {
+                current_text_run.string = &text[current_text_run_start_index..index + 1];
+                continue;
+            }
             let script = Script::from(character);
-            let font = font_group.find_by_codepoint(
+            let font = font_group.find_by_codepoint_tracking_fallback(
                 font_context,
                 character,
                 next_char,
                 language_for_fallback,
+                &mut used_fallback,
             );
             if !is_variation_selector(character) &&
                 !current_text_run.script_and_font_compatible(script, &font)
@@ -2575,12 +2635,16 @@ impl CanvasState {
                         language: language.clone(),
                     },
                 );
+                resolved_ascii = 0;
                 current_text_run_start_index = index;
                 if !previous_text_run.string.is_empty() && previous_text_run.font.is_some() {
                     visit(previous_text_run);
                 }
             }
 
+            if !used_fallback && current_text_run.font.is_some() {
+                resolved_ascii |= bit;
+            }
             current_text_run.string =
                 &text[current_text_run_start_index..index + character.len_utf8()];
         }
@@ -2588,6 +2652,7 @@ impl CanvasState {
         if !current_text_run.string.is_empty() && current_text_run.font.is_some() {
             visit(current_text_run);
         }
+        used_fallback
     }
 
     /// Use the same inherited direction and language for measuring and drawing.
@@ -2645,6 +2710,7 @@ impl CanvasState {
         };
         ResolvedTextStyle {
             align,
+            rtl,
             language: language.unwrap_or_else(|| self.font_style()._x_lang.0.clone()),
         }
     }
@@ -2658,7 +2724,83 @@ impl CanvasState {
     }
 }
 
+/// The intrinsic width and ink bounds before applying alignment and baseline.
+/// Never store DOM TextMetrics objects here. Each call returns a new object.
+#[derive(Clone, Copy, Default, MallocSizeOf)]
+struct LabelMetrics {
+    width: f64,
+    ink: Rect<f64>,
+}
+
+/// Per-context short labels, independent of the canvas drawing-state stack.
+/// A font group's identity covers the complete font style and size, and
+/// FontContext invalidates groups after web font and stylesheet changes.
+/// A weak reference neither pins the fonts nor allows an expired group's
+/// allocation to be recycled while its identity is still used here.
+#[derive(MallocSizeOf)]
+struct LabelCache {
+    group: Weak<FontGroup>,
+    language: Atom,
+    rtl: bool,
+    entries: LruCache<String, LabelMetrics>,
+    bytes: usize,
+}
+
+impl Default for LabelCache {
+    fn default() -> Self {
+        Self {
+            group: Weak::new(),
+            language: Atom::default(),
+            rtl: false,
+            entries: LruCache::new(Self::MAX_LABELS),
+            bytes: 0,
+        }
+    }
+}
+
+impl LabelCache {
+    const MAX_LABELS: usize = 64;
+    const MAX_TEXT_BYTES: usize = 4096;
+
+    fn matches(&self, group: &Arc<FontGroup>, style: &ResolvedTextStyle) -> bool {
+        std::ptr::eq(self.group.as_ptr(), Arc::as_ptr(group)) &&
+            self.language == style.language &&
+            self.rtl == style.rtl
+    }
+
+    fn get(&mut self, text: &str) -> Option<LabelMetrics> {
+        self.entries.get(text).copied()
+    }
+
+    fn insert(
+        &mut self,
+        group: &Arc<FontGroup>,
+        style: &ResolvedTextStyle,
+        text: &str,
+        metrics: LabelMetrics,
+    ) {
+        if !self.matches(group, style) {
+            self.group = Arc::downgrade(group);
+            self.language = style.language.clone();
+            self.rtl = style.rtl;
+            self.entries.clear();
+            self.bytes = 0;
+        }
+        while self.entries.len() >= Self::MAX_LABELS ||
+            self.bytes + text.len() > Self::MAX_TEXT_BYTES
+        {
+            let Some((old, _)) = self.entries.remove_lru() else {
+                return;
+            };
+            self.bytes -= old.len();
+        }
+        self.entries.insert(text.to_owned(), metrics);
+        self.bytes += text.len();
+    }
+}
+
 struct ResolvedTextStyle {
+    rtl: bool,
     align: CanvasTextAlign,
     language: Atom,
 }
