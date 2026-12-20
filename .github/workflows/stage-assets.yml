@@ -20,7 +20,7 @@ jobs:
       - name: Match source runs, archives, checksums and the draft
         env:
           GH_TOKEN: ${{ github.token }}
-          CONFIG: '{"v":"0.5.0-beta.1","sha":"9268b634d5fd55c5fb090ecde7e8b59e2553bac0","release":489733943,"branch":"rust-webview","beta":true,"runs":{"windows":{"id":50585590330,"art":17348803662,"name":"rub-beta-windows","digest":"sha256:5a6a78344a82281cc80ff5574c6c56a3419e2c53ec3ad0d75df52f16d2c860e6"},"linux":{"id":50585590330,"art":17349417795,"name":"rub-servo-linux","digest":"sha256:8411d278a38dbc3743eec503d71cd29c884b75747f9c746990aa0b42939c35cf"}}}'
+          CONFIG: '{"v":"0.5.0-beta.2","sha":"013abb0a2dfc918b7aff5fb74856383609721e24","release":489787831,"branch":"rust-webview","beta":true,"runs":{"windows":{"id":50594179401,"art":17352728799,"name":"rub-beta-windows","digest":"sha256:5c2b2e6cf36e8800602455193027c154b25127bf01101dde28976e1fe17a21b8"},"linux":{"id":50594179401,"art":17352684091,"name":"rub-servo-linux","digest":"sha256:a11ebfba1cb3512874fe49340ecfdeb730f670460e2f60a6a82e9505cd610430"}}}'
         shell: python
         run: |
           import hashlib, json, os, pathlib, subprocess, zipfile
@@ -47,15 +47,15 @@ jobs:
           result = {}
           for osname, run in spec['runs'].items():
               job = api('/actions/runs/'+str(run['id']))
-              check(spec['sha']=='9268b634d5fd55c5fb090ecde7e8b59e2553bac0' and run['id']==50585590330,'English package inputs')
+              check(spec['sha']=='013abb0a2dfc918b7aff5fb74856383609721e24' and run['id']==50594179401,'English package inputs')
               check(job['event']=='push' and job['conclusion']=='success'
-                    and job['head_sha']=='6375e737776971f9c8a9dbc385e4da2d49dda871' and job['head_branch']=='release/rub-stage'
+                    and job['head_sha']=='c058d0078e299740ef2fff1a82d7f9e35a3d5ff4' and job['head_branch']=='release/rub-stage'
                     and job['head_repository']['full_name']==repo and job['actor']['login']=='cailet0422'
                     and job['path']=='.github/workflows/english-packages.yml',osname+' packaging')
-              source = {'windows':50580597501,'linux':50580597485}[osname]
+              source = {'windows':50587920278,'linux':50587920226}[osname]
               built = api('/actions/runs/'+str(source))
               check(built['event']=='push' and built['conclusion']=='success'
-                    and built['head_sha']=='5e5f663ae34659f1eadfbf244556e0825a8493b5' and built['head_branch']==spec['branch']
+                    and built['head_sha']=='4e0746933ff073576390d6ed7ea30b2dc8984d13' and built['head_branch']==spec['branch']
                     and built['head_repository']['full_name']==repo and built['actor']['login']=='cailet0422'
                     and built['path']=='.github/workflows/'+osname+'.yml',osname+' build')
               a = '/actions/artifacts/' + str(run['art'])
@@ -85,7 +85,7 @@ jobs:
                       z.extract(member)
                       f = Path(member)
                       result[name]=(str(f),'sha256:'+digest(f))
-              check(result[raw][1]=={'windows':'sha256:e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372','linux':'sha256:e10f919550623ffaffe34b98945904aad586a1e5ec3252ae917c44ccbc4edb69'}[osname],'unchanged release executable')
+              check(result[raw][1]=={'windows':'sha256:bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d','linux':'sha256:f381deabb927435668b1e62c51af9e55a3cda93f82eaf33bacc1fa3c33060112'}[osname],'unchanged release executable')
               lines = Path(result[sums][0]).read_text().splitlines()
               check(len(lines)==3 and set(lines)=={result[n][1].split(':')[1]+'  '+n for n in files[:3]},sums)
               if osname=='windows':
