@@ -8,6 +8,7 @@
 use std::fmt;
 use std::hash::Hash;
 
+use app_units::Au;
 use html5ever::{LocalName, Namespace, local_name, ns};
 use layout_api::{
     LayoutDataTrait, LayoutElement, LayoutNode, LayoutNodeType, PseudoElementChain, StyleData,
@@ -22,6 +23,7 @@ use style::stylist::RuleInclusion;
 
 use crate::dom::bindings::root::LayoutDom;
 use crate::dom::element::Element;
+use crate::dom::mathmlelement::MathMLElement;
 use crate::dom::node::{Node, NodeFlags};
 use crate::layout_dom::{
     ServoDangerousStyleElement, ServoDangerousStyleShadowRoot, ServoLayoutDomTypeBundle,
@@ -59,6 +61,14 @@ impl<'dom> ServoLayoutElement<'dom> {
                 .element_internals_for_layout()?
                 .default_attribute(name)
         })
+    }
+
+    /// The line ascent is independent of the CSS height of an mspace.
+    pub fn math_space_ascent(&self, shared: &SharedStyleContext, style: &ComputedValues) -> Option<Au> {
+        if self.local_name() != &local_name!("mspace") || !self.pseudo_element_chain.is_empty() {
+            return None;
+        }
+        Some(self.element.downcast::<MathMLElement>()?.requested_space_ascent(shared, style))
     }
 
     pub(super) fn is_html_element(&self) -> bool {

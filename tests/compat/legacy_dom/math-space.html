@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MathML spacing dimensions, baselines and updates</title>
+<style>math { font-size:20px; }</style>
+<body>
+<math id="formula"><mspace id="zero" width="1px" height="20px" depth="20px"></mspace><mspace id="space" width="30px" height="12px" depth="8px"></mspace></math>
+<script>
+"use strict";
+const rows = [];
+const space = document.getElementById("space");
+const zero = document.getElementById("zero");
+function close(title, actual, expected) {
+    rows.push([title, Math.abs(actual - expected) < .15 ? 0 : 1, "expected " + expected + ", got " + actual]);
+}
+function geometry(title, width, height, ascent) {
+    const box = space.getBoundingClientRect();
+    const baseline = zero.getBoundingClientRect();
+    close(title + " width", box.width, width);
+    close(title + " height", box.height, height);
+    close(title + " ascent", (baseline.top + baseline.bottom) / 2 - box.top, ascent);
+}
+geometry("ordinary", 30, 20, 12);
+space.style.cssText = "width:40px;height:5px";
+geometry("author sizing", 40, 5, 12);
+space.setAttribute("height", "18px");
+geometry("baseline mutation under CSS height", 40, 5, 18);
+space.removeAttribute("style");
+space.setAttribute("width", "2em");
+space.setAttribute("height", "1em");
+space.setAttribute("depth", ".5em");
+geometry("relative dimensions", 40, 30, 20);
+space.style.fontSize = "30px";
+geometry("font mutation", 60, 45, 30);
+space.setAttribute("height", "45%");
+space.setAttribute("width", "15%");
+geometry("ignore percentages", 0, 15, 0);
+space.setAttribute("height", "1px invalid");
+space.setAttribute("width", "10px; color:red");
+space.setAttribute("depth", "invalid");
+geometry("invalid dimensions", 0, 0, 0);
+space.removeAttribute("depth");
+space.setAttribute("height", "8px");
+space.setAttribute("width", "7px");
+space.textContent = "ignored";
+space.append(document.createElementNS(space.namespaceURI, "mi"));
+geometry("empty layout despite children", 7, 8, 8);
+const foreign = document.createElement("mspace");
+foreign.style.display = "inline-block";
+foreign.setAttribute("height", "40px");
+foreign.setAttribute("width", "100px");
+document.body.appendChild(foreign);
+close("HTML element height", foreign.getBoundingClientRect().height, 0);
+close("HTML element width", foreign.getBoundingClientRect().width, 0);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

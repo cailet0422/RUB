@@ -63,6 +63,9 @@ pub(crate) enum IndependentFormattingContextContents {
         ReplacedContents,
         Option<ArcRefCell<IndependentFormattingContext>>,
     ),
+    /// An empty MathML spacer whose requested baseline comes from its
+    /// height attribute, independently of the used CSS block size.
+    MathSpace { ascent: Au },
     Flow(BlockFormattingContext),
     Flex(FlexContainer),
     Grid(TaffyContainer),
@@ -73,6 +76,7 @@ pub(crate) enum IndependentFormattingContextContents {
 impl IndependentFormattingContextContents {
     fn subtree_size(&self) -> usize {
         match self {
+            Self::MathSpace { .. } => 0,
             IndependentFormattingContextContents::Replaced(_, widget) => widget
                 .as_ref()
                 .map_or(0, |widget| widget.borrow().subtree_size()),
@@ -232,6 +236,11 @@ impl IndependentFormattingContext {
 
         match display_inside {
             DisplayInside::Flow { is_list_item } | DisplayInside::FlowRoot { is_list_item } => {
+                if let Some(ascent) = node_and_style_info.node.as_element().and_then(|element| {
+                    element.math_space_ascent(&context.style_context, &node_and_style_info.style)
+                }) {
+                    return IndependentFormattingContextContents::MathSpace { ascent };
+                }
                 IndependentFormattingContextContents::Flow(BlockFormattingContext::construct(
                     context,
                     node_and_style_info,
@@ -416,6 +425,14 @@ impl IndependentFormattingContext {
     ) {
         self.base.repair_style(new_style);
         match &mut self.contents {
+            IndependentFormattingContextContents::MathSpace { ascent } => {
+                if let Some(updated) = node
+                    .as_element()
+                    .and_then(|element| element.math_space_ascent(context, new_style))
+                {
+                    *ascent = updated;
+                }
+            },
             IndependentFormattingContextContents::Replaced(replaced, ..) => {
                 *replaced.selected_style.borrow_mut() = node.selected_style(context);
             },
@@ -519,6 +536,17 @@ impl IndependentFormattingContext {
         lazy_block_size: &LazySize,
     ) -> IndependentFormattingContextLayoutResult {
         match &self.contents {
+            IndependentFormattingContextContents::MathSpace { ascent } => {
+                IndependentFormattingContextLayoutResult {
+                    fragments: Default::default(),
+                    content_block_size: Au(0),
+                    collapsible_margins_in_children: crate::fragment_tree::CollapsedBlockMargins::zero(),
+                    content_inline_size_for_table: None,
+                    baselines: Baselines { first: Some(*ascent), last: Some(*ascent) },
+                    depends_on_block_constraints: false,
+                    specific_layout_info: None,
+                }
+            },
             IndependentFormattingContextContents::Replaced(replaced, widget) => {
                 let mut replaced_layout = replaced.layout(
                     layout_context,
@@ -853,6 +881,7 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Replaced(replaced, _) => {
                 replaced.layout_style(&self.base)
             },
+            IndependentFormattingContextContents::MathSpace { .. } => LayoutStyle::Default(self.style()),
             IndependentFormattingContextContents::Flow(fc) => fc.layout_style(&self.base),
             IndependentFormattingContextContents::Flex(fc) => fc.layout_style(),
             IndependentFormattingContextContents::Grid(fc) => fc.layout_style(),
@@ -876,6 +905,7 @@ impl IndependentFormattingContext {
             // Aspect ratio on tables is underspecified.
             // https://github.com/w3c/csswg-drafts/issues/11419
             IndependentFormattingContextContents::Table(_) => None,
+            IndependentFormattingContextContents::MathSpace { .. } |
             IndependentFormattingContextContents::Flow(_) |
             IndependentFormattingContextContents::Flex(_) |
             IndependentFormattingContextContents::Grid(_) => self
@@ -891,6 +921,7 @@ impl IndependentFormattingContext {
                     widget.borrow_mut().base.parent_box.replace(layout_box);
                 }
             },
+            IndependentFormattingContextContents::MathSpace { .. } => {},
             IndependentFormattingContextContents::Flow(contents) => {
                 contents.attached_to_tree(layout_box)
             },
@@ -949,6 +980,10 @@ impl ComputeInlineContentSizes for IndependentFormattingContextContents {
         match self {
             Self::Replaced(inner, _) => {
                 inner.compute_inline_content_sizes(layout_context, constraint_space)
+            },
+            Self::MathSpace { .. } => InlineContentSizesResult {
+                sizes: ContentSizes::default(),
+                depends_on_block_constraints: false,
             },
             Self::Flow(inner) => {
                 inner.compute_inline_content_sizes(layout_context, constraint_space)

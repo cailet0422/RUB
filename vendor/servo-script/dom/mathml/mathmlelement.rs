@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use app_units::Au;
 use dom_struct::dom_struct;
 use html5ever::{LocalName, Prefix, local_name, ns};
 use js::context::JSContext;
@@ -11,10 +12,17 @@ use js::rust::HandleObject;
 use script_bindings::codegen::GenericBindings::ElementBinding::ScrollLogicalPosition;
 use script_bindings::codegen::GenericBindings::WindowBinding::ScrollBehavior;
 use script_bindings::str::DOMString;
-use style::parser::ParserContext;
-use style::properties::{PropertyDeclaration, longhands};
+use style::context::{SharedStyleContext, TreeCountingCaches};
+use style::dom::DummyElementContext;
+use style::parser::{Parse, ParserContext};
+use style::properties::{ComputedValues, PropertyDeclaration, StyleBuilder, longhands};
+use style::rule_cache::RuleCacheConditions;
+use style::rule_tree::RuleCascadeFlags;
+use style::stylesheets::container_rule::ContainerSizeQuery;
 use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
-use style::values::specified::{FontSize, Integer, MathDepth, MathStyle, TextTransform};
+use style::values::computed::{Context, ToComputedValue};
+use style::values::generics::NonNegative;
+use style::values::specified::{FontSize, Integer, Length, MathDepth, MathStyle, Size, TextTransform};
 use style_traits::ParsingMode;
 use stylo_dom::ElementState;
 
@@ -30,7 +38,7 @@ use crate::dom::element::attributes::storage::AttrRef;
 use crate::dom::element::{AttributeMutation, Element};
 use crate::dom::node::focus::FocusTrigger;
 use crate::dom::node::virtualmethods::VirtualMethods;
-use crate::dom::node::{Node, NodeTraits};
+use crate::dom::node::{Node, NodeDamage, NodeTraits};
 use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollRequirement};
 
 #[dom_struct]
@@ -96,6 +104,13 @@ impl VirtualMethods for MathMLElement {
             .attribute_mutated(cx, attr, mutation);
 
         let element = self.as_element();
+        if *element.local_name() == local_name!("mspace") &&
+            *attr.local_name() == local_name!("height") &&
+            *attr.namespace() == ns!()
+        {
+            // A fixed CSS height can hide a change to the requested line ascent.
+            self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
+        }
         if let (&local_name!("nonce"), mutation) = (attr.local_name(), mutation) {
             match mutation {
                 AttributeMutation::Set(..) => {
@@ -111,6 +126,8 @@ impl VirtualMethods for MathMLElement {
 
     fn attribute_affects_presentational_hints(&self, attr: AttrRef<'_>) -> bool {
         match attr.local_name() {
+            &local_name!("width") | &local_name!("height") | &local_name!("depth")
+                if *self.as_element().local_name() == local_name!("mspace") => true,
             &local_name!("displaystyle") |
             &local_name!("scriptlevel") |
             &local_name!("mathvariant") |
@@ -173,7 +190,7 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         let parsing_mode =
             ParsingMode::ALLOW_UNITLESS_LENGTH | ParsingMode::ALLOW_ALL_NUMERIC_VALUES;
 
-        let parser_context = ParserContext::new(
+        let mut parser_context = ParserContext::new(
             Origin::Author,
             &url_data,
             Some(CssRuleType::Style),
@@ -184,6 +201,12 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
             None,
             Default::default(),
         );
+
+        if *element.local_name() == local_name!("mspace") {
+            parser_context.parsing_mode = ParsingMode::DEFAULT;
+            self.space_hints(&parser_context, push);
+            parser_context.parsing_mode = parsing_mode;
+        }
 
         // Standard MathML Core presentational hints
         // https://w3c.github.io/mathml-core/#dfn-mathcolor
@@ -233,6 +256,91 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
             longhands::direction::parse_declared,
             push,
         );
+    }
+
+    /// <https://w3c.github.io/mathml-core/#space-mspace>
+    /// Reject percentages and non-length CSS values before generating hints.
+    /// Height and depth set the CSS height together. An author rule can
+    /// override that property without changing the requested baseline.
+    fn space_hints(
+        self,
+        context: &ParserContext,
+        push: &mut impl FnMut(PropertyDeclaration),
+    ) {
+        let element = self.upcast::<Element>();
+        if let Some(width) = element.get_attr_val_for_layout(&ns!(), &local_name!("width")) &&
+            let Ok(length) = cssparser::Parser::new(width)
+                .parse_entirely(|input| Length::parse_non_negative(context, input))
+        {
+            push(PropertyDeclaration::Width(Size::LengthPercentage(NonNegative(length.into()))));
+        }
+
+        let length_attr = |name: &LocalName| {
+            element.get_attr_val_for_layout(&ns!(), name).filter(|value| {
+                cssparser::Parser::new(value)
+                    .parse_entirely(|input| Length::parse(context, input))
+                    .is_ok()
+            })
+        };
+        let height = length_attr(&local_name!("height"));
+        let depth = length_attr(&local_name!("depth"));
+        let sum;
+        let value = match (height, depth) {
+            (Some(height), Some(depth)) => {
+                sum = format!("calc( {height} + {depth} )");
+                sum.as_str()
+            },
+            (Some(length), None) | (None, Some(length)) => length,
+            (None, None) => return,
+        };
+        if let Ok(height) = cssparser::Parser::new(value)
+            .parse_entirely(|input| longhands::height::parse_declared(context, input))
+        {
+            push(height);
+        }
+    }
+
+    pub(crate) fn requested_space_ascent(
+        self,
+        shared: &SharedStyleContext,
+        style: &ComputedValues,
+    ) -> Au {
+        let element = self.upcast::<Element>();
+        let Some(value) = element.get_attr_val_for_layout(&ns!(), &local_name!("height")) else {
+            return Au(0);
+        };
+        let document = element.upcast::<Node>().owner_doc_for_layout();
+        let url_data = UrlExtraData(document.url_for_layout().get_arc());
+        let parser = ParserContext::new(
+            Origin::Author,
+            &url_data,
+            Some(CssRuleType::Style),
+            ParsingMode::DEFAULT,
+            document.quirks_mode(),
+            Default::default(),
+            None,
+            None,
+            Default::default(),
+        );
+        let Ok(height) = cssparser::Parser::new(value)
+            .parse_entirely(|input| Length::parse(&parser, input))
+        else {
+            return Au(0);
+        };
+        let stylist = shared.stylist;
+        let builder = StyleBuilder::for_derived_style(stylist.device(), Some(stylist), style, None);
+        let mut conditions = RuleCacheConditions::default();
+        let mut caches = TreeCountingCaches::default();
+        let context = Context::new(
+            builder,
+            stylist.quirks_mode(),
+            &mut conditions,
+            ContainerSizeQuery::none(),
+            RuleCascadeFlags::empty(),
+            &DummyElementContext,
+            &mut caches,
+        );
+        Au::from(height.to_computed_value(&context)).max(Au(0))
     }
 
     fn parse_mathml_attribute<F>(
