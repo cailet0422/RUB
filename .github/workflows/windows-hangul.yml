@@ -1,0 +1,74 @@
+name: Check Hangul rendering in the public Windows beta
+on:
+  push:
+    branches: [release/rub-stage]
+    paths: ['.github/workflows/windows-hangul.yml', '.github/hangul.py']
+permissions:
+  contents: read
+
+jobs:
+  hangul:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9268b634d5fd55c5fb090ecde7e8b59e2553bac0
+          path: source
+          sparse-checkout: tests
+          persist-credentials: false
+      - name: Verify the public executable before running it
+        shell: pwsh
+        run: |
+          Copy-Item .github/hangul.py source/tests/compat/hangul.py
+          New-Item -ItemType Directory source/beta | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/cailet0422/RUB/releases/download/v0.5.0-beta.1/rub-beta.exe' -OutFile source/beta/rub-beta.exe
+          if ((Get-FileHash source/beta/rub-beta.exe -Algorithm SHA256).Hash -ne 'e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372') { throw 'Unexpected beta binary' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install pinned Windows UI test dependencies
+        shell: pwsh
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP 'memory-requirements.txt'
+          @(
+            'Pillow==12.2.0 --hash=sha256:7f84204dee22a783350679a0333981df803dac21a0190d706a50475e361c93f5'
+            'psutil==7.2.2 --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988'
+            'pywin32==311 --hash=sha256:b8c095edad5c211ff31c05223658e71bf7116daa0ecf3ad85f3201ea3190d067'
+          ) | Set-Content -LiteralPath $requirements -Encoding ascii
+          python -m pip install --only-binary ':all:' --require-hashes --requirement $requirements
+      - name: Capture the default Windows locale
+        shell: pwsh
+        working-directory: source
+        run: |
+          Get-Culture
+          python -B tests/compat/hangul.py beta/rub-beta.exe --out screens/en-US.png
+      - name: Capture a Korean user locale on the same desktop
+        shell: pwsh
+        working-directory: source
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'This check requires a disposable hosted runner' }
+          $original = (Get-Culture).Name
+          try {
+            Set-Culture -Culture ko-KR
+            python -c "import ctypes as c; b=c.create_unicode_buffer(85); assert c.windll.kernel32.GetUserDefaultLocaleName(b,85); print('DirectWrite user locale',b.value); assert b.value=='ko-KR'"
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to switch user locale' }
+            python -B tests/compat/hangul.py beta/rub-beta.exe --out screens/ko-KR.png
+            if ($LASTEXITCODE -ne 0) { throw 'Hangul failed with a ko-KR user locale' }
+          } finally {
+            Set-Culture -Culture $original
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rub-hangul
+          path: source/screens/*.png
+          if-no-files-found: warn
+          retention-days: 3
