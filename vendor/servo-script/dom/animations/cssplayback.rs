@@ -162,6 +162,19 @@ impl Animation {
 }
 
 impl CssPlayback {
+    /// A CSS declaration can synchronously detach this object. Flush on a
+    /// script read, never while ticking or while holding the registry lock.
+    pub(crate) fn flush(&self, cx: &mut JSContext) {
+        let Some(owner) = self.owner.get() else {
+            return;
+        };
+        let doc = owner.upcast::<Node>().owner_doc();
+        doc.window()
+            .reflow_for_non_flushing_update_the_rendering_queries(cx);
+        let manager = doc.animation_manager();
+        manager.css.sync(cx, &manager.sets());
+    }
+
     // Called only by Web Animations operations. CSS-driven playback never
     // builds duplicate samples or adds a second ticking clock.
     pub(crate) fn apply(
@@ -319,7 +332,7 @@ impl CssRegistry {
             }
         }
         for animation in canceled {
-            if animation.PlayState() != AnimationPlayState::Finished {
+            if animation.play_state() != AnimationPlayState::Finished {
                 animation.Cancel(cx);
             }
         }

@@ -142,6 +142,18 @@ async function cssObjects() {
     left.cancel(); right.cancel();
     return list;
   });
+  await test("css-object/detach-on-read", ["idle",0,40], () => {
+    const node = styled();
+    const a = node.getAnimations()[0];
+    node.style.animation = "none";
+    const result = [a.playState, node.getAnimations().length];
+    a.play();
+    a.pause();
+    a.currentTime = 150;
+    result.push(width(node));
+    a.cancel();
+    return result;
+  });
   await test("css-object/pseudo", [0,1,true,true,"::before",25], () => {
     const sheet = document.createElement("style");
     sheet.textContent = ".rub-generated::before{content:'x';display:block;animation:"+frames+"}";
@@ -164,6 +176,12 @@ async function cssObjects() {
     node.style.opacity = "0";
     return node;
   };
+  await test("transition-object/detach-on-read", ["idle","opacity"], () => {
+    const node = transition();
+    const a = node.getAnimations().find(t => t.transitionProperty === "width");
+    node.style.transitionProperty = "opacity";
+    return [a.playState,node.getAnimations().map(t => t.transitionProperty).join(",")];
+  });
   await test("transition-object/identity", ["opacity,width",true,true,true,true], () => {
     const node = transition();
     const list = node.getAnimations();

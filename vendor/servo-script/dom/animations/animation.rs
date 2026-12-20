@@ -185,14 +185,25 @@ impl Animation {
         self.composite_order.set(u64::MAX);
     }
 
-    pub(crate) fn css_relevant(&self) -> bool {
-        match self.PlayState() {
-            AnimationPlayState::Idle => false,
-            AnimationPlayState::Finished => {
-                self.GetEffect().is_some_and(|e| e.progress().is_some())
+    pub(crate) fn play_state(&self) -> AnimationPlayState {
+        let unstarted = self.start_time.get().is_none();
+        let pending_play = self.pending.get() == Some(PendingAction::Play);
+        match self.local_time() {
+            None if unstarted && !self.Pending() => AnimationPlayState::Idle,
+            _ if self.pending.get() == Some(PendingAction::Pause)
+                || (unstarted && !pending_play) =>
+            {
+                AnimationPlayState::Paused
             }
-            _ => true,
+            Some(time) if self.finished_at(time) => AnimationPlayState::Finished,
+            _ => AnimationPlayState::Running,
         }
+    }
+
+    pub(crate) fn css_relevant(&self) -> bool {
+        self.GetEffect().is_some_and(|effect| {
+            self.effect_current(self.local_time()) || effect.progress().is_some()
+        })
     }
 
     pub(crate) fn for_pseudo(
@@ -296,6 +307,13 @@ impl Animation {
         self.GetEffect().map_or(0.0, |effect| effect.end_time())
     }
 
+    /// <https://drafts.csswg.org/web-animations-1/#current>
+    /// A pending play or pause alone cannot make an effect current. At a
+    /// zero rate only an in-effect sample keeps it relevant to its target.
+    fn effect_current(&self, time: Option<f64>) -> bool {
+        time.is_some_and(|t| self.rate.get() != 0.0 && !self.finished_at(t))
+    }
+
     fn finished_at(&self, time: f64) -> bool {
         (self.rate.get() > 0.0 && time >= self.end()) || (self.backwards() && time <= 0.0)
     }
@@ -359,7 +377,7 @@ impl Animation {
         if !remove
             && stack.entries.len() > 1
             && !self.Pending()
-            && self.PlayState() == AnimationPlayState::Finished
+            && self.play_state() == AnimationPlayState::Finished
         {
             let doc = node.owner_doc_unrooted(no_gc);
             doc.animation_manager()
@@ -384,7 +402,7 @@ impl Animation {
         let mut changed = false;
         for entry in stack.entries.iter().rev() {
             if entry.Pending()
-                || entry.PlayState() != AnimationPlayState::Finished
+                || entry.play_state() != AnimationPlayState::Finished
                 || entry.timeline.get().is_none()
             {
                 continue;
@@ -596,18 +614,20 @@ impl Animation {
             *self.container_sample.borrow_mut() =
                 progress.and_then(|p| keyframes.container_sample(p));
             *self.sample.borrow_mut() = progress.and_then(|p| keyframes.sample(p)).map(Arc::new);
-            // Keep a delayed, newly played animation alive on its target
-            // until the first frame, even when it has no backwards fill.
-            let active = time.is_some_and(|t| !self.finished_at(t))
-                || (self.Pending() && self.now().is_some());
-            self.update_stack(no_gc, &target, progress.is_none() && !active);
+            // Delayed effects remain discoverable while current. Pending
+            // effects beyond the clipped end leave the target immediately.
+            self.update_stack(
+                no_gc,
+                &target,
+                progress.is_none() && !self.effect_current(time),
+            );
         }
         self.update_finished(no_gc);
         running && !done && time.is_some()
     }
 
     fn update_finished(&self, no_gc: &NoGC) {
-        if !self.Pending() && self.PlayState() == AnimationPlayState::Finished {
+        if !self.Pending() && self.play_state() == AnimationPlayState::Finished {
             if self.deferred_finish.get().is_none() && !self.finished_notified.replace(true) {
                 if let Some(promise) = self.finished.borrow().as_ref() {
                     self.queue_resolution(promise);
@@ -749,8 +769,10 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
     }
 
     fn SetTimeline(&self, no_gc: &NoGC, timeline: Option<&AnimationTimeline>) {
-        self.timeline.set(timeline);
-        self.refresh(no_gc);
+        if self.timeline.get().as_deref() != timeline {
+            self.timeline.set(timeline);
+            self.refresh(no_gc);
+        }
     }
 
     fn GetStartTime(&self) -> Option<Finite<f64>> {
@@ -789,7 +811,7 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
         // An explicit seek can be reversed in the same turn. The finish()
         // method synchronously supersedes this pending check.
         if !self.Pending()
-            && self.PlayState() == AnimationPlayState::Finished
+            && self.play_state() == AnimationPlayState::Finished
             && !self.finished_notified.get()
             && self.deferred_finish.get().is_none()
         {
@@ -840,23 +862,15 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
     }
 
     /// <https://drafts.csswg.org/web-animations-1/#play-states>
-    fn PlayState(&self) -> AnimationPlayState {
-        let unstarted = self.start_time.get().is_none();
-        let pending_play = self.pending.get() == Some(PendingAction::Play);
-        match self.local_time() {
-            None if unstarted && !self.Pending() => AnimationPlayState::Idle,
-            _ if self.pending.get() == Some(PendingAction::Pause)
-                || (unstarted && !pending_play) =>
-            {
-                AnimationPlayState::Paused
-            }
-            Some(time) if self.finished_at(time) => AnimationPlayState::Finished,
-            _ => AnimationPlayState::Running,
+    fn PlayState(&self, cx: &mut JSContext) -> AnimationPlayState {
+        if let Some(css) = self.css_playback() {
+            css.flush(cx);
         }
+        self.play_state()
     }
 
     fn Play(&self, no_gc: &NoGC) -> Fallible<()> {
-        if self.PlayState() == AnimationPlayState::Running {
+        if self.play_state() == AnimationPlayState::Running {
             return Ok(());
         }
         let mut time = self.local_time();
@@ -879,7 +893,7 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
             Some(t) => t,
             None => self.boundary()?,
         };
-        if self.PlayState() != AnimationPlayState::Paused {
+        if self.play_state() != AnimationPlayState::Paused {
             self.schedule(PendingAction::Pause, time);
             self.refresh(no_gc);
         }
@@ -922,7 +936,7 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
         let promise = Promise::new(cx, &self.global());
         *self.finished.safe_borrow_mut(cx.no_gc()) = Some(promise.to_traced());
         if !self.Pending()
-            && self.PlayState() == AnimationPlayState::Finished
+            && self.play_state() == AnimationPlayState::Finished
             && self.deferred_finish.get().is_none()
         {
             self.finished_notified.set(true);
@@ -946,7 +960,7 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
     }
 
     fn Cancel(&self, cx: &mut JSContext) {
-        let promise = if self.PlayState() == AnimationPlayState::Idle {
+        let promise = if self.play_state() == AnimationPlayState::Idle {
             None
         } else {
             self.queue_playback(cx.no_gc(), PlaybackKind::Cancel);
