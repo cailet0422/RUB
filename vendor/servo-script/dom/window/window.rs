@@ -4153,14 +4153,6 @@ impl Window {
             fonts.notify_font_face_rules_removed(cx, &changed_web_fonts.removed_font_faces);
         }
 
-        if !changed_web_fonts.removed_font_faces.is_empty() ||
-            changed_web_fonts.cascade_index_of_any_rule_changed
-        {
-            // TODO: This should only dirty nodes that are rendered using any of the removed
-            // web fonts!
-            document.dirty_all_nodes(cx.no_gc());
-        }
-
         if !changed_web_fonts.added_font_faces.is_empty() {
             fonts.switch_to_loading(cx);
 

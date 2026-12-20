@@ -73,7 +73,7 @@ use style::properties::{ComputedValues, LonghandId, NonCustomPropertyId, Propert
 use style::queries::values::{
     PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
 };
-use style::selector_parser::{PseudoElement, SnapshotMap};
+use style::selector_parser::{PseudoElement, RestyleDamage, SnapshotMap};
 use style::servo::media_features::PointerCapabilities;
 use style::shared_lock::{SharedRwLock, StylesheetGuards};
 use style::stylesheets::{DocumentStyleSheet, Origin, Stylesheet};
@@ -1644,6 +1644,16 @@ impl LayoutThread {
             .invalidation_set
             .process_style(dangerous_root_element, Some(&snapshot_map));
 
+        // A new font match can change glyph advances even when none of the
+        // computed font-family declarations change. Rebuild during this pass
+        // so the first synchronous geometry query sees the new matches.
+        let fonts_changed = !stylist_update.changed_web_fonts.removed_font_faces.is_empty() ||
+            stylist_update.changed_web_fonts.cascade_index_of_any_rule_changed;
+        if fonts_changed && let Some(mut data) = dangerous_root_element.mutate_data() {
+            data.hint.insert(RestyleHint::recascade_subtree());
+            data.damage.insert(RestyleDamage::reconstruct());
+        }
+
         if self.previously_highlighted_dom_node.get() != reflow_request.highlighted_dom_node {
             // Need to manually force layout to build a new display list regardless of whether the box tree
             // changed or not.
@@ -1696,7 +1706,7 @@ impl LayoutThread {
         {
             let _span = profile_traits::trace_span!("Styling").entered();
 
-            let original_dirty_root = if for_container_queries {
+            let original_dirty_root = if for_container_queries || fonts_changed {
                 dangerous_root_element
             } else {
                 unsafe {

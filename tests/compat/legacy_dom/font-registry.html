@@ -131,6 +131,28 @@ async function run() {
     fonts.clear();
     equal(width(), baseline);
   });
+  await check("Removing a CSS font updates isolated and shadow text on the first query", async () => {
+    const family = "RubCSSImmediate";
+    const host = document.createElement("section");
+    host.style.cssText = "contain:layout;display:inline-block;font:100px " + family + ",serif";
+    const shadow = host.attachShadow({mode:"open"});
+    shadow.innerHTML = "<span>X</span>";
+    document.body.appendChild(host);
+    const width = () => Math.round(host.getBoundingClientRect().width);
+    const baseline = width();
+    const style = document.createElement("style");
+    style.textContent = "@font-face{font-family:" + family + ";src:" + wide + "}";
+    document.head.appendChild(style);
+    const [rule] = await fonts.load("100px " + family, "X");
+    equal(width(), 90);
+    style.remove();
+    equal(width(), baseline);
+    equal(fonts.has(rule), false);
+    equal(width(), baseline);
+    await tick();
+    equal(width(), baseline);
+    host.remove();
+  });
   await check("One pending face serves two documents with independent membership", async () => {
     const family = "RubFrames";
     const frame = document.createElement("iframe");
