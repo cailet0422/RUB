@@ -20,6 +20,7 @@ try {
     Copy-Item "docs\yuv-license.md" "$folder\licenses\yuv.txt"
     Copy-Item "docs\vvdec-licenses.md" "$folder\licenses\vvdec.txt"
     Copy-Item "docs\render-licenses.md" "$folder\licenses\render.txt"
+    Copy-Item "docs\hangul-license.md" "$folder\licenses\hangul.txt"
     $rev = if ($env:GITHUB_SHA) { $env:GITHUB_SHA } else { git rev-parse HEAD }
     if ($env:GITHUB_ACTIONS -and $rev -notmatch '^[0-9a-f]{40}$') { throw "Expected a full source revision" }
     if ($rev -match '^[0-9a-f]{40}$') {

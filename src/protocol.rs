@@ -188,6 +188,7 @@ pub fn handle(ctx: Arc<ProtoCtx>, req: Request<Vec<u8>>, responder: Responder) {
                 include_str!("../vendor/servo-paint/LICENSE"), "\n\n",
                 include_str!("../docs/yuv-license.md"), "\n",
                 include_str!("../docs/render-licenses.md"), "\n",
+                include_str!("../docs/hangul-license.md"), "\n",
             );
             #[cfg(windows)]
             const EXTRA: &str = include_str!("../packaging/windows/launcher/NOTICE.txt");

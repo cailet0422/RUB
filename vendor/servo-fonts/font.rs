@@ -1052,7 +1052,8 @@ impl FontGroup {
         let first_font = self.first(font_context);
         if let Some(fallback_template) = first_font
             .as_ref()
-            .and_then(|font| font.find_fallback_using_system_font_api(&options)) &&
+            .and_then(|font| font.find_fallback_using_system_font_api(&options))
+            .or_else(|| FontContext::bundled_hangul_template(codepoint)) &&
             let Some(fallback_font) = self.resolve_face(font_context, fallback_template) &&
             font_has_glyph_and_presentation(&fallback_font)
         {

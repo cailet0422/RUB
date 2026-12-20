@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::default::Default;
 use std::hash::{Hash, Hasher};
 use std::iter;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use app_units::Au;
@@ -66,6 +66,17 @@ use crate::font_feature_values::{
 use crate::font_store::{CrossThreadFontStore, FontStore};
 use crate::system_font_service_proxy::SystemFontServiceProxy;
 use crate::{FontData, LowercaseFontFamilyName, SkrifaFont};
+
+// Script-created buffers have v4 UUIDs. Reserve the nil UUID for this
+// process-owned, in-memory face. It never enters a page's FontFaceSet.
+const HANGUL_ID: FontIdentifier = FontIdentifier::ArrayBuffer(Uuid::nil());
+static HANGUL: LazyLock<Option<(FontTemplateRef, WebFontData)>> = LazyLock::new(|| {
+    let data = WebFontData::sanitize(include_bytes!("hangul/hangul.woff2")).ok()?;
+    let font = SkrifaFont::new(Blob::Shared(Arc::new(data.data.clone())), 0)?;
+    let descriptor = FontTemplateDescriptor::from_skrifa_font(&font);
+    let template = FontTemplateRef::new(FontTemplate::new(HANGUL_ID, descriptor, None));
+    Some((template, data))
+});
 
 static SMALL_CAPS_SCALE_FACTOR: f32 = 0.8; // Matches FireFox (see gfxFont.h)
 
@@ -330,8 +341,19 @@ impl FontContext {
         self.number_of_loading_web_fonts.load(Ordering::SeqCst)
     }
 
+    /// Used only after author and platform fonts fail, including for SVG.
+    /// The compressed source stays untouched on machines with a local face.
+    pub fn bundled_hangul_template(character: char) -> Option<FontTemplateRef> {
+        use unicode_script::Script;
+        if Script::from(character) != Script::Hangul {
+            return None;
+        }
+        Some(HANGUL.as_ref()?.0.clone())
+    }
+
     fn get_font_data(&self, identifier: &FontIdentifier) -> Option<WebFontData> {
         match identifier {
+            FontIdentifier::ArrayBuffer(id) if id.is_nil() => Some(HANGUL.as_ref()?.1.clone()),
             FontIdentifier::Web(_) | FontIdentifier::ArrayBuffer(_) => {
                 self.font_data.read().get(identifier).cloned()
             },
@@ -1214,6 +1236,9 @@ impl FontContext {
 
         let mut unused_identifiers: HashSet<FontIdentifier> =
             webrender_font_keys.keys().cloned().collect();
+        // The built-in face belongs to the context, independently of the
+        // page's CSS rule and script registrations. Drain it at teardown.
+        unused_identifiers.remove(&HANGUL_ID);
         for templates in web_fonts.families.values() {
             templates.for_all_identifiers(|identifier| {
                 unused_identifiers.remove(identifier);
