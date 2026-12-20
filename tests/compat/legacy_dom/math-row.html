@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MathML rows use the ascent and descent of their operands</title>
+<style>
+math {font-size:48px}
+mrow {line-height:120px}
+</style>
+<math id="root">
+    <mrow id="outer">
+        <mrow id="nested">
+            <mspace id="high" width="5px" height="8px"></mspace>
+            <mspace id="low" width="7px" height="2px" depth="3px"></mspace>
+        </mrow>
+    </mrow>
+</math>
+<span id="text" style="display:inline-block;line-height:70px">CSS</span>
+<script>
+"use strict";
+const rows = [];
+const box = id => document.getElementById(id).getBoundingClientRect();
+function close(name, actual, expected) {
+    rows.push([name, Math.abs(actual - expected) < .2 ? 0 : 1, "expected " + expected + ", got " + actual]);
+}
+function verify(label, height, depth) {
+    for (const id of ["nested", "outer", "root"]) {
+        close(label + " " + id + " ascent", box("low").top + 2 - box(id).top, height);
+        close(label + " " + id + " descent", box(id).bottom - box("low").top - 2, depth);
+    }
+}
+verify("initial", 8, 3);
+document.getElementById("high").setAttribute("height", "4px");
+document.getElementById("low").setAttribute("depth", "15px");
+verify("resized", 4, 15);
+document.getElementById("high").style.display = "none";
+verify("hidden sibling", 2, 15);
+document.getElementById("root").style.fontSize = "100px";
+verify("font change", 2, 15);
+close("ordinary CSS line height", box("text").height, 70);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

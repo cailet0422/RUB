@@ -4,3 +4,5 @@ math-presentation.html
 math-size.html
 math-space.html
 math-display.html
+math-operator.html
+math-row.html

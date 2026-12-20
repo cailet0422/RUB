@@ -11,6 +11,7 @@ use layout_api::{
 };
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
+use style::computed_values::direction::T as Direction;
 use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
 use style::dom::NodeInfo;
 use style::properties::ComputedValues;
@@ -109,6 +110,8 @@ pub(super) enum Contents {
 pub(super) enum NonReplacedContents {
     /// Refers to a DOM subtree, plus `::before` and `::after` pseudo-elements.
     OfElement,
+    /// The parent's direction determines the physical sides of lspace and rspace.
+    MathOperand(Direction),
     /// Content of a `::before` or `::after` pseudo-element that is being generated.
     /// <https://drafts.csswg.org/css2/generate.html#content>
     OfPseudoElement(Vec<PseudoElementContentItem>),
@@ -191,10 +194,14 @@ fn traverse_children_of<'dom>(
         traverse_eager_pseudo_element(PseudoElement::Before, parent_element_info, context, handler);
     }
 
-    let math_row = matches!(
-        parent_element_info.style.get_box().display,
-        stylo::Display::Math | stylo::Display::BlockMath
-    );
+    // A table cell lays out its own contents as an inferred math row.
+    let display = parent_element_info.style.get_box().display;
+    let math_row = matches!(display, stylo::Display::Math | stylo::Display::BlockMath) ||
+        (display == stylo::Display::TableCell &&
+            parent_element_info.node.as_element().is_some_and(|cell| cell.is_math_table_cell()));
+    let spacing_direction = (math_row &&
+        parent_element_info.node.as_element().is_some_and(|row| row.math_row_adds_spacing()))
+        .then(|| parent_element_info.style.get_inherited_box().direction);
     for child in parent_element_info.node.flat_tree_children() {
         if child.is_text_node() {
             let text = child.text_content();
@@ -207,7 +214,7 @@ fn traverse_children_of<'dom>(
             let info = NodeAndStyleInfo::new(child, child.style(&context.style_context));
             handler.handle_text(&info, text.into());
         } else if child.is_element() {
-            traverse_element(child, context, math_row, handler);
+            traverse_element(child, context, math_row, spacing_direction, handler);
         }
     }
 
@@ -220,6 +227,7 @@ fn traverse_element<'dom>(
     element: ServoLayoutNode<'dom>,
     context: &LayoutContext,
     math_row: bool,
+    spacing_direction: Option<Direction>,
     handler: &mut impl TraversalHandler<'dom>,
 ) {
     let style = element.style(&context.style_context);
@@ -247,7 +255,14 @@ fn traverse_element<'dom>(
                 );
             }
 
-            let contents = Contents::for_element(element, context);
+            let mut contents = Contents::for_element(element, context);
+            if let Some(direction) = spacing_direction &&
+                matches!(info.style.get_box().display, stylo::Display::Math | stylo::Display::BlockMath) &&
+                !info.style.get_box().position.is_absolutely_positioned() &&
+                matches!(&contents, Contents::NonReplaced(NonReplacedContents::OfElement))
+            {
+                contents = Contents::NonReplaced(NonReplacedContents::MathOperand(direction));
+            }
             let mut display = display.used_value_for_contents(&contents, &info);
             // A math row positions its in-flow math children side by side,
             // preserving the block outside type in their computed styles.
@@ -383,7 +398,9 @@ impl NonReplacedContents {
         handler: &mut impl TraversalHandler<'dom>,
     ) {
         match self {
-            NonReplacedContents::OfElement => traverse_children_of(info, context, handler),
+            NonReplacedContents::OfElement | NonReplacedContents::MathOperand(_) => {
+                traverse_children_of(info, context, handler)
+            },
             NonReplacedContents::OfPseudoElement(items) => {
                 traverse_pseudo_element_contents(info, context, handler, items)
             },

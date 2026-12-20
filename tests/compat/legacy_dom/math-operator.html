@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Operator spacing within MathML rows</title>
+<style>math {display:block math;font-size:20px;}</style>
+<body>
+<script>
+"use strict";
+const rows = [];
+function close(name, value, expected) {
+    rows.push([name, Math.abs(value - expected) < .3 ? 0 : 1, "expected " + expected + ", got " + value]);
+}
+function check(kind, rtl, nested) {
+    const core = '<mo lspace="12px" rspace="1em">+</mo>';
+    const operator = nested ? '<' + kind + '>' + core + (kind === "msub" ? "<mn>3</mn>" : "") + '</' + kind + '>' : core;
+    const label = kind + (rtl ? " RTL " : " LTR ");
+    const host = document.createElement("div");
+    host.innerHTML = '<math dir="' + (rtl ? "rtl" : "ltr") + '"><mn>1</mn>' + operator + '<mn>2</mn></math>';
+    document.body.appendChild(host);
+    const [before, box, after] = host.firstElementChild.children;
+    const mo = host.querySelector("mo");
+    function assertGaps(test, left, right) {
+        const a = before.getBoundingClientRect();
+        const b = box.getBoundingClientRect();
+        const c = after.getBoundingClientRect();
+        close(label + test + " leading", rtl ? a.left - b.right : b.left - a.right, left);
+        close(label + test + " trailing", rtl ? b.left - c.right : c.left - b.right, right);
+    }
+    assertGaps("ordinary", 12, 20);
+    mo.setAttribute("lspace", "1.5em");
+    mo.setAttribute("rspace", "4px");
+    assertGaps("attribute changes", 30, 4);
+    mo.style.fontSize = "12px";
+    assertGaps("font change", 18, 4);
+    box.style.marginInline = "3px 6px";
+    assertGaps("CSS margins", 21, 10);
+    close(label + "CSSOM excludes operator spacing", parseFloat(getComputedStyle(box).marginInlineStart), 3);
+}
+for (const rtl of [false, true]) {
+    check("mo", rtl, false);
+    check("mrow", rtl, true);
+    check("msub", rtl, true);
+}
+const table = document.createElement("div");
+table.innerHTML = '<math><mtable><mtr><mtd><mn>1</mn><mo lspace="12px" rspace="9px">+</mo><mn>2</mn></mtd></mtr></mtable></math>';
+document.body.appendChild(table);
+const [first, middle, last] = table.querySelector("mtd").children;
+close("cell leading gap", middle.getBoundingClientRect().left - first.getBoundingClientRect().right, 12);
+close("cell trailing gap", last.getBoundingClientRect().left - middle.getBoundingClientRect().right, 9);
+const mixed = document.createElement("div");
+mixed.innerHTML = '<math style="width:400px"><mn>1</mn><mo lspace="8px" rspace="12px" style="margin-inline:2% calc(1% + 3px)">+</mo><mn>2</mn></math>';
+document.body.appendChild(mixed);
+const [a, op, b] = mixed.firstElementChild.children;
+const start = parseFloat(getComputedStyle(op).marginInlineStart);
+const end = parseFloat(getComputedStyle(op).marginInlineEnd);
+close("percentage margin and leading gap", op.getBoundingClientRect().left - a.getBoundingClientRect().right, start + 8);
+close("calculated margin and trailing gap", b.getBoundingClientRect().left - op.getBoundingClientRect().right, end + 12);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

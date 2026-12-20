@@ -15,11 +15,14 @@ use layout_api::{
 };
 use servo_arc::Arc;
 use style::attr::AttrValue;
+use style::computed_values::direction::T as Direction;
 use style::context::SharedStyleContext;
 use style::data::{ElementDataMut, ElementDataRef};
 use style::properties::ComputedValues;
 use style::selector_parser::{PseudoElement, PseudoElementCascadeType};
 use style::stylist::RuleInclusion;
+use style::values::animated::{Animate, Procedure};
+use style::values::computed::{LengthPercentage, Margin};
 
 use crate::dom::bindings::root::LayoutDom;
 use crate::dom::element::Element;
@@ -69,6 +72,132 @@ impl<'dom> ServoLayoutElement<'dom> {
             return None;
         }
         Some(self.element.downcast::<MathMLElement>()?.requested_space_ascent(shared, style))
+    }
+
+    /// MathML table cells form implicit rows for their contents.
+    pub fn is_math_table_cell(&self) -> bool {
+        self.local_name() == &local_name!("mtd") && self.pseudo_element_chain.is_empty() &&
+            self.element.is::<MathMLElement>()
+    }
+
+    /// <https://w3c.github.io/mathml-core/#layout-of-mrow>
+    pub fn math_row_adds_spacing(&self) -> bool {
+        let name: &str = self.local_name().as_ref();
+        match name {
+            "math" | "msqrt" | "mtd" => true,
+            "mfrac" | "mroot" | "mmultiscripts" | "mover" | "msub" | "msubsup" |
+            "msup" | "munder" | "munderover" | "mo" | "mn" | "mi" | "mtext" |
+            "ms" | "mspace" => false,
+            _ => self.core_operator().is_none(),
+        }
+    }
+
+    fn in_flow_children(self) -> impl Iterator<Item = Self> {
+        // The traversal stack owns its iterators across each descent.
+        let children = crate::layout_dom::ServoLayoutNodeChildrenIterator::new_for_flat_tree(self.as_node());
+        style::dom::LayoutIterator(children).filter_map(|node| {
+            let child = node.as_element()?;
+            let data = child.style_data()?.element_data.borrow();
+            let style = data.styles.primary.as_ref()?;
+            let box_style = style.get_box();
+            (!box_style.display.is_none() && !box_style.position.is_absolutely_positioned())
+                .then_some(child)
+        })
+    }
+
+    /// <https://w3c.github.io/mathml-core/#embellished-operators>
+    /// A script or fraction takes its base's operator. A grouping element
+    /// takes its only operator and otherwise permits only space-like children.
+    fn core_operator(&self) -> Option<Self> {
+        let mut current = *self;
+        // Keep lookahead local to the row. Long chains of wrappers must not
+        // recurse on the native stack or make each ancestor scan the document.
+        let mut stack = Vec::new();
+        'descend: for _ in 0..256 {
+            if !current.element.is::<MathMLElement>() {
+                return None;
+            }
+            let name: &str = current.local_name().as_ref();
+            let mut result = match name {
+                "mo" => Some(current),
+                "mtext" | "mspace" => None,
+                "mi" | "mn" | "ms" | "mtable" | "mtd" | "mtr" | "msqrt" | "mroot" |
+                "annotation" | "annotation-xml" => return None,
+                "mfrac" | "mmultiscripts" | "mover" | "msub" | "msubsup" |
+                "msup" | "munder" | "munderover" => {
+                    current = current.in_flow_children().next()?;
+                    stack.push(None);
+                    continue;
+                },
+                _ => {
+                    let mut children = current.in_flow_children();
+                    if let Some(first) = children.next() {
+                        current = first;
+                        stack.push(Some((children, None::<Self>)));
+                        continue;
+                    }
+                    None
+                },
+            };
+            while let Some(frame) = stack.last_mut() {
+                if let Some((children, operator)) = frame {
+                    if let Some(core) = result &&
+                        operator.replace(core).is_some()
+                    {
+                        return None;
+                    }
+                    if let Some(next) = children.next() {
+                        current = next;
+                        continue 'descend;
+                    }
+                    result = *operator;
+                } else if result.is_none() {
+                    // A scripted or fraction box is never space-like.
+                    return None;
+                }
+                stack.pop();
+            }
+            return result;
+        }
+        None
+    }
+
+    /// Keep operator spacing out of CSSOM. Layout alone combines the gaps
+    /// with the author's margins, retaining any percentage terms.
+    pub fn style_with_operator_gaps(
+        &self,
+        shared: &SharedStyleContext,
+        style: &Arc<ComputedValues>,
+        direction: Direction,
+    ) -> Option<Arc<ComputedValues>> {
+        let core = self.core_operator()?;
+        let inner = core.style_data()?.element_data.borrow();
+        let core_style = inner.styles.primary.as_ref()?;
+        let [leading, trailing] = core.element.downcast::<MathMLElement>()?
+            .operator_gaps(shared, core_style);
+        if leading.is_none() && trailing.is_none() {
+            return None;
+        }
+
+        let mut adjusted = style.clone_with_flags(style.flags, None);
+        let margin = Arc::get_mut(&mut adjusted)?.mutate_margin();
+        let (left, right) = if direction == Direction::Rtl {
+            (trailing, leading)
+        } else {
+            (leading, trailing)
+        };
+        for (edge, gap) in [(&mut margin.margin_left, left), (&mut margin.margin_right, right)] {
+            let Some(gap) = gap else { continue };
+            let added = LengthPercentage::new_length(gap.into());
+            match edge {
+                Margin::LengthPercentage(previous) => {
+                    *previous = previous.animate(&added, Procedure::Add).ok()?;
+                },
+                Margin::Auto => *edge = Margin::LengthPercentage(added),
+                _ => {},
+            }
+        }
+        Some(adjusted)
     }
 
     pub(super) fn is_html_element(&self) -> bool {

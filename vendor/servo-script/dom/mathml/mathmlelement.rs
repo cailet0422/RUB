@@ -104,11 +104,13 @@ impl VirtualMethods for MathMLElement {
             .attribute_mutated(cx, attr, mutation);
 
         let element = self.as_element();
-        if *element.local_name() == local_name!("mspace") &&
-            *attr.local_name() == local_name!("height") &&
-            *attr.namespace() == ns!()
-        {
-            // A fixed CSS height can hide a change to the requested line ascent.
+        // CSS can mask ascent changes. Operator gaps belong to the math
+        // row, so the affected box must also be rebuilt after mutation.
+        if *attr.namespace() == ns!() && matches!(
+            (element.local_name(), attr.local_name()),
+            (&local_name!("mspace"), &local_name!("height")) |
+            (&local_name!("mo"), &local_name!("lspace") | &local_name!("rspace"))
+        ) {
             self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
         }
         if let (&local_name!("nonce"), mutation) = (attr.local_name(), mutation) {
@@ -309,7 +311,35 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         let Some(value) = element.get_attr_val_for_layout(&ns!(), &local_name!("height")) else {
             return Au(0);
         };
-        let document = element.upcast::<Node>().owner_doc_for_layout();
+        self.resolve_space_lengths(shared, style, [Some(value)])[0]
+            .unwrap_or(Au(0))
+            .max(Au(0))
+    }
+
+    /// <https://w3c.github.io/mathml-core/#dictionary-based-attributes>
+    /// Resolve explicit operator gaps against the core operator's font,
+    /// independently of the style of an outer embellished operator.
+    pub(crate) fn operator_gaps(
+        self,
+        shared: &SharedStyleContext,
+        style: &ComputedValues,
+    ) -> [Option<Au>; 2] {
+        let element = self.upcast::<Element>();
+        let leading = element.get_attr_val_for_layout(&ns!(), &local_name!("lspace"));
+        let trailing = element.get_attr_val_for_layout(&ns!(), &local_name!("rspace"));
+        if leading.is_none() && trailing.is_none() {
+            return [None; 2];
+        }
+        self.resolve_space_lengths(shared, style, [leading, trailing])
+    }
+
+    fn resolve_space_lengths<const N: usize>(
+        self,
+        shared: &SharedStyleContext,
+        style: &ComputedValues,
+        values: [Option<&str>; N],
+    ) -> [Option<Au>; N] {
+        let document = self.upcast::<Node>().owner_doc_for_layout();
         let url_data = UrlExtraData(document.url_for_layout().get_arc());
         let parser = ParserContext::new(
             Origin::Author,
@@ -322,11 +352,6 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
             None,
             Default::default(),
         );
-        let Ok(height) = cssparser::Parser::new(value)
-            .parse_entirely(|input| Length::parse(&parser, input))
-        else {
-            return Au(0);
-        };
         let stylist = shared.stylist;
         let builder = StyleBuilder::for_derived_style(stylist.device(), Some(stylist), style, None);
         let mut conditions = RuleCacheConditions::default();
@@ -340,7 +365,12 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
             &DummyElementContext,
             &mut caches,
         );
-        Au::from(height.to_computed_value(&context)).max(Au(0))
+        values.map(|value| {
+            let length = cssparser::Parser::new(value?)
+                .parse_entirely(|input| Length::parse(&parser, input))
+                .ok()?;
+            Some(Au::from(length.to_computed_value(&context)))
+        })
     }
 
     fn parse_mathml_attribute<F>(

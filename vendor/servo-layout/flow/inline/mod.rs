@@ -2305,7 +2305,15 @@ impl InlineFormattingContext {
 
         let style_text = containing_block.style.get_inherited_text();
         let mut inline_container_state_flags = InlineContainerStateFlags::empty();
-        if inline_container_needs_strut(style, layout_context, None) {
+        // A math row derives its ascent and descent from the boxes it
+        // contains. A CSS line-height strut here would give even a short
+        // mspace a font-sized parent. Keep normal text layout for tokens.
+        let math_row = style.get_box().display.inside() ==
+            style::values::specified::box_::DisplayInside::Math &&
+            self.inline_items.iter().all(|item| {
+                matches!(item, InlineItem::Atomic(..) | InlineItem::OutOfFlowAbsolutelyPositionedBox(..))
+            });
+        if !math_row && inline_container_needs_strut(style, layout_context, None) {
             inline_container_state_flags.insert(InlineContainerStateFlags::CREATE_STRUT);
         }
         if self.is_single_line_text_input {

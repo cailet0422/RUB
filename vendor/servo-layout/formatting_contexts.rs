@@ -8,6 +8,7 @@ use layout_api::LayoutNode;
 use malloc_size_of_derive::MallocSizeOf;
 use script::layout_dom::{ServoDangerousStyleElement, ServoLayoutNode};
 use servo_arc::Arc;
+use style::computed_values::direction::T as Direction;
 use style::context::SharedStyleContext;
 use style::logical_geometry::LogicalAxis;
 use style::properties::ComputedValues;
@@ -66,6 +67,12 @@ pub(crate) enum IndependentFormattingContextContents {
     /// An empty MathML spacer whose requested baseline comes from its
     /// height attribute, independently of the used CSS block size.
     MathSpace { ascent: Au },
+    /// Keep the parent row direction with math operands only. A later CSS
+    /// margin or font update can then recompute the layout-only spacing.
+    MathOperand(
+        BlockFormattingContext,
+        #[ignore_malloc_size_of = "Inline direction enum"] Direction,
+    ),
     Flow(BlockFormattingContext),
     Flex(FlexContainer),
     Grid(TaffyContainer),
@@ -74,12 +81,23 @@ pub(crate) enum IndependentFormattingContextContents {
 }
 
 impl IndependentFormattingContextContents {
+    fn with_operator_gaps(
+        &self,
+        context: &SharedStyleContext,
+        node: &ServoLayoutNode,
+        style: &Arc<ComputedValues>,
+    ) -> Option<Arc<ComputedValues>> {
+        let Self::MathOperand(_, direction) = self else { return None };
+        node.as_element()?.style_with_operator_gaps(context, style, *direction)
+    }
+
     fn subtree_size(&self) -> usize {
         match self {
             Self::MathSpace { .. } => 0,
             IndependentFormattingContextContents::Replaced(_, widget) => widget
                 .as_ref()
                 .map_or(0, |widget| widget.borrow().subtree_size()),
+            IndependentFormattingContextContents::MathOperand(block_formatting_context, _) |
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.contents.subtree_size()
             },
@@ -141,7 +159,12 @@ impl IndependentFormattingContext {
         layout_context: &LayoutContext,
         node_and_style_info: &NodeAndStyleInfo,
     ) {
-        let contents = Contents::for_element(node_and_style_info.node, layout_context);
+        let mut contents = Contents::for_element(node_and_style_info.node, layout_context);
+        if let IndependentFormattingContextContents::MathOperand(_, direction) = &self.contents &&
+            matches!(&contents, Contents::NonReplaced(NonReplacedContents::OfElement))
+        {
+            contents = Contents::NonReplaced(NonReplacedContents::MathOperand(*direction));
+        }
         let display = match Display::from(node_and_style_info.style.get_box().display) {
             Display::None | Display::Contents => {
                 unreachable!("Should never try to rebuild IndependentFormattingContext with no box")
@@ -171,7 +194,12 @@ impl IndependentFormattingContext {
 
         self.base.clear_fragments_and_dirty_fragment_cache();
         *self.base.cached_inline_content_size.borrow_mut() = None;
-        self.base.repair_style(&node_and_style_info.style);
+        let adjusted = self.contents.with_operator_gaps(
+            &layout_context.style_context,
+            &node_and_style_info.node,
+            &node_and_style_info.style,
+        );
+        self.base.repair_style(adjusted.as_ref().unwrap_or(&node_and_style_info.style));
     }
 
     pub(crate) fn construct(
@@ -192,7 +220,12 @@ impl IndependentFormattingContext {
             propagated_data,
         );
 
-        let base = LayoutBoxBase::new(base_fragment_info, node_and_style_info.style.clone());
+        let style = contents.with_operator_gaps(
+            &context.style_context,
+            &node_and_style_info.node,
+            &node_and_style_info.style,
+        ).unwrap_or_else(|| node_and_style_info.style.clone());
+        let base = LayoutBoxBase::new(base_fragment_info, style);
         base.set_subtree_size(contents.subtree_size() + 1);
 
         Self {
@@ -244,14 +277,22 @@ impl IndependentFormattingContext {
                 {
                     return IndependentFormattingContextContents::MathSpace { ascent };
                 }
-                IndependentFormattingContextContents::Flow(BlockFormattingContext::construct(
+                let direction = match &non_replaced_contents {
+                    NonReplacedContents::MathOperand(direction) => Some(*direction),
+                    _ => None,
+                };
+                let flow = BlockFormattingContext::construct(
                     context,
                     node_and_style_info,
                     non_replaced_contents,
                     propagated_data,
                     is_list_item,
                     is_table_cell,
-                ))
+                );
+                match direction {
+                    Some(direction) => IndependentFormattingContextContents::MathOperand(flow, direction),
+                    None => IndependentFormattingContextContents::Flow(flow),
+                }
             },
             DisplayInside::Grid => {
                 IndependentFormattingContextContents::Grid(TaffyContainer::construct(
@@ -426,7 +467,8 @@ impl IndependentFormattingContext {
         node: &ServoLayoutNode,
         new_style: &Arc<ComputedValues>,
     ) {
-        self.base.repair_style(new_style);
+        let adjusted = self.contents.with_operator_gaps(context, node, new_style);
+        self.base.repair_style(adjusted.as_ref().unwrap_or(new_style));
         match &mut self.contents {
             IndependentFormattingContextContents::MathSpace { ascent } => {
                 if let Some(updated) = node
@@ -439,6 +481,7 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Replaced(replaced, ..) => {
                 *replaced.selected_style.borrow_mut() = node.selected_style(context);
             },
+            IndependentFormattingContextContents::MathOperand(block_formatting_context, _) |
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.repair_style(context, node, new_style);
             },
@@ -456,7 +499,11 @@ impl IndependentFormattingContext {
 
     #[inline]
     pub(crate) fn is_block_container(&self) -> bool {
-        matches!(self.contents, IndependentFormattingContextContents::Flow(_))
+        matches!(
+            self.contents,
+            IndependentFormattingContextContents::Flow(_) |
+                IndependentFormattingContextContents::MathOperand(..)
+        )
     }
 
     #[inline]
@@ -585,6 +632,7 @@ impl IndependentFormattingContext {
             // The outer flow, margins and absolute offsets use the parent's
             // axes. Descendants of an orthogonal block use its own inline
             // and block sizes. Never export a perpendicular baseline.
+            IndependentFormattingContextContents::MathOperand(bfc, _) |
             IndependentFormattingContextContents::Flow(bfc)
                 if containing_block_for_children.style.writing_mode.is_horizontal() !=
                     containing_block.style.writing_mode.is_horizontal() &&
@@ -644,6 +692,7 @@ impl IndependentFormattingContext {
                 result.depends_on_block_constraints = true;
                 result
             },
+            IndependentFormattingContextContents::MathOperand(bfc, _) |
             IndependentFormattingContextContents::Flow(bfc) => bfc.layout(
                 layout_context,
                 positioning_context,
@@ -885,6 +934,7 @@ impl IndependentFormattingContext {
                 replaced.layout_style(&self.base)
             },
             IndependentFormattingContextContents::MathSpace { .. } => LayoutStyle::Default(self.style()),
+            IndependentFormattingContextContents::MathOperand(fc, _) |
             IndependentFormattingContextContents::Flow(fc) => fc.layout_style(&self.base),
             IndependentFormattingContextContents::Flex(fc) => fc.layout_style(),
             IndependentFormattingContextContents::Grid(fc) => fc.layout_style(),
@@ -904,11 +954,13 @@ impl IndependentFormattingContext {
             // `aspect-ratio` doesn't apply to internal table boxes.
             // Note: Widgets ignore `display`, so check whether this actually is a
             // table cell in layout instead of checking the computed `display`.
+            IndependentFormattingContextContents::MathOperand(bfc, _) |
             IndependentFormattingContextContents::Flow(bfc) if bfc.is_table_cell => None,
             // Aspect ratio on tables is underspecified.
             // https://github.com/w3c/csswg-drafts/issues/11419
             IndependentFormattingContextContents::Table(_) => None,
             IndependentFormattingContextContents::MathSpace { .. } |
+            IndependentFormattingContextContents::MathOperand(_, _) |
             IndependentFormattingContextContents::Flow(_) |
             IndependentFormattingContextContents::Flex(_) |
             IndependentFormattingContextContents::Grid(_) => self
@@ -925,6 +977,7 @@ impl IndependentFormattingContext {
                 }
             },
             IndependentFormattingContextContents::MathSpace { .. } => {},
+            IndependentFormattingContextContents::MathOperand(contents, _) |
             IndependentFormattingContextContents::Flow(contents) => {
                 contents.attached_to_tree(layout_box)
             },
@@ -957,6 +1010,7 @@ impl IndependentFormattingContext {
 
     pub(crate) fn inline_formatting_context(&self) -> Option<&InlineFormattingContext> {
         match &self.contents {
+            IndependentFormattingContextContents::MathOperand(block_formatting_context, _) |
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.inline_formatting_context()
             },
@@ -966,6 +1020,7 @@ impl IndependentFormattingContext {
 
     pub(crate) fn content_alignment_for_block_formatting_context(&self) -> ContentAlignment {
         match &self.contents {
+            IndependentFormattingContextContents::MathOperand(block_formatting_context, _) |
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.content_alignment(&self.base)
             },
@@ -988,6 +1043,7 @@ impl ComputeInlineContentSizes for IndependentFormattingContextContents {
                 sizes: ContentSizes::default(),
                 depends_on_block_constraints: false,
             },
+            Self::MathOperand(inner, _) |
             Self::Flow(inner) => {
                 inner.compute_inline_content_sizes(layout_context, constraint_space)
             },

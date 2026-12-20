@@ -428,7 +428,26 @@ pub fn process_resolved_style_request(
         let margins = LazyCell::new(|| {
             fragment
                 .retrieve_box_fragment()
-                .map(|fragment| fragment.margin())
+                .map(|fragment| {
+                    let mut margins = fragment.margin();
+                    if display.inside() == DisplayInside::Math {
+                        // Layout adds the operator's spacing to inline margins.
+                        // Subtract just that fixed offset. Evaluating both
+                        // expressions at zero cancels any percentage terms
+                        // without replacing the author's used margin.
+                        use style::values::computed::Margin;
+                        let fixed = |value: &Margin| match value {
+                            Margin::LengthPercentage(length) => length.to_used_value(Au(0)),
+                            _ => Au(0),
+                        };
+                        let layout_style = fragment.style();
+                        let layout = layout_style.get_margin();
+                        let authored = style.get_margin();
+                        margins.left -= fixed(&layout.margin_left) - fixed(&authored.margin_left);
+                        margins.right -= fixed(&layout.margin_right) - fixed(&authored.margin_right);
+                    }
+                    margins
+                })
                 .unwrap_or_default()
         });
         let padding = LazyCell::new(|| {
