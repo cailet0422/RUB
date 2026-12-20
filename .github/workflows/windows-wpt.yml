@@ -1,4 +1,4 @@
-name: Compare the packaged Windows browser on Web Platform Tests
+name: Check Windows Chrome for Testing 159 on the pinned Web Platform Tests
 on:
   push:
     branches: [release/rub-stage]
@@ -18,9 +18,9 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        part: [cases, visual]
+        part: [cases, visual, script]
     env:
-      RUB_BINARY_SHA: "b63dcb241831971a88ad5fabc9e78fa07addfb66980f048518497fd4400704e9"
+      CFT_BINARY_SHA: "4b1329067f1aff5e187ddee67383f26281951f6435569cd5129659b7b429d521"
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -31,22 +31,20 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: "d0b75ec5b51b8019a0e91b2dd44a5cff8d25b7b4"
+          ref: "6d5acc121015094f55fcef5ff2a0930917df430b"
           path: source
           sparse-checkout: tests
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: rub-beta-windows
-          run-id: 50547820554
-          path: beta
-          github-token: ${{ github.token }}
-      - name: Verify the executable and the pinned test suite
+      - name: Verify Chrome for Testing and the pinned test runner
         shell: pwsh
         run: |
-          $expected = "b63dcb241831971a88ad5fabc9e78fa07addfb66980f048518497fd4400704e9"
-          if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong beta' }
-          if ((git -C source rev-parse HEAD) -ne "d0b75ec5b51b8019a0e91b2dd44a5cff8d25b7b4") { throw 'Wrong tests' }
+          if ((git -C source rev-parse HEAD) -ne "6d5acc121015094f55fcef5ff2a0930917df430b") { throw 'Wrong tests' }
+          curl.exe --proto '=https' --proto-redir '=https' -fsSL --retry 3 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip' -o chrome.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Chrome download failed' }
+          if ((Get-FileHash chrome.zip -Algorithm SHA256).Hash -ne '15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31') { throw 'Wrong archive' }
+          tar.exe -xf chrome.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Chrome extraction failed' }
+          if ((Get-FileHash chrome-win64/chrome.exe -Algorithm SHA256).Hash -ne $env:CFT_BINARY_SHA) { throw 'Wrong executable' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -77,7 +75,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rub-wpt-${{ matrix.part }}
+          name: cft159-wpt-${{ matrix.part }}
           path: |
             reports/*.json
             reports/*.zip

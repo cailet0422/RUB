@@ -116,10 +116,11 @@ def run(suites):
     assert plus or suites == ["cases"]
     store = Path(os.environ["RUNNER_TEMP"]) / "verified.sqlite"
     prepare(store.with_name("wpt.tar.gz"), store, plus)
-    exe = Path("beta/rub-beta.exe")
+    chrome = bool(os.environ.get("CFT_BINARY_SHA"))
+    exe = Path("chrome-win64/chrome.exe" if chrome else "beta/rub-beta.exe")
     with exe.open("rb") as stream:
         expected = hashlib.file_digest(stream, "sha256").hexdigest()
-    if expected != os.environ["RUB_BINARY_SHA"]:
+    if expected != os.environ["CFT_BINARY_SHA" if chrome else "RUB_BINARY_SHA"]:
         raise ValueError("Unexpected build")
 
     # Normalize the Windows window-closed message for the same interruption
@@ -140,6 +141,8 @@ def run(suites):
             sys.argv = ["run.py", str(exe), "--root", str(store), "--suite",
                         str(root / "wpt" / (name + ".txt")), "--json", str(report),
                         "--batch-size", "128", "--continue-on-error"]
+            if chrome:
+                sys.argv.append("--chromium")
             if name in ("cases", "extra-ref"):
                 captures = Path("pairs") / name
                 sys.argv.extend(["--save", str(captures)])
@@ -150,6 +153,9 @@ def run(suites):
                     raise
             data = json.loads(report.read_text(encoding="utf8"))
             assert data["complete"] and data["binarySha256"] == expected
+            assert data["engine"] == ("chromium" if chrome else "rub")
+            if chrome and "Chrome/159." not in data["window"]["userAgent"]:
+                raise ValueError("Wrong Chrome milestone")
             assert (len(data["cases"]), data["suiteSha256"]) == SUITES[name]
             assert data["wpt"] == REVISION and data["capture"] == "marked-pair-80ms-v4"
             print(name, data["summary"], flush=True)
