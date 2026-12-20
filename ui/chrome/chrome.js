@@ -455,9 +455,10 @@
     addrJustFocused = false;
     S.editing = false;
     S.omniTabId = 0;
+    S.omniSuggestion = null;
     const tab = activeTab();
     if (tab) addr.value = tab.url || "";
-    setTimeout(() => BRRR.send("omni_close"), 160);
+    setTimeout(() => { if (document.activeElement !== addr) BRRR.send("omni_close"); }, 160);
   });
   addr.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -474,12 +475,15 @@
     S.addrMenuOpen = true;
     BRRR.send("addr_menu", { x: e.clientX, y: e.clientY, value, sel });
   });
-  addr.addEventListener("input", () => {
+  function addressInput() {
     S.editing = true;
     S.omniTabId = 0;
+    S.omniSuggestion = null;
     BRRR.send("omni_input", { text: addr.value, rect: rectOf(omni) });
-  });
+  }
+  addr.addEventListener("input", addressInput);
   addr.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       BRRR.send("omni_key", { dir: e.key === "ArrowDown" ? "down" : "up" });
@@ -497,7 +501,7 @@
       if (!v) return;
       if (e.ctrlKey && !e.altKey && !/[\s.:/]/.test(v)) v = `https://www.${v}.com/`;
       BRRR.send("omni_close");
-      BRRR.send("navigate", { text: v, newtab: e.altKey });
+      BRRR.send("navigate", { text: v, newtab: e.altKey, search: v === S.omniSuggestion });
       S.editing = false;
       addr.blur();
     } else if (e.key === "Escape") {
@@ -722,6 +726,7 @@
   BRRR.on("pw_prompt", () => setTimeout(() => { const k = $("keybtn"); if (!k.classList.contains("hidden")) popup("pw_save", k, "right"); }, 60));
   BRRR.on("settings", () => {});
   BRRR.on("omni_sel", (d) => {
+    S.omniSuggestion = d.search ? d.value : null;
     if (typeof d === "string") { addr.value = d; S.omniTabId = 0; }
     else { addr.value = d.value || ""; S.omniTabId = d.tabId || 0; }
   });
@@ -757,17 +762,13 @@
       addr.value = next;
       const pos = ctx.start + txt.length;
       addr.setSelectionRange(pos, pos);
-      S.editing = true;
-      S.omniTabId = 0;
-      BRRR.send("omni_input", { text: next, rect: rectOf(omni) });
+      addressInput();
     } else if (d.action === "cut" || d.action === "delete") {
       const next = ctx.value.slice(0, ctx.start) + ctx.value.slice(ctx.end);
       addr.focus();
       addr.value = next;
       addr.setSelectionRange(ctx.start, ctx.start);
-      S.editing = true;
-      S.omniTabId = 0;
-      BRRR.send("omni_input", { text: next, rect: rectOf(omni) });
+      addressInput();
     }
   });
 

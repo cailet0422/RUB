@@ -19,8 +19,10 @@
     <div id="clock" class="clock hidden"></div>
     <form id="search" class="search">
       <button type="button" id="engine" class="engine"></button>
-      <input id="q" autocomplete="off" spellcheck="false" data-i18n-ph="nt_search_ph">
+      <input id="q" autocomplete="off" spellcheck="false" data-i18n-ph="nt_search_ph"
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions">
       <button type="submit" class="go"></button>
+      <div id="suggestions" class="suggestions hidden" role="listbox"></div>
     </form>
     <div id="engines" class="engines hidden"></div>
     <div id="ai" class="ai"></div>

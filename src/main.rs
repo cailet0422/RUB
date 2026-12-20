@@ -45,6 +45,7 @@ mod reg;
 #[cfg(windows)]
 mod setup;
 mod store;
+mod suggestions;
 mod taskman;
 #[cfg(windows)]
 mod tab_sleep;

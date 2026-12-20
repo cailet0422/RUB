@@ -8,7 +8,7 @@ use wry::WebView;
 
 use crate::app::{App, NEWTAB, is_web};
 use crate::hooks::{Src, WinKind, run};
-use crate::{extensions, protocol, util};
+use crate::{extensions, protocol, suggestions, util};
 
 fn s(m: &Value, k: &str) -> String {
     m.get(k).and_then(Value::as_str).unwrap_or("").to_string()
@@ -487,7 +487,11 @@ impl App {
                 ok
             }
             "navigate" => {
-                let text = s(m, "text");
+                let mut text = s(m, "text");
+                // A completion is a search term even when it looks like a domain.
+                if b(m, "search") {
+                    text = self.store.settings.search_url(&text);
+                }
                 match src {
                     Src::Tab(id) if !b(m, "newtab") => {
                         let url = self.resolve_input(&text);
@@ -775,6 +779,30 @@ impl App {
             }
 
             // ---------------------------------------------------- omnibox
+            "search_suggestions" => {
+                let Some((Src::Tab(id), rid)) = reply else { return Some(json!([])) };
+                let query = s(m, "text").trim().to_owned();
+                let settings = &self.store.settings;
+                if !self.is_search_page(id) || self.resolve_input(&query) != settings.search_url(&query) {
+                    return Some(json!([]));
+                }
+                let Some(url) = suggestions::endpoint(settings, &query, self.private_request(src)) else {
+                    return Some(json!([]));
+                };
+                let engine = settings.search_engine.clone();
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let list = suggestions::fetch(&url, &query);
+                    run(&proxy, move |app| {
+                        if app.is_search_page(id) {
+                            let current = &app.store.settings;
+                            let valid = current.search_suggest && current.search_engine == engine;
+                            app.respond(src, rid, if valid { json!(list) } else { json!([]) });
+                        }
+                    });
+                });
+                None
+            }
             "omni_input" => {
                 self.omni(&s(m, "text"), rect4(m));
                 ok
@@ -787,13 +815,16 @@ impl App {
                 ok
             }
             "omni_close" => {
-                if self.popup.kind == "omni" {
+                if self.popup.kind == "omni" && self.popup_win == self.cur_id() {
+                    SUGGEST_SEQ.store(0, std::sync::atomic::Ordering::Relaxed);
                     self.hide_popup();
                 }
                 ok
             }
             "omni_sel" => {
-                self.ui_send("omni_sel", json!({ "value": s(m, "value"), "tabId": u(m, "tabId") }));
+                self.ui_send("omni_sel", json!({
+                    "value": s(m, "value"), "tabId": u(m, "tabId"), "search": b(m, "search")
+                }));
                 ok
             }
             "omni_pick" => {
@@ -806,7 +837,11 @@ impl App {
                 }
                 let v = s(m, "value");
                 self.ui_send("omni_done", json!(v));
-                self.navigate_active(&v);
+                if b(m, "search") {
+                    self.navigate(self.active(), &self.store.settings.search_url(&v));
+                } else {
+                    self.navigate_active(&v);
+                }
                 ok
             }
 
@@ -1214,6 +1249,10 @@ impl App {
                     obj.remove("update_channel");
                     obj.remove("auto_update");
                 }
+                if self.popup.kind == "omni" && (patch.get("search_engine").is_some() || patch.get("search_suggest").is_some()) {
+                    SUGGEST_SEQ.store(0, std::sync::atomic::Ordering::Relaxed);
+                    self.hide_popup();
+                }
                 self.apply_settings(patch);
                 ok
             }
@@ -1495,9 +1534,17 @@ impl App {
         }
     }
 
+    fn is_search_page(&self, id: u64) -> bool {
+        self.tab(id).is_some_and(|tab| {
+            let page = tab.url.split(['?', '#']).next().unwrap_or_default();
+            page == NEWTAB || page.trim_end_matches('/') == protocol::ORIGIN
+        })
+    }
+
     fn omni(&mut self, text: &str, rect: [f64; 4]) {
         self.omni_seq += 1;
         let seq = self.omni_seq;
+        SUGGEST_SEQ.store(seq, std::sync::atomic::Ordering::Relaxed);
         let t = text.trim().to_string();
         if t.is_empty() {
             if self.popup.kind == "omni" {
@@ -1562,30 +1609,29 @@ impl App {
             "engine": self.store.settings.search_engine,
             "width": (rect[2] - rect[0]).max(320.0),
         });
-        if self.popup.visible && self.popup.kind == "omni" {
+        if self.popup.visible && self.popup.kind == "omni" && self.popup_win == self.cur_id() {
             self.popup.anchor = rect;
             self.update_popup("omni", data.clone());
         } else {
             self.open_popup("omni", data.clone(), rect, "left", true);
         }
-        if self.store.settings.search_suggest && is_search && t.chars().count() < 80 {
-            let engine = self.store.settings.search_engine.clone();
-            let lang = self.store.settings.language.clone();
+        if is_search && let Some(endpoint) = suggestions::endpoint(&self.store.settings, &t, private) {
             let p = self.proxy.clone();
-            let q = t.clone();
-            SUGGEST_SEQ.store(seq, std::sync::atomic::Ordering::Relaxed);
+            let popup_seq = self.popup.seq;
             std::thread::spawn(move || {
                 // Typing fast: only the last keystroke in a short burst asks the server.
-                std::thread::sleep(std::time::Duration::from_millis(70));
+                std::thread::sleep(std::time::Duration::from_millis(120));
                 if SUGGEST_SEQ.load(std::sync::atomic::Ordering::Relaxed) != seq {
                     return;
                 }
-                let list = fetch_suggest(&engine, &q, &lang);
+                let list = suggestions::fetch(&endpoint, &t);
                 if list.is_empty() {
                     return;
                 }
                 run(&p, move |app| {
-                    if app.omni_seq != seq || app.popup.kind != "omni" || !app.popup.visible {
+                    if app.omni_seq != seq || app.popup.seq != popup_seq || app.popup.kind != "omni"
+                        || !app.store.settings.search_suggest || data["engine"] != app.store.settings.search_engine
+                    {
                         return;
                     }
                     let mut d = data;
@@ -1594,43 +1640,8 @@ impl App {
                 });
             });
         }
-        let _ = is_web;
     }
 }
 
-/// Latest omnibox request that wants server suggestions.
+/// Invalidate the previous request even when the user clears the input or pastes a URL.
 static SUGGEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn fetch_suggest(engine: &str, q: &str, lang: &str) -> Vec<String> {
-    let e = util::url_encode(q);
-    let agent = util::agent();
-    let (url, naver) = match engine {
-        "naver" => (format!("https://ac.search.naver.com/nx/ac?q={e}&con=0&frm=nv&ans=2&r_format=json&r_enc=UTF-8&r_unicode=0&t_koreng=1&run=2&rev=4&q_enc=UTF-8&st=100"), true),
-        "duckduckgo" => (format!("https://duckduckgo.com/ac/?q={e}&type=list"), false),
-        "bing" => (format!("https://api.bing.com/osjson.aspx?query={e}"), false),
-        _ => (format!("https://suggestqueries.google.com/complete/search?client=firefox&hl={lang}&q={e}"), false),
-    };
-    let Ok(mut r) = agent.get(&url).call() else { return vec![] };
-    let Ok(bytes) = r.body_mut().with_config().limit(512 * 1024).read_to_vec() else { return vec![] };
-    let text = crate::docview::decode_text(&bytes);
-    let Ok(v) = serde_json::from_str::<Value>(&text) else { return vec![] };
-    let mut out = vec![];
-    if naver {
-        if let Some(arr) = v.pointer("/items/0").and_then(Value::as_array) {
-            for it in arr {
-                if let Some(s) = it.get(0).and_then(Value::as_str) {
-                    out.push(s.to_string());
-                }
-            }
-        }
-    } else if let Some(arr) = v.get(1).and_then(Value::as_array) {
-        for it in arr {
-            if let Some(s) = it.as_str() {
-                out.push(s.to_string());
-            }
-        }
-    }
-    out.retain(|s| s != q);
-    out.truncate(6);
-    out
-}

@@ -61,6 +61,9 @@
     $("engine").querySelector("span").textContent = settings.search_engine === "custom" ? "Custom" : e[1];
     $("engine").querySelector("img").onerror = function () { this.remove(); };
     document.querySelector(".go").innerHTML = ic("search", 18);
+    document.querySelector(".go").setAttribute("aria-label", t("o_search"));
+    $("q").setAttribute("aria-label", t("nt_search_ph"));
+    $("suggestions").setAttribute("aria-label", t("o_suggestions"));
 
     // AI shortcuts
     const ai = $("ai");
@@ -176,12 +179,89 @@
   });
 
   // ------------------------------------------------------------ search
+  const query = $("q"), suggestions = $("suggestions");
+  let timer, revision = 0, draft = "", selected = -1;
+
+  function dismissSuggestions(restore = false) {
+    clearTimeout(timer);
+    revision++;
+    if (restore && selected >= 0) query.value = draft;
+    selected = -1;
+    suggestions.replaceChildren();
+    suggestions.classList.add("hidden");
+    query.setAttribute("aria-expanded", "false");
+    query.removeAttribute("aria-activedescendant");
+  }
+
+  function search(text, suggested) {
+    dismissSuggestions();
+    if (text) BRRR.send("navigate", { text, search: suggested });
+  }
+
+  function suggest() {
+    dismissSuggestions();
+    draft = query.value;
+    const text = draft.trim();
+    if (!text || !settings.search_suggest) return;
+    const current = revision;
+    timer = setTimeout(async () => {
+      const words = await BRRR.call("search_suggestions", { text });
+      if (revision !== current || document.activeElement !== query || !words?.length) return;
+      words.forEach((word, i) => {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.tabIndex = -1;
+        row.id = "suggestion-" + i;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", "false");
+        row.innerHTML = ic("search", 17) + "<span></span>";
+        BRRR.paintSuggestion(row.lastElementChild, word, text);
+        row.onmousedown = (e) => e.preventDefault();
+        row.onclick = () => { query.value = word; search(word, true); };
+        suggestions.append(row);
+      });
+      suggestions.classList.remove("hidden");
+      query.setAttribute("aria-expanded", "true");
+    }, 120);
+  }
+
+  query.addEventListener("input", suggest);
+  query.addEventListener("focus", () => {
+    $("engines").classList.add("hidden");
+    suggest();
+  });
+  query.addEventListener("blur", () => dismissSuggestions(true));
+  query.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      dismissSuggestions(true);
+      return;
+    }
+    const rows = suggestions.children;
+    if (!rows.length || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    e.preventDefault();
+    if (selected >= 0) rows[selected].setAttribute("aria-selected", "false");
+    selected += e.key === "ArrowDown" ? 1 : -1;
+    if (selected >= rows.length) selected = -1;
+    if (selected < -1) selected = rows.length - 1;
+    const row = rows[selected];
+    query.value = row ? row.textContent : draft;
+    if (row) {
+      row.setAttribute("aria-selected", "true");
+      query.setAttribute("aria-activedescendant", row.id);
+      row.scrollIntoView({ block: "nearest" });
+    } else {
+      query.removeAttribute("aria-activedescendant");
+    }
+  });
+  document.querySelector(".go").onmousedown = (e) => e.preventDefault();
   $("search").addEventListener("submit", (e) => {
     e.preventDefault();
-    const v = $("q").value.trim();
-    if (v) BRRR.send("navigate", { text: v });
+    search(query.value.trim(), selected >= 0);
   });
   $("engine").onclick = () => {
+    dismissSuggestions(true);
     const box = $("engines");
     if (!box.classList.contains("hidden")) return box.classList.add("hidden");
     box.innerHTML = '<div class="menu"></div>';
@@ -469,6 +549,9 @@
 
   // ------------------------------------------------------------ boot
   function adopt(s) {
+    if (!s?.search_suggest || settings.search_engine !== s.search_engine || !s.newtab?.showSearch) {
+      dismissSuggestions(true);
+    }
     settings = s || {};
     BRRR.applySettings(settings);
     const nt = settings.newtab;

@@ -215,6 +215,18 @@
     settings: null,
     theme: "system",
     ic, esc, host, ICONS, THEMES, applyUi, themeValues,
+    paintSuggestion(label, word, query) {
+      // Emphasize the completion, keeping all provider text out of HTML.
+      const prefix = word.slice(0, query.length);
+      if (!query || prefix.toLowerCase() !== query.toLowerCase()) {
+        label.textContent = word;
+        return;
+      }
+      label.textContent = prefix;
+      const tail = document.createElement("strong");
+      tail.textContent = word.slice(prefix.length);
+      label.append(tail);
+    },
     color: { hexRgb, rgbHex, lum, mix, alpha, onColor },
     themeName(t) { return t.names[BRRR.lang === "en" ? 1 : BRRR.lang === "ja" ? 2 : 0]; },
     call(cmd, args = {}) {

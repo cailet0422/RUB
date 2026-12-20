@@ -9,11 +9,16 @@
   const P = (window.P = {
     seq: 0, kind: "", data: null, omniIdx: -1, bmStack: [],
     show(msg) {
-      const sameOmni = msg.kind === "omni" && P.kind === "omni";
+      // A late response may insert suggestions above a selected bookmark or tab.
+      const sameInput = msg.kind === "omni" && P.kind === "omni" && P.data.seq === msg.data.seq;
+      const selected = sameInput && omniItems()[P.omniIdx];
       P.seq = msg.seq;
       P.kind = msg.kind;
       P.data = msg.data || {};
-      if (!sameOmni) P.omniIdx = -1;
+      P.omniIdx = selected ? omniItems().findIndex((it) =>
+        it.kind === selected.kind && it.value === selected.value && it.tabId === selected.tabId
+      ) : -1;
+      if (P.omniIdx < 0 && P.kind === "omni" && P.data.items?.[0]?.type === "search") P.omniIdx = 0;
       if (msg.kind === "bm_folder" || msg.kind === "bm_overflow") P.bmStack = [P.data.node || { children: [] }];
       render();
     },
@@ -81,11 +86,17 @@
     omniMove(dir) {
       const items = omniItems();
       if (!items.length) return;
-      if (dir === "down") P.omniIdx = Math.min(items.length - 1, P.omniIdx + 1);
+      if (items[0].kind === "search") {
+        const step = dir === "down" ? 1 : -1;
+        P.omniIdx = (P.omniIdx + step + items.length) % items.length;
+      } else if (dir === "down") P.omniIdx = Math.min(items.length - 1, P.omniIdx + 1);
       else P.omniIdx = Math.max(-1, P.omniIdx - 1);
-      root.querySelectorAll(".omni .mi").forEach((el, i) => el.classList.toggle("sel", i === P.omniIdx));
+      root.querySelectorAll(".omni .mi").forEach((el, i) => {
+        el.classList.toggle("sel", i === P.omniIdx);
+        if (i === P.omniIdx) el.scrollIntoView({ block: "nearest" });
+      });
       const it = items[P.omniIdx];
-      BRRR.send("omni_sel", { value: it ? it.value : P.data.text, tabId: it ? (it.tabId || 0) : 0 });
+      BRRR.send("omni_sel", { value: it ? it.value : P.data.text, tabId: it?.tabId || 0, search: it?.kind === "suggest" });
     },
   });
 
@@ -1026,7 +1037,8 @@
       sub: i.type === "search" ? `${t("o_search")}` : i.url,
       value: i.type === "search" ? i.text : i.url,
     }));
-    (d.suggest || []).forEach((s) => out.push({ kind: "suggest", tabId: 0, main: s, sub: "", value: s }));
+    const suggestions = (d.suggest || []).map((s) => ({ kind: "suggest", tabId: 0, main: s, sub: "", value: s }));
+    out.splice(1, 0, ...suggestions);
     return out;
   }
   R.omni = (d) => {
@@ -1037,7 +1049,13 @@
       const row = mi(icon, "", {});
       const lbl = row.querySelector(".lbl");
       lbl.innerHTML = `<span class="main"></span><span class="sub"></span>`;
-      lbl.querySelector(".main").textContent = it.main;
+      const main = lbl.querySelector(".main");
+      if (it.kind === "suggest") {
+        row.classList.add("suggest");
+        BRRR.paintSuggestion(main, it.main, d.text);
+      } else {
+        main.textContent = it.main;
+      }
       lbl.querySelector(".sub").textContent = it.kind === "search" ? "— " + t("o_search") : it.kind === "url" ? "— " + t("o_go") : it.sub ? "— " + it.sub : "";
       if (it.kind === "tab") {
         const b = document.createElement("span");
@@ -1046,10 +1064,15 @@
         row.append(b);
       }
       if (i === P.omniIdx) row.classList.add("sel");
-      row.addEventListener("mousedown", (e) => { e.preventDefault(); BRRR.send("omni_pick", { value: it.value, tabId: it.tabId || 0 }); });
+      row.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        BRRR.send("omni_pick", { value: it.value, tabId: it.tabId || 0, search: it.kind === "suggest" });
+      });
       box.append(row);
     });
     root.append(box);
+    box.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
   };
 
   // ------------------------------------------------------------ toast

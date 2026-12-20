@@ -130,7 +130,10 @@ button.mi:disabled { opacity: .4; cursor: default; pointer-events: none; }
 .omni .mi .sub { color: var(--text-3); font-size: 12px; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; }
 .omni .mi .lbl { display: flex; align-items: baseline; }
 .omni .mi .main { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; }
+.omni .mi.suggest .main { max-width: 100%; }
+.omni .mi.suggest .sub { display: none; }
 .omni .mi.sel { background: var(--accent-soft); }
+.omni .mi.sel .ic { color: var(--accent); }
 
 .toast { display: flex; gap: 12px; padding: 12px 10px 12px 14px; align-items: flex-start; }
 .toast .ti { width: 32px; height: 32px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-2); display: flex; align-items: center; justify-content: center; flex: none; }

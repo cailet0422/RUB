@@ -39,6 +39,7 @@ window.I18N = {
     // omnibox
     o_search: "검색", o_go: "이동", info: "알림", cleared: "인터넷 사용 기록을 삭제했어요", ytdlp_missing: "yt-dlp가 설치되어 있지 않아요 (설정 › 동영상)",
     // newtab
+    o_suggestions: "추천 검색어",
     nt_search_ph: "검색어 또는 주소를 입력하세요", nt_customize: "시작 페이지 편집", nt_add: "추가", nt_add_site: "바로가기 추가",
     nt_presets: "추천 사이트", nt_custom: "직접 추가", nt_preset_search: "사이트 검색", nt_edit_site: "바로가기 편집",
     nt_title: "이름", nt_url: "주소 (URL)", nt_color: "버튼 색", nt_added: "추가됨", nt_bg: "배경", nt_bg_custom: "내 사진", nt_layout: "레이아웃",
@@ -345,6 +346,7 @@ window.I18N = {
     t_new: "New tab to the right", t_reload: "Reload", t_dup: "Duplicate", t_mute: "Mute tab", t_unmute: "Unmute tab", t_bookmark: "Bookmark tab",
     t_close: "Close tab", t_close_others: "Close other tabs", t_close_right: "Close tabs to the right", t_reopen: "Reopen closed tab",
     o_search: "Search", o_go: "Go to", info: "Info", cleared: "Browsing data cleared", ytdlp_missing: "yt-dlp is not installed (Settings › Video)",
+    o_suggestions: "Search suggestions",
     nt_search_ph: "Search or type a URL", nt_customize: "Customize", nt_add: "Add", nt_add_site: "Add shortcut",
     nt_presets: "Popular sites", nt_custom: "Custom", nt_preset_search: "Search sites", nt_edit_site: "Edit shortcut",
     nt_title: "Name", nt_url: "URL", nt_color: "Button color", nt_added: "Added", nt_bg: "Background", nt_bg_custom: "My photo", nt_layout: "Layout",
@@ -644,6 +646,7 @@ window.I18N = {
     t_new: "右に新しいタブ", t_reload: "再読み込み", t_dup: "複製", t_mute: "ミュート", t_unmute: "ミュート解除", t_bookmark: "ブックマークに追加",
     t_close: "タブを閉じる", t_close_others: "他のタブを閉じる", t_close_right: "右側のタブを閉じる", t_reopen: "閉じたタブを開く",
     o_search: "検索", o_go: "移動", info: "お知らせ", cleared: "閲覧データを削除しました", ytdlp_missing: "yt-dlpがインストールされていません (設定 › 動画)",
+    o_suggestions: "検索候補",
     nt_search_ph: "検索語またはURLを入力", nt_customize: "スタートページを編集", nt_add: "追加", nt_add_site: "ショートカットを追加",
     nt_presets: "おすすめ", nt_custom: "カスタム", nt_preset_search: "サイトを検索", nt_edit_site: "ショートカットを編集",
     nt_title: "名前", nt_url: "URL", nt_color: "ボタンの色", nt_added: "追加済み", nt_bg: "背景", nt_bg_custom: "マイ写真", nt_layout: "レイアウト",
