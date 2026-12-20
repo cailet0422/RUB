@@ -131,6 +131,10 @@ def close_main_window(job, engine):
         return True
 
     win32gui.EnumWindows(visit, None)
+    if engine in ("chrome.exe", "chromium.exe"):
+        # Chromium uses the same executable for its browser, network,
+        # GPU and renderer processes. Only the browser owns visible windows.
+        owners = {pid for _, _, pid in candidates}
     if len(owners) != 1 or not candidates:
         raise RuntimeError(f"Cannot identify {engine} window in this job")
     _, hwnd, pid = max(candidates)
@@ -139,9 +143,9 @@ def close_main_window(job, engine):
     try:
         win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
         if win32event.WaitForSingleObject(handle, 30000) != win32event.WAIT_OBJECT_0:
-            raise TimeoutError("RUB ignored WM_CLOSE")
+            raise TimeoutError(f"{engine} ignored WM_CLOSE")
         if code := win32process.GetExitCodeProcess(handle):
-            raise RuntimeError(f"RUB exited with code {code}")
+            raise RuntimeError(f"{engine} exited with code {code}")
     finally:
         handle.Close()
 
