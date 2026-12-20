@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use cssparser::{Parser, UnicodeRange};
 use dom_struct::dom_struct;
-use fonts::{FontFaceRuleInfo, ScriptFont};
+use fonts::{FontFaceRuleInfo, ScriptFont, stylesheet_face_distance};
 use js::context::JSContext;
 use js::rust::HandleObject;
 use layout_api::{QueryMsg, ReflowGoal};
@@ -30,7 +30,9 @@ use style::values::specified::font as specified_font;
 use style_traits::ParsingMode;
 use stylo_atoms::Atom;
 
-use crate::css::css::{parser_context_for_document, parser_context_for_worker};
+use crate::css::css::{
+    FontAttributes, parser_context_for_document, parser_context_for_worker, resolve_font_attributes,
+};
 use crate::dom::bindings::codegen::Bindings::FontFaceSetBinding::{
     FontFaceSetLoadStatus, FontFaceSetMethods,
 };
@@ -447,6 +449,7 @@ impl FontFaceSet {
         &self,
         global: &GlobalScope,
         target_family: &FamilyName,
+        attributes: &FontAttributes,
         sample_text: &str,
     ) -> Vec<DomRoot<FontFace>> {
         let mut matching_fonts = Vec::new();
@@ -454,6 +457,7 @@ impl FontFaceSet {
             return matching_fonts;
         }
 
+        let mut best = f32::INFINITY;
         for font in self.set_entries.borrow().iter() {
             // Stylesheet faces already have parsed descriptors. For a script
             // face use the same descriptor parser as FontFace.load().
@@ -479,15 +483,28 @@ impl FontFaceSet {
                 continue;
             }
 
+            // Step 6 selects the style before step 8 filters each face's
+            // character coverage. A missing glyph falls back to another
+            // family, never a worse variant of this one.
+            let distance = stylesheet_face_distance(
+                descriptors,
+                attributes.width,
+                attributes.style,
+                attributes.weight,
+            );
+            if distance > best {
+                continue;
+            }
+            if distance < best {
+                best = distance;
+                matching_fonts.clear();
+            }
             if descriptors.unicode_range.as_ref().is_some_and(|ranges| {
                 !any_character_in_any_unicode_range(sample_text, ranges)
             }) {
                 continue;
             }
 
-            // FIXME: Check other fields (weight, style, ...) here too. We need to investigate what other
-            // browsers are doing, because at this point the font isn't actually loaded yet,
-            // so the full descriptor is not available.
             matching_fonts.push(font.as_rooted());
         }
 
@@ -527,7 +544,12 @@ impl FontFaceSet {
                 continue; // Skip generic font faces
             };
 
-            matched_faces.extend_from_slice(&self.query_fonts(global, target_family, sample_text));
+            matched_faces.extend(self.query_fonts(
+                global,
+                target_family,
+                &parameters.attributes,
+                sample_text,
+            ));
         }
 
         // Step 9. Return matched font faces and the found faces flag.
@@ -767,7 +789,7 @@ impl Setlike for FontFaceSet {
 /// [`FontFaceSet::check`]: https://drafts.csswg.org/css-font-loading/#dom-fontfaceset-check
 struct FontQueryParameters {
     families: FontFamilyList,
-    // TODO: Store a font descriptor here once we actually use that for matching.
+    attributes: FontAttributes,
 }
 
 /// Returned from <https://drafts.csswg.org/css-font-loading/#find-the-matching-font-faces> to indicate failure.
@@ -814,8 +836,15 @@ impl FontQueryParameters {
             specified_font::FontFamily::System(role) => font_family = role.font_family().families,
         }
 
+        let attributes = resolve_font_attributes(
+            font_shorthand.font_weight,
+            font_shorthand.font_style,
+            font_shorthand.font_width,
+        )
+        .ok_or(FontQuerySyntaxError)?;
         Ok(Self {
             families: font_family,
+            attributes,
         })
     }
 }

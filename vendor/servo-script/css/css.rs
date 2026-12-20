@@ -10,6 +10,9 @@ use style::context::QuirksMode;
 use style::error_reporting::ParseErrorReporter;
 use style::parser::ParserContext;
 use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
+use style::values::computed::font::{FontStyle, FontWeight, FontWidth};
+use style::values::generics::font::FontStyle as GenericFontStyle;
+use style::values::specified::font as specified_font;
 use style_traits::ParsingMode;
 use url::Url;
 
@@ -106,4 +109,43 @@ pub(crate) fn parser_context_for_anonymous_content<'a>(
         None,
         /* attr_taint = */ Default::default(),
     )
+}
+
+/// Attributes used to choose among faces in the same font family.
+pub(crate) struct FontAttributes {
+    pub(crate) weight: FontWeight,
+    pub(crate) style: FontStyle,
+    pub(crate) width: FontWidth,
+}
+
+/// FontFaceSet and offscreen canvas queries resolve relative weights
+/// against the initial value because there is no element to inherit from.
+pub(crate) fn resolve_font_attributes(
+    weight: specified_font::FontWeight,
+    style: specified_font::FontStyle,
+    width: specified_font::FontWidth,
+) -> Option<FontAttributes> {
+    let weight = match weight {
+        specified_font::FontWeight::Absolute(value) => value.compute()?,
+        specified_font::FontWeight::Bolder => FontWeight::NORMAL.bolder(),
+        specified_font::FontWeight::Lighter => FontWeight::NORMAL.lighter(),
+        specified_font::FontWeight::System(_) => FontWeight::NORMAL,
+    };
+    let style = match style {
+        specified_font::FontStyle::Specified(GenericFontStyle::Oblique(angle)) => {
+            FontStyle::oblique(angle.degrees()?)
+        },
+        specified_font::FontStyle::Specified(GenericFontStyle::Italic) => FontStyle::ITALIC,
+        specified_font::FontStyle::System(_) => FontStyle::NORMAL,
+    };
+    let width = match width {
+        specified_font::FontWidth::Width(value) => FontWidth::from_percentage(value.0.resolve()?),
+        specified_font::FontWidth::Keyword(keyword) => keyword.compute(),
+        specified_font::FontWidth::System(_) => FontWidth::NORMAL,
+    };
+    Some(FontAttributes {
+        weight,
+        style,
+        width,
+    })
 }

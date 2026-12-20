@@ -61,7 +61,9 @@ use webrender_api::ImageKey;
 
 use crate::canvas_context::{CanvasContext, OffscreenRenderingContext, RenderingContext};
 use crate::conversions::Convert;
-use crate::css::css::{ANONYMOUS_CONTENT_URL_DATA, parser_context_for_anonymous_content};
+use crate::css::css::{
+    ANONYMOUS_CONTENT_URL_DATA, parser_context_for_anonymous_content, resolve_font_attributes,
+};
 use crate::dom::bindings::codegen::Bindings::CanvasRenderingContext2DBinding::{
     CanvasDirection, CanvasFillRule, CanvasImageSource, CanvasLineCap, CanvasLineJoin,
     CanvasTextAlign, CanvasTextBaseline, ImageDataMethods,
@@ -3180,31 +3182,14 @@ fn resolve_offscreen_font(base_url: ServoUrl, font: &str) -> Option<ServoArc<Fon
         font_generic,
     )?);
 
-    font.set_font_weight(match font_shorthand.font_weight {
-        specified_font::FontWeight::Absolute(w) => w.compute()?,
-        specified_font::FontWeight::Bolder => computed_font::FontWeight::NORMAL.bolder(),
-        specified_font::FontWeight::Lighter => computed_font::FontWeight::NORMAL.lighter(),
-        specified_font::FontWeight::System(_) => computed_font::FontWeight::NORMAL,
-    });
-
-    font.set_font_style(match font_shorthand.font_style {
-        specified_font::FontStyle::Specified(font_style) => match font_style {
-            style::values::generics::font::FontStyle::Oblique(angle) => {
-                computed_font::FontStyle::oblique(angle.degrees()?)
-            },
-            style::values::generics::font::FontStyle::Italic => computed_font::FontStyle::ITALIC,
-        },
-        specified_font::FontStyle::System(_) => computed_font::FontStyle::NORMAL,
-    });
-
-    font.set_font_width(match font_shorthand.font_width {
-        specified_font::FontWidth::Width(non_negative) => {
-            computed_font::FontWidth::from_percentage(non_negative.0.resolve()?)
-        },
-        specified_font::FontWidth::Keyword(font_width_keyword) => font_width_keyword.compute(),
-        specified_font::FontWidth::System(_) => computed_font::FontWidth::NORMAL,
-    });
-
+    let attributes = resolve_font_attributes(
+        font_shorthand.font_weight,
+        font_shorthand.font_style,
+        font_shorthand.font_width,
+    )?;
+    font.set_font_weight(attributes.weight);
+    font.set_font_style(attributes.style);
+    font.set_font_width(attributes.width);
     font.set_font_variant_caps(font_shorthand.font_variant_caps);
 
     Some(ServoArc::new(font))

@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FontFaceSet font selection by weight, slant, width and Unicode subsets</title>
+<body>
+<script>
+"use strict";
+// Original 600-unit square test glyph mapped to both X and 한.
+const src = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAygAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC8AAABgRQEaUGNtYXAAAAGcAAAAMwAAAEQAa9XmZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAh48mlF8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwMiJx7IEASClcjWFW+G/BwMCswHACTb0CAwMA2ZcFrAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRgMgDQHEILkFBgirsb8/49g/X/4f5XWMrBaMAAAANoMIAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const rows = [];
+const check = (name, ok, detail = "") => rows.push([name, ok ? 0 : 1, String(detail)]);
+async function run(name, variants, request, sample, wanted) {
+    const faces = variants.map(v => new FontFace(name, src, v));
+    const query = request + " 20px " + name;
+    try {
+        for (const f of faces) document.fonts.add(f);
+        check(name + " initially", document.fonts.check(query, sample) === !wanted.length);
+        const loaded = await document.fonts.load(query, sample);
+        const selection = loaded.map(f => faces.indexOf(f));
+        check(name + " load result", String(selection) === String(wanted), selection);
+        check(name + " ready", document.fonts.check(query, sample));
+        for (const [i, f] of faces.entries()) {
+            check(name + " face " + i,
+                f.status === (wanted.includes(i) ? "loaded" : "unloaded"), f.status);
+        }
+    } catch (error) {
+        check(name + " load", false, error);
+    } finally {
+        for (const f of faces) document.fonts.delete(f);
+    }
+}
+(async () => {
+    const italic = {style:"italic"};
+    const condensed = {stretch:"condensed"};
+    const bold = {weight:"700"};
+    const latin = {unicodeRange:"U+58"};
+    const korean = {unicodeRange:"U+D55C"};
+    const weights = (...values) => values.map(weight => ({weight:String(weight)}));
+    await run("Heavy", [{}, bold, italic], "bold", "X", [1]);
+    await run("ItalicFace", [{}, bold, italic], "italic 700", "한", [2]);
+    await run("Medium", weights(300, 500, 600), "400", "X", [1]);
+    await run("Book", weights(300, 400, 600), "500", "X", [1]);
+    await run("Demi", weights(300, 500, 700), "550", "X", [2]);
+    await run("RelativeHeavy", weights(100,400,700), "bolder", "X", [2]);
+    await run("RelativeLight", weights(100,400,700), "lighter", "X", [0]);
+    await run("Variable", weights("100 400","500 900"), "650", "X", [1]);
+    await run("WidthFirst", [{}, italic, condensed], "italic condensed", "X", [2]);
+    await run("Slant", [{}, italic, {style:"oblique 20deg"}], "oblique", "X", [2]);
+    await run("Subsets", [latin, korean, bold], "400", "X한", [0,1]);
+    await run("SingleSubset", [latin, korean, bold], "400", "한", [1]);
+    await run("FamilyFallback", [latin, {...korean,...bold}], "400", "한", []);
+    await run("BlankSample", [{}, bold], "700", "", []);
+    const rule = document.createElement("style");
+    rule.textContent = "@font-face {font-family: WebMix; font-weight: 700; src: " + src + "}" +
+        "@font-face {font-family: WebMix; font-style: italic; src: url(data:font/woff;base64,AA==)}";
+    document.head.append(rule);
+    const [cssHeavy, invalid] = Array.from(document.fonts);
+    const regular = new FontFace("WebMix", src);
+    document.fonts.add(regular);
+    try {
+        const selected = await document.fonts.load('bold 18px "webmix"', "한");
+        check("CSS and script share a family", selected.length === 1 && selected[0] === cssHeavy);
+        check("no regular request", regular.status === "unloaded", regular.status);
+        check("unused broken rule stays idle", invalid.status === "unloaded", invalid.status);
+        check("check by weight", document.fonts.check("700 18px WebMix") &&
+            !document.fonts.check("400 18px WebMix"));
+        regular.weight = "500";
+        const next = await document.fonts.load("500 18px WebMix", "X");
+        check("live descriptor update", next.length === 1 && next[0] === regular);
+        check("check by style", !document.fonts.check("italic 18px WebMix"));
+    } catch (e) {
+        check("mixed connected and script source", false, e);
+    } finally {
+        document.fonts.delete(regular);
+        rule.remove();
+    }
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+})();
+</script>
