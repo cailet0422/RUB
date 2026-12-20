@@ -11,6 +11,7 @@ mod fragment;
 mod fragment_tree;
 mod hoisted_shared_fragment;
 mod positioning_fragment;
+mod text_geometry;
 
 pub(crate) use base_fragment::*;
 pub(crate) use box_fragment::*;

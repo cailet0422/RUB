@@ -522,6 +522,39 @@ function verticalText(name) {
   }
 }
 
+function selectionPaint(name) {
+  let text = byId("selectionTest");
+  if (!text) {
+    text = document.createElement("div");
+    text.id = "selectionTest";
+    text.style.cssText = "left:770px;top:148px;font:40px/40px RUBBase;white-space:pre;" +
+      "color:transparent;unicode-bidi:bidi-override";
+    text.textContent = "AAA";
+    byId("board").appendChild(text);
+  }
+  const [mode, direction, from, to] = {
+    initial:["vertical-rl", "ltr", 0, 1],
+    narrow:["horizontal-tb", "ltr", 1, 2],
+    wide:["vertical-lr", "rtl", 0, 1],
+    zoom:["sideways-lr", "ltr", 1, 3],
+    reset:["horizontal-tb", "rtl", 1, 3]
+  }[name];
+  text.style.writingMode = mode;
+  text.style.direction = direction;
+  const range = document.createRange();
+  range.setStart(text.firstChild, from);
+  range.setEnd(text.firstChild, to);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+  const vertical = mode !== "horizontal-tb";
+  const reverse = direction === "rtl" || mode === "sideways-lr";
+  const start = 24 * (reverse ? 3 - to : from);
+  sample("axis.selection-" + name, [start, 24 * (to - from)], () => {
+    const rect = range.getBoundingClientRect(), root = text.getBoundingClientRect();
+    return vertical ? [rect.y - root.y, rect.height] : [rect.x - root.x, rect.width];
+  }, 1);
+}
+
 function perpendicularAnchors() {
   const parent = box("position:relative;display:flow-root;width:200px;height:100px",
     '<div style="width:20px;height:15px;margin:10px;anchor-name:--pin"></div>' +
@@ -1135,6 +1168,7 @@ async function stage(name) {
       gapRules(name, changed);
       gapLists(name, changed);
       verticalText(name);
+      selectionPaint(name);
       let columns = byId("wrapRules");
       if (!columns) {
         columns = document.createElement("div");
@@ -1179,6 +1213,12 @@ async function run() {
   sample("grid.areas", [52,34,100,40], () => metrics(byId("grid").lastElementChild));
   sample("clip.hit-test", false, () => byId("clip").contains(document.elementFromPoint(298,62)));
   sample("stack.hit-test", true, () => document.elementFromPoint(254,162) === byId("stack").firstChild);
+  if (location.hash === "#extended") {
+    // Give the document system focus before testing ::selection colors.
+    byId("phase").style.background = "#ad19e2";
+    await fetch("/results", {method:"POST",
+      body:JSON.stringify({stage:"focus", paint:"ad19e2"})});
+  }
   await stage("initial");
   for (const name of ["narrow","wide","zoom","reset"]) {
     // Window manager and page zoom notifications arrive independently of

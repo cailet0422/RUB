@@ -1544,8 +1544,6 @@ impl Fragment {
         );
     }
 
-    // TODO: This caret/text selection implementation currently does not account for vertical text
-    // and RTL text properly.
     fn build_display_list_for_text_selection(
         fragment: &TextFragment,
         builder: &mut DisplayListBuilder<'_>,
@@ -1580,58 +1578,30 @@ impl Fragment {
             return;
         }
 
-        let mut current_character_index = fragment.character_range_in_dom_node.start;
-        let mut current_advance = Au::zero();
-        let mut start_advance = None;
-        let mut end_advance = None;
-        for glyph_store in fragment.glyphs.iter() {
-            let glyph_store_character_count = glyph_store.character_count();
-            if current_character_index + glyph_store_character_count <
-                selection_character_range.start
-            {
-                current_advance += glyph_store.total_advance() +
-                    (fragment.justification_adjustment *
-                        glyph_store.total_word_separators() as i32);
-                current_character_index += glyph_store_character_count;
-                continue;
-            }
-
-            if current_character_index >= selection_character_range.end {
-                break;
-            }
-
-            for glyph in glyph_store.glyphs() {
-                if current_character_index >= selection_character_range.start {
-                    start_advance = start_advance.or(Some(current_advance));
-                }
-
-                current_character_index += glyph.character_count();
-                current_advance += glyph.advance();
-                if glyph.char_is_word_separator() {
-                    current_advance += fragment.justification_adjustment;
-                }
-
-                if current_character_index <= selection_character_range.end {
-                    end_advance = Some(current_advance);
-                }
-            }
+        let collapsed = selection_character_range.is_empty();
+        if collapsed && (!builder.frame_focused ||
+            !fragment.run_data.paints_caret.load(Ordering::Relaxed))
+        {
+            return;
         }
-
-        let start_x = start_advance.unwrap_or(current_advance);
-        let end_x = end_advance.unwrap_or(current_advance);
-
-        let fragment_rect = fragment.base.rect();
-        let fragment_origin =
-            (state.origin + fragment_rect.origin.to_vector()) + Vector2D::new(start_x, Au::zero());
-
         let parent_style = fragment.style();
-        if !selection_character_range.is_empty() {
-            let selection_rect = Rect::new(
-                Point2D::new(fragment_origin.x, line_box_rect.min_y()),
-                Size2D::new(end_x - start_x, line_box_rect.height()),
-            )
-            .to_webrender();
-
+        let mode = parent_style.writing_mode;
+        let mut rect = fragment
+            .rect_for_text_range(&selection_character_range, mode)
+            .translate(state.origin.to_vector());
+        if !collapsed {
+            // Extend the highlight across the line box on the block axis.
+            if mode.is_vertical() {
+                rect.origin.x = line_box_rect.min_x();
+                rect.size.width = line_box_rect.width();
+            } else {
+                rect.origin.y = line_box_rect.min_y();
+                rect.size.height = line_box_rect.height();
+            }
+            if rect.is_empty() {
+                return;
+            }
+            let selection_rect = rect.to_webrender();
             let unfocused_color = *UNFOCUSED_SELECTION_COLOR;
             let selected_style = fragment.selected_style();
             let selection_color = if builder.frame_focused {
@@ -1651,24 +1621,12 @@ impl Fragment {
             return;
         }
 
-        if !fragment.run_data.paints_caret.load(Ordering::Relaxed) {
-            return;
-        }
-
-        // Never paint a caret when the WebView does not have system focus. This matches
-        // the behavior of other browsers.
-        if !builder.frame_focused {
-            return;
-        }
-
-        let insertion_point_rect = Rect::new(
-            fragment_origin,
-            Size2D::new(
-                INSERTION_POINT_LOGICAL_WIDTH,
-                fragment.font_metrics.line_gap,
-            ),
-        )
-        .to_webrender();
+        rect.size = if mode.is_vertical() {
+            Size2D::new(fragment.font_metrics.line_gap, INSERTION_POINT_LOGICAL_WIDTH)
+        } else {
+            Size2D::new(INSERTION_POINT_LOGICAL_WIDTH, fragment.font_metrics.line_gap)
+        };
+        let insertion_point_rect = rect.to_webrender();
 
         let caret_color = match parent_style.get_caret_color().0 {
             ColorOrAuto::Color(ref caret_color) => parent_style.resolve_color(caret_color),

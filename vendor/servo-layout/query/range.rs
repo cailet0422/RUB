@@ -10,7 +10,6 @@ use std::ops::Range;
 use app_units::Au;
 use euclid::{Point2D, Rect};
 use icu_segmenter::GraphemeClusterSegmenter;
-use itertools::Either;
 use layout_api::{BoxAreaType, CSSPixelRectVec, LayoutNode};
 use paint_api::display_list::ScrollTree;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -76,55 +75,6 @@ fn text_bounds(
     RangeAny::new(from, to)
 }
 
-/// Distance from logical inline-start to the requested character boundary.
-/// Whole glyph stores use their cached metrics. The boundary store may
-/// contain ligatures and multiple glyphs for a single character.
-fn advance_to(fragment: &TextFragment, offset: Utf32CodeUnits, rtl: bool, extent: Au) -> Au {
-    let mut position = fragment.character_range_in_dom_node.start;
-    if offset <= position {
-        return Au(0);
-    }
-    if offset >= fragment.character_range_in_dom_node.end {
-        return extent;
-    }
-    let mut advance = Au(0);
-    let slices = fragment.glyphs.iter();
-    let slices = if rtl {
-        Either::Left(slices.rev())
-    } else {
-        Either::Right(slices)
-    };
-    for slice in slices {
-        let next = position + slice.character_count();
-        if next <= offset {
-            advance += slice.total_advance()
-                + fragment.justification_adjustment * slice.total_word_separators() as i32;
-            position = next;
-            continue;
-        }
-        let glyphs = slice.glyphs();
-        let glyphs = if rtl {
-            Either::Left(glyphs.rev())
-        } else {
-            Either::Right(glyphs)
-        };
-        for glyph in glyphs {
-            let count = glyph.character_count();
-            let mut width = glyph.advance();
-            if glyph.char_is_word_separator() {
-                width += fragment.justification_adjustment;
-            }
-            if position + count > offset {
-                let fraction = (offset - position).0 as f32 / count.0 as f32;
-                return advance + width.scale_by(fraction);
-            }
-            advance += width;
-            position += count;
-        }
-    }
-    advance
-}
-
 fn text_rect(
     fragment: &TextFragment,
     range: &Range<Utf32CodeUnits>,
@@ -139,28 +89,9 @@ fn text_rect(
     } else if range.start >= run.end || range.end <= run.start {
         return None;
     }
-    let mut rect = fragment.base.rect().translate(origin.to_vector());
-    if range.start > run.start || range.end < run.end {
-        let mode = fragment.style().writing_mode;
-        let vertical = mode.is_vertical();
-        let rtl = fragment.glyphs.first().is_some_and(|slice| slice.is_rtl());
-        let reverse = TextFragment::reverses_advance(mode, rtl);
-        let extent = if vertical {
-            rect.size.height
-        } else {
-            rect.size.width
-        };
-        let start = advance_to(fragment, range.start, rtl, extent);
-        let end = advance_to(fragment, range.end, rtl, extent);
-        let offset = if reverse { extent - end } else { start };
-        if vertical {
-            rect.origin.y += offset;
-            rect.size.height = end - start;
-        } else {
-            rect.origin.x += offset;
-            rect.size.width = end - start;
-        }
-    }
+    let rect = fragment
+        .rect_for_text_range(range, fragment.style().writing_mode)
+        .translate(origin.to_vector());
     transform_au_rectangle(rect, transform)
 }
 

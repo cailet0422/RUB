@@ -104,7 +104,10 @@ def inspect(browser, steps, report):
     def check(name, actual, expected, ok):
         cases.append(dict(id=name, actual=actual, expected=expected, ok=ok))
 
-    for name in ("initial", "narrow", "wide", "zoom", "reset", "done"):
+    stages = ("initial", "narrow", "wide", "zoom", "reset", "done")
+    if report["extended"]:
+        stages = ("focus", *stages)
+    for name in stages:
         try:
             result, resume = steps.get(timeout=30)
         except queue.Empty as exc:
@@ -115,6 +118,10 @@ def inspect(browser, steps, report):
                 raise RuntimeError(result)
             if name == "done":
                 break
+            if name == "focus":
+                _, left, top, sx, sy = capture(browser, result["paint"])
+                pointer(browser, left + round(550 * sx), top + round(100 * sy))
+                continue
             cases.extend(result["cases"])
             width, height, dpr = result["viewport"]
             image, left, top, sx, sy = capture(browser, result["paint"])
@@ -173,6 +180,12 @@ def inspect(browser, steps, report):
                     groups["gap-pattern-" + str(index)] = [
                         (498 + index * 84 + i * 16, 484, color) for i, color in enumerate(colors)]
                 if name != "narrow":
+                    colors = {"initial": [GREEN, BG, BG], "wide": [BG, BG, GREEN],
+                              "zoom": [GREEN, GREEN, BG], "reset": [GREEN, GREEN, BG]}
+                    groups["selection"] = [
+                        (770 + (12 + i * 24 if name == "reset" else 20),
+                         148 + (20 if name == "reset" else 12 + i * 24), color)
+                        for i, color in enumerate(colors[name])]
                     # The larger first glyph in "Ax" distinguishes the two
                     # rotations. Sample inside the ink and in the empty sides.
                     for i in range(4):

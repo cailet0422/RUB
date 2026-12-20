@@ -13,10 +13,12 @@ python3 -B tests/compat/layout/run.py target/release/rub --extended --json /tmp/
 ```
 
 The default suite has 130 checks. Pass `--extended` to either browser to
-include 288 more geometry, hit and mutation checks and 123 more screenshot checks.
+include 293 more geometry, hit and mutation checks and 127 more screenshot checks.
 The vertical text fixtures use a deliberately asymmetric face to test both
 rotation directions, mixed orientation, upright text and paragraph overrides.
-They check advance geometry and painted pixels independently.
+They check advance geometry and painted pixels independently. The adapter
+focuses the document before checking `::selection` so inactive window colors
+cannot hide incorrect highlights in RTL, sideways and vertical text.
 Multi-column checks cover column height, automatic and explicit wrap, overflow
 in the inline direction, writing modes, row decorations, dynamic resizing and
 splitting a single in-flow block into several clickable client rectangles.
