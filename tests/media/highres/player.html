@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' data:; connect-src 'self'">
-<title>RUB 10비트 동영상 검사</title>
+<title>RUB 10-bit video tests</title>
 <style>
   :root { color-scheme:dark; font:16px/1.5 system-ui,sans-serif; background:#111924; color:#f4f8ff }
   body { max-width:960px; margin:auto; padding:20px }
@@ -21,15 +21,15 @@
   .error { color:#ffb8ae }
   #note { font-size:14px }
 </style>
-<h1>RUB 10비트 동영상 검사</h1>
-<p>AV1, H.265와 H.266 샘플 여섯 개를 순서대로 재생합니다. 검사 중에는 이 탭을 열어 두세요.</p>
-<button type="button" id="start">검사 시작</button><span id="status" aria-live="polite">준비됨</span>
+<h1>RUB 10-bit video tests</h1>
+<p>Keep this tab open while six AV1, H.265, and H.266 samples play in sequence.</p>
+<button type="button" id="start">Run tests</button><span id="status" aria-live="polite">Ready</span>
 <main id="player"></main>
 <table>
-<thead><tr><th>샘플</th><th>재생</th><th>준비 시간</th><th>재생 시간</th><th>누락 / 전체</th></tr></thead>
+<thead><tr><th>Sample</th><th>Playback</th><th>Startup</th><th>Duration</th><th>Dropped / Total</th></tr></thead>
 <tbody id="rows"></tbody>
 </table>
-<p id="note">샘플 길이는 2초이며 1080p는 60프레임, 4K는 48프레임입니다. 재생 시간은 첫 재생부터 종료까지 걸린 시간입니다. 누락 수는 브라우저가 보고한 값으로 실제 화면 표시와 차이가 날 수 있습니다. 표시된 크기는 창에 맞춰 조정됩니다.</p>
+<p id="note">Each sample lasts 2 seconds, with 60 frames at 1080p or 48 at 4K. Duration runs from first playback to completion. Dropped frame counts come from the browser and may differ from what the display shows. Videos scale to fit the window.</p>
 <script>
 "use strict";
 const clips = /*CLIPS*/{};
@@ -42,7 +42,7 @@ async function play(file) {
   const id = file.split("-")[1].split(".")[0];
   const size = file.startsWith("3840") ? "4K" : "1080p";
   const name = size + " " + {av01:"AV1",hvc1:"H.265",vvc1:"H.266"}[id];
-  get("status").textContent = name + " 검사 중";
+  get("status").textContent = "Testing " + name;
   const video = document.createElement("video");
   video.playsInline = video.muted = true;
   get("player").replaceChildren(video);
@@ -91,10 +91,10 @@ async function play(file) {
     file.startsWith(result.w + "x" + result.h + "-");
   if (!success) item.className = "error";
   for (const cell of [
-      name, success ? "종료" : reason,
-      first ? result.started.toFixed(2) + "초" : "—",
-      first ? (result.elapsed - result.started).toFixed(2) + "초" : "—",
-      quality ? result.dropped + " / " + result.frames : "집계 없음"
+      name, success ? "Ended" : reason,
+      first ? result.started.toFixed(2) + " s" : "—",
+      first ? (result.elapsed - result.started).toFixed(2) + " s" : "—",
+      quality ? result.dropped + " / " + result.frames : "No data"
   ]) item.insertCell().textContent = cell;
   await post(result);
   video.pause();
@@ -108,7 +108,7 @@ async function start() {
   get("rows").replaceChildren();
   try {
     for (const file of Object.keys(clips)) await play(file);
-    get("status").textContent = "검사 완료";
+    get("status").textContent = "Tests complete";
     await post({phase:"done"});
   } catch(error) {
     get("status").textContent = String(error);

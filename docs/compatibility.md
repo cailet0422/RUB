@@ -1,47 +1,47 @@
-# RUB 베타의 웹페이지 호환성
+# Web compatibility in RUB Beta
 
-베타는 Windows와 Linux에서 수정한 Servo, Stylo, Taffy와 WebRender를 사용합니다. 실제로 페이지를 열어 DOM, 스타일, 입력, 클릭 위치와 화면을 검사합니다. 아래 표는 검사한 범위입니다. 복잡한 사이트는 브라우저에 따라 다르게 보이거나 작동할 수 있습니다.
+Beta uses customized versions of Servo, Stylo, Taffy, and WebRender on Windows and Linux. Tests open real pages and check the DOM, styles, input, click targets, and rendered output. The table describes test coverage. Complex sites may look or behave differently across browsers.
 
-| 분야 | 검사한 동작 | 알려진 제약 |
+| Area | What we tested | Known limitations |
 | --- | --- | --- |
-| [반응형 배치](../tests/compat/render/README.md) | 중첩 컨테이너와 크기 단위, 스크롤 상태, 앵커와 위치 대체, 다단 편집, 방향 자동 감지, 화면 밖 콘텐츠 | 크기와 위치가 서로 영향을 주는 문서는 재계산 횟수를 제한합니다. 중첩된 다단 나누기, 여러 앵커의 복잡한 의존 관계, 선택 영역과 배치의 상호작용에서 차이가 남습니다. |
-| [격자와 도형](../tests/compat/layout/README.md) | 서브그리드, 배율, 세로쓰기, 논리 방향, 곡선과 도형을 감싸는 텍스트 | 자동 크기의 직교 쓰기 방향은 일반 흐름의 블록을 중심으로 적용합니다. 복잡한 글자 결합, 이미지의 알파값을 이용한 줄바꿈 및 일부 교차 경로는 제한적입니다. |
-| [스크롤](../tests/compat/scroll/README.md) | 휠, 키보드, 스크립트, 스크롤 여백, 멈춤 위치와 레이아웃 변경 후 재정렬 | 스크롤 스냅 관련 신규 이벤트, 부드러운 이동, 여러 단으로 나뉜 대상에서 차이가 남습니다. |
-| [CSS 함수와 조건부 스타일](../tests/compat/layout/functions.html) | `@function` 선언과 호출, 매개변수 형식과 기본값, 지역 변수, `attr()`, `if()`, 선언 변경과 섀도 트리 | 호출 깊이와 치환 크기를 제한합니다. `calc-size()`와 `interpolate-size` 기반 크기 애니메이션은 지원하지 않습니다. |
-| [스타일시트](../tests/compat/scroll/README.md) | HTML·SVG의 스타일, 가져온 규칙과 미디어 조건, 문서와 섀도 트리 사이의 스타일시트 공유 | `part` 속성을 동적으로 바꾸거나 숨겨진 요소의 계산값을 조회할 때 일부 변경이 늦게 반영될 수 있습니다. |
-| 스타일 API | CSS Typed OM의 단위 변환, 수식, 변수, 2D·3D 변환과 행렬, 계산값·선언값 조회 | 일부 속성은 기본 CSSStyleValue로 반환합니다. 모든 속성과 CSS 색상 API를 지원하지는 않습니다. |
-| [구형 문서](../tests/compat/legacy/README.md)와 [DOM](../tests/compat/legacy_dom/README.md) | 표와 프레임, 한글 레거시 인코딩, 구식 본문 색, `document.all`, 이름 기반 요소·폼 조회와 동적 변경 | 복잡한 MathML 배치, 데이터 속성과 일부 자바스크립트 프로토타입 동작에 차이가 있습니다. ActiveX 같은 브라우저 전용 플러그인은 지원하지 않습니다. |
-| [그림](../tests/compat/images/README.md) | 8·10·12비트 AVIF, 반응형 이미지 선택, SVG 좌표와 경로, 문서 내 심벌 참조, CSS 마스크, 그림자 | SVG 안의 HTML, 텍스트의 정밀 경계와 외부 스타일 상속, 일부 CSS 변환이 적용된 좌표는 차이가 납니다. |
-| [애니메이션](../tests/compat/animations/README.md) | 키프레임, 재생과 취소, 시작 스타일, 배경 탭 전환 및 미디어 시간 | CSS 애니메이션 객체 조회, 고급 타임라인과 복합 합성 효과는 제한적입니다. |
-| [캔버스와 메모리](../tests/compat/efficiency/README.md) | 작은 영역 읽기·쓰기, 캔버스 전송, 변환된 클리핑, 빈 이미지, 동적 웹폰트와 탭 정리 | Float16 ImageData와 일부 크기 0인 SVG 입력은 미지원입니다. GPU마다 실제 속도와 메모리 사용량이 다릅니다. |
+| [Responsive layout](../tests/compat/render/README.md) | Nested containers and size units, scroll states, anchors and position fallbacks, multicolumn layout, automatic direction detection, and offscreen content | Recalculation is bounded when size and position depend on each other. Nested column breaks, complex anchor dependencies, and interactions between selection and layout can differ. |
+| [Grids and shapes](../tests/compat/layout/README.md) | Subgrid, zoom, vertical writing, logical directions, and text wrapping around curves and shapes | Automatic sizing in orthogonal writing modes mainly covers normal-flow blocks. Complex shaping, wrapping based on image alpha, and some intersecting paths have limited support. |
+| [Scrolling](../tests/compat/scroll/README.md) | Wheel, keyboard, scripts, scroll margins, snap positions, and realignment after layout changes | Differences remain in newer scroll snap events, smooth scrolling, and targets spanning multiple columns. |
+| [CSS functions and conditional styles](../tests/compat/layout/functions.html) | `@function` declarations and calls, parameter types and defaults, local variables, `attr()`, `if()`, declaration changes, and shadow trees | Call depth and substitution size are bounded. Size animations using `calc-size()` and `interpolate-size` are unsupported. |
+| [Stylesheets](../tests/compat/scroll/README.md) | HTML and SVG styles, imported rules and media conditions, and sharing sheets across documents and shadow trees | Dynamic `part` changes and computed values on hidden elements can lag behind updates. |
+| Style APIs | CSS Typed OM unit conversions, expressions, variables, 2D and 3D transforms and matrices, and computed and declared values | Some properties return a basic CSSStyleValue. Property coverage and CSS color API support are incomplete. |
+| [Legacy documents](../tests/compat/legacy/README.md) and [DOM](../tests/compat/legacy_dom/README.md) | Tables, frames, legacy Korean encodings, obsolete body colors, `document.all`, named access to elements and forms, and dynamic changes | Complex MathML layout, data attributes, and some JavaScript prototype behavior differ. Browser-specific plugins such as ActiveX are unsupported. |
+| [Images](../tests/compat/images/README.md) | 8-, 10-, and 12-bit AVIF, responsive image selection, SVG coordinates and paths, local symbol references, CSS masks, and shadows | Differences remain in HTML inside SVG, precise text bounds, external style inheritance, and coordinates under some CSS transforms. |
+| [Animation](../tests/compat/animations/README.md) | Keyframes, playback and cancellation, starting styles, switching background tabs, and media timing | Limited support for querying CSS animation objects, advanced timelines, and complex compositing effects. |
+| [Canvas and memory](../tests/compat/efficiency/README.md) | Small reads and writes, canvas transfers, transformed clipping, empty images, dynamic web fonts, and tab cleanup | Float16 ImageData and some zero-sized SVG inputs are unsupported. Performance and memory usage vary by GPU. |
 
-## Chrome과 비교한 결과
+## Comparison with Chrome
 
-[웹 표준 비교 기록](benchmarks/standards/README.md)에서 개발 빌드별 공통 스크립트 판정, 참조 화면 일치, 실행 오류와 누락을 확인할 수 있습니다. 같은 리비전의 WPT 목록을 사용하고 스크립트와 화면을 구분했습니다. 개별 기능의 수치로 전체 웹의 지원 수준을 예측하기는 어렵습니다.
+The [standards comparison log](benchmarks/standards/README.md) shows common script results, reference image matches, execution errors, and missing cases by development build. Both browsers use the same WPT revision. Script and visual scores are separate. Individual feature results cannot predict overall web compatibility.
 
-## 같은 실행 파일로 확인하기
+## Test the same executable
 
-저장소 루트에서 Linux용 실행 파일을 지정합니다. [Debian 13 의존성](../packaging/linux/dependencies.sh)의 테스트 도구가 필요합니다. 실행기는 각 검사를 독립된 Xvfb 화면과 임시 프로필에서 순서대로 실행합니다. 기존 프로필과 로그인 데이터는 사용하지 않습니다.
+From the repository root, specify the Linux binary. Install the test tools in the [Debian 13 dependencies](../packaging/linux/dependencies.sh). The runner executes each test in sequence on an isolated Xvfb display with a temporary profile. It leaves existing profiles and sign-in data untouched.
 
 ```bash
 python3 -B tests/compat/check.py target/release/rub --out /tmp/rub-core
 python3 -B tests/compat/check.py target/release/rub --full --out /tmp/rub-all
 ```
 
-첫 명령은 기본 회귀 검사입니다. 두 번째는 도형, 스크롤, 이미지, 애니메이션과 미디어 검사를 추가합니다. [Linux 빌드](../.github/workflows/linux.yml)는 두 번째 명령을 실행하고 각 검사 결과를 `rub-linux-rendering`에 보관합니다. FFmpeg에 AV1 인코더와 AVIF 출력 지원이 필요합니다. 결과 폴더의 `summary.json`에서 실행 파일 SHA-256과 모음별 통과·실패 수를 확인하세요. 구형 DOM 페이지에서는 스크립트 단언과 픽셀 비교 쌍을 각각 한 건으로 셉니다. 실행기 중단은 별도로 보고합니다.
+The first command runs baseline regressions. The second adds shapes, scrolling, images, animations, and media. The [Linux build](../.github/workflows/linux.yml) runs the second command and stores the results in `rub-linux-rendering`. FFmpeg needs an AV1 encoder and AVIF output support. See `summary.json` in the output directory for the binary SHA-256 hash and pass/fail counts by suite. Each legacy DOM script assertion or image comparison pair counts once. Runner interruptions appear separately.
 
-Windows에서는 별도 프로필과 Windows 작업 개체로 포터블을 실행합니다. 키보드와 마우스 입력은 GitHub Actions의 일회용 Windows 호스팅 실행기에서만 허용합니다. Python 3.12에 Pillow, psutil, pywin32를 설치하고 FFmpeg가 있는 경로에서 `python -B tests/compat/check.py rub-beta.exe --full --out reports`를 실행합니다. X11이나 Chromium 전용 옵션은 사용하지 않습니다. [Windows 빌드](../.github/workflows/windows.yml)는 같은 실행에서 생성한 실행 파일의 체크섬을 검증하고 이 검사를 자동으로 수행합니다. 캡처 화면이 창보다 작으면 호스팅 실행기의 해상도를 일시적으로 늘립니다. 종료 시 기본 해상도로 복원하고 각 검사 결과를 `rub-windows-rendering`에 보관합니다.
+On Windows, the portable build runs with a separate profile in a Windows Job Object. Keyboard and mouse input are allowed only on disposable GitHub Actions Windows-hosted runners. Install Pillow, psutil, and pywin32 for Python 3.12, put FFmpeg on PATH, and run `python -B tests/compat/check.py rub-beta.exe --full --out reports`. Omit X11 and Chromium-specific options. The [Windows build](../.github/workflows/windows.yml) checks the executable’s checksum from the same run and automatically runs these tests. If the captured screen is smaller than the window, the runner temporarily increases display resolution, restores it on exit, and saves results in `rub-windows-rendering`.
 
-### 글꼴과 쓰기 방향
+### Fonts and writing modes
 
-Linux에서는 확장 가능한 글꼴의 글자 너비를 소수점 단위로 계산한 뒤 줄을 배치합니다. 비트맵 글꼴과 굵기를 합성한 글꼴에는 기존 계산 방식을 적용합니다. Arial, Courier New, Times New Roman 등이 설치되어 있지 않으면 `fonts-liberation`에서 폭이 비슷한 글꼴을 찾아 사용합니다. 실제 글꼴과 안티앨리어싱에 따라 픽셀 차이가 남을 수 있습니다.
+On Linux, line layout uses fractional glyph widths for scalable fonts. Bitmap and synthetic bold fonts retain the previous calculation. When Arial, Courier New, Times New Roman, or similar fonts are missing, RUB uses metrically similar fonts from `fonts-liberation`. Font selection and antialiasing can still cause pixel differences.
 
-세로쓰기 블록의 자동 크기, 고정 크기 플렉스 컨테이너, 절대 위치 요소의 시작점과 정렬, 글자 크기가 0인 줄의 공백 처리를 검사합니다. 가로쓰기와 세로쓰기가 섞인 자동 크기 그리드 항목, 대체 요소와 폼 입력 등은 일부 경우 부모의 쓰기 방향을 따릅니다.
+Tests cover automatic sizing of vertical blocks, fixed-size flex containers, origins and alignment of absolutely positioned elements, and spaces on lines with zero font size. Auto-sized grid items mixing writing modes, replaced elements, and form inputs sometimes follow the parent’s writing mode.
 
-## 공개된 표준 테스트와 비교하기
+## Compare with public standards tests
 
-[Web Platform Tests 실행 방법](../tests/compat/wpt/README.md)에 고정 리비전, 대상 파일, 화면 크기와 판정 기준을 정리했습니다. 두 브라우저가 등록한 검사의 수가 다르면 공통으로 실행된 검사와 한쪽에만 등록된 검사를 따로 봅니다. 흰 화면, 시간 초과, 실행 오류도 구분합니다. 글꼴과 스크롤바에 따른 픽셀 오차가 있으므로 화면 일치와 스크립트 결과를 구분해서 해석하세요.
+The [Web Platform Tests guide](../tests/compat/wpt/README.md) lists the pinned revision, files, viewport, and scoring rules. If the browsers register different numbers of tests, compare shared cases and browser-specific registrations separately. Blank screens, timeouts, and execution errors have distinct categories. Fonts and scrollbars can change pixels, so interpret visual and script results separately.
 
-## 사이트에서 문제가 생길 때
+## Reporting a site problem
 
-주소, 재현 순서, 브라우저 버전, 운영체제와 가속 설정을 적고 개인정보를 가린 화면을 첨부하면 문제를 재현하는 데 도움이 됩니다. 영상과 WebGPU는 [기기 검사](device/README.md)에서 확인할 수 있습니다. 업무에 중요한 사이트가 제대로 작동하지 않으면 **설정 → 시스템 → 업데이트 채널 → 안정판**으로 전환할 수 있습니다. 엔진별로 사이트 저장소와 로그인 상태가 다릅니다.
+Include the URL, steps to reproduce, browser version, operating system, acceleration settings, and a screenshot with personal information removed. Run the [device tests](device/README.md) for video and WebGPU. If a critical site fails, choose **Settings → Updates & default browser → Update channel → Stable**. Engines keep separate site storage and sign-in state.

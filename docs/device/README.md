@@ -1,36 +1,36 @@
-# RUB 기기별 그래픽·동영상 검사
+# Check graphics and video support on your device
 
-[오프라인 검사 페이지](https://github.com/cailet0422/RUB/raw/refs/heads/rust-webview/docs/device/RUB-check.html)를 저장한 뒤 RUB 베타에서 Ctrl+O로 여세요. **검사 시작**을 누르고 다섯 행의 검사가 끝날 때까지 이 탭을 열어 둡니다. **결과 선택**을 누르고 Ctrl+C로 JSON 기록을 복사할 수 있습니다. 동영상과 검사 코드는 HTML 파일에 들어 있으며 검사 결과는 외부로 전송되지 않습니다.
+Save the [offline test page](https://github.com/cailet0422/RUB/raw/refs/heads/rust-webview/docs/device/RUB-check.html) and open it in RUB Beta with Ctrl+O. Click **Run tests** and keep the tab open until all five rows finish. Click **Select results** and press Ctrl+C to copy the JSON report. The HTML file contains the videos and test code. Results stay on your device.
 
-## 결과를 읽는 법
+## Reading the results
 
-| 항목 | 통과한 경우에 확인한 동작 |
+| Test | What a pass means |
 | --- | --- |
-| MP4 재생 | 음소거한 HTML 동영상이 160×96 해상도로 재생을 시작하고 끝까지 진행됨 |
-| 자동 디코딩 | WebCodecs로 한 프레임을 디코딩하고 프레임 크기와 첫 픽셀의 RGBA 값이 예상 범위에 들어옴 |
-| 하드웨어 요청 | RUB가 하드웨어로 분류한 디코더를 요청하고 같은 픽셀 검사를 통과함 |
-| 소프트웨어 요청 | 소프트웨어 디코더로 같은 픽셀 검사를 통과함 |
-| WebGL 2 | 빨간색으로 칠한 픽셀을 다시 읽어 색상 확인 |
-| WebGPU | WGSL 연산 결과 네 개가 7, 14, 21, 28과 일치 |
+| MP4 playback | A muted HTML video starts at 160 × 96 and plays to the end. |
+| Auto decode | WebCodecs decodes a frame. Its dimensions and the first pixel’s RGBA values fall within the expected ranges. |
+| Hardware request | A decoder RUB classifies as hardware passes the same pixel check. |
+| Software request | A software decoder passes the same pixel check. |
+| WebGL 2 | Reading back a pixel painted red confirms its color. |
+| WebGPU | The four WGSL results match 7, 14, 21, and 28. |
 
-AV1과 H.265는 8비트·10비트, H.266은 10비트 샘플을 사용합니다. 하드웨어 요청의 **후보 없음**은 이 프로필과 샘플에 사용할 디코더를 찾지 못했다는 뜻입니다. 일부 기기는 작은 해상도나 특정 프로필에서 가속을 제공하지 않습니다. 가속을 끈 상태라면 소프트웨어 경로만 사용합니다. 자동 재생과 자동 디코딩이 성공해도 소프트웨어가 처리했을 수 있습니다.
+The samples cover 8-bit and 10-bit AV1 and H.265, plus 10-bit H.266. **No match** under Hardware request means RUB found no suitable decoder for this profile and sample. Some devices lack acceleration at small resolutions or for particular profiles. Disabling acceleration forces software decoding. Playback and automatic decoding can both pass using software alone.
 
-JSON에서 `totalVideoFrames`는 처리된 전체 프레임 수이며 `droppedVideoFrames`는 그중 재생 과정에서 누락된 수입니다. 디코더와 영상 필터, 출력 단계에서 확인한 수치를 합산합니다. 실제 모니터에 표시된 프레임 수와 차이가 날 수 있습니다.
+In the JSON report, `totalVideoFrames` counts all processed frames and `droppedVideoFrames` counts those dropped during playback. These totals combine decoder, video filter, and output statistics and can differ from what the monitor displayed.
 
-가속 사용 여부는 각 단계에서 따로 확인하세요. 일반 창에서 확인할 영상을 재생하고 `rub://about`의 **설치된 디코더**를 다시 열면 마지막 HTML 동영상 또는 MSE 디코더와 픽셀 형식을 볼 수 있습니다. WebCodecs의 디코더 목록은 포함되지 않습니다. 운영체제의 GPU 사용률, 긴 영상의 안정성이나 4K 처리량은 이 검사로 측정하지 않습니다.
+Check acceleration separately at each stage. Play the video in a regular window, then reopen **Installed decoders** at `rub://about` to see the most recent HTML video or MSE decoder and pixel format. The list excludes WebCodecs decoders. This test does not measure system GPU utilization, long-term playback stability, or 4K throughput.
 
-## WebGPU 검사
+## Testing WebGPU
 
-RUB 베타는 WebGPU 장치를 사이트의 도메인별로 관리합니다. 로컬 파일에서는 어댑터를 찾을 수 없으므로 주소창에 `rub://about`을 입력한 뒤 **연산 테스트**를 누르세요. ‘대체 어댑터’로 나온 계산은 소프트웨어 경로일 수 있습니다.
+RUB Beta manages WebGPU devices by site domain. Local files cannot find an adapter, so open `rub://about` and click **Test compute**. A fallback adapter may run the computation in software.
 
-한 화면에서 모두 검사하려면 Python 3.9 이상이 있는 PC에서 이 폴더의 `serve.py`와 `RUB-check.html`을 같은 위치에 놓고 다음 명령을 실행하세요.
+To run all tests on one page, put `serve.py` and `RUB-check.html` in the same folder on a computer with Python 3.9 or later. Run the following command there.
 
 ```sh
 python serve.py
 ```
 
-명령창에 출력된 `http://127.0.0.1:포트번호/`를 RUB 베타에서 열고 검사합니다. **결과 저장**으로 JSON 파일을 내려받을 수 있습니다. 다 쓰면 명령창에서 Ctrl+C로 종료하세요. 이 도구는 루프백 주소에만 연결하며 검사 페이지 하나만 제공합니다. 다른 폴더와 결과 파일을 읽지 않습니다.
+Open the address printed in the terminal (`http://127.0.0.1:<port>/`) in RUB Beta and run the tests. Choose **Save results** to download the JSON file. Press Ctrl+C in the terminal to stop the server. It listens only on the loopback address, serves just the test page, and never reads other folders or result files.
 
-## 검사 코드와 샘플 갱신
+## Updating the tests and samples
 
-원본은 [영상 샘플](../../tests/media/generate.sh), [구성 정보와 프레임 추출 코드](../../tests/media/records.py), [브라우저 내장 그래픽 검사](../../ui/shared/web-platform.js)입니다. 저장소 루트에서 `python3 -B docs/device/refresh.py`로 HTML의 내장 데이터를 갱신하고, `python3 -B docs/device/refresh.py --check`로 일치 여부를 확인합니다. 전체 재생 범위는 [미디어 안내](../media.md)를 참고하세요.
+The page uses the [video samples](../../tests/media/generate.sh), [configuration and frame extraction code](../../tests/media/records.py), and [built-in graphics tests](../../ui/shared/web-platform.js). From the repository root, run `python3 -B docs/device/refresh.py` to refresh the embedded data and `python3 -B docs/device/refresh.py --check` to verify it. See the [media guide](../media.md) for full playback coverage.

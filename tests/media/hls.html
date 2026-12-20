@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <meta charset="utf-8">
 <title>RUB HLS RUNNING</title>
 <style>
@@ -10,7 +10,7 @@
   .pass { color: #096b43 }
   .fail { color: #ae2020 }
 </style>
-<h1>HLS 재생과 요청 범위 검사</h1>
+<h1>HLS playback and range request tests</h1>
 <div id="screen"></div>
 <ul aria-live="polite"></ul>
 <script>
@@ -59,40 +59,40 @@ function check(id, label, expected) {
 (async () => {
   const tests = [];
   for (const args of [
-    ["ts", "MPEG-TS 세그먼트", true],
-    ["master", "마스터 목록과 분할 MP4 세그먼트", true],
-    ["range-ts", "MPEG-TS 구간과 연속 오프셋", true],
-    ["range-mp4", "분할 MP4의 초기화 정보와 영상 구간", true],
-    ["range-full", "전체 응답에서 요청한 구간만 재생", true],
-    ["no-offset", "첫 구간의 오프셋 누락", false],
-    ["other-file", "다른 파일의 오프셋 이어쓰기 차단", false],
-    ["too-big", "16 MiB 초과 구간 차단", false],
-    ["overflow", "파일 위치 범위 초과", false],
-    ["bad-map", "초기화 정보의 오프셋 누락", false],
-    ["cross-range", "다른 출처의 구간 요청 차단", false],
-    ["policy-range", "구간 요청의 미디어 보안 정책 적용", false],
-    ["shifted", "응답 구간 불일치", false],
-    ["bad-total", "응답의 전체 길이 오류", false],
-    ["duplicate", "응답 구간 중복", false],
-    ["short", "잘린 응답 거부", false],
-    ["no-size", "길이 없는 구간 응답 거부", false],
-    ["short-full", "요청보다 짧은 전체 응답 거부", false],
-    ["redirect-map", "초기화 구간 리디렉션 차단", false],
-    ["wrong-map", "초기화 구간 오류", false],
-    ["cross", "다른 출처 세그먼트 차단", false],
-    ["redirect", "다른 출처 리디렉션 차단", false],
-    ["policy", "페이지의 미디어 보안 정책 적용", false],
-    ["encrypted", "암호화 목록 거부", false],
-    ["live", "끝이 없는 목록 거부", false],
-    ["cancel", "재생 중지와 요청 취소", true]
+    ["ts", "MPEG-TS segments", true],
+    ["master", "Master playlist and fragmented MP4 segments", true],
+    ["range-ts", "MPEG-TS byte ranges and consecutive offsets", true],
+    ["range-mp4", "Initialization and media ranges in fragmented MP4", true],
+    ["range-full", "Play only the requested range from a full response", true],
+    ["no-offset", "Missing offset for the first range", false],
+    ["other-file", "Block offset reuse across files", false],
+    ["too-big", "Block ranges larger than 16 MiB", false],
+    ["overflow", "File position overflow", false],
+    ["bad-map", "Missing initialization offset", false],
+    ["cross-range", "Block cross-origin range requests", false],
+    ["policy-range", "Enforce the media policy on range requests", false],
+    ["shifted", "Mismatched response range", false],
+    ["bad-total", "Incorrect total length in the response", false],
+    ["duplicate", "Duplicate response range", false],
+    ["short", "Reject truncated responses", false],
+    ["no-size", "Reject range responses without a length", false],
+    ["short-full", "Reject full responses shorter than the requested range", false],
+    ["redirect-map", "Block redirects for initialization ranges", false],
+    ["wrong-map", "Invalid initialization range", false],
+    ["cross", "Block cross-origin segments", false],
+    ["redirect", "Block cross-origin redirects", false],
+    ["policy", "Enforce the page's media policy", false],
+    ["encrypted", "Reject encrypted playlists", false],
+    ["live", "Reject playlists without an end marker", false],
+    ["cancel", "Stop playback and cancel requests", true]
   ]) tests.push(await check(...args));
   const body = await (await fetch("/ok/master.m3u8")).text();
-  tests.push(result("일반 fetch에서 원본 목록 유지", body.startsWith("#EXTM3U")));
+  tests.push(result("Preserve the original playlist in a regular fetch", body.startsWith("#EXTM3U")));
   await new Promise(resolve => setTimeout(resolve, 1500));
   const status = tests.every(Boolean) ? "pass" : "fail";
   const failed = Array.from(document.querySelectorAll(".fail"), item => item.textContent);
   const reply = await fetch("/" + status, {method:"POST", body:failed.join(", ")});
-  const ok = result("서버의 요청 경로와 쿠키 검사", reply.ok);
+  const ok = result("Verify request paths and cookies on the server", reply.ok);
   document.title = "RUB HLS " + (ok && status === "pass" ? "PASS" : "FAIL");
 })().catch(() => { document.title = "RUB HLS FAIL"; });
 </script>

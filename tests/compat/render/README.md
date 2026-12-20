@@ -1,17 +1,17 @@
-# 반응형 페이지와 CSSOM 회귀 검사
+# Responsive layout and CSSOM regression tests
 
-[로컬 실행 환경](../wpt/README.md)을 준비하고 RUB 저장소 루트에서 실행합니다. 검사는 임시 프로필과 Xvfb를 사용합니다. `--bench`를 생략하면 정확성만 검사합니다.
+Prepare the [local environment](../wpt/README.md) and run from the RUB repository root. Tests use a temporary profile and Xvfb. Omit `--bench` to test correctness only.
 
 ```bash
 python3 -B tests/compat/render/run.py target/release/rub --json /tmp/render.json --bench
 python3 -B tests/compat/render/run.py /usr/bin/chromium --chromium --json /tmp/render-chromium.json
 ```
 
-`index.html`은 실제 페이지가 사용하는 DOM/CSSOM에서 값을 읽고 클릭 지점과 요소의 기하 정보를 확인합니다. 예외 및 실제 값과 기대값의 차이는 검사별로 JSON에 남깁니다. 실패가 있으면 실행기가 1을 반환합니다. 두 브라우저에서 동일한 기대값을 사용합니다. 특정 브라우저에서의 성공 자체가 규격의 판정 기준이 되지는 않습니다.
+`index.html` reads the page’s DOM and CSSOM, checks hit targets and element geometry, and records exceptions and expected versus actual values per test in JSON. Failures return exit code 1. Both browsers use identical expectations. Passing in one browser alone cannot establish standards compliance.
 
-- 뷰포트와 컨테이너 크기 변경, 이름·중첩·조건에 따른 스타일과 스크롤 상태를 확인합니다.
-- 화면에서 멀어지거나 다시 보이는 영역의 임시 크기, 저장된 실제 크기, 이벤트, 스크립트의 크기 요청, 화면에 보이지 않는 자식의 클릭 차단을 확인합니다.
-- CSS Typed OM으로 수식과 좌표 변환을 만들고 선언한 스타일, 계산된 스타일, 실제 화면 크기를 대조합니다. 단위와 타입이 맞지 않는 입력, CSS 사용자 속성과 순환 참조도 포함합니다.
-- 열 나누기, 양방향 텍스트, 소스에 삽입된 요소, 앵커 배치와 위치 대체 규칙을 검사합니다.
+- Resize the viewport and containers. Check styles and scroll states under different names, nesting, and conditions.
+- Check placeholder sizes, remembered intrinsic sizes, events, scripted size requests, and suppression of clicks on hidden children as regions move offscreen and back.
+- Build expressions and transforms with CSS Typed OM. Compare declared styles, computed styles, and rendered dimensions. Cover incompatible units and types, custom properties, and circular references.
+- Check column breaks, bidirectional text, inserted elements, anchor positioning, and position fallbacks.
 
-성능 측정은 320개 기사 카드가 있는 페이지에서 여러 차례 스타일을 바꾸고 레이아웃을 읽습니다. 결과에는 각 작업의 시간 표본과 중앙값, 계산에 사용한 치수의 합이 들어갑니다. 비교할 때 같은 실행 환경을 사용하고 합과 정확성 검사부터 확인하세요. 디버그 빌드와 배포 빌드는 별도로 측정하고 컴파일과 병행한 시간을 대표값으로 삼지 않습니다.
+The benchmark repeatedly changes styles and reads layout on a page with 320 article cards. Results include per-operation timings, medians, and sums of measured dimensions. Use identical environments and check sums and correctness first. Measure debug and release builds separately and exclude runs that overlap compilation.

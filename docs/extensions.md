@@ -1,43 +1,43 @@
-# Servo 버전의 확장앱
+# Extensions in the Servo build
 
-RUB는 Manifest V2와 V3의 일부 기능을 지원합니다. 설치 전에 권한과 출처를 확인하세요. **패키지의 배포자 서명은 검증하지 않습니다.** 브라우저 제어, 백그라운드 실행이나 전체 사이트 접근을 요구하는 확장앱은 정상적으로 작동하지 않을 수 있습니다.
+RUB supports parts of Manifest V2 and V3. Check the source and permissions before installing. **RUB does not verify the publisher’s signature on the package.** Extensions that require browser control, background execution, or access to every site may not work as expected.
 
-## 설치와 권한
+## Installation and permissions
 
-- `rub://extensions`에서 스토어 주소나 ID, 로컬 CRX·XPI·ZIP 파일 또는 압축을 푼 폴더를 선택합니다. Chrome Web Store와 Firefox Add-ons 가져오기는 각 스토어의 다운로드 정책에 따라 실패할 수 있습니다.
-- RUB가 별도 폴더로 복사한 파일을 검사합니다. 권한 창에는 이름과 버전, 출처, RUB가 생성한 ID, 새 탭 교체 여부, 확장 저장소 사용 여부와 허용 대상 사이트가 표시됩니다. 표시된 웹사이트에서 페이지 내용을 읽고 바꾸는 코드를 실행할 수 있습니다. 사이트마다 모든 포트에 적용될 수 있습니다.
-- 취소에 기본 초점이 있습니다. Tab을 누른 뒤 Enter 또는 스페이스로 허용할 수 있습니다. Esc를 누르거나 탭을 바꾸면 열린 승인 창은 닫힙니다. 승인은 해당 요청과 문서에만 적용됩니다.
-- 승인된 파일 목록과 각 파일의 SHA-256 해시는 프로필의 `extension-permissions`에 별도로 보관합니다. 실행하거나 제공하려는 파일의 내용이 바뀌면 해당 파일을 사용하지 않습니다. 이 검사는 파일 변경을 감지합니다. 게시자의 신원이나 패키지 자체의 안전성을 보증하지 않습니다.
-- 확장앱을 끄면 관련 팝업과 설정 문서를 닫고 승인을 삭제합니다. 재활성화와 이전 프로필에서 가져온 확장앱에는 승인이 필요합니다. 웹페이지에서 이미 실행된 코드를 제거하려면 그 페이지를 새로고침하세요. 시크릿 창에서는 설치와 실행이 모두 비활성화됩니다.
+- At `rub://extensions`, specify a store URL or ID, a local CRX, XPI, or ZIP file, or an unpacked folder. Chrome Web Store and Firefox Add-ons imports depend on each store’s download policy.
+- RUB checks files after copying them to a separate folder. The permission prompt shows the name, version, source, RUB-generated ID, new tab override, extension storage use, and requested sites. The extension can run code that reads and changes page content on those sites, potentially on every port.
+- **Cancel** has initial focus. Press Tab and then Enter or Space to allow. Pressing Esc or switching tabs closes the prompt. Approval applies only to the current request and document.
+- RUB saves the approved file list and SHA-256 hashes separately in `extension-permissions` in the profile. It refuses to run or serve a file if its contents change. These checks detect modifications. They cannot establish publisher identity or package safety.
+- Disabling an extension closes its popups and options pages and revokes approval. Re-enabling it or importing it from an older profile requires approval. Reload affected pages to remove code that already ran. Incognito windows disable installation and execution.
 
-## 안정판과 베타 사이의 이동
+## Switching between Stable and Beta
 
-베타를 처음 실행하면 안정판에 등록된 확장앱 파일을 `extensions-servo/`에 복사합니다. 새 ID와 도구 모음 고정 순서는 `extensions-servo.json`에 따로 기록합니다. **가져온 확장앱은 모두 꺼져 있습니다.** `rub://extensions`에서 사용하려는 확장앱을 켜고 권한을 확인하세요. WebView2에 저장한 확장앱 내부 설정과 데이터는 가져오지 않습니다.
+On first launch, Beta copies registered Stable extensions to `extensions-servo/` and records new IDs and toolbar pin order separately in `extensions-servo.json`. **All imported extensions start disabled.** Enable the ones you want at `rub://extensions` and review their permissions. Extension settings and data stored in WebView2 stay in Stable.
 
-채널을 바꾸면 이전 채널의 확장앱 화면을 표시하던 탭은 `rub://extensions`로 열립니다. 이후 두 채널의 확장앱 목록은 동기화되지 않습니다. 베타에서 설치하거나 끄고 제거해도 안정판의 `extensions.json`, `extensions/`, 활성 상태와 고정 순서는 유지됩니다. 안정판으로 돌아가도 베타에만 설치한 확장앱을 자동으로 추가하지 않습니다.
+When switching channels, tabs that displayed the previous channel’s extension pages open `rub://extensions`. After the initial import, the two lists remain independent. Installing, disabling, or removing extensions in Beta leaves Stable’s `extensions.json`, `extensions/`, activation states, and pin order unchanged. Returning to Stable does not add Beta-only extensions.
 
-최초 복사는 등록 항목 256개, 파일과 폴더 합계 16,384개, 256 MiB 이내입니다. 패키지 하나의 한도는 파일과 폴더 합계 8,192개, 192 MiB이며 파일당 최대 48 MiB입니다. 경로가 잘못됐거나 링크가 포함된 패키지, 한도를 넘은 패키지는 건너뜁니다. 누락된 확장앱은 원본을 확인한 뒤 베타에서 개별 설치할 수 있습니다.
+Initial import allows up to 256 registered entries, 16,384 files and folders combined, and 256 MiB. Each package can contain up to 8,192 files and folders totaling 192 MiB, with a 48 MiB limit per file. RUB skips packages with invalid paths, links, or excessive sizes or counts. Check the source before installing any missing extension separately in Beta.
 
-## 지원 범위
+## Supported features
 
-| 기능 | 동작 |
+| Feature | Behavior |
 | --- | --- |
-| 도구 모음 | 고정한 확장앱의 `action`, `browser_action`, `page_action`에 지정된 `default_popup`을 엽니다. |
-| 옵션과 새 탭 | `options_ui.page`, `options_page`, `chrome_url_overrides.newtab`에 지정된 패키지 안의 HTML을 엽니다. 새 탭에는 가장 최근에 설치된 활성 확장앱이 우선합니다. |
-| 확장 페이지 | 설치마다 별도의 출처가 있습니다. 리소스는 패키지 안에 두고 JS는 외부 파일로 분리해야 합니다. 네트워크 요청, 임의 파일 열기, 브라우저 명령, 백그라운드 서비스 워커를 제공하지 않습니다. |
-| 기본 API | 해당 확장 페이지의 최상위 문서에서 `chrome`과 `browser`를 제공합니다. `runtime.id`, `getURL`, `getManifest`, `openOptionsPage`, `extension.getURL`, `i18n.getMessage`, `getUILanguage`가 포함됩니다. `openOptionsPage`는 현재 확장 화면에서 옵션을 엽니다. |
-| 저장소 | `storage` 권한을 선언하면 확장의 출처별 웹 저장소를 사용해 `storage.local`을 제공합니다. JSON 기준 1 MiB 한도이며 Promise와 콜백, `get`, `set`, `remove`, `clear`, `getBytesInUse`, `getKeys`, `storage.onChanged`를 지원합니다. 기기 간 동기화는 지원하지 않습니다. |
-| 사이트별 스크립트 | 최상위 일반 HTTP(S) 문서에서만 `content_scripts`를 적용합니다. 경로와 쿼리에 `matches`, `exclude_matches`를 검사합니다. 해당 페이지의 JS 환경에서 실행되며 페이지의 보안 정책에 따라 차단될 수 있습니다. 확장 전용 API와 저장소는 웹페이지에 제공하지 않습니다. |
+| Toolbar | Opens the `default_popup` specified by a pinned extension’s `action`, `browser_action`, or `page_action`. |
+| Options and new tabs | Opens packaged HTML specified by `options_ui.page`, `options_page`, or `chrome_url_overrides.newtab`. The most recently installed enabled extension takes precedence for new tabs. |
+| Extension pages | Each installation has its own origin. Keep resources inside the package and place JavaScript in separate files. Network requests, arbitrary file access, browser commands, and background service workers are unavailable. |
+| Core APIs | The top-level extension document exposes `chrome` and `browser` with `runtime.id`, `getURL`, `getManifest`, `openOptionsPage`, `extension.getURL`, `i18n.getMessage`, and `getUILanguage`. `openOptionsPage` opens options in the current extension view. |
+| Storage | Declaring `storage` enables `storage.local` through per-origin web storage, limited to 1 MiB of JSON. Supports promises, callbacks, `get`, `set`, `remove`, `clear`, `getBytesInUse`, `getKeys`, and `storage.onChanged`. No cross-device synchronization. |
+| Site scripts | RUB applies `content_scripts` only to regular top-level HTTP(S) documents and checks `matches` and `exclude_matches` against the path and query. Scripts run in the page’s JavaScript environment and may be blocked by its security policy. Pages cannot use extension-only APIs or storage. |
 
-확장앱 제거 후 같은 앱을 다시 설치하면 새로운 저장소가 할당됩니다. 기존 웹 저장소의 데이터는 사이트 데이터를 지울 때까지 남을 수 있습니다. 확장을 끄고 다시 켜면 기존 설정을 계속 사용합니다.
+Reinstalling a removed extension allocates new storage. Old web storage may persist until you clear site data. Disabling and re-enabling an extension preserves its settings.
 
-사이트 규칙에는 호스트가 필요합니다. `https://*.example.org/*`처럼 등록 가능한 도메인 하위의 패턴을 지원합니다. `<all_urls>`, `*://*/*`, 공용 접미사 전체, 별도 `host_permissions` 권한은 허용하지 않습니다. RUB 내부 주소에는 적용되지 않습니다. 처리할 수 없는 제외 규칙과 `include_globs`, `exclude_globs`, 명시적 격리 실행 환경을 요구하는 규칙은 건너뜁니다.
+Site rules require a host. Patterns under a registrable domain such as `https://*.example.org/*` are supported. RUB rejects `<all_urls>`, `*://*/*`, entire public suffixes, and separate `host_permissions` grants. Rules never apply to internal RUB addresses. RUB skips rules with unsupported exclusions, `include_globs`, `exclude_globs`, or explicit isolated execution requirements.
 
-CSS와 `document_start`는 Servo가 문서의 head 처리를 알리는 첫 시점에 적용합니다. 웹사이트의 모든 스크립트에 앞서 실행되지는 않습니다. `document_end`는 DOMContentLoaded 또는 이미 준비된 문서에서, 기본 `document_idle`은 로드 완료 시점에 실행합니다. 프레임, 백그라운드 이벤트, 동적 스크립트 등록, 탭·다운로드·통신 제어 API는 지원하지 않습니다.
+RUB applies CSS and `document_start` when Servo first reports processing the document head. Site scripts may already have run. `document_end` runs at DOMContentLoaded or on an already ready document. The default `document_idle` runs when loading finishes. Frames, background events, dynamic script registration, and APIs controlling tabs, downloads, or messaging are unsupported.
 
-## 확인 방법
+## Verification
 
-Node에서 보안 경계와 저장소 API를 확인하고, Linux에서 RUB 실행 파일로 전체 동작을 확인합니다. 통합 테스트는 Xvfb, xauth, xdotool이 필요합니다. 자체 디스플레이, 임시 프로필과 로컬 HTTP 서버를 사용합니다. 실행 파일 변경이나 UI 반응이 느린 환경에서는 빌드를 마친 뒤 `--settle 5`로 재시도할 수 있습니다.
+Use Node to check security boundaries and storage APIs. Run the Linux integration test against the RUB executable with Xvfb, xauth, and xdotool. It uses a dedicated display, temporary profile, and local HTTP server. After a binary change or on a slow UI, wait for the build to finish and retry with `--settle 5`.
 
 ```sh
 node --test tests/extensions/api.cjs
@@ -45,4 +45,4 @@ cargo test extensions::
 python3 tests/extensions/integration.py target/debug/rub
 ```
 
-수동 확인에는 빈 테스트 프로필에서 `tests/extensions/fixture` 폴더를 선택하세요. 첫 승인 창에서 Esc로 취소하고 설치 목록이 비어 있는지 확인합니다. 같은 폴더를 다시 골라 허용하고 고정한 뒤 확장 팝업을 열어 방문 횟수를 확인합니다. Ctrl+T로 새 탭을 열고 팝업을 다시 열면 새 탭의 숫자도 증가합니다. 재시작 후 같은 숫자가 표시되며 확장앱을 끄면 열린 확장 탭은 관리 화면으로 돌아갑니다.
+For a manual check, select the `tests/extensions/fixture` folder in a clean test profile. Press Esc at the first prompt and confirm the list stays empty. Select the folder again, approve and pin the extension, then open its popup and check the visit count. Open a new tab with Ctrl+T and reopen the popup. The new tab count should increase too. Check that the counts survive a restart and that disabling the extension returns open extension tabs to the manager.

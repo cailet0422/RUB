@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <meta charset="utf-8">
 <title>RUB MSE RUNNING</title>
 <style>
@@ -10,7 +10,7 @@ li { padding:3px 0; }
 .pass { color:#7aeba6 }
 .fail { color:#ffa78d }
 </style>
-<h1>MediaSource 재생 검사</h1>
+<h1>MediaSource playback tests</h1>
 <div id="player"></div>
 <ol id="report"></ol>
 <script>
@@ -26,8 +26,8 @@ function check(value, reason) {
   if (!value) throw new Error(reason);
 }
 function throws(fn, expected) {
-  try { fn(); } catch (error) { check(error.name === expected, "예외 유형 " + error.name); return; }
-  throw new Error("예외 없음 " + expected);
+  try { fn(); } catch (error) { check(error.name === expected, "Unexpected exception type " + error.name); return; }
+  throw new Error("Missing expected exception " + expected);
 }
 function log(status, note) {
   const row = document.createElement("li");
@@ -45,15 +45,15 @@ function once(target, name, limit = 6000, valid = () => true) {
       if (error) reject(error); else resolve();
     }
     function done() { if (valid()) finish(); }
-    function failed() { finish(new Error(name + " 이전 미디어 오류")); }
-    const timer = setTimeout(() => finish(new Error(name + " 시간 초과")), limit);
+    function failed() { finish(new Error("Media error before " + name)); }
+    const timer = setTimeout(() => finish(new Error(name + " timed out")), limit);
     target.addEventListener(name, done);
     if (name !== "error") target.addEventListener("error", failed);
   });
 }
 async function fetchData(path) {
   const response = await fetch("/" + path);
-  check(response.ok, path + " 가져오기 실패");
+  check(response.ok, path + " fetch failed");
   return new Uint8Array(await response.arrayBuffer());
 }
 function player() {
@@ -65,7 +65,7 @@ function player() {
 async function attach(direct = false) {
   const video = player();
   const media = new MediaSource();
-  check(media.readyState === "closed" && Number.isNaN(media.duration), "초기 상태");
+  check(media.readyState === "closed" && Number.isNaN(media.duration), "Initial state");
   const opened = once(media, "sourceopen");
   if (direct) video.srcObject = media;
   else {
@@ -75,7 +75,7 @@ async function attach(direct = false) {
     URL.revokeObjectURL(url);
   }
   await opened;
-  check(media.readyState === "open", "소스 열기");
+  check(media.readyState === "open", "Open the media source");
   return {media, video};
 }
 async function detach({media, video}) {
@@ -85,7 +85,7 @@ async function detach({media, video}) {
   video.srcObject = null;
   video.load();
   await closed;
-  check(media.readyState === "closed" && media.sourceBuffers.length === 0, "소스 정리");
+  check(media.readyState === "closed" && media.sourceBuffers.length === 0, "Clean up the media source");
 }
 async function append(sb, bytes) {
   const order = [];
@@ -94,17 +94,17 @@ async function append(sb, bytes) {
   names.forEach(name => sb.addEventListener(name, event));
   const ready = once(sb, "updateend");
   sb.appendBuffer(bytes);
-  check(sb.updating, "appendBuffer 직후 상태");
+  check(sb.updating, "State immediately after appendBuffer");
   await ready;
   names.forEach(name => sb.removeEventListener(name, event));
-  check(!sb.updating && order.join() === names.join(), "버퍼 이벤트 순서 " + order);
+  check(!sb.updating && order.join() === names.join(), "Buffer event order " + order);
 }
 async function controls() {
   const pair = await attach(true);
   const {media} = pair;
   throws(() => media.addSourceBuffer("video/invalid"), "NotSupportedError");
   const sb = media.addSourceBuffer(types.av1);
-  check(media.sourceBuffers.length === 1 && media.sourceBuffers[0] === sb, "소스 목록");
+  check(media.sourceBuffers.length === 1 && media.sourceBuffers[0] === sb, "Source buffer list");
   const init = await fetchData("av1/init");
   const abort = once(sb, "abort");
   const update = once(sb, "updateend");
@@ -120,12 +120,12 @@ async function controls() {
   await append(sb, init.subarray(11));
   await append(sb, await fetchData("av1/first"));
   await append(sb, await fetchData("av1/second"));
-  check(sb.buffered.length === 1 && sb.buffered.end(0) >= 5.9, "버퍼 누적");
+  check(sb.buffered.length === 1 && sb.buffered.end(0) >= 5.9, "Accumulated buffered data");
   const removed = once(sb, "updateend");
   sb.remove(1.5, 2.9);
   await removed;
   const r = sb.buffered;
-  check(r.length === 2 && Math.abs(r.end(0)-1.5) < .05 && Math.abs(r.start(1)-3) < .05, "구간 제거");
+  check(r.length === 2 && Math.abs(r.end(0)-1.5) < .05 && Math.abs(r.start(1)-3) < .05, "Remove a range");
   sb.changeType(types.av1);
   sb.mode = "sequence";
   sb.timestampOffset = 8;
@@ -135,12 +135,12 @@ async function controls() {
   await append(sb, await fetchData("av1/first"));
   const shifted = sb.buffered;
   check(shifted.length === 3 && Math.abs(shifted.start(2)-8) < .05 &&
-        Math.abs(shifted.end(2)-9) < .05, "시퀀스·입력 구간");
+        Math.abs(shifted.end(2)-9) < .05, "Sequence mode and append window");
   media.removeSourceBuffer(sb);
   throws(() => sb.buffered, "InvalidStateError");
-  check(media.sourceBuffers.length === 0, "소스 버퍼 제거");
+  check(media.sourceBuffers.length === 0, "Remove the source buffer");
   await detach(pair);
-  await log("step", "부분 입력·중단·형식 설정·구간 제거 통과");
+  await log("step", "Partial appends, aborts, format changes and range removal passed");
 }
 async function playback(codec) {
   document.title = "RUB MSE RUNNING " + codec;
@@ -154,29 +154,29 @@ async function playback(codec) {
     await append(sb, await fetchData(codec + "/init"));
     await append(sb, await fetchData(codec + "/first"));
   }
-  check(media.activeSourceBuffers.length === (audio ? 2 : 1), "활성 버퍼 수");
+  check(media.activeSourceBuffers.length === (audio ? 2 : 1), "Active buffer count");
   const running = once(video, "timeupdate", 9000, () => video.currentTime >= .25);
   const playing = video.play();
   await running;
   await playing;
-  check(video.videoWidth === 160 && video.videoHeight === 96 && video.currentTime < 3.1, "초기 화면");
-  check(video.buffered.length > 0, "영상 버퍼");
+  check(video.videoWidth === 160 && video.videoHeight === 96 && video.currentTime < 3.1, "Initial frame");
+  check(video.buffered.length > 0, "Buffered video");
   if (codec !== "webm") await append(sb, await fetchData(codec + "/second"));
   const ended = once(video, "ended", 12000);
   const sealed = once(media, "sourceended");
   media.endOfStream();
   await sealed;
-  check(media.readyState === "ended" && media.duration > 1, "종료 상태");
+  check(media.readyState === "ended" && media.duration > 1, "End state");
   if (audio) {
     const seek = once(video, "seeked");
     video.currentTime = 4;
     await seek;
-    check(video.currentTime >= 3.9, "4초 탐색");
+    check(video.currentTime >= 3.9, "Seek to 4 seconds");
   }
   await ended;
-  check(video.currentTime > (codec === "webm" ? 1 : 5.5), "끝까지 재생");
+  check(video.currentTime > (codec === "webm" ? 1 : 5.5), "Play to the end");
   await detach(pair);
-  await log("step", codec + " 재생 통과");
+  await log("step", codec + " playback passed");
 }
 async function denied(revoke, direct = false) {
   const video = player();
@@ -187,24 +187,24 @@ async function denied(revoke, direct = false) {
   if (direct) video.srcObject = media; else video.src = url;
   await error;
   URL.revokeObjectURL(url);
-  check(media.readyState === "closed", "차단된 소스 열림");
+  check(media.readyState === "closed", "A blocked media source opened");
 }
 (async () => {
-  check(typeof MediaSource === "function", "mse 기능을 켜고 빌드하세요");
+  check(typeof MediaSource === "function", "Build with the mse feature enabled");
   if (location.pathname === "/policy") {
     await denied(false);
     await denied(false, true);
-    await log("pass", "모든 재생·버퍼·보안 정책 검사 통과");
+    await log("pass", "All playback, buffer and media policy tests passed");
     document.title = "RUB MSE PASS";
     return;
   }
   for (const type of Object.values(types)) check(MediaSource.isTypeSupported(type), type);
-  check(!MediaSource.isTypeSupported("video/no-such-format"), "알 수 없는 형식");
+  check(!MediaSource.isTypeSupported("video/no-such-format"), "Unknown format");
   const blob = URL.createObjectURL(new Blob(["RUB"]));
-  check(await (await fetch(blob)).text() === "RUB", "기존 Blob URL");
+  check(await (await fetch(blob)).text() === "RUB", "Existing Blob URL");
   URL.revokeObjectURL(blob);
   await denied(true);
-  await log("step", "취소된 객체 URL 차단");
+  await log("step", "Block revoked object URLs");
   await controls();
   for (const codec of ["av1","hvc1","vvc1","webm"]) await playback(codec);
   location.replace("/policy");

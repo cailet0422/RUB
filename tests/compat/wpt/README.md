@@ -1,16 +1,16 @@
-# 웹 플랫폼 테스트로 렌더링 비교하기
+# Comparing rendering with Web Platform Tests
 
-RUB와 Chromium에서 [Web Platform Tests](https://github.com/web-platform-tests/wpt/tree/985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d)의 같은 페이지를 엽니다. 이 폴더에는 목록과 실행기만 있습니다. 원본 테스트의 라이선스와 파일별 고지를 따르세요.
+Open the same [Web Platform Tests](https://github.com/web-platform-tests/wpt/tree/985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d) pages in RUB and Chromium. This folder contains only lists and runners. Follow the original license and file-specific notices.
 
-* `cases.txt`는 CSS 2 표와 인라인 배치, 글쓰기 방향, 컨테이너 쿼리, 그리드, 스크롤, DOM, 인코딩, 애니메이션 등을 다룹니다. 스크립트 4,775쪽과 참조 화면 1,821쌍을 합한 6,596개 항목입니다.
-* `typed.txt`는 CSS Typed OM 전용 355쪽입니다. 기본 목록과 두 항목이 겹치므로 결과를 별도 집계합니다.
-* `extra-script.txt` 4,891쪽과 `extra-ref.txt` 9,150쌍은 기본·Typed OM 목록에 없는 정적 검사입니다. 표, 그리드, 플렉스, 글꼴과 그림자, 마스크, HTML 폼과 DOM 등을 포함합니다.
-* `xhtml.txt`에는 검사 페이지나 참조 파일이 XHTML인 9,019쌍이 있습니다. 위 네 목록과 겹치는 검사 페이지가 없습니다. `.xht`와 `.xhtml`은 모두 `application/xhtml+xml`로 제공합니다.
-* 첫 번째 경로는 검사할 파일이고 선택적인 두 번째 경로는 같은 브라우저로 열었을 때 화면이 일치해야 할 참조 파일입니다. 1열 항목은 WPT의 `testharness.js`로 실행합니다.
+* `cases.txt` covers CSS 2 tables and inline layout, writing modes, container queries, grids, scrolling, DOM, encoding, animations, and more. Its 6,596 entries include 4,775 script pages and 1,821 reference pairs.
+* `typed.txt` contains 355 CSS Typed OM pages. Two overlap the main list, so report it separately.
+* `extra-script.txt` adds 4,891 pages and `extra-ref.txt` adds 9,150 pairs of static tests outside the main and Typed OM lists. They cover tables, grids, flexbox, fonts, shadows, masks, HTML forms, and DOM behavior.
+* `xhtml.txt` contains 9,019 pairs with XHTML test or reference files. No test pages overlap the four lists above. Both `.xht` and `.xhtml` are served as `application/xhtml+xml`.
+* The first path identifies the test. An optional second path identifies the reference that should render identically in the same browser. Single-column entries run with WPT’s `testharness.js`.
 
-## 재현
+## Reproduction
 
-Linux에서 Python 3.11 이상, Pillow의 X11 화면 캡처, Xvfb, xauth, xdotool, 한글 글꼴과 각 실행 파일의 런타임이 필요합니다. Debian 13의 테스트 환경은 [의존성 목록](../../../packaging/linux/dependencies.sh)을 참고하세요. 저장소 루트에서 시작합니다. WPT 전체 체크아웃은 별도의 넉넉한 디스크 공간을 사용합니다.
+On Linux, install Python 3.11 or later, Pillow with X11 capture, Xvfb, xauth, xdotool, Korean fonts, and each browser’s runtime. See the [Debian 13 dependencies](../../../packaging/linux/dependencies.sh). Start in the repository root. Reserve ample extra space for a full WPT checkout.
 
 ```bash
 git init /tmp/rub-wpt
@@ -24,9 +24,9 @@ python3 -B tests/compat/wpt/run.py /usr/bin/chromium --chromium --root /tmp/rub-
 python3 -B tests/compat/wpt/report.py /tmp/rub.json /tmp/chromium.json --json /tmp/paired.json
 ```
 
-브라우저마다 동일한 실행 인수를 사용합니다. `--suite tests/compat/wpt/typed.txt`를 두 실행 명령에 추가하면 Typed OM을 별도로 검사합니다. 같은 방식으로 `--suite tests/compat/wpt/xhtml.txt`를 추가해 XHTML 결과를 별도 파일에 저장하세요. `--match 'css/css2|css/CSS2'`나 `--limit 10`으로 좁힐 수 있습니다. 결과 JSON은 다른 이름으로 남기세요. 브라우저가 중단되면 `--continue-on-error`는 해당 항목을 기록하고 새 프로필로 이어갑니다. 이때 전체 목록을 마쳐도 종료 코드는 2입니다. 실행기 오류나 연속적인 시작 실패는 중단합니다. `--resume`은 바이너리와 목록 등이 동일한 직전 체크포인트에서 재개합니다. 완료 여부와 세부 실패 수는 JSON에서 확인합니다.
+Use identical arguments for both browsers. Add `--suite tests/compat/wpt/typed.txt` to both commands to run Typed OM separately, or `--suite tests/compat/wpt/xhtml.txt` for XHTML. Narrow a run with `--match 'css/css2|css/CSS2'` or `--limit 10`. Use distinct JSON filenames. After a browser crash, `--continue-on-error` records the case and resumes with a fresh profile. Even if the list finishes, the exit code is 2. Runner errors or repeated launch failures stop the run. `--resume` continues from the last checkpoint if the binary, list, and other inputs still match. Check JSON for completion and detailed failure counts.
 
-처음 네 목록의 결과를 한 번에 비교하려면 각 목록을 양쪽에서 별도 JSON에 실행하고 같은 순서로 병합하세요. 도중에 멈춘 목록, 서로 다른 브라우저 버전이나 참조 경로를 섞으면 검사를 중단합니다. 같은 페이지가 여러 목록에 있으면 처음 나온 결과만 집계합니다. 기본 목록부터 아래 순서로 합치면 검사 대상은 중복 2쪽을 제외한 총 20,990쪽입니다. 두 JSON의 쌍을 가리키는 `--also /tmp/rub-xhtml.json /tmp/chromium-xhtml.json`을 한 번 더 추가하면 총 30,009쪽입니다.
+To compare the first four lists, save separate JSON for each browser and list, then merge in the same order. Incomplete runs, mixed browser versions, or differing reference paths stop the comparison. Only the first result for each page counts. Merging in the order below, starting with the main list, yields 20,990 pages after excluding two duplicates. Add another pair with `--also /tmp/rub-xhtml.json /tmp/chromium-xhtml.json` to reach 30,009 pages.
 
 ```bash
 python3 -B tests/compat/wpt/report.py /tmp/rub.json /tmp/chromium.json \
@@ -35,22 +35,22 @@ python3 -B tests/compat/wpt/report.py /tmp/rub.json /tmp/chromium.json \
   --also /tmp/rub-extra-ref.json /tmp/chromium-extra-ref.json --json /tmp/all.json
 ```
 
-전체 집계와 별개로 `withoutRequestOrRunErrors`는 두 브라우저에서 모두 404, 실행기 오류, 중단이나 빈 화면으로 기록되지 않은 페이지를 집계합니다. 이 수치에는 스크립트 검사 실패와 픽셀 불일치가 포함됩니다. 누락된 자원 요청과 실행 실패의 영향을 확인할 때만 참고하세요.
+Alongside the full totals, `withoutRequestOrRunErrors` counts pages where neither browser reported a 404, runner error, interruption, or blank screen. It still includes failed assertions and pixel mismatches. Use it only to assess the impact of missing resources and execution failures.
 
-`--root`에는 고정 리비전의 파일 트리 또는 같은 경로와 원문을 담은 읽기 전용 SQLite 캐시를 넣습니다. 캐시의 `files(path TEXT PRIMARY KEY, sha TEXT, body BLOB)`에서 경로는 저장소 루트 기준이며 `sha`는 원본 Git blob 식별자입니다. 캐시는 검증한 데이터만 사용하세요. 실행기가 다른 리비전을 내려받거나 작업 트리의 변경을 되돌리지 않습니다.
+Pass `--root` a file tree at the pinned revision or a read-only SQLite cache containing the same paths and original content. In `files(path TEXT PRIMARY KEY, sha TEXT, body BLOB)`, paths are relative to the repository root and `sha` is the original Git blob ID. Use only verified caches. The runner leaves the revision and working tree unchanged.
 
-디버그 빌드나 CPU 부하가 큰 환경에서 일부 페이지가 제한 시간을 넘으면 `--timeout-multiplier 4`로 양쪽을 별도 실행할 수 있습니다. 일반 페이지의 제한은 14초에서 56초로 늘어나며 긴 페이지의 상한은 65초입니다. 이 설정은 검사 목록 해시에 포함됩니다. 기본 실행 결과와 구분하고 양쪽에 같은 배수를 지정하세요.
+If debug builds or busy CPUs cause timeouts, run both browsers separately with `--timeout-multiplier 4`. The normal page limit rises from 14 to 56 seconds, with a 65-second cap for long pages. The multiplier affects the suite hash. Use the same value for both browsers and report separately from default runs.
 
-## 판정과 범위
+## Scoring and scope
 
-* 127.0.0.1의 임시 서버에서 테스트를 제공하고 프로필과 X11 화면을 격리합니다. 시각 비교는 DPR 1에서 512×420의 두 프레임을 한 화면에 놓습니다. 글꼴 준비와 화면 갱신 두 번을 기다리고 100ms 뒤 해당 쌍의 표시를 확인합니다. 이후 80ms 간격으로 읽은 화면 두 장이 일치해야 비교합니다. 전부 흰색이거나 안정화하지 못한 쌍은 성공에서 제외합니다.
-* 픽셀은 **각 브라우저에서 테스트와 해당 참조**를 비교합니다. RGB가 한 픽셀이라도 다르면 불일치입니다. 글꼴 힌팅, 스크롤바, 안티앨리어싱, 촬영 시점의 영향도 받습니다. `pixelMismatchMaxDelta2`는 채널별 오차가 최대 2인 불일치 수로, 전체 불일치에 포함됩니다.
-* 스크립트는 800×600 프레임에서 실행합니다. `testharnessreport.js`를 로컬 수집기로 대체합니다. `report.py`는 경로, 테스트 이름, 같은 이름의 등장 순서를 기준으로 두 결과를 맞춥니다. API 부재로 등록도 되지 않은 검사를 잡아내기 위해 한쪽에서만 보고한 수와 실행기 오류, 페이지 단위 결과를 함께 보여줍니다. 404 발생 여부는 독립 지표입니다. 의도된 실패 요청도 포함됩니다.
-* 정적 리소스, 일부 인코딩 응답 등 제한된 조건만 제공합니다. WPT의 임의 서버 프로그램은 실행하지 않습니다. 다중 출처, 수동 조작, WebDriver, 브라우저 권한, 외부 서비스와 장시간 부하에 의존하는 시험은 대체로 제외했습니다. 프레임 크기, 로컬 CSP, 미지원 응답 규칙의 영향이 있으므로 전체 웹 호환률이나 공식 인증으로 해석할 수 없습니다.
+* A temporary server on 127.0.0.1 serves the tests with isolated profiles and X11 displays. Visual comparisons place two 512×420 frames side by side at DPR 1. After fonts load and two repaints complete, the runner waits 100 ms and checks the pair marker. Two captures 80 ms apart must agree before comparison. All-white and unstable pairs cannot pass.
+* Each browser compares **its own test page with its own reference**. A single differing RGB pixel counts as a mismatch. Hinting, scrollbars, antialiasing, and timing can affect the result. `pixelMismatchMaxDelta2` counts mismatches with a maximum per-channel difference of 2, included in total mismatches.
+* Scripts run in 800×600 frames. A local collector replaces `testharnessreport.js`. `report.py` pairs results by path, test name, and occurrence order for duplicate names. It reports one-sided counts, runner errors, and page results to expose tests that never register when an API is missing. The separate 404 metric includes intentional failures.
+* The server supports static resources and selected encoding responses. It never runs arbitrary WPT server programs. Most tests requiring multiple origins, manual input, WebDriver, browser permissions, external services, or prolonged load are excluded. Frame size, local CSP, and unsupported response rules limit interpretation. These scores cannot establish overall web compatibility or official certification.
 
-## 버전별 통과율
+## Pass rates by version
 
-같은 목록을 여러 빌드에서 비교할 때는 각 실행의 원본 JSON을 넣습니다. 아래 명령은 같은 페이지의 같은 이름과 발생 순서를 가진 검사만 나란히 셉니다.
+Supply raw JSON for each build of the same list. The following command compares only checks sharing the same page, name, and occurrence order.
 
 ```sh
 python3 -B tests/compat/wpt/trend.py \
@@ -59,12 +59,12 @@ python3 -B tests/compat/wpt/trend.py \
 python3 -B tests/compat/wpt/test_report.py
 ```
 
-각 `--run` 뒤에 같은 브라우저에서 생성한 여러 파일을 동일한 순서로 나열해도 됩니다. 도구가 WPT 리비전, 캡처 방식, 목록, 참조 페이지를 대조합니다. 실행 중단으로 마지막 페이지까지 도달하지 못한 파일은 집계하지 않습니다.
+Each `--run` accepts several files from one browser in a consistent order. The tool cross-checks the WPT revision, capture method, suite, and reference pages and excludes files from runs interrupted before the final page.
 
-* 스크립트 통과율은 각 빌드의 `passed`를 공통 분모 `pairedAssertions`로 나눕니다. 일부 환경에서만 등록된 검사는 `unpairedAssertions`에 따로 남깁니다.
-* 화면 일치율은 `matched`를 `pairedReferences`로 나눕니다. 모든 브라우저에서 참조 화면을 판정할 수 있었던 페이지만 셉니다.
-* `withoutRequestOrRunErrors`는 어느 한 환경에서라도 요청 누락이나 실행 오류가 있었던 페이지 전체를 제외합니다. `total`에는 오류가 발생하기 전에 수집한 검사도 포함합니다.
-* 페이지마다 검사 수가 다릅니다. 검사와 화면 쌍의 통과율은 따로 읽고, 선택한 목록 밖의 기능까지 일반화하지 않습니다.
+* Script pass rate divides each build’s `passed` by the common `pairedAssertions` denominator. Checks registered in only some environments appear under `unpairedAssertions`.
+* Visual match rate divides `matched` by `pairedReferences`. Only pages with a reference verdict in every browser count.
+* `withoutRequestOrRunErrors` excludes whole pages with missing requests or execution errors in any environment. `total` includes checks collected before errors.
+* Pages vary in assertion count. Read script and visual rates separately and limit conclusions to the selected tests.
 
 On a disposable GitHub-hosted Windows runner, the same `--chromium` option
 accepts the Chrome for Testing `chrome.exe` or `chromium.exe`. Pin its version

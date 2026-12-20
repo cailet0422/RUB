@@ -1,63 +1,63 @@
-# Servo 페이지 도구와 탭 관리
+# Servo page tools and tab management
 
-Windows와 Linux에서 같은 Rust 코드가 탐색 기록, 페이지 찾기, 저장, 캡처, 탭 절전을 처리합니다.
+The same Rust code handles navigation history, find in page, saving, screenshots, and tab sleep on Windows and Linux.
 
-## 페이지 도구
+## Page tools
 
-| 기능 | 동작 |
+| Shortcut | Action |
 | --- | --- |
-| Alt+←, Alt+→ | 한 단계씩 이동합니다. 뒤로·앞으로 버튼을 우클릭하거나 0.45초간 누르면 각 방향으로 최대 18개를 표시합니다. 버튼에 초점을 두고 Shift+F10을 눌러도 됩니다. 방향키로 고른 뒤 Enter로 이동하고 Esc로 닫습니다. |
-| Ctrl+F | 대소문자를 구분할 수 있습니다. Enter와 Shift+Enter로 순환합니다. 한 문장 안에서 굵은 글씨 등으로 나뉜 단어도 찾습니다. |
-| Ctrl+U | 현재 문서의 HTML을 새 탭에서 텍스트로 표시합니다. 스크립트가 수정한 내용도 반영됩니다. 네트워크로 원본을 다시 요청하지 않습니다. |
-| Ctrl+S | 현재 문서를 정적 UTF-8 HTML로 저장합니다. 확장자는 `.html` 또는 `.htm`입니다. 스크립트, 프레임, 자동 리디렉션, 비밀번호 입력값을 제외합니다. 이미지와 스타일은 원래 사이트에 연결되므로 오프라인에서 달라질 수 있습니다. |
-| Ctrl+Shift+S | 현재 탭의 보이는 영역에서 저장하거나 클립보드에 복사할 범위를 선택합니다. 캡처 메뉴에서는 화면 전체와 페이지 전체를 선택할 수 있습니다. |
-| Ctrl+P | 렌더링한 페이지를 A4 크기의 여러 장으로 나눠 PDF로 저장합니다. 텍스트를 직접 선택할 수 없는 이미지 방식이며 웹페이지의 인쇄용 CSS는 적용하지 않습니다. |
-| F12 | 원래 문서의 요소, 크기, 위치, 속성, 계산된 스타일을 검색하고 새로고침할 수 있는 읽기 전용 검사기를 엽니다. |
-| Shift+Esc | 탭 상태와 RUB 프로세스의 메모리 및 CPU 사용량을 열어 봅니다. |
+| Alt+←, Alt+→ | Move one step back or forward. Right-click either button, hold it for 0.45 seconds, or focus it and press Shift+F10 to see up to 18 entries in that direction. Choose with the arrow keys, press Enter to navigate, or Esc to close. |
+| Ctrl+F | Find text with optional case sensitivity. Cycle with Enter and Shift+Enter. Matches can span formatting changes such as bold text within a word. |
+| Ctrl+U | Open the current HTML as text in a new tab, including script changes. RUB makes no new network request. |
+| Ctrl+S | Save static UTF-8 HTML as `.html` or `.htm`. RUB omits scripts, frames, automatic redirects, and passwords. Images and styles link to the original site and may look different offline. |
+| Ctrl+Shift+S | Select part of the visible tab to save or copy. The capture menu also offers the entire visible area or the full page. |
+| Ctrl+P | Save the rendered page as a PDF split across A4 pages. The PDF contains images, so text is unselectable and print CSS does not apply. |
+| F12 | Open a read-only inspector to search and refresh elements, dimensions, positions, attributes, and computed styles in the original document. |
+| Shift+Esc | View tab status and memory and CPU use by RUB processes. |
 
-찾기는 수정 가능한 영역, 가려진 요소, 접근할 수 없는 다른 출처의 프레임을 건너뜁니다. 전체 일치 개수를 세고 현재 결과 주변의 최대 1,000개를 표시합니다. Servo 0.9의 텍스트 범위 좌표에는 일부만 선택해도 텍스트 노드 전체가 포함됩니다. 그래서 찾는 동안 임시 `mark` 요소를 쓰고 닫으면 원래 텍스트 노드를 복원합니다. 페이지가 중간에 편집한 텍스트는 유지합니다.
+Find skips editable regions, hidden elements, and inaccessible cross-origin frames. It counts every match and displays up to 1,000 around the current result. Servo 0.9 reports the whole text node’s bounds even for partial selections. RUB temporarily wraps matches in `mark` elements and restores the original nodes when you close Find, preserving intervening page edits.
 
-Linux의 HTML 및 PDF 저장 대화상자는 시스템의 XDG 데스크톱 포털이나 Zenity를 사용합니다. 파일 이름에서 확장자를 빼면 기본 확장자를 붙입니다. 같은 이름의 파일이 있으면 저장을 중단하므로 덮어쓸 때에는 확장자까지 지정하세요.
+On Linux, HTML and PDF save dialogs use the XDG desktop portal or Zenity. If you omit the extension, RUB appends the default and stops if the resulting file already exists. Include the extension explicitly to overwrite a file.
 
-페이지 저장과 소스 보기는 최대 16 MiB의 HTML을 처리합니다. 소스 탭에는 `about:blank`를 사용하며 본문은 주소나 복원용 세션에 기록하지 않습니다. 소스 탭을 다시 로드하면 빈 페이지가 열립니다.
+Save Page and View Source handle up to 16 MiB of HTML. Source tabs use `about:blank`. The body stays out of the URL and saved session. Reloading a source tab opens a blank page.
 
-검사기는 웹페이지의 본문을 최대 800개 요소, 깊이 60단계까지 읽습니다. 입력값, nonce, srcdoc 속성은 가립니다. 프레임 내부와 브라우저 설정 페이지는 검사하지 않습니다. 검사 대상 탭을 닫거나 다른 문서를 열면 원래 연결이 끊깁니다. 주소창에서 `rub://inspect`를 입력하거나 세션을 복원해도 이전 탭의 데이터에 접근할 수 없습니다.
+The inspector reads up to 800 body elements and 60 levels of nesting. It conceals input values, nonce, and srcdoc attributes and skips frame contents and browser settings. Closing the target tab or navigating to another document breaks the connection. Entering `rub://inspect` or restoring a session cannot recover the previous tab’s data.
 
-전체 페이지 캡처는 문서 크기를 한 번 측정하고 각 화면이 그려진 뒤 겹치지 않는 부분을 이어 붙여 PNG 또는 PDF를 만듭니다. 작업이 끝나면 스크롤과 임시 스타일을 복원합니다. 캡처 도중 탭을 바꾸거나 문서가 새로 로드되면 결과를 버립니다. 한 번에 최대 25,165,824픽셀, 96화면, 30초까지 처리합니다. PDF는 최대 256장입니다. 무한 스크롤, 중첩된 스크롤 영역, 스크롤에 반응해 배치가 바뀌는 페이지에서는 실제 표시와 차이가 있을 수 있습니다. 시크릿 창에서 사용자가 저장한 캡처는 일반 다운로드 목록에 추가하지 않습니다.
+Full-page capture measures the document once, waits for each viewport to render, and stitches nonoverlapping regions into a PNG or PDF. RUB restores scroll position and temporary styles afterward. Switching tabs or reloading discards the capture. Limits are 25,165,824 pixels, 96 viewports, 30 seconds, and 256 PDF pages. Infinite scroll, nested scroll regions, and scroll-driven layout changes can affect the result. Captures saved in incognito windows stay out of the regular downloads list.
 
-## 문서 뷰어
+## Document viewer
 
-문서 위쪽의 −와 + 버튼으로 30%에서 300%까지 10%씩 크기를 바꿉니다. 확대해서 한 화면에 들어오지 않을 때는 휠로 위아래를, Shift+휠로 좌우를 봅니다. PDF는 페이지를 넘겨도 선택한 배율을 유지합니다. XLSX는 시트 이름을 클릭해 표시할 표를 바꿉니다.
+Use − and + above the document to zoom from 30% to 300% in 10% increments. Scroll vertically with the wheel or horizontally with Shift+wheel. PDFs keep the zoom level across pages. In XLSX files, click a sheet name to switch tables.
 
-PPTX는 파일에 기록된 너비와 높이의 비율을 따릅니다. 100%에서는 창에 맞게 최대 1,100픽셀 너비로 표시하고 글자, 테두리, 도형도 함께 조절합니다. 글꼴은 설치된 글꼴에 따라 달라지며 애니메이션이나 일부 차트 등은 표시되지 않을 수 있습니다.
+PPTX slides preserve their stored aspect ratio. At 100%, slides fit the window up to 1,100 pixels wide, with text, borders, and shapes scaled together. Appearance depends on installed fonts. Animations and some charts may be missing.
 
-## 페이지에서 생성한 파일 다운로드
+## Download files generated by a page
 
-웹페이지에서 `download` 속성이 있는 링크를 직접 클릭하면 같은 출처의 메모리 Blob과 `data:` 파일을 저장할 수 있습니다. Ctrl+J에서 저장 결과를 확인하세요. 저장할 Blob은 최대 256 MiB, 인코딩된 데이터 주소는 최대 16 MiB입니다. 스크립트로 만든 클릭, 하위 프레임, 클릭 전에 취소한 Blob 주소, 로컬 파일을 참조하는 Blob은 지원하지 않습니다.
+Click a link with the `download` attribute to save a same-origin in-memory Blob or a `data:` file. Check the result with Ctrl+J. Limits are 256 MiB for a Blob and 16 MiB for an encoded data URL. Scripted clicks, subframes, Blob URLs revoked before the click, and Blobs referencing local files are unsupported.
 
-생성한 파일에는 기존 다운로드 폴더 설정과 중복 파일 이름 처리 규칙을 적용합니다. 원본 주소 대신 사이트 출처만 다운로드 기록에 남깁니다. 다시 받으려면 웹페이지에서 파일을 새로 생성하세요. `blob:`과 `data:` 주소, 16 KiB를 넘는 주소는 세션이나 최근에 닫은 탭에서 복원하지 않습니다.
+Generated files follow your download folder and duplicate filename settings. History records only the site origin. To download again, regenerate the file on the page. Session and recently closed tab restoration skip `blob:` and `data:` URLs and addresses longer than 16 KiB.
 
-## 탭의 탐색 기록
+## Tab navigation history
 
-열려 있는 웹뷰에서는 Servo가 관리하는 기록을 따라 이동합니다. 같은 주소를 여러 번 방문해도 순서가 유지됩니다. 웹 앱이 `history.pushState`로 추가한 항목도 원래 문서가 살아 있으면 다시 로드하지 않습니다. 목록을 연 뒤 탭이나 기록이 바뀌면 이전 선택을 무시합니다. 양식 제출 결과를 다시 불러오는 과정에서 POST 요청을 반복해야 한다면 자동 재전송을 차단하고 화면에 이유를 표시합니다.
+Open webviews follow Servo history, preserving the order of repeat visits. Entries created with `history.pushState` reuse the live document without reloading. RUB ignores stale selections if the tab or history changes while the list is open. If revisiting a form result requires repeating a POST, RUB blocks automatic resubmission and explains why.
 
-설정 같은 브라우저 내부 화면과 외부 웹페이지 사이를 이동하거나 탭의 메모리를 해제하면 웹뷰 자체가 바뀝니다. 이때 앞뒤로 최대 18개씩 안전하게 다시 열 수 있는 주소와 제목만 탭의 메모리에 남깁니다. HTTP(S) 주소와 일반 내부 화면만 대상입니다. 사용자 인증 정보가 든 주소, 로컬 파일, 임시 주소, 검사기와 문서 뷰어는 이 목록에서 제외합니다. 되돌아갈 때 새 GET 요청으로 엽니다. 서버가 이전 요청의 본문을 요구하면 처음과 다른 내용이 표시될 수 있습니다. 이 이동 목록은 세션 파일에 저장하지 않습니다.
+Moving between internal pages such as Settings and external sites, or unloading a tab, replaces the webview. The tab retains only titles and safe URLs in memory, up to 18 entries in each direction. Only HTTP(S) and ordinary internal pages qualify. RUB excludes URLs with credentials, local files, temporary addresses, the inspector, and document viewers. Returning issues a fresh GET. Sites that require the original request body may show different content. This list stays out of the session file.
 
-## 절전과 메모리 해제
+## Sleeping and unloading tabs
 
-탭이 보이지 않게 되면 Servo가 애니메이션과 타이머 실행을 줄입니다. 절전 시간이 지나면 점검을 통과한 탭을 절전 중으로 표시합니다. 메모리 해제 시간이 지나면 다시 점검한 뒤 해당 탭의 웹뷰를 삭제합니다. 탭을 다시 선택하면 저장된 주소를 불러옵니다. 주소가 그대로일 때 가로와 세로 스크롤 위치를 복원합니다. 문서 길이가 변하면 최대 1초 동안 재시도합니다. 사용자가 키를 누르거나 화면을 터치하면 재시도를 멈춥니다. 이 좌표는 세션 파일에 저장하지 않습니다. 페이지 내부의 자바스크립트 상태와 입력값은 이때 복원되지 않습니다.
+Servo reduces animations and timers when a tab becomes hidden. After the sleep delay, RUB marks qualifying tabs as sleeping. At the unload deadline it checks again before removing the webview. Selecting the tab reloads the saved address. If the address stays the same, RUB restores horizontal and vertical scroll positions, retrying for up to 1 second if the document length changes. A keypress or touch stops retries. Coordinates stay out of the session file. Unloading loses JavaScript state and input values.
 
-- 현재 보고 있는 탭, 고정 탭, 로드 중인 탭, 오디오가 재생 중인 탭, 절전 예외 사이트와 하위 도메인을 건너뜁니다.
-- 시크릿 탭, 브라우저 내부 화면, 로컬 파일, 임시 주소는 자동 또는 수동 메모리 해제 대상에서 제외합니다.
-- 페이지에서 음소거된 동영상, 미디어 스트림, 편집 영역, 바뀐 입력값과 선택값, 파일 선택, 접근할 수 없는 프레임을 확인합니다. 응답이 없거나 요소가 30,000개를 넘어 검사를 마치지 못하면 해제하지 않습니다. 메모리에만 상태를 보관하는 웹 앱은 절전 예외에 추가하세요.
-- 메모리 부족 시 절전 옵션을 켜면 가용 물리 메모리가 전체의 1/12 이하이며 동시에 1 GiB 이하일 때, 1분 이상 보지 않은 탭 중 한 번에 한 개를 추가로 확인해 해제합니다. Windows는 `GlobalMemoryStatusEx`, Linux는 `/proc/meminfo`의 `MemAvailable`을 사용합니다.
-- 작업 관리자의 일괄 해제도 같은 안전 검사를 통과해야 합니다. 응답 대기 시간은 최대 5초입니다. 탭 전환, 새 문서 로드, 예외 목록 변경이 있으면 적용 직전에 다시 확인합니다.
+- RUB skips visible, pinned, loading, and audio-playing tabs, plus sites on the keep-awake list and their subdomains.
+- Incognito tabs, internal pages, local files, and temporary addresses are exempt from both manual and automatic unloading.
+- RUB checks for muted videos, media streams, editable areas, changed inputs and selections, selected files, and inaccessible frames. It keeps tabs loaded if they fail to respond or exceed the 30,000-element inspection limit. Add web apps that keep state only in memory to the keep-awake list.
+- With sleep under memory pressure enabled, RUB checks one additional tab at a time for unloading if it has been inactive for at least 1 minute and available physical memory is at most both 1/12 of total RAM and 1 GiB. Windows uses `GlobalMemoryStatusEx`. Linux reads `MemAvailable` from `/proc/meminfo`.
+- Bulk unloading in the task manager uses the same safety checks and waits up to 5 seconds for a response. If you switch tabs, load a document, or change the exceptions list, RUB rechecks eligibility immediately before unloading.
 
-작업 관리자는 각 프로세스의 개인 상주 메모리를 합산합니다. Windows는 개인 작업 집합, Linux는 `Private_Clean + Private_Dirty`를 사용합니다. 탭이 같은 Servo 프로세스를 공유하므로 프로세스별 수치와 탭 상태를 따로 표시합니다. CPU 사용률은 두 번째 표본부터 표시하며 사용 가능한 논리 CPU 수를 기준으로 계산합니다.
+The task manager sums private resident memory across processes using the private working set on Windows and `Private_Clean + Private_Dirty` on Linux. Tabs share a Servo process, so process metrics and tab states appear separately. CPU usage starts with the second sample and accounts for the available logical CPUs.
 
-## 재현 방법
+## Reproducing the tests
 
-저장소 루트에서 실행합니다. DOM 검사는 생성된 HTML을 RUB로 열면 페이지 제목에 통과 수가 표시됩니다.
+Run the commands from the repository root. For the DOM test, open the generated HTML in RUB. The page title shows the pass count.
 
 ```sh
 cargo test
@@ -66,22 +66,22 @@ node tests/tools/dom.cjs > /tmp/rub-tools.html
 target/debug/rub /tmp/rub-tools.html
 ```
 
-Linux에서 다음 검사는 임시 프로필과 Xvfb를 사용합니다. Python 3, Xvfb, xauth, xdotool을 설치하세요. 두 로컬 서버와 내부 화면 사이를 왕복하고 키보드로 방문 기록을 엽니다. 작업 관리자에서 탭의 메모리를 해제한 뒤 다시 열어 양방향으로 이동해 봅니다. `popstate`에 전달된 상태와 실제 HTTP 요청 횟수, 양식 재전송 차단 화면을 확인합니다.
+The following Linux tests require Python 3, Xvfb, xauth, and xdotool. They use a temporary profile and Xvfb, navigate between two local servers and internal pages, and open history with the keyboard. They unload a tab through the task manager, reopen it, navigate both ways, and verify the `popstate` state, actual HTTP request count, and form resubmission warning.
 
 ```sh
 python3 tests/tools/history.py target/debug/rub
 python3 -B tests/platform/generated_downloads.py target/debug/rub
 ```
 
-문서 뷰어 검사는 임시 폴더에 PPTX, PDF, DOCX, XLSX, TXT를 만들고 실제 창에서 크기와 색상을 측정합니다. Pillow와 ImageMagick의 `import` 명령이 추가로 필요합니다.
+The viewer test creates PPTX, PDF, DOCX, XLSX, and TXT files in a temporary folder and measures sizes and colors in a real window. It also requires Pillow and ImageMagick’s `import` command.
 
 ```sh
 python3 -B tests/platform/viewer.py target/debug/rub
 ```
 
-메모리를 해제한 뒤의 기록은 수동으로도 확인할 수 있습니다. 새 탭에서 세 웹페이지를 차례로 열고 두 번째 페이지로 돌아오세요. Shift+Esc로 작업 관리자를 열고 다른 탭의 메모리를 해제한 뒤 원래 탭을 다시 선택합니다. 뒤로 버튼을 길게 눌러 첫 페이지로 이동한 뒤 Alt+→를 두 번 누르면 두 번째와 세 번째 페이지가 순서대로 열립니다.
+To test history after unloading manually, visit three pages in order in a new tab, then return to the second. Open the task manager with Shift+Esc, unload the browsing tab, and select it again. Hold Back to choose the first page, then press Alt+→ twice. The second and third pages should open in order.
 
-Linux 메모리 비교에는 Python 3, Xvfb, xauth, xdotool과 `/proc`의 `smaps_rollup`이 필요합니다. 비교할 두 빌드를 같은 환경에서 실행하세요. 측정 중 실행 파일을 새 빌드로 교체하면 검사가 중단됩니다.
+Linux memory comparisons require Python 3, Xvfb, xauth, xdotool, and `smaps_rollup` in `/proc`. Run both builds in the same environment. Replacing a binary mid-test stops the run.
 
 ```sh
 python3 tests/tools/test_memory.py
@@ -89,6 +89,6 @@ python3 tests/tools/memory.py /path/to/previous/rub > previous.json
 python3 tests/tools/memory.py target/release/rub > servo.json
 ```
 
-스크립트는 별도 임시 프로필과 가상 화면을 사용합니다. 루프백 서버에서 같은 유형의 문서를 열고 실제로 로드된 탭이 1개, 5개, 20개일 때와 19개를 닫았을 때 측정합니다. 다시 20개를 연 뒤 절전과 메모리 해제 시간이 지난 시점에 재측정합니다. 첫 탭을 다시 열어 로드 요청이 발생하는지 확인하고, 창을 닫았다가 `--restore`로 복원해 자동으로 로드된 페이지 수를 기록합니다. `--quick`은 유휴 시간 검사만 생략합니다. `--software`는 RUB의 하드웨어 가속 설정도 끕니다.
+The script uses a separate temporary profile and virtual display. A loopback server supplies similar documents. It measures after 1, 5, and 20 tabs load, after closing 19, and after returning to 20 and reaching the sleep and unload deadlines. It checks whether reopening the first tab triggers a request, closes the window, restores it with `--restore`, and counts automatically loaded pages. `--quick` skips only idle tests. `--software` also disables RUB hardware acceleration.
 
-각 값은 RUB와 하위 프로세스를 합산한 5회 측정의 중앙값입니다. Linux가 스레드별 자식 목록을 제공하지 않는 경우에는 `/proc/<pid>/stat`의 부모 PID로 하위 프로세스를 찾습니다. PSS는 공유 메모리를 프로세스에 나누어 반영합니다. RSS를 합산하면 같은 메모리를 여러 번 셀 수 있습니다. 두 값 모두 작업 관리자의 개인 상주 메모리와는 기준이 다릅니다. Xvfb에서는 `LIBGL_ALWAYS_SOFTWARE=1`을 사용하므로 이 결과로 실제 GPU 가속 환경의 사용량을 판단할 수 없습니다.
+Each value is the median of five totals across RUB and its children. When Linux lacks per-thread child lists, the script follows parent PIDs in `/proc/<pid>/stat`. PSS apportions shared memory across processes. Summing RSS may count it repeatedly. Both differ from the task manager’s private resident memory. Xvfb uses `LIBGL_ALWAYS_SOFTWARE=1`, so these figures cannot establish memory use with physical GPU acceleration.

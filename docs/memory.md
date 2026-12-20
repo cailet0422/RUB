@@ -1,25 +1,25 @@
-# RUB 메모리 측정
+# Measuring RUB memory use
 
-브라우저가 연 모든 프로세스를 합산합니다. 시작 직후의 빈 창, 탭 하나, 여러 탭, 탭을 닫은 뒤의 사용량은 서로 다릅니다. 아래 표는 웹페이지가 실제로 로드된 시점의 측정값입니다.
+Measurements include every process the browser starts. An empty window, one tab, several tabs, and a window after closing tabs use different amounts of memory. The tables report measurements after pages loaded.
 
 ## Windows x64
 
-[Windows 비교 도구](../tests/tools/windows_memory.py)는 공식 v0.4.6 실행 파일과 베타 단일 파일을 같은 Windows 환경에서 실행합니다. 각 브라우저를 별도의 Windows Job Object에서 시작해 WebView2 자식 프로세스와 런처에서 시작한 엔진을 포함합니다. 프로세스별 전용 커밋 크기와 작업 집합 합계를 구분합니다. 전용 커밋 크기는 할당된 가상 메모리 중 해당 프로세스에 귀속되는 양이며, 전부 RAM에 상주한다는 뜻은 아닙니다. Linux의 PSS와 직접 비교하지 마세요.
+The [Windows comparison tool](../tests/tools/windows_memory.py) runs the official v0.4.6 executable and the single-file beta on the same system. Separate Windows Job Objects capture WebView2 child processes and the engine started by the launcher. The tool reports private committed memory separately from the summed working sets. Private commit measures virtual memory charged to a process. Some of it may be outside physical RAM. Avoid direct comparisons with Linux PSS.
 
-Windows Server 2022 x64에서 공식 v0.4.6과 [개발 중 베타 빌드](https://github.com/cailet0422/RUB/tree/ceae9b968f216691d297be5c901fc9b55a0e8afa)를 [같은 러너에서 비교](https://github.com/cailet0422/RUB/actions/runs/50498058379)했습니다. WebView2 버전은 131.0.2903.86입니다. 두 브라우저 모두 새 프로필에서 같은 로컬 기사 목록을 열었습니다. 각 단계에서 4초 기다린 뒤 250ms 간격으로 5번 측정한 전용 커밋 크기의 중앙값입니다. [원본 JSON](benchmarks/windows-x64.json)에 바이너리 SHA-256과 각 표본, 프로세스 목록, 작업 집합을 기록했습니다.
+We compared official v0.4.6 with a [development beta](https://github.com/cailet0422/RUB/tree/ceae9b968f216691d297be5c901fc9b55a0e8afa) on the [same Windows Server 2022 x64 runner](https://github.com/cailet0422/RUB/actions/runs/50498058379) using WebView2 131.0.2903.86. Both opened the same local article list in fresh profiles. Each value is the median private commit from five samples 250 ms apart after a four-second wait per stage. The [raw JSON](benchmarks/windows-x64.json) includes binary SHA-256 hashes, samples, process lists, and working sets.
 
-| 단계 | 0.4.6 WebView2 | Servo 베타 | 베타 변화 | 프로세스 수 (기존 → 베타) |
+| Stage | 0.4.6 WebView2 | Servo Beta | Change | Processes (Stable → Beta) |
 | --- | ---: | ---: | ---: | ---: |
-| 첫 페이지 | 155.8 MiB | 125.0 MiB | −19.8% | 9 → 1 |
-| 5개 탭 | 274.4 MiB | 176.4 MiB | −35.7% | 13 → 1 |
-| 20개 탭 | 705.6 MiB | 358.8 MiB | −49.1% | 28 → 1 |
-| 절전 시간 경과 | 699.9 MiB | 370.8 MiB | −47.0% | 28 → 1 |
-| 탭 해제 시간 경과 | 218.5 MiB | 208.8 MiB | −4.4% | 9 → 1 |
-| 20개 탭 세션 복원 | 153.9 MiB | 137.3 MiB | −10.8% | 9 → 1 |
+| First page | 155.8 MiB | 125.0 MiB | −19.8% | 9 → 1 |
+| 5 tabs | 274.4 MiB | 176.4 MiB | −35.7% | 13 → 1 |
+| 20 tabs | 705.6 MiB | 358.8 MiB | −49.1% | 28 → 1 |
+| After sleep timeout | 699.9 MiB | 370.8 MiB | −47.0% | 28 → 1 |
+| After unload timeout | 218.5 MiB | 208.8 MiB | −4.4% | 9 → 1 |
+| Restore 20-tab session | 153.9 MiB | 137.3 MiB | −10.8% | 9 → 1 |
 
-20개 탭을 연 직후 차이가 컸고, 두 버전 모두 탭 해제 후에는 메모리 사용량이 줄었습니다. 세션 복원 시에는 두 버전 모두 활성 탭만 다시 요청했습니다. 절전과 해제는 각 설정 시간(1·2분)과 한 번의 정책 검사 주기가 지난 뒤 측정했습니다. 각 탭의 실제 절전 상태는 별도로 집계하지 않았습니다. 프로세스 공유는 메모리를 절약하는 한편, 페이지 사이의 격리를 줄입니다. 단일 가상 머신에서 한 차례 측정한 값으로, 최신 WebView2, 실물 GPU, 다른 사이트와 환경에서는 달라질 수 있습니다.
+The gap was largest just after opening 20 tabs. Unloading tabs reduced memory use in both builds. Both requested only the active tab on session restore. We measured after the sleep and unload delays (1 and 2 minutes) plus one policy check interval. We did not count individual sleeping tabs. Sharing processes saves memory at the cost of page isolation. This single run on one virtual machine may differ from results with newer WebView2 versions, physical GPUs, other sites, or other environments.
 
-로컬에서 재현하려면 두 실행 파일의 이름을 각각 `rub.exe`, `rub-beta.exe`로 유지하고, Windows x64에서 Python 3.12와 [테스트 의존성](../.github/workflows/windows-memory.yml)을 준비하세요.
+To reproduce locally, keep the filenames `rub.exe` and `rub-beta.exe` and install Python 3.12 and the [test dependencies](../.github/workflows/windows-memory.yml) on Windows x64.
 
 ```powershell
 python -B tests/tools/windows_memory.py baseline/rub.exe beta/rub-beta.exe
@@ -27,24 +27,24 @@ python -B tests/tools/windows_memory.py baseline/rub.exe beta/rub-beta.exe
 
 ## Linux x64
 
-로컬에서 빌드한 0.4.6과 0.5.0-beta.1 개발 중 최적화 빌드의 결과입니다. 같은 100개 문단형 기사 목록을 서로 다른 URL에서 열었습니다. 각 단계에서 3초 대기한 뒤 전체 프로세스 트리의 PSS를 5번 측정해 중앙값을 구했습니다. 표는 새 프로필로 각 실행을 3회 반복한 결과의 중앙값입니다. [원본 JSON](benchmarks/linux-x64.json)에 실행 파일의 SHA-256, 프로필 설정, 단계별 PSS, RSS와 프로세스 수를 남겼습니다.
+We compared locally built 0.4.6 and an optimized development build of 0.5.0-beta.1. Different URLs served the same list of 100 article paragraphs. At each stage, we waited three seconds and took the median of five PSS measurements across the entire process tree. The table shows medians across three runs per build with fresh profiles. The [raw JSON](benchmarks/linux-x64.json) includes executable SHA-256 hashes, profile settings, PSS, RSS, and process counts by stage.
 
-| 단계 | 0.4.6 WebKitGTK | Servo 베타 | 베타 변화 |
+| Stage | 0.4.6 WebKitGTK | Servo Beta | Change |
 | --- | ---: | ---: | ---: |
-| 첫 페이지 | 243.3 MiB | 241.3 MiB | −0.8% |
-| 5개 탭 | 355.1 MiB | 275.8 MiB | −22.3% |
-| 20개 탭 | 738.4 MiB | 392.5 MiB | −46.8% |
-| 19개를 닫은 뒤 | 251.4 MiB | 286.5 MiB | +14.0% |
-| 20개로 다시 확장 | 743.3 MiB | 420.2 MiB | −43.5% |
-| 20개 탭 세션 복원 | 242.9 MiB | 245.9 MiB | +1.2% |
+| First page | 243.3 MiB | 241.3 MiB | −0.8% |
+| 5 tabs | 355.1 MiB | 275.8 MiB | −22.3% |
+| 20 tabs | 738.4 MiB | 392.5 MiB | −46.8% |
+| After closing 19 tabs | 251.4 MiB | 286.5 MiB | +14.0% |
+| Back to 20 tabs | 743.3 MiB | 420.2 MiB | −43.5% |
+| Restore 20-tab session | 242.9 MiB | 245.9 MiB | +1.2% |
 
-WebKitGTK 2.52.6과 Servo 0.9를 Linux x86-64, glibc 2.41, Xvfb 1400×900, Mesa 소프트웨어 렌더링 환경에서 비교했습니다. 페이지에는 로컬 서버를 사용하고 광고 차단, 검색 추천, 자동 업데이트, 메모리 부족 시 자동 해제를 끈 상태입니다. `--quick`에서는 절전 타이머가 동작하기 전에 탭을 닫습니다. 세션 복원 후 활성 탭만 한 번 요청됐는지 확인합니다.
+We compared WebKitGTK 2.52.6 and Servo 0.9 on Linux x86-64 with glibc 2.41, Xvfb at 1400×900, and Mesa software rendering. A local server supplied the pages. Ad blocking, search suggestions, automatic updates, and automatic unloading under memory pressure were off. In `--quick` mode, tabs close before the sleep timer fires. The test checks that session restore requests only the active tab, once.
 
-이 조건에서 여러 페이지를 함께 열 때 차이가 컸습니다. 19개를 닫은 직후에는 베타가 35.1 MiB 더 사용했습니다. 첫 페이지와 세션 복원 시 차이는 작아서 성능 개선으로 단정하기 어렵습니다. Windows의 WebView2, 물리 GPU와 전용 비디오 메모리, 복잡한 사이트·동영상·확장앱에 그대로 적용할 수 없는 수치입니다.
+The largest differences appeared with several pages open. Immediately after closing 19 tabs, Beta used 35.1 MiB more. Differences on the first page and after session restore were too small to establish an improvement. These figures do not generalize to Windows WebView2, physical GPUs with dedicated video memory, complex sites, video, or extensions.
 
-### 재현 방법
+### Reproducing the results
 
-두 버전의 실행 파일과 런타임이 모두 설치된 Linux에서 현재 브랜치의 같은 측정 스크립트를 사용하세요. 다른 RUB 창과 무거운 작업을 종료한 뒤 실행하면 공유 메모리와 스케줄링 차이를 줄일 수 있습니다. 기본 Linux 의존성은 [설치 스크립트](../packaging/linux/dependencies.sh)에 있습니다. 0.4.6에는 WebKitGTK 4.1도 필요합니다.
+Install both Linux executables and their runtimes and use the same measurement script from this branch for both. Close other RUB windows and heavy workloads to reduce shared memory and scheduling variation. See the [installation script](../packaging/linux/dependencies.sh) for baseline Linux dependencies. Version 0.4.6 also needs WebKitGTK 4.1.
 
 ```sh
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 GSETTINGS_BACKEND=memory
@@ -56,25 +56,25 @@ done
 python3 -B tests/tools/memory.py ./beta/rub > beta-timers.json
 ```
 
-Linux에서는 `/proc/<pid>/smaps_rollup`을 읽습니다. PSS는 공유 페이지의 크기를 공유 프로세스 수로 나누므로, 자식 프로세스가 여럿인 브라우저의 물리 메모리 사용량을 비교하기에 유용합니다. 단순 RSS 합계는 같은 페이지를 여러 번 셀 수 있습니다. 타이머 검사에서는 1분 뒤 절전, 2분 뒤 탭 해제, 비활성 탭 재선택과 세션 복원까지 추가로 확인합니다.
+Linux measurements read `/proc/<pid>/smaps_rollup`. Proportional set size (PSS) divides each shared page by the number of processes sharing it, which helps compare physical memory across multiprocess browsers. Summing RSS can count a page multiple times. The timer test also checks sleep after 1 minute, unloading after 2 minutes, reselecting an inactive tab, and session restore.
 
-## 구현
+## Implementation
 
-- 한 창에서 하나의 탭만 보인다는 점을 이용해 페이지용 WebRender 인스턴스, 작업 스레드와 그리기 버퍼를 공유합니다. 주소창과 오버레이의 갱신은 분리합니다. 탭 전환 직후 이전 페이지가 새 화면으로 표시되지 않도록 렌더 완료를 확인합니다.
-- 뷰포트에 따라 텍스처 페이지, 글리프 캐시, 그림 타일과 임시 렌더 타깃의 크기를 조정합니다. 작은 창과 도구 모음에도 최대 크기의 텍스처를 계속 유지하는 비용을 줄입니다.
-- CPU 수를 기준으로 레이아웃, 네트워크, WebRender와 캔버스 스레드 수를 제한합니다. 탭 해제나 큰 임시 작업 뒤에는 할당자 정리를 모아서 실행합니다.
-- HTTP 캐시는 주소 수와 저장한 본문 할당량을 함께 확인합니다. 캐시 하나에 32 MiB, 같은 URL의 여러 응답에는 합계 8 MiB를 배정하고 응답마다 최소 32 KiB로 계산합니다. 수신 중이거나 다른 요청이 기다리는 경우에는 일시적으로 초과할 수 있습니다. [검사 스크립트](../tests/platform/cache.py)에서 일반 파일, 대용량 응답, `Vary`, 재사용과 동시 읽기를 확인합니다. 화면에 쓰이는 이미지, 스크립트 메모리 등은 이 한도에 포함되지 않습니다.
-- [탭 절전 규칙](engine-tools.md)으로 오디오·입력·고정 탭 등을 보호하고, [미디어 버퍼](media.md)와 다운로드 큐의 크기를 제한합니다. 실행 파일 크기와 전체 프로세스 메모리는 다른 지표입니다.
+- Only one tab is visible per window, so pages share a WebRender instance, worker threads, and drawing buffers. The address bar and overlays update separately. RUB checks rendering completion after a tab switch to avoid displaying the previous page.
+- Texture pages, glyph caches, image tiles, and temporary render targets scale with the viewport. Small windows and toolbars need fewer full-size textures.
+- CPU count limits layout, networking, WebRender, and canvas threads. RUB batches allocator cleanup after unloading tabs or completing large temporary tasks.
+- The HTTP cache tracks both URL count and allocated response body space. Each cache allows 32 MiB, with 8 MiB combined per URL and a minimum charge of 32 KiB per response. Active transfers or waiting requests may temporarily exceed these limits. The [test script](../tests/platform/cache.py) checks ordinary files, large responses, `Vary`, reuse, and concurrent reads. Displayed images and script memory fall outside these limits.
+- [Tab sleep rules](engine-tools.md) protect tabs with audio, input, or pins. RUB limits [media buffers](media.md) and download queues. Executable size and total process memory measure different things.
 
-## 한 줄 안에서 나뉜 텍스트 조각 합치기
+## Merging text fragments on a line
 
-글꼴이나 문자 방향을 처리하다 나뉜 조각 중 같은 줄에서 다시 이을 수 있는 것만 합쳤습니다. [재현 도구](../tests/compat/efficiency/fragments.py)로 한국어 중심 문단 100개와 영어·아랍어·중국어·한국어 혼합 문단 100개를 채운 뒤 너비를 186px과 410px 사이에서 여섯 차례 바꿨습니다. Linux 개발 빌드 128(A)과 129(B)를 A→B→B→A 순으로 새 프로필에서 실행했습니다. 네 실행의 높이 검사 15개가 모두 일치했습니다.
+RUB rejoins fragments split during font or text direction processing only when compatible on the same line. The [reproduction tool](../tests/compat/efficiency/fragments.py) loaded 100 mostly Korean paragraphs and 100 mixing English, Arabic, Chinese, and Korean, switching widths between 186px and 410px six times. Linux development builds 128 (A) and 129 (B) ran with fresh profiles in A→B→B→A order. All 15 height checks agreed across the four runs.
 
-| 측정값 중앙값 | 빌드 128 | 빌드 129 |
+| Median measurement | Build 128 | Build 129 |
 | --- | ---: | ---: |
-| 한국어 문단 너비 변경 후 높이 읽기 | 47.83 ms | 36.82 ms |
-| 혼합 문단 너비 변경 후 높이 읽기 | 18.37 ms | 15.80 ms |
-| 완료 시 전용 상주 메모리(USS) | 306.8 MiB | 299.3 MiB |
-| 최대 상주 메모리(VmHWM) | 342.8 MiB | 334.7 MiB |
+| Read height after resizing Korean paragraphs | 47.83 ms | 36.82 ms |
+| Read height after resizing multilingual paragraphs | 18.37 ms | 15.80 ms |
+| Final unique set size (USS) | 306.8 MiB | 299.3 MiB |
+| Peak resident memory (VmHWM) | 342.8 MiB | 334.7 MiB |
 
-[측정 원본](benchmarks/inline-fragments.json)에 실행별 시간과 메모리 표본을 기록했습니다. 너비별 시간은 각 빌드에서 모은 문단 종류별 12회, 메모리는 빌드별 두 실행의 중앙값입니다. 첫 실행에서 시간 편차가 특히 컸고 두 빌드 사이에 글꼴 등 다른 변경도 있었습니다. 이 결과로 배포판이나 다른 페이지에서 개선 폭을 예측하기는 어렵습니다.
+The [raw measurements](benchmarks/inline-fragments.json) include timings and memory samples for each run. Timing medians use 12 measurements per paragraph type per build. Memory medians use two runs per build. Timing varied substantially on the first run, and the builds also differed in font handling and other changes. These results cannot predict gains for release builds or other pages.

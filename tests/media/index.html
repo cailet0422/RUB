@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RUB media</title>
@@ -22,10 +22,10 @@
   .pass { color: #096b43 }
   .fail { color: #ae2020 }
 </style>
-<h1>RUB 동영상 재생 검사</h1>
-<p>각 파일을 음소거 상태로 1.5초씩 재생합니다. 코덱 응답과 실제 재생 결과를 따로 표시합니다.</p>
-<button id="start">전체 재생</button><span id="summary" aria-live="polite"></span>
-<a href="?audio=1">오디오 검사</a>
+<h1>RUB video playback tests</h1>
+<p>Each file plays muted for 1.5 seconds. The results show reported codec support and actual playback separately.</p>
+<button id="start">Play all</button><span id="summary" aria-live="polite"></span>
+<a href="?audio=1">Audio tests</a>
 <main></main>
 <script>
 "use strict";
@@ -34,10 +34,10 @@ const audio = params.get("audio") === "1";
 const tag = audio ? "audio" : "video";
 const title = audio ? "RUB audio " : "RUB media ";
 if (audio) {
-  document.querySelector("h1").textContent = "RUB 오디오 재생 검사";
+  document.querySelector("h1").textContent = "RUB audio playback tests";
   const link = document.querySelector("a");
   link.href = "?";
-  link.textContent = "동영상 검사";
+  link.textContent = "Video tests";
 }
 const files = audio ? [
   ["AAC · M4A", "aac.m4a", 'audio/mp4; codecs="mp4a.40.2"'],
@@ -62,7 +62,7 @@ const main = document.querySelector("main");
 const tests = files.map(([name, file, codecs]) => {
   const type = audio ? codecs : 'video/' + file.split(".")[1] + '; codecs="' + codecs + '"';
   const card = document.createElement("article");
-  card.innerHTML = "<h2></h2><code></code><output>대기 중</output>";
+  card.innerHTML = "<h2></h2><code></code><output>Waiting</output>";
   const player = document.createElement(tag);
   player.controls = true;
   card.insertBefore(player, card.querySelector("output"));
@@ -82,7 +82,7 @@ function play({ card, file, type, answer }) {
     player.setAttribute("playsinline", "");
     card.replaceChild(player, card.querySelector(tag));
     let playing = false, finished = false;
-    const deadline = setTimeout(() => finish(false, "시간 초과"), 10000);
+    const deadline = setTimeout(() => finish(false, "Timed out"), 10000);
     function finish(ok, detail) {
       if (finished) return;
       finished = true;
@@ -100,18 +100,18 @@ function play({ card, file, type, answer }) {
       resolve(result);
     }
     output.className = "";
-    output.textContent = "불러오는 중";
+    output.textContent = "Loading";
     const source = document.createElement("source");
     source.type = type;
     source.src = "fixtures/" + file;
-    source.onerror = () => finish(false, "source 오류");
-    player.onerror = () => finish(false, tag + " 오류 " + (player.error && player.error.code));
-    player.onplaying = () => { playing = true; output.textContent = "재생 중"; };
+    source.onerror = () => finish(false, "Source error");
+    player.onerror = () => finish(false, tag + " error " + (player.error && player.error.code));
+    player.onplaying = () => { playing = true; output.textContent = "Playing"; };
     player.onended = () => {
       const size = audio ? "" : player.videoWidth + "×" + player.videoHeight + " · ";
       const ok = playing && player.currentTime > 0 &&
         (audio || (player.videoWidth === 160 && player.videoHeight === 96));
-      finish(ok, size + player.currentTime.toFixed(2) + "초");
+      finish(ok, size + player.currentTime.toFixed(2) + " s");
     };
     // A typed source exercises Servo's resource selection, not just canPlayType().
     player.appendChild(source);
@@ -128,7 +128,7 @@ async function run() {
     window.mediaResults.push(await play(test));
   }
   const passed = window.mediaResults.filter(result => result.ok).length;
-  summary.textContent = passed + " / " + tests.length + " 성공";
+  summary.textContent = passed + " / " + tests.length + " passed";
   document.title = title + (passed === tests.length ? "PASS" : "FAIL");
   start.disabled = false;
 }

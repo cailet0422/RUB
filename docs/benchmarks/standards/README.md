@@ -1,922 +1,922 @@
-# RUB 웹 표준 비교 기록
+# RUB web standards comparison log
 
-2026년 12월 19~20일 UTC · Linux x64와 Windows x64 · [Web Platform Tests 985fa51](https://github.com/web-platform-tests/wpt/tree/985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d) · Chrome for Testing 159.0.8154.112
+December 19–20, 2026 UTC · Linux x64 and Windows x64 · [Web Platform Tests 985fa51](https://github.com/web-platform-tests/wpt/tree/985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d) · Chrome for Testing 159.0.8154.112
 
-같은 입력을 같은 방식으로 실행한 결과를 비교한다. 이 표본은 RUB의 변경 영향을 확인하기 위해 선정했으므로 웹 표준 전체의 지원률로 해석할 수 없다. 숫자는 개발 과정의 빌드 번호다. 94번은 최적화 빌드, 98번 이후의 개별 기능 실험은 디버그 빌드다. 각 표의 Chrome 버전과 분모를 함께 확인해야 한다.
+These runs use identical inputs and methods. We selected cases to measure the impact of changes to RUB. They cannot establish overall web standards coverage. Numbers identify development builds. Build 94 was optimized. Individual feature experiments from build 98 onward used debug builds. Check the Chrome version and denominator for each table.
 
-## 최근 비교
+## Recent comparisons
 
-| 분야 | 공통 판정 | RUB | Chrome 159 | 집계 |
+| Area | Common sample | RUB | Chrome 159 | Results |
 |---|---|---:|---:|---|
-| 글꼴 선택 | 화면 9쌍 | 8 (88.89%) | 7 (77.78%) | [131](trend-html-font-matching-R131.json) |
-| 글꼴 선택 | 스크립트 122개 | 115 (94.26%) | 113 (92.62%) | [131](trend-html-font-matching-R131.json) |
-| CSS 사용자 정의 함수 | 스크립트 461개 | 461 (100%) | 443 (96.10%) | [131](trend-func-R131.json) |
-| CSS 함수 보충 검사 | 스크립트 18개 | 18 (100%) | 16 (88.89%) | [131](trend-func-sup-R131.json) |
-| CSS 조건식 | 스크립트 306개 | 306 (100%) | 297 (97.06%) | [131](trend-ifcss-R131.json) |
-| HTML 스타일시트 연결 | 스크립트 236개 | 226 (95.76%) | 230 (97.46%) | [129](trend-html-style-R129.json) |
-| CSSOM 스타일시트 추가 검사 | 스크립트 148개 | 143 (96.62%) | 146 (98.65%) | [129](trend-sheet-extra-R129.json) |
-| SVG의 style 요소 | 스크립트 15개 | 15 (100%) | 15 (100%) | [128](trend-svg-style-wpt-R128.json) |
-| SVG 텍스트 | 스크립트 355개 | 321 (90.42%) | 290 (81.69%) | [128](trend-svg-text-R128.json) |
-| 격자·쓰기 방향 | 화면 90쌍 | 59 (65.56%) | 80 (88.89%) | [127](trend-grid-logical-R127.json) |
-| 미디어 쿼리 | 스크립트 1,809개 | 1,743 (96.35%) | 1,685 (93.15%) | [127](trend-media-query-R127.json) |
-| 격자·쓰기 방향 | 스크립트 1,641개 | 1,246 (75.93%) | 1,419 (86.47%) | [127](trend-grid-logical-R127.json) |
-| 세로쓰기 절대 위치 | 화면 152쌍 | 112 (73.68%) | 112 (73.68%) | [127](trend-static-pos-R127.json) |
-| 서브그리드 | 화면 39쌍 | 21 (53.85%) | 37 (94.87%) | [125](trend-subgrid-R125.json) |
-| 양방향 텍스트 가장자리 | 화면 24쌍 | 21 (87.50%) | 20 (83.33%) | [126](trend-bidi-edges-R126.json) |
-| 서브그리드 | 스크립트 255개 | 183 (71.76%) | 254 (99.61%) | [125](trend-subgrid-R125.json) |
-| 다단 내 플렉스·격자 | 화면 297쌍 | 59 (19.87%) | 297 (100%) | [125](trend-html-column-tiles-R125.json) |
-| HTML 속성에 따른 CSS 자원 선택 | 스크립트 96개 | 90 (93.75%) | 72 (75.00%) | [124](trend-attr-sec-R124.json) |
-| 다단 배치 경계 | 화면 70쌍 | 28 (40.00%) | 70 (100%) | [124](trend-html-column-edges-R124.json) |
-| 양방향 일반 텍스트 | 화면 20쌍 | 20 (100%) | 13 (65.00%) | [123](trend-plaintext-R123.json) |
-| 표 행 그룹 | 화면 29쌍 | 21 (72.41%) | 29 (100%) | [123](trend-table-group-R123.json) |
-| SVG 화면 좌표 | 스크립트 153개 | 145 (94.77%) | 152 (99.35%) | [123](trend-svg-box-R123.json) |
-| 형제 개수·순서 | 스크립트 151개 | 121 (80.13%) | 147 (97.35%) | [123](trend-tree-R123.json) |
-| CSS 내재 크기 계산·보간 | 스크립트 4,240개 | 1,200 (28.30%) | 4,222 (99.58%) | [122](trend-intrinsic-R122.json) |
-| CSS2 줄 배치 | 화면 180쌍 | 160 (88.89%) | 168 (93.33%) | [120](trend-linebox-R120.json) |
-| MathML 분수 | 화면 21쌍 | 15 (71.43%) | 18 (85.71%) | [120](trend-html-math-fraction-R120.json) |
-| MathML 분수 | 스크립트 49개 | 49 (100%) | 49 (100%) | [120](trend-html-math-fraction-R120.json) |
-| 시스템 글꼴·font 축약 속성 | 스크립트 1,388개 | 1,377 (99.21%) | 1,300 (93.66%) | [120](trend-sysfont-R120.json) |
-| SVG 문자 위치 | 스크립트 355개 | 233 (65.63%) | 290 (81.69%) | [120](trend-svg-text-R120.json) |
-| SVG 포인터 | 스크립트 214개 | 206 (96.26%) | 214 (100%) | [120](trend-svg-hit-core-R120.json) |
-| SVG 포인터 조합 | 스크립트 8,910개 | 8,910 (100%) | 8,910 (100%) | [119](trend-svg-hit-stress-R119.json) |
-| 목록·카운터 선언 | 스크립트 366개 | 365 (99.73%) | 327 (89.34%) | [119](trend-list-styles-R119.json) |
-| Web Animations 조회 | 스크립트 174개 | 156 (89.66%) | 159 (91.38%) | [119](trend-waapi-R119.json) |
-| CSS2·다단·세로쓰기 등 추가 모음 | 화면 9,017쌍 | 5,934 (65.81%) | 8,339 (92.48%) | [C11](trend-xhtml-C11.json) |
-| 이전 취약 항목 재검사 | 스크립트 54,618개 | 38,946 (71.31%) | 52,451 (96.03%) | [116](trend-revisit-R116.json) |
-| HTML 목록 속성 | 스크립트 38개 | 38 (100%) | 38 (100%) | [118](trend-list-idl-script-R118.json) |
-| HTML 목록 화면 | 화면 28쌍 | 28 (100%) | 27 (96.43%) | [118](trend-list-idl-ref-R118.json) |
-| MathML 공백 크기 | 스크립트 1,118개 | 912 (81.57%) | 1,118 (100%) | [117](trend-html-math-space-R117.json) |
-| 줄바꿈과 긴 단어 | 화면 61쌍 | 58 (95.08%) | 52 (85.25%) | [116](trend-wrap-vis-R116.json) |
-| 줄바꿈 좌표 | 스크립트 33개 | 19 (57.58%) | 33 (100%) | [116](trend-wrap-core-R116.json) |
-| MathML 연산자 간격 | 스크립트 226개 | 212 (93.81%) | 218 (96.46%) | [116](trend-html-math-operator-R116.json) |
-| Windows 확장 묶음 | 화면 9,007쌍 | 4,296 (47.70%) | 6,096 (67.68%) | [C10](trend-win-visual-C10.json) |
-| 목록과 카운터 전체 선별 모음 | 화면 524쌍 | 359 (68.51%) | 299 (57.06%) | [113](trend-list-all-R113.json) |
-| 이미지맵 | 스크립트 264개 | 254 (96.21%) | 256 (96.97%) | [114](trend-maps-R114.json) |
-| MathML 표시 유형 | 스크립트 321개 | 243 (75.70%) | 260 (81.00%) | [114](trend-html-math-display-R114.json) |
-| CSS 간격 장식 | 화면 504쌍 | 193 (38.29%) | 292 (57.94%) | [113](trend-gap-R113.json) |
-| 문자 삽입 지점 | 스크립트 45개 | 39 (86.67%) | 39 (86.67%) | [113](trend-caret-R113.json) |
-| 지역별 목록 표기 | 화면 88쌍 | 86 (97.73%) | 68 (77.27%) | [112](trend-list-region-R112.json) |
-| 가로·세로 쓰기 방향 | 화면 351쌍 | 212 (60.40%) | 291 (82.91%) | [111](trend-writing-R111.json) |
-| 가로·세로 쓰기 방향 | 스크립트 928개 | 606 (65.30%) | 878 (94.61%) | [111](trend-writing-R111.json) |
-| CSS 카운터·기본 목록 | 화면 76쌍 | 65 (85.53%) | 51 (67.11%) | [111](trend-list-core-R111.json) |
-| SVG 마스크·클리핑·필터 | 스크립트 140개 | 120 (85.71%) | 139 (99.29%) | [111](trend-html-svg-units-R111.json) |
-| SVG 색상과 패턴 | 스크립트 133개 | 113 (84.96%) | 133 (100%) | [111](trend-html-svg-paint-R111.json) |
-| XHTML 다단 편집 | 화면 287쌍 | 151 (52.61%) | 274 (95.47%) | [111](trend-xcols-R111.json) |
-| CSS 앵커의 글쓰기 방향 | 스크립트 1,296개 | 1,296 (100%) | 1,296 (100%) | [110](trend-anchor-modes-R110.json) |
-| 다단 편집 | 스크립트 1,619개 | 1,517 (93.70%) | 1,607 (99.26%) | [110](trend-multi-R110.json) |
-| 다단 편집 | 화면 115쌍 | 58 (50.43%) | 107 (93.04%) | [110](trend-multi-R110.json) |
-| Windows 기본 묶음 | 스크립트 81,033개 | 67,041 (82.73%) | 76,850 (94.84%) | [C10](trend-win-cases-C10.json) |
-| Windows 기본 묶음 | 화면 1,800쌍 | 1,159 (64.39%) | 1,460 (81.11%) | [C10](trend-win-cases-C10.json) |
-| Windows 확장 및 Typed OM | 스크립트 97,950개 | 78,236 (79.87%) | 91,597 (93.51%) | [C10](trend-win-script-C10.json) |
-| CSS 간격 장식 | 스크립트 4,138개 | 4,134 (99.90%) | 4,138 (100%) | [109](trend-gap-R109.json) |
-| MathML 수식 | 스크립트 946개 | 876 (92.60%) | 937 (99.05%) | [108](trend-html-math-plus-R108.json) |
-| 같은 문서 내 이동과 방문 기록 | 스크립트 53개 | 53 (100%) | 53 (100%) | [107b](trend-history-R107b.json) |
+| Font matching | 9 image pairs | 8 (88.89%) | 7 (77.78%) | [131](trend-html-font-matching-R131.json) |
+| Font matching | 122 assertions | 115 (94.26%) | 113 (92.62%) | [131](trend-html-font-matching-R131.json) |
+| CSS custom functions | 461 assertions | 461 (100%) | 443 (96.10%) | [131](trend-func-R131.json) |
+| Additional CSS function tests | 18 assertions | 18 (100%) | 16 (88.89%) | [131](trend-func-sup-R131.json) |
+| CSS conditionals | 306 assertions | 306 (100%) | 297 (97.06%) | [131](trend-ifcss-R131.json) |
+| HTML stylesheet linking | 236 assertions | 226 (95.76%) | 230 (97.46%) | [129](trend-html-style-R129.json) |
+| Additional CSSOM stylesheet tests | 148 assertions | 143 (96.62%) | 146 (98.65%) | [129](trend-sheet-extra-R129.json) |
+| SVG style elements | 15 assertions | 15 (100%) | 15 (100%) | [128](trend-svg-style-wpt-R128.json) |
+| SVG text | 355 assertions | 321 (90.42%) | 290 (81.69%) | [128](trend-svg-text-R128.json) |
+| Grid and writing modes | 90 image pairs | 59 (65.56%) | 80 (88.89%) | [127](trend-grid-logical-R127.json) |
+| Media queries | 1,809 assertions | 1,743 (96.35%) | 1,685 (93.15%) | [127](trend-media-query-R127.json) |
+| Grid and writing modes | 1,641 assertions | 1,246 (75.93%) | 1,419 (86.47%) | [127](trend-grid-logical-R127.json) |
+| Absolute positioning in vertical writing | 152 image pairs | 112 (73.68%) | 112 (73.68%) | [127](trend-static-pos-R127.json) |
+| Subgrid | 39 image pairs | 21 (53.85%) | 37 (94.87%) | [125](trend-subgrid-R125.json) |
+| Bidirectional text edges | 24 image pairs | 21 (87.50%) | 20 (83.33%) | [126](trend-bidi-edges-R126.json) |
+| Subgrid | 255 assertions | 183 (71.76%) | 254 (99.61%) | [125](trend-subgrid-R125.json) |
+| Flex and grid in columns | 297 image pairs | 59 (19.87%) | 297 (100%) | [125](trend-html-column-tiles-R125.json) |
+| CSS resource selection from HTML attributes | 96 assertions | 90 (93.75%) | 72 (75.00%) | [124](trend-attr-sec-R124.json) |
+| Multicolumn boundaries | 70 image pairs | 28 (40.00%) | 70 (100%) | [124](trend-html-column-edges-R124.json) |
+| Bidirectional plaintext | 20 image pairs | 20 (100%) | 13 (65.00%) | [123](trend-plaintext-R123.json) |
+| Table row groups | 29 image pairs | 21 (72.41%) | 29 (100%) | [123](trend-table-group-R123.json) |
+| SVG screen coordinates | 153 assertions | 145 (94.77%) | 152 (99.35%) | [123](trend-svg-box-R123.json) |
+| Sibling count and position | 151 assertions | 121 (80.13%) | 147 (97.35%) | [123](trend-tree-R123.json) |
+| CSS intrinsic size calculation and interpolation | 4,240 assertions | 1,200 (28.30%) | 4,222 (99.58%) | [122](trend-intrinsic-R122.json) |
+| CSS2 line layout | 180 image pairs | 160 (88.89%) | 168 (93.33%) | [120](trend-linebox-R120.json) |
+| MathML fractions | 21 image pairs | 15 (71.43%) | 18 (85.71%) | [120](trend-html-math-fraction-R120.json) |
+| MathML fractions | 49 assertions | 49 (100%) | 49 (100%) | [120](trend-html-math-fraction-R120.json) |
+| System fonts and font shorthand | 1,388 assertions | 1,377 (99.21%) | 1,300 (93.66%) | [120](trend-sysfont-R120.json) |
+| SVG character positions | 355 assertions | 233 (65.63%) | 290 (81.69%) | [120](trend-svg-text-R120.json) |
+| SVG pointer events | 214 assertions | 206 (96.26%) | 214 (100%) | [120](trend-svg-hit-core-R120.json) |
+| SVG pointer event combinations | 8,910 assertions | 8,910 (100%) | 8,910 (100%) | [119](trend-svg-hit-stress-R119.json) |
+| List and counter declarations | 366 assertions | 365 (99.73%) | 327 (89.34%) | [119](trend-list-styles-R119.json) |
+| Web Animations queries | 174 assertions | 156 (89.66%) | 159 (91.38%) | [119](trend-waapi-R119.json) |
+| Additional CSS2, multicolumn, and vertical writing tests | 9,017 image pairs | 5,934 (65.81%) | 8,339 (92.48%) | [C11](trend-xhtml-C11.json) |
+| Retesting areas with earlier failures | 54,618 assertions | 38,946 (71.31%) | 52,451 (96.03%) | [116](trend-revisit-R116.json) |
+| HTML list attributes | 38 assertions | 38 (100%) | 38 (100%) | [118](trend-list-idl-script-R118.json) |
+| HTML list rendering | 28 image pairs | 28 (100%) | 27 (96.43%) | [118](trend-list-idl-ref-R118.json) |
+| MathML space sizing | 1,118 assertions | 912 (81.57%) | 1,118 (100%) | [117](trend-html-math-space-R117.json) |
+| Wrapping and long words | 61 image pairs | 58 (95.08%) | 52 (85.25%) | [116](trend-wrap-vis-R116.json) |
+| Line break coordinates | 33 assertions | 19 (57.58%) | 33 (100%) | [116](trend-wrap-core-R116.json) |
+| MathML operator spacing | 226 assertions | 212 (93.81%) | 218 (96.46%) | [116](trend-html-math-operator-R116.json) |
+| Extended Windows suite | 9,007 image pairs | 4,296 (47.70%) | 6,096 (67.68%) | [C10](trend-win-visual-C10.json) |
+| Full selected list and counter suite | 524 image pairs | 359 (68.51%) | 299 (57.06%) | [113](trend-list-all-R113.json) |
+| Image maps | 264 assertions | 254 (96.21%) | 256 (96.97%) | [114](trend-maps-R114.json) |
+| MathML display types | 321 assertions | 243 (75.70%) | 260 (81.00%) | [114](trend-html-math-display-R114.json) |
+| CSS gap decorations | 504 image pairs | 193 (38.29%) | 292 (57.94%) | [113](trend-gap-R113.json) |
+| Caret positions | 45 assertions | 39 (86.67%) | 39 (86.67%) | [113](trend-caret-R113.json) |
+| Regional list styles | 88 image pairs | 86 (97.73%) | 68 (77.27%) | [112](trend-list-region-R112.json) |
+| Horizontal and vertical writing modes | 351 image pairs | 212 (60.40%) | 291 (82.91%) | [111](trend-writing-R111.json) |
+| Horizontal and vertical writing modes | 928 assertions | 606 (65.30%) | 878 (94.61%) | [111](trend-writing-R111.json) |
+| CSS counters and basic lists | 76 image pairs | 65 (85.53%) | 51 (67.11%) | [111](trend-list-core-R111.json) |
+| SVG masks, clipping, and filters | 140 assertions | 120 (85.71%) | 139 (99.29%) | [111](trend-html-svg-units-R111.json) |
+| SVG colors and patterns | 133 assertions | 113 (84.96%) | 133 (100%) | [111](trend-html-svg-paint-R111.json) |
+| XHTML multicolumn layout | 287 image pairs | 151 (52.61%) | 274 (95.47%) | [111](trend-xcols-R111.json) |
+| Writing modes for CSS anchors | 1,296 assertions | 1,296 (100%) | 1,296 (100%) | [110](trend-anchor-modes-R110.json) |
+| Multicolumn layout | 1,619 assertions | 1,517 (93.70%) | 1,607 (99.26%) | [110](trend-multi-R110.json) |
+| Multicolumn layout | 115 image pairs | 58 (50.43%) | 107 (93.04%) | [110](trend-multi-R110.json) |
+| Windows base suite | 81,033 assertions | 67,041 (82.73%) | 76,850 (94.84%) | [C10](trend-win-cases-C10.json) |
+| Windows base suite | 1,800 image pairs | 1,159 (64.39%) | 1,460 (81.11%) | [C10](trend-win-cases-C10.json) |
+| Windows extended suite and Typed OM | 97,950 assertions | 78,236 (79.87%) | 91,597 (93.51%) | [C10](trend-win-script-C10.json) |
+| CSS gap decorations | 4,138 assertions | 4,134 (99.90%) | 4,138 (100%) | [109](trend-gap-R109.json) |
+| MathML formulas | 946 assertions | 876 (92.60%) | 937 (99.05%) | [108](trend-html-math-plus-R108.json) |
+| Same-document navigation and history | 53 assertions | 53 (100%) | 53 (100%) | [107b](trend-history-R107b.json) |
 
-공통 판정은 모든 실행에서 같은 이름으로 수집된 검사와 양쪽 모두 촬영에 성공한 화면을 센다. 누락과 실행 오류가 있는 페이지를 따로 제외한 결과도 아래에 표시했다. 각 분야의 표본은 서로 겹칠 수 있다.
+The common sample counts checks collected under the same name across runs and screens captured successfully in both browsers. Separate results below exclude pages with missing resources or execution errors. Samples may overlap across areas.
 
-## 전체 시험 묶음
+## Full suites
 
-아래 비교는 모든 환경에서 리소스 요청과 검사 실행이 정상으로 끝난 페이지로 한정했다. 스크립트는 페이지 주소, 검사명, 동명 검사 순번을 맞춰 비교했다. 화면은 각 브라우저 안에서 해당 테스트와 참조 페이지의 RGB 값이 완전히 같을 때 일치로 집계했다.
+This comparison includes only pages whose resource requests and tests completed normally in every environment. Script matching uses page URL, test name, and occurrence order for duplicate names. A visual match requires identical RGB values for the test and reference within each browser.
 
-| 시험 | 분모 | RUB 87 | RUB 94 | Chromium 156 | Chrome 159 |
+| Test | Denominator | RUB 87 | RUB 94 | Chromium 156 | Chrome 159 |
 |---|---:|---:|---:|---:|---:|
-| 기본 스크립트 | 79,914개 | — | 66,551 (83.28%) | 75,139 (94.02%) | 75,839 (94.90%) |
-| 기본 화면 | 1,795쌍 | — | 1,162 (64.74%) | 1,516 (84.46%) | 1,526 (85.01%) |
-| 확장 스크립트 | 84,307개 | 59,525 (70.61%) | 60,194 (71.40%) | 78,277 (92.85%) | 78,665 (93.31%) |
+| Base scripts | 79,914 | — | 66,551 (83.28%) | 75,139 (94.02%) | 75,839 (94.90%) |
+| Base visuals | 1,795 | — | 1,162 (64.74%) | 1,516 (84.46%) | 1,526 (85.01%) |
+| Extended scripts | 84,307 | 59,525 (70.61%) | 60,194 (71.40%) | 78,277 (92.85%) | 78,665 (93.31%) |
 
-기본 묶음 6,596페이지 중 6,284페이지, 확장 스크립트 4,891페이지 중 3,934페이지가 포함됐다. 일부 브라우저에서만 등록된 검사는 공통 분모에서 빠진다. 아래 JSON에는 오류가 있는 페이지의 수집 결과와 브라우저별 누락 수도 함께 담았다.
+The comparison includes 6,284 of 6,596 base pages and 3,934 of 4,891 extended script pages. Tests registered in only some browsers do not enter the common denominator. The JSON below also includes partial results from pages with errors and per-browser missing counts.
 
-[기본 묶음 원시 집계](trend-base-first.json) · [확장 스크립트 원시 집계](trend-extra-first.json)
+[Raw base results](trend-base-first.json) · [Raw extended script results](trend-extra-first.json)
 
-## 변경 전후 집중 검사
+## Focused before-and-after tests
 
-| CSS 이동 경로 | RUB 98 | RUB 99 | RUB 101 | Chrome 159 |
+| CSS motion paths | RUB 98 | RUB 99 | RUB 101 | Chrome 159 |
 |---|---:|---:|---:|---:|
-| 공통 스크립트 4,877개 | 4,840 (99.24%) | 4,842 (99.28%) | 4,858 (99.61%) | 4,853 (99.51%) |
-| 정상 실행 44페이지 공통 스크립트 4,367개 | 4,330 (99.15%) | 4,332 (99.20%) | 4,348 (99.56%) | 4,343 (99.45%) |
-| 화면 57쌍 | 0 | 40 | 40 | 49 |
+| 4,877 assertions | 4,840 (99.24%) | 4,842 (99.28%) | 4,858 (99.61%) | 4,853 (99.51%) |
+| 4,367 common assertions on 44 error-free pages | 4,330 (99.15%) | 4,332 (99.20%) | 4,348 (99.56%) | 4,343 (99.45%) |
+| 57 image pairs | 0 | 40 | 40 | 49 |
 
-공통 스크립트는 전체 45페이지에서 기록된 검사다. 99번에서 실행 오류 1페이지가 있어 정상 실행 집계도 구분했다. 참조 화면 64쌍 중 한쪽이라도 빈 화면으로 판정된 7쌍은 제외했다. SVG 도형 참조와 회전 시 경계 픽셀 차이가 남아 있다.
+Common assertions cover all 45 pages. One page had an execution error in build 99, so the table also shows error-free runs. Of 64 reference pairs, 7 had a blank capture on at least one side and were excluded. Differences remain in SVG shape references and boundary pixels during rotation.
 
-[이동 경로 원시 집계](trend-motion-R101.json)
+[Raw motion path results](trend-motion-R101.json)
 
-## 실행 방법
+## Method
 
-저장소의 `tests/compat/wpt/README.md`와 `trend.py`를 사용했다. 브라우저 실행 파일의 SHA-256과 검사 목록 해시는 각 JSON에 기록했다. 집중 검사와 전체 시험에는 중복된 페이지가 있으므로 두 결과를 더하지 않는다.
+We followed `tests/compat/wpt/README.md` and used `trend.py` in this repository. Each JSON records executable SHA-256 hashes and suite hashes. Focused tests overlap the full suite, so keep their totals separate.
 
-## CSS 마스킹과 클리핑
+## CSS masking and clipping
 
-| 267페이지 중 비교 가능한 검사 | RUB 100 | RUB 101 | Chrome 159 |
+| Comparable tests across 267 pages | RUB 100 | RUB 101 | Chrome 159 |
 |---|---:|---:|---:|
-| 스크립트 6,112개 | 3,092 (50.59%) | 4,186 (68.49%) | 4,312 (70.55%) |
-| 참조 화면 199쌍 | 103 (51.76%) | 111 (55.78%) | 177 (88.94%) |
-| 실행 오류 및 누락이 없는 스크립트 5,512개 | 2,540 (46.08%) | 3,634 (65.93%) | 3,712 (67.34%) |
-| 실행 오류 및 누락이 없는 참조 화면 198쌍 | 102 (51.52%) | 110 (55.56%) | 176 (88.89%) |
+| 6,112 assertions | 3,092 (50.59%) | 4,186 (68.49%) | 4,312 (70.55%) |
+| 199 image pairs | 103 (51.76%) | 111 (55.78%) | 177 (88.94%) |
+| Without errors or missing resources · 5,512 assertions | 2,540 (46.08%) | 3,634 (65.93%) | 3,712 (67.34%) |
+| Without errors or missing resources · 198 image pairs | 102 (51.52%) | 110 (55.56%) | 176 (88.89%) |
 
-16쌍이 새로 일치하고 8쌍이 새로 불일치했다. 이 중 6쌍은 CSS 경로가 그려지기 시작한 반면 SVG를 사용한 참조 페이지에는 클리핑이 적용되지 않았다. 나머지 2쌍은 CSS 배율을 반영하는 경로 좌표가 달랐다.
+16 pairs started matching and 8 stopped matching. In 6 regressions, CSS paths started rendering while the SVG references still lacked clipping. The other 2 involved path coordinates under CSS zoom.
 
-[마스킹 원시 집계](trend-mask-R101.json)
+[Raw mask results](trend-mask-R101.json)
 
-## CSS Fonts의 font-size-adjust 비교
+## CSS Fonts comparison for font-size-adjust
 
-| 17페이지 | RUB 100 | RUB 102 | Chrome 159 |
+| 17 pages | RUB 100 | RUB 102 | Chrome 159 |
 |---|---:|---:|---:|
-| 스크립트 1,050개 | 58 (5.52%) | 1,050 (100%) | 1,050 (100%) |
-| 참조 화면 11쌍 | 1 (9.09%) | 10 (90.91%) | 10 (90.91%) |
+| 1,050 assertions | 58 (5.52%) | 1,050 (100%) | 1,050 (100%) |
+| 11 image pairs | 1 (9.09%) | 10 (90.91%) | 10 (90.91%) |
 
-실행 오류와 누락은 없었다. 화면 실패 항목은 서로 달랐다. RUB는 `font-size-adjust-metrics-override.html`에서, Chrome은 `font-size-adjust-014.html`에서 차이를 보였다. 로컬 독립 시험의 레이아웃과 화면 검사도 양쪽 각각 370개를 통과했다.
+No execution errors or missing resources occurred. Different images failed in each browser. RUB differed on `font-size-adjust-metrics-override.html` and Chrome on `font-size-adjust-014.html`. Both passed 370 independent local layout and rendering checks.
 
-[글꼴 조절 원시 집계](trend-size-R102.json)
+[Raw font adjustment results](trend-size-R102.json)
 
-## 같은 파일을 사용하는 웹 글꼴의 크기와 행간
+## Size and line spacing of web fonts sharing a file
 
-| 27페이지 | RUB 102 | RUB 103 | Chrome 159 |
+| 27 pages | RUB 102 | RUB 103 | Chrome 159 |
 |---|---:|---:|---:|
-| 스크립트 1,077개 | 1,077 (100%) | 1,077 (100%) | 1,074 (99.72%) |
-| 참조 화면 19쌍 | 12 (63.16%) | 15 (78.95%) | 16 (84.21%) |
+| 1,077 assertions | 1,077 (100%) | 1,077 (100%) | 1,074 (99.72%) |
+| 19 image pairs | 12 (63.16%) | 15 (78.95%) | 16 (84.21%) |
 
-앞선 17페이지를 포함한다. 실행 오류와 누락은 없었다. 3쌍의 화면이 새로 맞았다. 남은 4쌍 중 3쌍은 글자 가장자리의 서브픽셀 색상 차이가 있다. 1쌍은 행 높이보다 큰 글꼴을 배치하는 경우다. 독립 레이아웃 시험은 동일 파일을 쓰는 글꼴 4개와 CSS 경로 확대 6개를 포함해 양쪽 모두 383개를 통과했다.
+This includes the previous 17 pages. All tests ran without execution errors or missing resources. Another 3 pairs matched. Of the 4 remaining differences, 3 involve subpixel edge colors and 1 involves a font larger than its line height. Both browsers passed 383 independent layout checks, including 4 shared-file font cases and 6 CSS path zoom cases.
 
-[글꼴 메트릭 원시 집계](trend-metrics-R103.json)
+[Raw font metrics](trend-metrics-R103.json)
 
-## 스크롤 위치 유지와 마스킹 재검사
+## Retesting scroll anchoring and masking
 
-| 57페이지 | RUB 102 | RUB 103 | Chrome 159 |
+| 57 pages | RUB 102 | RUB 103 | Chrome 159 |
 |---|---:|---:|---:|
-| 스크롤 위치 유지 66개 | 17 (25.76%) | 52 (78.79%) | 65 (98.48%) |
-| 실행 오류를 제외한 64개 | 17 (26.56%) | 51 (79.69%) | 63 (98.44%) |
+| 66 scroll anchoring checks | 17 (25.76%) | 52 (78.79%) | 65 (98.48%) |
+| 64 checks excluding execution errors | 17 (26.56%) | 51 (79.69%) | 63 (98.44%) |
 
-36개가 새로 통과했고 1개가 실패로 바뀌었다. 사라졌던 표 머리글이 절대 배치로 돌아올 때 위치 유지가 적절히 억제되지 않았다.
+36 checks started passing and 1 regressed. Anchoring was insufficiently suppressed when a hidden table header reappeared with absolute positioning.
 
-| 267페이지 | RUB 101 | RUB 103 | Chrome 159 |
+| 267 pages | RUB 101 | RUB 103 | Chrome 159 |
 |---|---:|---:|---:|
-| 마스킹 스크립트 6,112개 | 4,186 (68.49%) | 4,187 (68.50%) | 4,312 (70.55%) |
-| 참조 화면 199쌍 | 111 (55.78%) | 110 (55.28%) | 177 (88.94%) |
+| Masking · 6,112 assertions | 4,186 (68.49%) | 4,187 (68.50%) | 4,312 (70.55%) |
+| 199 image pairs | 111 (55.78%) | 110 (55.28%) | 177 (88.94%) |
 
-CSS 확대 시험 두 쌍이 새로 통과했고 3쌍이 새로 실패했다. 이 중 하나는 둥근 inset() 모서리에서 백분율을 해석하는 기준이 잘못된 것으로 확인됐다.
+Two CSS zoom pairs started matching and 3 regressed. One regression used the wrong percentage basis for rounded inset() corners.
 
-[스크롤 위치 유지](trend-scroll-anchor-R103.json) · [마스킹](trend-mask-R103.json)
+[Scroll anchoring](trend-scroll-anchor-R103.json) · [Masking](trend-mask-R103.json)
 
-## 글꼴 표시와 경로 좌표 재검사
+## Retesting font rendering and path coordinates
 
-| 27페이지 | RUB 102 | RUB 103 | RUB 104 | Chrome 159 |
+| 27 pages | RUB 102 | RUB 103 | RUB 104 | Chrome 159 |
 |---|---:|---:|---:|---:|
-| 스크립트 1,077개 | 1,077 (100%) | 1,077 (100%) | 1,077 (100%) | 1,074 (99.72%) |
-| 참조 화면 19쌍 | 12 (63.16%) | 15 (78.95%) | 18 (94.74%) | 16 (84.21%) |
+| 1,077 assertions | 1,077 (100%) | 1,077 (100%) | 1,077 (100%) | 1,074 (99.72%) |
+| 19 image pairs | 12 (63.16%) | 15 (78.95%) | 18 (94.74%) | 16 (84.21%) |
 
-Linux에서 글자 가장자리의 RGB 색 번짐을 줄인 뒤 3쌍이 추가로 일치했다. 104와 Chrome 모두 `metrics-override-small-lineheight.html`은 일치하지 않았다. 독립 시험은 409개 중 RUB 409개, Chrome 403개가 통과했다. 이 중 6개는 SVG 경로를 참조하는 요소의 초기 위치와 좌표 갱신 시험이다. 자체 시험 결과와 WPT는 따로 집계한다.
+Reducing RGB fringing on Linux glyph edges restored 3 pairs. Both build 104 and Chrome missed `metrics-override-small-lineheight.html`. In independent tests, RUB passed 409 of 409 and Chrome passed 403. The 6 differences cover initial positioning and coordinate updates for SVG path references. Local and WPT totals stay separate.
 
-[웹 글꼴 원시 집계](trend-metrics-R104.json)
+[Raw web font results](trend-metrics-R104.json)
 
-## 경로를 따라 움직이는 요소
+## Elements moving along paths
 
-| 109페이지 | RUB 101 | RUB 104 | Chrome 159 |
+| 109 pages | RUB 101 | RUB 104 | Chrome 159 |
 |---|---:|---:|---:|
-| 스크립트 4,877개 | 4,858 (99.61%) | 4,870 (99.86%) | 4,853 (99.51%) |
-| 참조 화면 57쌍 | 40 (70.18%) | 49 (85.96%) | 49 (85.96%) |
+| 4,877 assertions | 4,858 (99.61%) | 4,870 (99.86%) | 4,853 (99.51%) |
+| 57 image pairs | 40 (70.18%) | 49 (85.96%) | 49 (85.96%) |
 
-공통으로 비교 가능한 화면 57쌍 중 SVG URL을 참조한 9쌍이 모두 새로 일치했다. 64쌍 중 나머지 7쌍은 적어도 한 브라우저에 빈 캡처가 있어 판정을 보류했다. 스크립트 36개도 항목이 대응되지 않아 제외했다. `offset-path-url-008`부터 `010`까지는 RUB만 일치했다.
+All 9 SVG URL cases among 57 comparable pairs started matching. Of 64 pairs, 7 lacked a verdict because at least one browser returned a blank capture. Another 36 script assertions had no counterpart. Only RUB matched `offset-path-url-008` through `010`.
 
-[경로 이동 원시 집계](trend-motion-R104.json)
+[Raw motion results](trend-motion-R104.json)
 
-## CSS 마스킹과 SVG 경로
+## CSS masking and SVG paths
 
-| 267페이지 | RUB 103 | RUB 104 | Chrome 159 |
+| 267 pages | RUB 103 | RUB 104 | Chrome 159 |
 |---|---:|---:|---:|
-| 공통 스크립트 6,112개 | 4,187 (68.50%) | 4,189 (68.54%) | 4,312 (70.55%) |
-| 참조 화면 199쌍 | 110 (55.28%) | 131 (65.83%) | 177 (88.94%) |
+| 6,112 assertions | 4,187 (68.50%) | 4,189 (68.54%) | 4,312 (70.55%) |
+| 199 image pairs | 110 (55.28%) | 131 (65.83%) | 177 (88.94%) |
 
-23쌍이 새로 일치하고 마스크 이미지 배치 2쌍이 새로 불일치했다. 둥근 모서리의 백분율 사례는 복구했다. 경로 외에 마스크 이미지와 SVG 도형에 붙는 효과에서도 차이가 남는다.
+Another 23 pairs matched and 2 mask image positioning pairs regressed. The rounded corner percentage case recovered. Differences remain in paths, mask images, and effects applied to SVG shapes.
 
-[마스킹 원시 집계](trend-mask-R104.json)
+[Raw mask results](trend-mask-R104.json)
 
-## CSS Gap Decorations 구현 전 측정
+## Baseline before implementing CSS Gap Decorations
 
-| 585페이지 | RUB 104 | Chrome 159 |
+| 585 pages | RUB 104 | Chrome 159 |
 |---|---:|---:|
-| 스크립트 4,138개 | 355 (8.58%) | 4,138 (100%) |
-| 참조 화면 505쌍 | 21 (4.16%) | 292 (57.82%) |
+| 4,138 assertions | 355 (8.58%) | 4,138 (100%) |
+| 505 image pairs | 21 (4.16%) | 292 (57.82%) |
 
-화면 510쌍 중 5쌍은 공통 판정에서 제외했다. 일반 그리드와 플렉스, 다단, 실험적인 Grid Lanes가 함께 들어 있다. 앞선 좁은 WPT 표본 집계와 중복되므로 총점으로 합산하지 않는다.
+Of 510 visual pairs, 5 were excluded from the common comparison. Coverage spans standard grid, flexbox, multicolumn layout, and experimental Grid Lanes. This overlaps the earlier narrow WPT sample, so avoid adding the scores.
 
-[구분선 원시 집계](trend-gap-R104.json)
+[Raw gap decoration results](trend-gap-R104.json)
 
-## 스크롤 고정 회귀 확인
+## Scroll anchoring regression check
 
-같은 57페이지에서 RUB 102는 17/66(25.76%), 103은 52/66(78.79%), 104는 57/66(86.36%), Chrome 159는 65/66(98.48%)을 기록했다. 103에서 생긴 표 머리글 회귀는 복구했다. 오류 없는 55페이지에 한정하면 각각 17/64, 51/64, 56/64, 63/64다.
+Across the same 57 pages, RUB 102 passed 17/66 (25.76%), RUB 103 passed 52/66 (78.79%), RUB 104 passed 57/66 (86.36%), and Chrome 159 passed 65/66 (98.48%). Build 104 fixed the table header regression introduced in build 103. On the 55 error-free pages, results were 17/64, 51/64, 56/64, and 63/64 respectively.
 
-[스크롤 시험 원시 집계](trend-scroll-anchor-R104.json)
+[Raw scroll results](trend-scroll-anchor-R104.json)
 
-### 요소의 기준 위치와 크기
+### Element offsets and dimensions
 
-동일한 17페이지에서 RUB 102는 102/132(77.27%), RUB 104와 Chrome 159는 각각 129/132(97.73%)였다. 처음 18페이지로 넓혀 본 별도 시험은 시간 초과 1건이 있어 이 수치에 합산하지 않았다.
+On the same 17 pages, RUB 102 passed 102/132 (77.27%). RUB 104 and Chrome 159 each passed 129/132 (97.73%). An initial separate run covering 18 pages had 1 timeout and is excluded.
 
-[위치 시험 원시 집계](trend-offset-R104.json)
+[Raw positioning results](trend-offset-R104.json)
 
-### 스크롤 위치 유지 재검사 · 빌드 105
+### Scroll anchoring retest · build 105
 
-57페이지의 동일 판정 66개에서 RUB 102는 17개, 103은 52개, 104는 57개, 105는 64개(96.97%), Chrome 159는 65개(98.48%)를 통과했다. 요청이나 실행 오류가 있었던 페이지를 모두 제외하면 55페이지에서 RUB 105와 Chrome은 각각 63/64다.
+Across 57 pages and 66 common checks, RUB 102 passed 17, RUB 103 passed 52, RUB 104 passed 57, RUB 105 passed 64 (96.97%), and Chrome 159 passed 65 (98.48%). Excluding all request and execution errors left 55 pages where RUB 105 and Chrome each passed 63/64.
 
-[공통 표본 집계](trend-scroll-anchor-R105.json)
+[Paired results](trend-scroll-anchor-R105.json)
 
-### 처리 명령과 글꼴 로딩 · 빌드 105
+### Processing instructions and font loading · build 105
 
-처리 명령(PI)과 글꼴로 한정한 22페이지의 1,083개 판정에서 RUB 104는 837개(77.29%), RUB 105는 1,062개(98.06%), Chrome for Testing 159는 759개(70.08%)를 통과했다. 예비 Chrome 수치 791은 별도 설치된 Chromium 156 기준이라 정정했다. 없는 글꼴을 불러오는 2페이지를 제외하면 각각 835/1,081, 1,060/1,081, 757/1,081이다. 미통과 21개 모두 짝이 없는 UTF-16 코드 단위를 보존해야 하는 경우였다.
+Across 22 pages and 1,083 processing instruction (PI) and font checks, RUB 104 passed 837 (77.29%), RUB 105 passed 1,062 (98.06%), and Chrome for Testing 159 passed 759 (70.08%). The preliminary Chrome figure of 791 came from a separate Chromium 156 installation and has been corrected. Excluding 2 pages requesting missing fonts gives 835/1,081, 1,060/1,081, and 757/1,081 respectively. All 21 remaining failures required preserving unpaired UTF-16 code units.
 
-[공통 표본 집계](trend-html-104-R105.json)
+[Paired results](trend-html-104-R105.json)
 
-### CSS 구분선 · 빌드 105
+### CSS gap decorations · build 105
 
-585페이지 중 공통 스크립트 판정 4,138개에서 RUB 104는 355개(8.58%), 105는 2,895개(69.96%), Chrome 159는 4,138개(100%)를 통과했다. 세 환경에서 모두 유효한 화면 505개는 각각 21개(4.16%), 100개(19.80%), 292개(57.82%)가 기준과 일치했다. 105에서 동작 검사를 마친 뒤 한 페이지가 시간 초과됐다. 이 페이지까지 제외한 3,466개 공통 판정에서는 각각 355개, 2,223개, 3,466개를 통과했다.
+Across 585 pages with 4,138 common assertions, RUB 104 passed 355 (8.58%), RUB 105 passed 2,895 (69.96%), and Chrome 159 passed 4,138 (100%). Of 505 valid visual pairs in all three environments, 21 (4.16%), 100 (19.80%), and 292 (57.82%) matched respectively. One page timed out in 105 after its behavioral checks finished. Excluding that page leaves 3,466 common assertions with 355, 2,223, and 3,466 passes.
 
-[공통 표본 집계](trend-gap-R105.json)
+[Paired results](trend-gap-R105.json)
 
-### MathML과 탭 이동 · 빌드 106
+### MathML and tab navigation · build 106
 
-동일한 20페이지에서 RUB 104는 618/946(65.33%), 106은 752/946(79.49%), Chrome 159는 937/946(99.05%)이었다. 누락이나 실행 오류 없이 946개 판정을 짝지었다.
+On 20 pages, RUB 104 passed 618/946 (65.33%), RUB 106 passed 752/946 (79.49%), and Chrome 159 passed 937/946 (99.05%). All 946 assertions paired without missing resources or execution errors.
 
-[공통 표본 집계](trend-html-math-plus-R106.json)
+[Paired results](trend-html-math-plus-R106.json)
 
-### CSS 구분선 목록과 보간 · 빌드 106
+### CSS gap decoration lists and interpolation · build 106
 
-585페이지 중 4,138개 동작 판정은 RUB 104가 355개, 105가 2,895개, 106이 4,134개(99.90%), Chrome 159가 4,138개(100%)를 통과했다. 실행 오류 페이지를 제외한 공통 판정 3,466개에서는 RUB 106이 3,462개(99.88%), Chrome이 3,466개를 통과했다. 505개의 공통 화면은 RUB 104 21개, 105 100개, 106 118개(23.37%), Chrome 292개(57.82%)가 일치했다. 화면 일치와 속성 동작은 별도 지표다.
+Across 585 pages and 4,138 behavioral checks, RUB 104 passed 355, RUB 105 passed 2,895, RUB 106 passed 4,134 (99.90%), and Chrome 159 passed 4,138 (100%). Excluding pages with execution errors left 3,466 common assertions. RUB 106 passed 3,462 (99.88%) and Chrome passed 3,466. Of 505 common visual pairs, RUB 104 matched 21, RUB 105 matched 100, RUB 106 matched 118 (23.37%), and Chrome matched 292 (57.82%). Visual matching and property behavior are separate metrics.
 
-[공통 표본 집계](trend-gap-R106.json)
+[Paired results](trend-gap-R106.json)
 
-### 다단 편집 기준 · 빌드 106
+### Multicolumn baseline · build 106
 
-스크립트 96페이지 1,619건에서 RUB 106은 1,217개(75.17%), Chrome 159는 1,607개(99.26%)를 통과했다. 화면 115개는 각각 49개(42.61%), 107개(93.04%)가 기준과 일치했다. 오류나 누락 없이 211페이지 모두 짝지었다. RUB 동작 실패 402건 중 222건은 columns-interpolation.html 한 페이지에서 나왔다.
+Across 96 script pages and 1,619 assertions, RUB 106 passed 1,217 (75.17%) and Chrome 159 passed 1,607 (99.26%). Of 115 visual pairs, 49 (42.61%) and 107 (93.04%) matched respectively. All 211 pages paired without errors or omissions. Of 402 RUB failures, 222 came from columns-interpolation.html alone.
 
-[공통 표본 집계](trend-multi-R106.json)
+[Paired results](trend-multi-R106.json)
 
-### 다단 편집 열 높이와 줄바꿈 · 빌드 107
+### Column heights and wrapping · build 107
 
-106에서 107로 바꾸자 동작 검사를 통과한 수는 1,217/1,619(75.17%)에서 1,512/1,619(93.39%)로 늘었다. Chrome 159는 1,607/1,619(99.26%)였다. 화면 일치는 RUB 두 빌드가 49/115(42.61%), Chrome 159는 107/115(93.04%)였다. 211페이지 모두 공통으로 실행됐다. 글이나 상자가 여러 열에 걸칠 때 위치와 크기를 읽는 8페이지에서만 58건이 남았다.
+From build 106 to 107, passes rose from 1,217/1,619 (75.17%) to 1,512/1,619 (93.39%). Chrome 159 passed 1,607/1,619 (99.26%). Both RUB builds matched 49/115 images (42.61%) and Chrome 159 matched 107/115 (93.04%). All 211 pages ran in common. Just 8 pages measuring geometry of text or boxes spanning columns accounted for 58 remaining failures.
 
-[공통 표본 집계](trend-multi-R107.json)
+[Paired results](trend-multi-R107.json)
 
-### XPath 기본 동작 회귀 검사 · 빌드 107
+### Basic XPath regression checks · build 107
 
-2페이지의 공통 판정 1,445개는 RUB 105, 107과 Chrome 159가 모두 통과했다. 이 결과는 기본 동작 회귀 검사다. 노드가 많은 경우의 속도, 언어 조회와 문서 순서는 별도 검사다.
+On 2 pages, all 1,445 common assertions passed in RUB 105, 107, and Chrome 159. This baseline excludes large tree performance, language lookup, and document order, which have separate tests.
 
-[공통 표본 집계](trend-html-xpath-R107.json)
+[Paired results](trend-html-xpath-R107.json)
 
-### 다단 편집 구분선을 포함한 CSS 구분선 재검사 · 빌드 107
+### CSS gap decoration retest including column rules · build 107
 
-같은 585페이지의 4,138건 중 106과 107은 4,134개(99.90%)씩 통과했고 Chrome 159는 4,138개를 통과했다. 실행 오류가 있는 페이지를 모두 제외하면 2,794건 중 각각 2,790개(99.86%), 2,790개, 2,794개다. 화면은 공통 505개 중 RUB 106 118개(23.37%), 107 134개(26.53%), Chrome 159 292개(57.82%)가 기준 이미지와 일치했다.
+On the same 585 pages and 4,138 assertions, builds 106 and 107 each passed 4,134 (99.90%). Chrome 159 passed 4,138. Excluding all execution errors leaves 2,794 checks with 2,790 (99.86%), 2,790, and 2,794 passes. Of 505 common pairs, RUB 106 matched 118 (23.37%), RUB 107 matched 134 (26.53%), and Chrome 159 matched 292 (57.82%).
 
-[공통 표본 집계](trend-gap-R107.json)
+[Paired results](trend-gap-R107.json)
 
-### 이름으로 DOM 요소 찾기 · 빌드 107b
+### Named DOM element lookup · build 107b
 
-17페이지 82개 판정에서 RUB 107은 74개(90.24%), 107b와 Chrome 159는 각각 82개(100%)를 통과했다. 네임스페이스에 따른 요소 접근과 ID·이름 중복을 검사했다.
+Across 17 pages and 82 checks, RUB 107 passed 74 (90.24%). Build 107b and Chrome 159 each passed 82 (100%). Tests covered namespace-specific element access and duplicate IDs and names.
 
-[공통 표본 집계](trend-html-window-named-R107b.json)
+[Paired results](trend-html-window-named-R107b.json)
 
-### 동일 문서 탐색과 방문 기록 · 빌드 107b
+### Same-document navigation and history · build 107b
 
-43페이지에서 같은 판정 53개 중 RUB 105는 30개(56.60%), 107b와 Chrome 159는 각각 53개(100%)를 통과했다. 105의 한 페이지에서 발생한 실행 오류를 제외하면 30/52, 52/52, 52/52다. 네이티브 클릭과 시크릿 창의 로컬 검사는 별도다.
+Across 43 pages and 53 shared assertions, RUB 105 passed 30 (56.60%). Build 107b and Chrome 159 each passed 53 (100%). Excluding one page with an execution error in build 105 gives 30/52, 52/52, and 52/52. Native clicks and incognito windows have separate local tests.
 
-[공통 표본 집계](trend-history-R107b.json)
+[Paired results](trend-history-R107b.json)
 
-### 수식 글꼴과 크기 · MathML
+### Math fonts and sizes · MathML
 
-공식 WPT 20쪽에서 세 실행 모두 같은 946개를 판정했습니다. RUB 개발 빌드 106은 752개(79.49%), 108은 876개(92.60%), Chrome 159는 937개(99.05%)가 통과했습니다. 실행 오류는 없었습니다. 수식의 표시 방식과 글쓰기 방향은 추가 작업이 필요합니다.
+On 20 official WPT pages all three runs shared 946 assertions. RUB development build 106 passed 752 (79.49%), RUB 108 passed 876 (92.60%), and Chrome 159 passed 937 (99.05%). No execution errors occurred. Math display and writing modes need more work.
 
-[공통 표본 집계](trend-html-math-plus-R108.json)
+[Paired results](trend-html-math-plus-R108.json)
 
-### XHTML 다단 편집 · CSS Multi-column
+### XHTML multicolumn layout · CSS Multi-column
 
-공식 화면 시험 287쌍 모두에서 실행과 자원 요청이 정상 종료됐습니다. RUB 107b는 125쌍(43.55%), 108은 148쌍(51.57%), Chrome 159는 274쌍(95.47%)이 일치했습니다. 25쌍 개선, 2쌍 후퇴를 기록했습니다.
+All 287 official visual pairs ran without execution or resource errors. RUB 107b matched 125 (43.55%), RUB 108 matched 148 (51.57%), and Chrome 159 matched 274 (95.47%). We recorded 25 gains and 2 regressions.
 
-[공통 표본 집계](trend-xcols-R108.json)
+[Paired results](trend-xcols-R108.json)
 
-### SVG 그라데이션과 패턴 · DOM
+### SVG gradients and patterns · DOM
 
-공식 WPT 4쪽 모두 정상 실행됐습니다. 공통 133개 판정에서 RUB 107b는 59개(44.36%), 109는 89개(66.92%), Chrome 159는 133개(100%)를 통과했습니다. SVG 전체의 화면 일치율과 구분해 표시합니다.
+All 4 WPT pages ran normally. Of 133 common assertions, RUB 107b passed 59 (44.36%), RUB 109 passed 89 (66.92%), and Chrome 159 passed 133 (100%). These scores are separate from overall SVG visual accuracy.
 
-[공통 표본 집계](trend-html-svg-paint-R109.json)
+[Paired results](trend-html-svg-paint-R109.json)
 
-### 그리드의 경계와 교차점 · CSS Gap Decorations
+### Grid edges and intersections · CSS Gap Decorations
 
-RUB 107에서 109로 바뀌며 전체 585쪽 중 공통 화면 505쌍의 일치가 134쌍(26.53%)에서 156쌍(30.89%)으로 늘었습니다. Chrome 159는 292쌍(57.82%)입니다. 공통 스크립트 판정은 RUB 4,134/4,138, Chrome 4,138/4,138입니다. 실행 또는 요청 오류가 있는 페이지를 제외한 스크립트 판정은 각각 2,790/2,794와 2,794/2,794입니다.
+From RUB 107 to 109, matches across 585 pages and 505 comparable pairs rose from 134 (26.53%) to 156 (30.89%). Chrome 159 matched 292 (57.82%). RUB passed 4,134/4,138 common assertions versus Chrome’s 4,138/4,138. Removing execution and request errors leaves 2,790/2,794 and 2,794/2,794.
 
-[공통 표본 집계](trend-gap-R109.json)
+[Paired results](trend-gap-R109.json)
 
-### 다단 편집 · HTML과 CSS
+### Multicolumn layout · HTML and CSS
 
-공식 WPT 211쪽에서 오류 없이 비교했습니다. RUB 106, 107, 109 순서로 스크립트 통과는 1,217 → 1,512 → 1,513/1,619(93.45%), 화면 일치는 49 → 49 → 58/115(50.43%)입니다. Chrome 159는 각각 1,607/1,619(99.26%), 107/115(93.04%)입니다.
+All 211 WPT pages ran without errors. RUB 106, 107, and 109 passed 1,217 → 1,512 → 1,513/1,619 assertions (93.45%) and matched 49 → 49 → 58/115 images (50.43%). Chrome 159 scored 1,607/1,619 (99.26%) and 107/115 (93.04%).
 
-[공통 표본 집계](trend-multi-R109.json)
+[Paired results](trend-multi-R109.json)
 
-### 텍스트 범위와 줄바꿈 · CSSOM View
+### Text ranges and wrapping · CSSOM View
 
-공식 WPT 35쪽의 공통 94개 중 RUB 107은 69개(73.40%), 110은 84개(89.36%), Chrome 159는 87개(92.55%)를 통과했습니다. 실행 오류나 누락은 없었습니다.
+Across 35 WPT pages and 94 common assertions, RUB 107 passed 69 (73.40%), RUB 110 passed 84 (89.36%), and Chrome 159 passed 87 (92.55%). No errors or omissions occurred.
 
-[공통 표본 집계](trend-range-R110.json)
+[Paired results](trend-range-R110.json)
 
-### 클릭 지점의 요소 검색 · CSSOM View
+### Hit testing · CSSOM View
 
-공식 WPT 31쪽의 공통 98개 중 RUB 108은 79개(80.61%), 110은 83개(84.69%), Chrome 159는 98개(100%)를 통과했습니다. 실행 오류나 누락은 없었습니다.
+Across 31 WPT pages and 98 common assertions, RUB 108 passed 79 (80.61%), RUB 110 passed 83 (84.69%), and Chrome 159 passed 98 (100%). No errors or omissions occurred.
 
-[공통 표본 집계](trend-hits-R110.json)
+[Paired results](trend-hits-R110.json)
 
-### 세로쓰기와 가로쓰기 사이의 CSS 앵커 좌표 변환 · 110
+### CSS anchor coordinates across vertical and horizontal writing modes · 110
 
-공식 WPT 한 페이지가 만드는 1,296개 판정에서 108번 720개(55.56%), 110번 1,296개(100%), Chrome 159 1,296개(100%)다. 빌드 중 14초 기본 제한에 걸리는 페이지여서 세 실행 모두 56초로 설정하고 기본 표본과 분리했다.
+One WPT page generated 1,296 assertions. Build 108 passed 720 (55.56%), RUB 110 passed 1,296 (100%), and Chrome 159 passed 1,296 (100%). The page reached the default 14-second limit during compilation, so all three runs used 56 seconds and remain separate from the default sample.
 
-[공통 표본 집계](trend-anchor-modes-R110.json)
+[Paired results](trend-anchor-modes-R110.json)
 
-### Windows 별도 측정 · C10 스크립트 모음
+### Separate Windows run · C10 script suite
 
-Windows x64의 사전 배포 빌드 C10과 같은 운영체제에서 실행한 Chrome 159를 비교했다. 두 실행에서 수집한 5,246페이지의 공통 97,950건 중 RUB 78,236건(79.87%), Chrome 91,597건(93.51%)이 통과했다. 짝이 없는 1,528건은 분모에서 제외했다. 리소스 누락이나 실행 오류가 없는 4,291페이지로 좁히면 96,251건 중 76,790건(79.78%), 89,980건(93.48%)이다. 이 묶음은 전체 모음의 일부이고 Linux 개발 빌드와도 구분한다.
+Windows x64 prerelease C10 and Chrome 159 ran on the same OS. Across 5,246 pages and 97,950 shared assertions, RUB passed 78,236 (79.87%) and Chrome passed 91,597 (93.51%). The denominator excludes 1,528 unpaired assertions. The 4,291 pages without resource or execution errors had 96,251 assertions with 76,790 (79.78%) and 89,980 (93.48%) passes. This subset is separate from Linux development builds.
 
-[공통 표본 집계](trend-win-script-C10.json)
+[Paired results](trend-win-script-C10.json)
 
-### CSS 간격 장식 · 같은 화면의 양쪽 비교 · 110
+### CSS gap decorations · side-by-side visual comparisons · 110
 
-공통 시각 비교 505쌍 중 RUB는 109번 156쌍(30.89%)에서 110번 181쌍(35.84%)으로 25쌍 늘었다. Chrome 159는 292쌍(57.82%)이다. 110번에서 스크립트 한 페이지의 672개 판정이 제한 시간 초과로 빠져 직전 스크립트 점수와 직접 비교하지 않는다.
+Of 505 shared pairs, RUB improved from 156 matches (30.89%) in 109 to 181 (35.84%) in 110, a gain of 25. Chrome 159 matched 292 (57.82%). One page timed out in 110, dropping 672 assertions and preventing direct comparison with the previous script score.
 
-[공통 표본 집계](trend-gap-R110.json)
+[Paired results](trend-gap-R110.json)
 
-### 삽입 지점과 문자 위치 · 111
+### Caret and character positions · 111
 
-같은 11페이지의 45개 판정에서 RUB 109번은 2개(4.44%), 111번은 36개(80.00%), Chrome 159는 39개(86.67%)를 통과했다. 검사 도중 실행 오류나 자산 누락은 없었다. SVG와 여러 줄 텍스트 편집기 등의 잔여 사례를 분리했다.
+On the same 11 pages and 45 assertions, RUB 109 passed 2 (4.44%), RUB 111 passed 36 (80.00%), and Chrome 159 passed 39 (86.67%). All tests ran without execution errors or missing assets. We isolated remaining cases including SVG and multiline text editors.
 
-[공통 표본 집계](trend-caret-R111.json)
+[Paired results](trend-caret-R111.json)
 
-### SVG 마스크·클리핑·필터 단위 속성 · 111
+### SVG mask, clip path, and filter unit attributes · 111
 
-11페이지의 공통 140개 판정에서 RUB는 109번 86개(61.43%)에서 111번 120개(85.71%)로 늘었다. Chrome 159는 139개(99.29%)다.
+Across 11 pages and 140 common assertions, RUB went from 86 passes (61.43%) in 109 to 120 (85.71%) in 111. Chrome 159 passed 139 (99.29%).
 
-[공통 표본 집계](trend-html-svg-units-R111.json)
+[Paired results](trend-html-svg-units-R111.json)
 
-### SVG 페인트 속성 · 111
+### SVG paint attributes · 111
 
-4페이지의 공통 133개 판정에서 RUB는 109번 89개(66.92%)에서 111번 113개(84.96%)로 늘었다. Chrome 159는 133개(100%)다. 위 SVG 단위 속성과 겹치는 판정이 있어 합치지 않았다.
+Across 4 pages and 133 shared checks, RUB improved from 89 passes (66.92%) in 109 to 113 (84.96%) in 111. Chrome 159 passed 133 (100%). Overlap with the SVG unit tests above prevents combining totals.
 
-[공통 표본 집계](trend-html-svg-paint-R111.json)
+[Paired results](trend-html-svg-paint-R111.json)
 
-### CSS 다단 편집 · 110
+### CSS multicolumn layout · 110
 
-211페이지의 공통 스크립트 1,619개 중 RUB는 109번 1,513개에서 110번 1,517개(93.70%)로 늘었다. Chrome 159는 1,607개(99.26%)다. 화면 일치는 115쌍 중 RUB 58쌍(50.43%), Chrome 107쌍(93.04%)으로 전과 같다.
+Across 211 pages and 1,619 common assertions, RUB rose from 1,513 passes in 109 to 1,517 (93.70%) in 110. Chrome 159 passed 1,607 (99.26%). Visual matches were unchanged at 58 (50.43%) for RUB and 107 (93.04%) for Chrome out of 115 pairs.
 
-[공통 표본 집계](trend-multi-R110.json)
+[Paired results](trend-multi-R110.json)
 
-### XHTML 다단 편집 · 111
+### XHTML multicolumn layout · 111
 
-같은 287쌍을 모두 촬영했고 실행 오류와 리소스 누락은 없었다. RUB는 107b의 125쌍에서 108번 148쌍, 111번 151쌍(52.61%)으로 늘었다. Chrome 159는 274쌍(95.47%)이다.
+All 287 pairs were captured without errors or missing resources. RUB improved from 125 matches in build 107b to 148 in build 108 and 151 (52.61%) in build 111. Chrome 159 matched 274 (95.47%).
 
-[공통 표본 집계](trend-xcols-R111.json)
+[Paired results](trend-xcols-R111.json)
 
-### Windows 별도 측정 · C10 기본 모음
+### Separate Windows run · C10 base suite
 
-Windows x64의 사전 배포 빌드 C10과 Chrome 159에서 같은 6,596페이지를 실행했다. 공통 81,033개 판정은 RUB 67,041개(82.73%), Chrome 76,850개(94.84%)가 통과했다. 양쪽 촬영에 성공한 1,800쌍은 1,159쌍(64.39%)과 1,460쌍(81.11%)이 일치했다. 양쪽 모두 실행·요청 오류가 없는 6,286페이지로 좁히면 스크립트 79,917개 중 RUB 66,549개(83.27%), Chrome 75,836개(94.89%), 화면 1,796쌍 중 RUB 1,155쌍(64.31%), Chrome 1,457쌍(81.12%)이다.
+Windows x64 prerelease C10 and Chrome 159 ran the same 6,596 pages. Of 81,033 common assertions, RUB passed 67,041 (82.73%) and Chrome 76,850 (94.84%). Of 1,800 pairs captured by both, 1,159 (64.39%) and 1,460 (81.11%) matched respectively. Restricting the sample to 6,286 pages without execution or request errors left 79,917 assertions. RUB passed 66,549 (83.27%) and Chrome 75,836 (94.89%). Of 1,796 pairs, RUB matched 1,155 (64.31%) and Chrome 1,457 (81.12%).
 
-[공통 표본 집계](trend-win-cases-C10.json)
+[Paired results](trend-win-cases-C10.json)
 
-### CSS 카운터·기본 목록 · 111
+### CSS counters and basic lists · 111
 
-선정된 76쌍은 RUB 107번 9쌍(11.84%)에서 111번 65쌍(85.53%)으로 늘었다. Chrome 159는 51쌍(67.11%)이다. 111번에서 고른 부분집합과 다른 두 실행의 입력 해시·경로·참조 페이지·제한 시간을 확인한 뒤 같은 화면끼리 비교했다. 이 숫자는 이미지 일치율이다. 일부 참조 페이지도 아직 지원하지 않는 사용자 정의 카운터를 사용하므로 각 규격의 구현 여부나 전체 브라우저 우열로 해석하기 어렵다.
+Of 76 selected pairs, RUB improved from 9 matches (11.84%) in 107 to 65 (85.53%) in 111. Chrome 159 matched 51 (67.11%). We checked input hashes, paths, references, and timeouts for the subset selected in 111 against the other two runs. These rates measure image agreement. Some references also use unsupported custom counters, limiting conclusions about standards support or browser rankings.
 
-[공통 표본 집계](trend-list-core-R111.json)
+[Paired results](trend-list-core-R111.json)
 
-### 쓰기 방향 전체 묶음 · 111
+### Full writing modes suite · 111
 
-485페이지 전부에서 비교 가능한 351쌍 중 109번 193쌍, 110번 199쌍, 111번 212쌍(60.40%), Chrome 159 291쌍(82.91%)이 일치했다. 요청·실행 오류 없는 477페이지에서 화면은 RUB 210/348, Chrome 289/348이다. 스크립트는 공통 928개 중 606개와 878개가 통과했다. 제한 시간에 걸린 앵커 1,296개 판정은 이 수치에 섞지 않았다.
+Across 485 pages and 351 comparable pairs, RUB 109 matched 193, RUB 110 matched 199, RUB 111 matched 212 (60.40%), and Chrome 159 matched 291 (82.91%). On 477 pages without request or execution errors, RUB matched 210/348 images and Chrome 289/348. They passed 606 and 878 of 928 common assertions respectively. The totals exclude 1,296 timed-out anchor assertions.
 
-[공통 표본 집계](trend-writing-R111.json)
+[Paired results](trend-writing-R111.json)
 
-### 지역별 목록 표기 · 112
+### Regional list styles · 112
 
-고정 입력·참조·검사 제한을 확인한 88쌍에서 107번은 0쌍, 112번은 86쌍(97.73%), Chrome 159는 68쌍(77.27%)이 일치했다. 67쌍은 양쪽 모두 일치했다. 이 묶음은 동아시아식 번호 등 특정 표기법에 한정한다. 에티오피아식 0 이하 카운터와 중첩 히브리어 카운터의 잔여 차이를 별도로 추적한다.
+Of 88 pairs with verified inputs, references, and timeouts, RUB 107 matched 0, RUB 112 matched 86 (97.73%), and Chrome 159 matched 68 (77.27%). Both matched 67. Coverage is limited to specific styles such as East Asian numbering. We track remaining differences for nonpositive Ethiopic counters and nested Hebrew counters separately.
 
-[공통 표본 집계](trend-list-region-R112.json)
+[Paired results](trend-list-region-R112.json)
 
-### MathML 공백 크기 · 113
+### MathML space sizing · 113
 
-수식 공백 21페이지의 공통 1,118개 판정에서 112번 54개(4.83%)에서 113번 831개(74.33%)로 올랐다. Chrome 159는 전부 통과했다. 시각 비교는 1쌍에서 2쌍으로 늘어 Chrome과 같아졌다. 821개가 새로 통과했고 44개가 실패로 바뀌었다. 후자는 제곱근·근호 배치의 미구현과 관련돼 있다. 기존 별도 MathML 모음은 876/946을 유지했다.
+Across 21 math space pages with 1,118 common checks, RUB rose from 54 passes (4.83%) in 112 to 831 (74.33%) in 113. Chrome 159 passed all. Visual matches rose from 1 to 2, tying Chrome. Of the changes, 821 checks started passing and 44 regressed due to missing square root and radical layout. The separate MathML suite held at 876/946.
 
-[공통 표본 집계](trend-html-math-space-R113.json)
+[Paired results](trend-html-math-space-R113.json)
 
-### 이미지맵 클릭 영역 · 113
+### Image map hit regions · 113
 
-9페이지의 공통 264개 판정에서 110번은 154개(58.33%), 113번은 249개(94.32%), Chrome 159는 256개(96.97%)를 통과했다. 113번 첫 실행에서는 hash-name-reference 페이지가 시간 제한을 넘어서 168개 판정이 누락됐다. 전체 9페이지를 같은 설정으로 재실행해 모두 수집한 뒤 비교했다.
+Across 9 pages and 264 shared checks, RUB 110 passed 154 (58.33%), RUB 113 passed 249 (94.32%), and Chrome 159 passed 256 (96.97%). The first run of build 113 missed 168 assertions when hash-name-reference timed out. We reran all 9 pages with identical settings before comparing the complete results.
 
-[공통 표본 집계](trend-maps-R113retry.json)
+[Paired results](trend-maps-R113retry.json)
 
-### 인접 줄의 문자 삽입 지점 · 113
+### Caret positions on adjacent lines · 113
 
-가로·세로 줄에서 가장 가까운 문자 경계를 찾는 처리를 보완했다. 같은 11페이지 45개 판정에서 RUB 109번은 2개, 111번은 36개, 113번과 Chrome 159는 모두 39개(86.67%)가 통과했다.
+Improved nearest character boundary detection on horizontal and vertical lines. On the same 11 pages and 45 checks, RUB 109 passed 2, RUB 111 passed 36, and both RUB 113 and Chrome 159 passed 39 (86.67%).
 
-[공통 표본 집계](trend-caret-R113.json)
+[Paired results](trend-caret-R113.json)
 
-### Linux 별도 측정 · C11 확장 화면
+### Separate Linux run · C11 extended visual suite
 
-9,150쌍 중 양쪽 촬영에 성공한 9,002쌍은 RUB 4,333쌍(48.13%), Chrome 159 6,601쌍(73.33%)이 일치했다. 요청 및 실행 오류가 없는 8,942쌍은 각 4,287쌍(47.94%), 6,549쌍(73.24%)이다. C11 실행에는 Xvfb 화면 초기화 시점의 실행 중단 2건, 불안정한 화면 5건과 빈 화면 137건이 있다. 각 목록을 한 차례 순회한 결과를 보존했다.
+Of 9,150 pairs, both browsers captured 9,002. RUB matched 4,333 (48.13%) and Chrome 159 matched 6,601 (73.33%). Across 8,942 pairs without request or execution errors, they matched 4,287 (47.94%) and 6,549 (73.24%). C11 recorded 2 interruptions during Xvfb initialization, 5 unstable screens, and 137 blank screens. Each list retains its single-pass results.
 
-[공통 표본 집계](trend-extra-ref-C11.json)
+[Paired results](trend-extra-ref-C11.json)
 
-### CSS 간격 장식 · 113
+### CSS gap decorations · 113
 
-모든 빌드가 촬영한 504쌍에 분모를 고정하면 110번 181쌍(35.91%), 113번 193쌍(38.29%), Chrome 159 292쌍(57.94%)이다. 교차점과 고립된 끝점의 grid-gap-decorations-069~082에서는 2쌍에서 14쌍으로 늘었고 Chrome은 13쌍이다. 한 쌍은 화면이 안정화하지 않아 이전 505쌍 표와 분모가 다르다. 스크립트는 시간 제한에 걸린 한 페이지의 672개를 제외하고 집계했다.
+Using the 504 pairs captured by every build, RUB 110 matched 181 (35.91%), RUB 113 matched 193 (38.29%), and Chrome 159 matched 292 (57.94%). In grid-gap-decorations-069 through 082, covering intersections and isolated endpoints, matches rose from 2 to 14 versus Chrome’s 13. One unstable pair changed the previous denominator of 505. Script counts exclude 672 assertions from one timed-out page.
 
-[공통 표본 집계](trend-gap-R113.json)
+[Paired results](trend-gap-R113.json)
 
-### Windows 확장 묶음 · C10
+### Extended Windows suite · C10
 
-Windows Server에서 같은 9,150쌍을 비교했다. 두 브라우저가 모두 촬영한 9,007쌍 중 RUB 후보 10은 4,296쌍(47.70%), Chrome은 6,096쌍(67.68%)이 일치했다. 요청·실행 오류를 모두 제외하면 8,947쌍 중 4,250쌍(47.50%)과 6,044쌍(67.55%)이다.
+Windows Server ran the same 9,150 pairs. Of 9,007 captured by both browsers, RUB candidate 10 matched 4,296 (47.70%) and Chrome matched 6,096 (67.68%). Excluding request and execution errors leaves 8,947 pairs with 4,250 (47.50%) and 6,044 (67.55%) matches.
 
-[공통 표본 집계](trend-win-visual-C10.json)
+[Paired results](trend-win-visual-C10.json)
 
-### 목록과 카운터 전체 선별 모음 · 113
+### Full selected list and counter suite · 113
 
-525쌍 중 공통 촬영한 524쌍에서 RUB는 107번 79쌍(15.08%)에서 113번 359쌍(68.51%)으로 늘었다. Chrome은 299쌍(57.06%)이었다. 선별 사례가 중복된 별도 묶음은 합산하지 않았다.
+Of 525 pairs, 524 had shared captures. RUB rose from 79 matches (15.08%) in 107 to 359 (68.51%) in 113. Chrome matched 299 (57.06%). Separate subsets with overlapping cases were excluded from the sum.
 
-[공통 표본 집계](trend-list-all-R113.json)
+[Paired results](trend-list-all-R113.json)
 
-### 이미지맵 · 114
+### Image maps · 114
 
-다각형 경계 포함 처리를 수정했다. 9개 페이지의 264개 검사 중 RUB는 110번 154개(58.33%), 114번 254개(96.21%)를 통과했다. Chrome은 256개(96.97%)를 통과했다.
+Fixed inclusion of polygon boundaries. Across 9 pages and 264 checks, RUB 110 passed 154 (58.33%) and RUB 114 passed 254 (96.21%). Chrome passed 256 (96.97%).
 
-[공통 표본 집계](trend-maps-R114.json)
+[Paired results](trend-maps-R114.json)
 
-### MathML 표시 유형 · 114
+### MathML display types · 114
 
-수식 행을 가로로 배치하고 표시 유형을 정규화했다. 321개 중 113번 229개(71.34%), 114번 243개(75.70%), Chrome 260개(81.00%)가 일치했다. 별도 화면 1쌍은 114번과 Chrome에서 통과했다.
+Math rows now lay out horizontally and display types are normalized. Of 321 cases, RUB 113 matched 229 (71.34%), RUB 114 matched 243 (75.70%), and Chrome matched 260 (81.00%). Build 114 and Chrome also passed 1 separate visual pair.
 
-[공통 표본 집계](trend-html-math-display-R114.json)
+[Paired results](trend-html-math-display-R114.json)
 
-### Web Animations 조회 · 115
+### Web Animations queries · 115
 
-스크립트가 만든 효과를 요소·하위 트리·문서·그림자 루트별로 조회하도록 변경했다. 관련 WPT 17개 파일의 공통 174개에서 112번 24개(13.79%), 115번 65개(37.36%), Chrome 159개(91.38%)이다. 요청과 실행 오류를 제외하면 15개 파일의 164개에서 각각 20개, 61개, 152개가 통과했다. CSS 애니메이션과 전환을 조회하는 검사도 분모에 포함했다.
+Script-created effects can now be queried by element, subtree, document, and shadow root. Across 17 WPT files with 174 common checks, RUB 112 passed 24 (13.79%), RUB 115 passed 65 (37.36%), and Chrome passed 159 (91.38%). Excluding request and execution errors leaves 15 files with 164 checks and 20, 61, and 152 passes respectively. The denominator includes CSS animation and transition queries.
 
-[공통 표본 집계](trend-waapi-R115.json)
+[Paired results](trend-waapi-R115.json)
 
-### MathML 연산자 간격 · 115
+### MathML operator spacing · 115
 
-수식의 연산자와 인접 항의 위치를 조정했다. 10개 파일의 226개 검사 중 114번은 5개(2.21%), 115번은 187개(82.74%), Chrome은 218개(96.46%)가 통과했다. 이전 빌드에서 통과한 항목을 유지했다.
+Adjusted math operator and adjacent term positions. Across 10 files and 226 checks, RUB 114 passed 5 (2.21%), RUB 115 passed 187 (82.74%), and Chrome passed 218 (96.46%). All previous passes held.
 
-[공통 표본 집계](trend-html-math-operator-R115.json)
+[Paired results](trend-html-math-operator-R115.json)
 
-### 줄바꿈과 긴 단어 · 115
+### Wrapping and long words · 115
 
-참조 화면 61쌍에서 114번 20쌍(32.79%), 115번 55쌍(90.16%), Chrome 52쌍(85.25%)이 일치했다. 같은 표본에서 실행·요청 오류는 없었다. 긴 단어가 한 줄에 들어가지 않을 때 잘라 넘기는 위치를 수정했다.
+Of 61 reference pairs, RUB 114 matched 20 (32.79%), RUB 115 matched 55 (90.16%), and Chrome matched 52 (85.25%). No execution or request errors occurred. RUB now breaks long words at the corrected position when they exceed a line.
 
-[공통 표본 집계](trend-wrap-vis-R115.json)
+[Paired results](trend-wrap-vis-R115.json)
 
-### 줄바꿈 좌표 · 115
+### Line break coordinates · 115
 
-원래 순서로 실행한 13개 파일의 33개 검사에서 114번 17개(51.52%), 115번 19개(57.58%), Chrome 33개(100%)가 통과했다. 115번의 파일 순서를 뒤집으면 28개가 통과한다. 첫 페이지에서 Ahem 글꼴 로딩 시점에 따라 줄 위치가 달라져 원래 순서의 수치로 기록했다.
+In the original order, 13 files produced 33 checks. Build 114 passed 17 (51.52%), RUB 115 passed 19 (57.58%), and Chrome passed 33 (100%). Reversing the file order in build 115 produced 28 passes. The first page’s line positions depend on Ahem loading time, so we retained the original order.
 
-[공통 표본 집계](trend-wrap-core-R115.json)
+[Paired results](trend-wrap-core-R115.json)
 
-### Web Animations 조회 · 116
+### Web Animations queries · 116
 
-키프레임 효과 복사와 프레임 완료 시 교체 판정을 처리한다. 공통 174개에서 112번 24개(13.79%), 115번 65개(37.36%), 116번 89개(51.15%), Chrome 159개(91.38%)가 통과했다. 요청·실행 오류가 없는 공통 164개에서는 116번 85개, Chrome 152개가 통과했다.
+RUB now copies keyframe effects and evaluates replacement at frame completion. Of 174 common checks, RUB 112 passed 24 (13.79%), RUB 115 passed 65 (37.36%), RUB 116 passed 89 (51.15%), and Chrome passed 159 (91.38%). Of 164 checks without request or execution errors, RUB 116 passed 85 and Chrome passed 152.
 
-[공통 표본 집계](trend-waapi-R116.json)
+[Paired results](trend-waapi-R116.json)
 
-### 줄바꿈과 긴 단어 · 116
+### Wrapping and long words · 116
 
-구형 word-break 속성과 인라인 경계 처리를 보완했다. 화면 61쌍 중 114번 20쌍, 115번 55쌍, 116번 58쌍(95.08%), Chrome 52쌍(85.25%)이 일치한다.
+Improved legacy word-break and inline boundary handling. Of 61 pairs, RUB 114 matched 20, RUB 115 matched 55, RUB 116 matched 58 (95.08%), and Chrome matched 52 (85.25%).
 
-[공통 표본 집계](trend-wrap-vis-R116.json)
+[Paired results](trend-wrap-vis-R116.json)
 
-### 줄바꿈 좌표 · 116
+### Line break coordinates · 116
 
-기존 실행 순서의 공통 33개는 116번 19개, Chrome 33개를 통과했다. 첫 Ahem 페이지에서 관측된 순서 의존성은 남아 있다.
+In the original order, RUB 116 passed 19 of 33 common checks and Chrome passed 33. The first Ahem page remains sensitive to test order.
 
-[공통 표본 집계](trend-wrap-core-R116.json)
+[Paired results](trend-wrap-core-R116.json)
 
-### MathML 연산자 간격 · 116
+### MathML operator spacing · 116
 
-표 안의 암시적 수식 행을 포함해 226개 중 115번 187개, 116번 212개(93.81%), Chrome 218개(96.46%)를 통과했다.
+Of 226 checks including implicit math rows inside tables, RUB 115 passed 187, RUB 116 passed 212 (93.81%), and Chrome passed 218 (96.46%).
 
-[공통 표본 집계](trend-html-math-operator-R116.json)
+[Paired results](trend-html-math-operator-R116.json)
 
-### MathML 공백 크기 · 116
+### MathML space sizing · 116
 
-1,118개 공통 검사에서 114번 843개, 116번 868개(77.64%), Chrome 1,118개(100%)가 통과했다. 포함된 별도 화면 2쌍은 모두 일치했다.
+Of 1,118 shared checks, RUB 114 passed 843, RUB 116 passed 868 (77.64%), and Chrome passed 1,118 (100%). Both additional visual pairs matched.
 
-[공통 표본 집계](trend-html-math-space-R116.json)
+[Paired results](trend-html-math-space-R116.json)
 
-### HTML 목록 속성 · 116
+### HTML list attributes · 116
 
-5개 페이지의 38개에서 114번 13개(34.21%), 116번과 Chrome 각각 38개(100%)가 통과했다. 속성을 바꾼 뒤 번호가 갱신되는지 별도 로컬 테스트로 확인했다.
+Across 5 pages and 38 checks, RUB 114 passed 13 (34.21%). Build 116 and Chrome each passed 38 (100%). A separate local test checked renumbering after attribute changes.
 
-[공통 표본 집계](trend-list-idl-script-R116.json)
+[Paired results](trend-list-idl-script-R116.json)
 
-### HTML 목록 화면 · 116
+### HTML list rendering · 116
 
-같은 28쌍에서 114번과 116번은 각각 26쌍(92.86%), Chrome은 27쌍(96.43%)이 일치했다. RUB의 두 불일치는 목록 소유 요소를 판별하는 사례다. Chrome은 별개의 중첩 사례에서 차이가 있었다.
+Of the same 28 pairs, 114 and 116 each matched 26 (92.86%) and Chrome matched 27 (96.43%). RUB’s two mismatches involved list ownership. Chrome differed on a separate nesting case.
 
-[공통 표본 집계](trend-list-idl-ref-R116.json)
+[Paired results](trend-list-idl-ref-R116.json)
 
-### MathML 분수 · 117
+### MathML fractions · 117
 
-116번에서 117번으로 바뀌며 스크립트가 1개에서 48개로 늘었다. Chrome은 49개를 모두 통과했다. 분수선과 분자·분모의 간격 및 크기에 OpenType MATH 정보를 반영했다. 21쌍 중 화면 일치는 3쌍에서 14쌍으로 늘었고 Chrome은 18쌍이 일치했다.
+From 116 to 117, script passes increased from 1 to 48. Chrome passed all 49. RUB used OpenType MATH metrics for the fraction bar, numerator and denominator spacing, and sizes. Of 21 pairs, visual matches rose from 3 to 14 versus Chrome’s 18.
 
-[공통 표본 집계](trend-html-math-fraction-R117.json)
+[Paired results](trend-html-math-fraction-R117.json)
 
-### MathML 공백 크기 · 117
+### MathML space sizing · 117
 
-1,118개 중 116번은 868개, 117번은 912개를 통과했다. Chrome은 전부 통과했다. 2쌍의 화면 검사는 두 브라우저 모두 일치했다.
+Of 1,118 checks, RUB 116 passed 868 and RUB 117 passed 912. Chrome passed all. Each browser matched the two visual pairs.
 
-[공통 표본 집계](trend-html-math-space-R117.json)
+[Paired results](trend-html-math-space-R117.json)
 
-### SVG 문자 위치 · 118
+### SVG character positions · 118
 
-같은 40개 파일에서 글자 길이와 위치, 문자 인덱스 판정을 확인했다. 115번 68개에서 118번 196개로 개선됐으며 Chrome은 290개를 통과했다. 곡선을 따르는 문자와 웹 글꼴이 준비되는 시점에 차이가 남았다.
+The same 40 files tested character length, position, and index. Passes improved from 68 in build 115 to 196 in build 118. Chrome passed 290. Differences remain in text along curves and web font readiness.
 
-[공통 표본 집계](trend-svg-text-R118.json)
+[Paired results](trend-svg-text-R118.json)
 
-### SVG 포인터 · 118
+### SVG pointer events · 118
 
-11개 파일에서 도형과 문자의 실제 위치로 포인터 대상을 찾는 동작을 측정했다. 115번 93개, 117번 162개, 118번 202개, Chrome 214개였다.
+Across 11 files testing pointer targets at rendered shape and text positions, RUB 115 passed 93, RUB 117 passed 162, RUB 118 passed 202, and Chrome passed 214.
 
-[공통 표본 집계](trend-svg-hit-core-R118.json)
+[Paired results](trend-svg-hit-core-R118.json)
 
-### 목록·카운터 선언 · 118
+### List and counter declarations · 118
 
-목록 스타일 이름과 CSS 선언의 저장 및 직렬화 등을 다룬 15개 파일이다. 113번 324개, 117번 361개, 118번 362개, Chrome 327개를 통과했다. 이 비교는 목록 화면의 일치 여부를 포함하지 않는다.
+The 15 files cover list style names and storage and serialization of CSS declarations. Build 113 passed 324, RUB 117 passed 361, RUB 118 passed 362, and Chrome passed 327. This comparison excludes visual matching of lists.
 
-[공통 표본 집계](trend-list-styles-R118.json)
+[Paired results](trend-list-styles-R118.json)
 
-### Web Animations 조회 · 118
+### Web Animations queries · 118
 
-CSS로 생성된 애니메이션과 트랜지션을 스크립트에서 조회하고 제어하는 경로를 구현했다. 112번의 24개, 116번의 89개에서 118번은 148개까지 개선됐다. Chrome은 159개를 통과했다. 요청 오류가 있는 파일을 제외한 164개에서는 RUB 143개, Chrome 152개였다.
+Scripts can now query and control CSS animations and transitions. Passes rose from 24 in build 112 and 89 in build 116 to 148 in build 118. Chrome passed 159. Among 164 checks excluding request errors, RUB passed 143 and Chrome passed 152.
 
-[공통 표본 집계](trend-waapi-R118.json)
+[Paired results](trend-waapi-R118.json)
 
-### MathML 분수 · 118
+### MathML fractions · 118
 
-분수선 두께의 값 문법을 바로잡은 뒤 같은 49개 스크립트 판정에서 두 브라우저가 모두 통과했다. 화면 일치는 RUB가 14/21, Chrome이 18/21이다.
+After fixing the syntax for fraction bar thickness, both browsers passed all 49 script assertions. RUB matched 14/21 visual pairs and Chrome matched 18/21.
 
-[공통 표본 집계](trend-html-math-fraction-R118.json)
+[Paired results](trend-html-math-fraction-R118.json)
 
-### HTML 목록 속성 · 118
+### HTML list attributes · 118
 
-목록 소유 요소 처리를 바꾼 뒤 같은 38개 속성 판정을 재실행했다. 두 브라우저가 모두 통과했다.
+Both browsers passed all 38 attribute checks after changes to list owner handling.
 
-[공통 표본 집계](trend-list-idl-script-R118.json)
+[Paired results](trend-list-idl-script-R118.json)
 
-### HTML 목록 화면 · 118
+### HTML list rendering · 118
 
-114번과 116번의 26쌍에서 118번의 28쌍으로 늘었다. 첫 실행에서는 27쌍 일치, 1쌍의 기준 화면이 안정되지 않아 판정되지 않았다. 동일한 전체 입력을 다시 실행한 결과를 표에 썼다. Chrome의 일치는 27쌍이었다.
+Matches rose from 26 in builds 114 and 116 to 28 in build 118. The first run had 27 matches and 1 unstable reference with no verdict. The table uses a full rerun with identical inputs. Chrome matched 27.
 
-[공통 표본 집계](trend-list-idl-ref-R118.json)
+[Paired results](trend-list-idl-ref-R118.json)
 
-### 이전 취약 항목 재검사 · 116
+### Retesting areas with earlier failures · 116
 
-94번에서 Chrome만 통과한 판정이 2개 이상인 1,748개 파일을 선별했다. 결과가 세 실행 모두에 있는 54,618개에서 94번 24,318개(44.52%), 116번 38,946개(71.31%), Chrome 52,451개(96.03%)였다. 세 결과 간 2,350개가 짝이 맞지 않아 공통 판정에 들어가지 않았다. 요청 및 실행 오류가 있는 파일까지 제외하면 52,876개 중 44.82%, 71.52%, 96.49%다. 116번과 Chrome만 비교하면 공통 수가 54,993개로 달라진다. 이 모음은 차이가 컸던 파일에 집중하므로 전체 추정에 사용할 수 없다.
+We selected 1,748 files with at least 2 Chrome-only passes against build 94. Of 54,618 assertions common to all runs, RUB 94 passed 24,318 (44.52%), RUB 116 passed 38,946 (71.31%), and Chrome passed 52,451 (96.03%). The comparison excludes 2,350 unpaired results. Removing files with request or execution errors leaves 52,876 assertions and pass rates of 44.82%, 71.52%, and 96.49%. Comparing only RUB 116 and Chrome changes the denominator to 54,993. This selection targets large differences and cannot estimate overall compatibility.
 
-[공통 표본 집계](trend-revisit-R116.json)
+[Paired results](trend-revisit-R116.json)
 
-### CSS2·다단·세로쓰기 등 추가 모음 · C11
+### Additional CSS2, multicolumn, and vertical writing tests · C11
 
-Linux 배포 후보 11에서 XHTML과 HTML의 화면 9,019쌍을 실행했다. 비어 있거나 결과가 없는 화면 2쌍을 빼고 9,017쌍에서 RUB 5,934쌍, Chrome 8,339쌍이 각자의 기준과 일치했다. 자원 요청 누락까지 제외하면 9,016쌍 중 5,933쌍, 8,338쌍이다. RUB만 일치한 사례가 168쌍이었고 Chrome만 일치한 사례 중 CSS2 767쌍, CSS 분할 714쌍, 쓰기 방향 473쌍, 다단 213쌍의 차이가 있었다.
+Linux release candidate 11 ran 9,019 XHTML and HTML visual pairs. Excluding 2 blank or missing results leaves 9,017 pairs. RUB matched 5,934 and Chrome matched 8,339 against their respective references. Excluding missing resources leaves 9,016 pairs with 5,933 and 8,338 matches. RUB alone matched 168 pairs. Chrome-only matches included 767 CSS2, 714 CSS fragmentation, 473 writing mode, and 213 multicolumn cases.
 
-[공통 표본 집계](trend-xhtml-C11.json)
+[Paired results](trend-xhtml-C11.json)
 
-### SVG 포인터 조합 · 119
+### SVG pointer event combinations · 119
 
-한 파일에서 SVG 도형과 텍스트의 pointer-events 설정을 조합했다. 117번은 4,914개였고 119번과 Chrome은 각각 8,910개를 통과했다. 브라우저 내부 화면은 1,280×706과 1,280×707이었다. 조합 수가 많아 서로 다른 기능 시험 수와 혼동하지 않도록 따로 집계한다.
+One file combined pointer-events settings for SVG shapes and text. Build 117 passed 4,914 cases. Build 119 and Chrome each passed 8,910. Viewports measured 1,280×706 and 1,280×707. We count this large set of combinations separately to distinguish it from coverage of distinct features.
 
-[공통 표본 집계](trend-svg-hit-stress-R119.json)
+[Paired results](trend-svg-hit-stress-R119.json)
 
-### 목록·카운터 선언 · 119
+### List and counter declarations · 119
 
-생성 콘텐츠에서 대체 문자열과 표시할 문자열을 구분했다. 118번에 비해 3개가 개선돼 365개를 통과했고 Chrome은 327개였다. 이미지 기호가 남았다.
+Generated content now distinguishes alternative text from the text to display. RUB passed 365 checks, up by 3 from build 118. Chrome passed 327. Image markers still need work.
 
-[공통 표본 집계](trend-list-styles-R119.json)
+[Paired results](trend-list-styles-R119.json)
 
-### Web Animations 조회 · 119
+### Web Animations queries · 119
 
-영속 시간이 잘린 효과와 속도 0인 효과를 조회하는 조건을 고치고 CSS에서 분리된 상태가 즉시 보이도록 했다. 118번 148개에서 119번 156개로 늘었고 Chrome은 159개였다. 요청 및 실행 오류를 제외한 164개에서는 각각 151개, 152개였다.
+The query logic now handles effects with a truncated active duration and effects with a playback rate of 0. Queries also reflect detachment from CSS immediately. Passes rose from 148 in build 118 to 156 in build 119. Chrome passed 159. After excluding request and execution errors, RUB passed 151 of the remaining 164 checks and Chrome passed 152.
 
-[공통 표본 집계](trend-waapi-R119.json)
+[Paired results](trend-waapi-R119.json)
 
-### MathML 분수 · 120
+### MathML fractions · 120
 
-위치가 지정된 자식 요소의 조판을 바로잡았다. 49개 스크립트 판정은 두 브라우저가 모두 통과했고 화면 일치는 118번 14쌍에서 120번 15쌍으로 늘었다. Chrome은 18쌍이 일치했다.
+A layout fix for positioned children brought the number of matching reference pairs from 14 in build 118 to 15 in build 120. Chrome matched 18 pairs. Both browsers passed all 49 script assertions.
 
-[공통 표본 집계](trend-html-math-fraction-R120.json)
+[Paired results](trend-html-math-fraction-R120.json)
 
-### 시스템 글꼴·font 축약 속성 · 120
+### System fonts and font shorthand · 120
 
-동일한 14개 파일에서 세 실행의 이름이 일치한 판정은 1,388개다. 118번 885개에서 120번 1,377개까지 개선됐다. Chrome은 1,300개이며 공통으로 짝지을 수 없는 판정 247개는 제외했다. RUB는 세부 테마별 글꼴 크기에 플랫폼 기본 UI 서체와 사용자의 기본 크기를 반영한 대체값을 쓴다.
+Across the same 14 files, 1,388 assertions had matching names in all three runs. RUB went from 885 passes in build 118 to 1,377 in build 120. Chrome passed 1,300. We excluded 247 assertions that could not be paired across all runs. RUB uses the platform UI font and the user's default font size to derive fallback sizes for individual theme settings.
 
-[공통 표본 집계](trend-sysfont-R120.json)
+[Paired results](trend-sysfont-R120.json)
 
-### SVG 문자 위치 · 120
+### SVG character positions · 120
 
-SVG에서 실제로 사용된 웹 글꼴을 불러오고 텍스트 범위의 화면 위치를 계산했다. 40개 파일에서 118번 196개, 119번 200개, 120번 233개, Chrome 290개였다.
+RUB now loads the web fonts that SVG content uses and calculates the screen positions of text ranges. Across 40 files, builds 118, 119 and 120 passed 196, 200 and 233 checks respectively. Chrome passed 290.
 
-[공통 표본 집계](trend-svg-text-R120.json)
+[Paired results](trend-svg-text-R120.json)
 
-### SVG 화면 좌표 · 120
+### SVG screen coordinates · 120
 
-12개 파일에서 118번 109개, 119번 114개, 120번 134개, Chrome 152개였다. 119번 첫 실행에서 하나의 파일이 시간 초과돼 전체를 재실행했다. 필터 내부 도형 위치와 텍스트 범위에 관한 5건의 차이를 복구했다.
+Across 12 files, builds 118, 119 and 120 passed 109, 114 and 134 checks respectively. Chrome passed 152. We reran the full set after one file timed out in the first run of build 119. Fixes recovered 5 cases involving the positions of shapes inside filters and text ranges.
 
-[공통 표본 집계](trend-svg-box-R120.json)
+[Paired results](trend-svg-box-R120.json)
 
-### SVG 포인터 · 120
+### SVG pointer events · 120
 
-11개 파일에서 118번과 119번은 각각 202개, 120번 206개, Chrome 214개였다. 119번은 시간 초과 후 전체를 다시 실행한 결과다.
+Across 11 files, builds 118 and 119 each passed 202 checks, build 120 passed 206 and Chrome passed 214. The results for build 119 come from a full rerun after a timeout.
 
-[공통 표본 집계](trend-svg-hit-core-R120.json)
+[Paired results](trend-svg-hit-core-R120.json)
 
-### CSS2 줄 배치 · 120
+### CSS2 line layout · 120
 
-이전 후보와 동일한 XHTML 180개를 같은 크기의 배치로 다시 실행했다. 이전 후보 42개에서 160개로 늘었다. Chrome 159는 168개가 일치했다.
+We reran the same 180 XHTML cases as the previous candidate using the same batch size. Matches rose from 42 to 160. Chrome 159 matched 168.
 
-[공통 표본 집계](trend-linebox-R120.json)
+[Paired results](trend-linebox-R120.json)
 
-### 격자·쓰기 방향 · 120
+### Grid and writing modes · 120
 
-행과 열의 방향을 수정하기 전 기준으로 쓴다. 스크립트 144개와 기준 화면 90개를 포함해 총 234개 파일을 비교했다.
+This is the baseline before the row and column direction fixes. We compared 234 files in total, including 144 script tests and 90 reference tests.
 
-[공통 표본 집계](trend-grid-logical-R120.json)
+[Paired results](trend-grid-logical-R120.json)
 
-### SVG 텍스트 · 121
+### SVG text · 121
 
-40개 문서에서 글자별 위치와 길이, 선택 범위, 경로 위 텍스트를 비교했다. RUB는 233개에서 293개로 늘었다. Chrome이 통과한 모든 항목을 RUB가 통과했다는 뜻은 아니다.
+We compared character positions and lengths, selection ranges and text on paths across 40 documents. RUB went from 233 passes to 293. The totals alone do not show whether RUB passed every check that Chrome passed.
 
-[공통 표본 집계](trend-svg-text-R121.json)
+[Paired results](trend-svg-text-R121.json)
 
-### 세로쓰기 절대 위치 · 121
+### Absolute positioning in vertical writing · 121
 
-묶음 크기를 128로 맞춰 152쌍을 재실행했다. 두 브라우저에서 같은 40쌍이 불일치했다. 40쌍 모두 시험과 기준 화면의 녹색 화소가 각각 6,400개였고 빨간 화소는 없었다. Chrome의 차이는 하단 15픽셀에 한정됐다. RUB에서는 안내 문단과 사각형 위치에 차이가 남아 원래의 불일치로 집계했다.
+We reran 152 pairs in batches of 128. The same 40 pairs differed in both browsers. In all 40 pairs, both the test and reference images had 6,400 green pixels and no red pixels. In Chrome, the differences were confined to the bottom 15 pixels. In RUB, the instructions and rectangles still differed in position, so we kept the original mismatch counts.
 
-[공통 표본 집계](trend-static-pos-R121.json)
+[Paired results](trend-static-pos-R121.json)
 
-### CSS 조건식 · 122
+### CSS conditionals · 122
 
-11개 문서 306개 검사 중 29개, 268개, 282개 순으로 통과했다. 남은 실패는 CSS 사용자 정의 함수 안에서의 지역 치환 24개다.
+The three runs passed 29, 268 and 282 of the 306 checks across 11 documents, respectively. The remaining 24 failures involve local substitution inside CSS custom functions.
 
-[공통 표본 집계](trend-ifcss-R122.json)
+[Paired results](trend-ifcss-R122.json)
 
-### 형제 개수·순서 · 122
+### Sibling count and position · 122
 
-CSS 수식에서 형제 순서와 개수를 쓸 때의 변화다. 요소를 추가하거나 제거한 뒤, 특히 키프레임에서 값이 남는 문제를 수정 중이다.
+These results track the use of sibling indices and counts in CSS expressions. We are working on stale values after elements are added or removed, particularly in keyframes.
 
-[공통 표본 집계](trend-tree-R122.json)
+[Paired results](trend-tree-R122.json)
 
-### 다단 배치 경계 · 122
+### Multicolumn boundaries · 122
 
-70개 기준 화면 중 장식이 있는 상자가 나뉠 때의 11개를 더 통과했다. 중첩 블록이 다음 단에 이어지는 경우에는 추가 작업이 필요하다.
+Of the 70 reference tests, RUB passed 11 more cases involving decorated boxes that split across columns. Nested blocks that continue in the next column still need work.
 
-[공통 표본 집계](trend-html-column-edges-R122.json)
+[Paired results](trend-html-column-edges-R122.json)
 
-### SVG 텍스트 · 122
+### SVG text · 122
 
-경로를 따라 배치한 텍스트의 부분 선택을 고쳤다. 121번에 비해 1개가 추가로 통과했다.
+Fixing partial selection of text along a path added 1 pass over build 121.
 
-[공통 표본 집계](trend-svg-text-R122.json)
+[Paired results](trend-svg-text-R122.json)
 
-### 미디어 쿼리 · 122
+### Media queries · 122
 
-미디어 특성 확장 전 기준이다. 실행 오류 5개 문서를 빼면 공통 1,743개에서 RUB 1,543개, Chrome 1,685개를 통과했다.
+This is the baseline before expanding media feature support. After excluding 5 documents with execution errors, RUB passed 1,543 of the 1,743 shared checks and Chrome passed 1,685.
 
-[공통 표본 집계](trend-media-query-R122.json)
+[Paired results](trend-media-query-R122.json)
 
-### CSS 사용자 정의 함수 · 122
+### CSS custom functions · 122
 
-구현 전 비교다. 오류나 누락 요청이 있는 문서를 제외한 26개 문서에서는 437개 중 RUB 79개, Chrome 423개를 통과했다.
+This is the baseline before implementation. After excluding documents with errors or missing requests, 26 documents remained. RUB passed 79 of the 437 checks and Chrome passed 423.
 
-[공통 표본 집계](trend-func-R122.json)
+[Paired results](trend-func-R122.json)
 
-### CSS 내재 크기 계산·보간 · 122
+### CSS intrinsic size calculation and interpolation · 122
 
-calc-size와 interpolate-size를 포함한 35개 문서로, 애니메이션 조합이 많다. 공통 판정에서 이름이 대응하지 않는 검사 6건은 제외했다.
+The 35 documents cover calc-size and interpolate-size, with many combinations of animations. We excluded 6 checks whose names did not match across runs.
 
-[공통 표본 집계](trend-intrinsic-R122.json)
+[Paired results](trend-intrinsic-R122.json)
 
-### HTML 속성에 따른 CSS 자원 선택 · 122
+### CSS resource selection from HTML attributes · 122
 
-속성값에 따라 다른 주소를 불러오지 않도록 막는 검사다. 중간에 자원이 빠진 문서 1개를 제외하면 95개 중 RUB 82개, Chrome 71개가 통과했다. 애니메이션을 통한 속성값 전달에 추가 대응이 필요하다.
+These tests check whether attribute values can trigger requests to different URLs. After excluding 1 document with a missing resource, RUB passed 82 of the 95 checks and Chrome passed 71. Attribute values passed through animations still need work.
 
-[공통 표본 집계](trend-attr-sec-R122.json)
+[Paired results](trend-attr-sec-R122.json)
 
-### 양방향 일반 텍스트 · 123
+### Bidirectional plaintext · 123
 
-문단별 기본 방향을 적용해 참조 그림과 일치하는 쌍이 11개에서 20개로 늘었다. Chrome은 13쌍이 일치했다. 이 결과는 plaintext 표본 20쌍에만 해당한다.
+Applying the base direction separately to each paragraph increased the number of matching reference pairs from 11 to 20. Chrome matched 13. These results apply only to the 20 plaintext pairs in this sample.
 
-[공통 표본 집계](trend-plaintext-R123.json)
+[Paired results](trend-plaintext-R123.json)
 
-### 표 행 그룹 · 123
+### Table row groups · 123
 
-초기 C11의 1/29에서 21/29로 늘었다. 같은 표본에서 Chrome은 29쌍 모두 일치했다.
+Matches rose from 1/29 in the initial C11 run to 21/29. Chrome matched all 29 pairs in the same sample.
 
-[공통 표본 집계](trend-table-group-R123.json)
+[Paired results](trend-table-group-R123.json)
 
-### SVG 화면 좌표 · 123
+### SVG screen coordinates · 123
 
-중첩된 스크롤 영역의 변환과 화면 좌표 처리를 고친 뒤 135개에서 145개로 늘었다. Chrome은 153개 중 152개를 통과했다.
+Fixes to transforms and screen coordinates in nested scroll areas raised the pass count from 135 to 145. Chrome passed 152 of 153 checks.
 
-[공통 표본 집계](trend-svg-box-R123.json)
+[Paired results](trend-svg-box-R123.json)
 
-### 형제 개수·순서 · 123
+### Sibling count and position · 123
 
-121/151로 직전 대비 다섯 판정이 늘었다. 같은 문서에서 Chrome은 147개를 통과했다.
+RUB passed 121/151 checks, five more than in the previous run. Chrome passed 147 in the same documents.
 
-[공통 표본 집계](trend-tree-R123.json)
+[Paired results](trend-tree-R123.json)
 
-### HTML 속성에 따른 CSS 자원 선택 · 123
+### CSS resource selection from HTML attributes · 123
 
-속성에서 유래한 값이 URL에 들어가는 경로를 고쳤다. 이 표본에서 RUB은 83개에서 85개로 늘었고 Chrome은 72개를 통과했다. 전체 보안 수준을 나타내는 수치는 아니다.
+RUB now handles cases where values derived from attributes enter URLs. Passes rose from 83 to 85 in this sample. Chrome passed 72. These figures do not measure overall security.
 
-[공통 표본 집계](trend-attr-sec-R123.json)
+[Paired results](trend-attr-sec-R123.json)
 
-### 격자·쓰기 방향 · 123
+### Grid and writing modes · 123
 
-같은 234개 문서의 스크립트 통과 수가 610개에서 1,204개로 늘었다. 화면 비교는 8쌍이 개선되고 17쌍이 회귀해 51쌍에서 42쌍으로 감소했다. 격자와 자식의 쓰기 방향이 서로 직각일 때 글자 길이를 열 너비로 중복해 쓰는 문제가 확인됐다.
+Across the same 234 documents, the number of passing script assertions rose from 610 to 1,204. In visual comparisons, 8 pairs improved and 17 regressed, bringing the match count down from 51 to 42. We found that when the grid and its children use perpendicular writing directions, the layout engine counts text length twice when calculating column width.
 
-[공통 표본 집계](trend-grid-logical-R123.json)
+[Paired results](trend-grid-logical-R123.json)
 
-### 미디어 쿼리 · 123
+### Media queries · 123
 
-양쪽 실행 오류가 난 문서 5개를 포함한 1,809개 판정에서 1,543개에서 1,609개로 늘었다. 오류 없는 33개 문서의 1,743개만 보면 RUB 92.31%, Chrome 96.67%다.
+The pass count rose from 1,543 to 1,609 across 1,809 assertions, including 5 documents with execution errors in both browsers. On the 1,743 checks in the 33 error-free documents, RUB passed 92.31% and Chrome passed 96.67%.
 
-[공통 표본 집계](trend-media-query-R123.json)
+[Paired results](trend-media-query-R123.json)
 
-### 미디어 쿼리 · 124
+### Media queries · 124
 
-38개 문서에서 1,609개에서 1,677개로 늘었다. 첫 실행에서 test_media_queries.html이 시간을 초과해 같은 제한으로 묶음 전체를 다시 실행했다. 양쪽에 공통인 실행 오류 5개 문서를 제외하면 1,743개 가운데 RUB 1,677개, Chrome 1,685개다.
+The pass count rose from 1,609 to 1,677 across 38 documents. We reran the entire batch with the same time limit after test_media_queries.html timed out in the first run. Excluding 5 documents with execution errors in both browsers, RUB passed 1,677 of 1,743 checks and Chrome passed 1,685.
 
-[공통 표본 집계](trend-media-query-R124.json)
+[Paired results](trend-media-query-R124.json)
 
-### HTML 속성에 따른 CSS 자원 선택 · 124
+### CSS resource selection from HTML attributes · 124
 
-애니메이션과 전환을 거쳐도 속성에서 유래한 표시를 유지한 뒤 85/96에서 90/96으로 개선됐다. 요청 오류가 있는 한 문서를 제외한 수치는 89/95, Chrome 71/95다. 겹치는 키프레임과 이산 전환 등 여섯 실패가 남았다.
+Preserving the attribute-derived flag through animations and transitions raised the pass count from 85/96 to 90/96. Excluding one document with a request error, RUB passed 89/95 and Chrome passed 71/95. Six failures remain, including overlapping keyframes and discrete transitions.
 
-[공통 표본 집계](trend-attr-sec-R124.json)
+[Paired results](trend-attr-sec-R124.json)
 
-### 다단 배치 경계 · 124
+### Multicolumn boundaries · 124
 
-중첩된 내용을 다음 단으로 넘기면서 일치 쌍이 20개에서 28개로 늘었다. 기존 일치 사례는 유지됐다.
+Allowing nested content to flow into the next column raised the number of matching pairs from 20 to 28. All previous matches held.
 
-[공통 표본 집계](trend-html-column-edges-R124.json)
+[Paired results](trend-html-column-edges-R124.json)
 
-### 다단 내 플렉스·격자 · 124
+### Flex and grid in columns · 124
 
-20쌍에서 52쌍으로 늘었다. 34쌍이 새로 일치했고 크기 격리가 적용된 두 쌍에서 회귀했다. Chrome은 297/297이다.
+Matches rose from 20 to 52 pairs. RUB gained 34 matches and lost two pairs involving size containment. Chrome matched 297/297.
 
-[공통 표본 집계](trend-html-column-tiles-R124.json)
+[Paired results](trend-html-column-tiles-R124.json)
 
-### 격자·쓰기 방향 · 125
+### Grid and writing modes · 125
 
-90쌍 중 42쌍에서 55쌍으로 개선됐다. 직전 빌드보다 13쌍이 복구되고 새 회귀는 없었다. 변경 전 120번을 기준으로 보면 기존 일치 51쌍 중 6쌍이 아직 다르다. 스크립트는 1,245/1,641이다.
+Matches rose from 42 to 55 of the 90 pairs. RUB recovered 13 pairs with no new regressions since the preceding build. Of the 51 pairs that matched in build 120 before the change, 6 still differ. RUB passed 1,245/1,641 script assertions.
 
-[공통 표본 집계](trend-grid-logical-R125.json)
+[Paired results](trend-grid-logical-R125.json)
 
-### 다단 내 플렉스·격자 · 125
+### Flex and grid in columns · 125
 
-강제 단 나누기를 반영한 뒤 직전보다 7쌍 늘어 59/297이 됐다. 기존 일치 사례를 유지했고 122번 기준의 크기 격리 회귀를 추적 중이다.
+Support for forced column breaks added 7 matches over the previous build, bringing the total to 59/297. All previous matches held. We are tracking the size containment regressions against the build 122 baseline.
 
-[공통 표본 집계](trend-html-column-tiles-R125.json)
+[Paired results](trend-html-column-tiles-R125.json)
 
-### 미디어 쿼리 · 125
+### Media queries · 125
 
-브라우저에서 굵은 텍스트와 데이터 절약 설정을 지정하지 않은 경우의 미디어 질의를 추가했다. 양쪽의 5개 오류 문서 포함 1,809개 중 RUB 1,686개, Chrome 1,685개다. 오류 문서 제외 시 1,743개 중 각각 96.73%, 96.67%다.
+We added support for media queries when the browser has no explicit preferences for bold text or reduced data usage. RUB passed 1,686 of 1,809 checks and Chrome passed 1,685, including 5 documents with errors in both browsers. On the remaining 1,743 checks, the pass rates were 96.73% and 96.67%, respectively.
 
-[공통 표본 집계](trend-media-query-R125.json)
+[Paired results](trend-media-query-R125.json)
 
-### 미디어 쿼리 · 126
+### Media queries · 126
 
-샌드박스의 스크립트 설정과 창 상태, 중첩 창의 이벤트 순서를 반영했다. 38개 문서의 공통 판정 1,809개 가운데 RUB 1,724개, Chrome 1,685개다. 양쪽 실행 오류 5개 문서를 빼면 각각 98.91%, 96.67%다. 남은 정상 실행 문서의 19개 실패 중 두 건은 프레임 크기 변경 시점에 따라 달라진다.
+RUB now accounts for sandbox script settings, window state and the order of events in nested windows. Across 38 documents and 1,809 shared assertions, RUB passed 1,724 and Chrome passed 1,685. Excluding 5 documents with execution errors in both browsers, the pass rates were 98.91% and 96.67%, respectively. Of the 19 failures in documents that ran normally, two depend on when a frame is resized.
 
-[공통 표본 집계](trend-media-query-R126.json)
+[Paired results](trend-media-query-R126.json)
 
-### 양방향 텍스트 가장자리 · 126
+### Bidirectional text edges · 126
 
-같은 24쌍을 같은 시간 제한으로 실행해 RUB 21쌍, Chrome 20쌍이 일치했다. 양방향 텍스트 조각에 여백과 테두리를 붙이는 위치를 고쳐 bidi-005a부터 010a까지 여섯 사례를 복구했다.
+With the same time limit on the same 24 pairs, RUB matched 21 pairs and Chrome matched 20. Correcting margin and border placement on bidirectional text fragments recovered six cases from bidi-005a through 010a.
 
-[공통 표본 집계](trend-bidi-edges-R126.json)
+[Paired results](trend-bidi-edges-R126.json)
 
-### SVG 텍스트 · 125
+### SVG text · 125
 
-294개에서 306개로 늘었다. 14개를 복구했고 세로쓰기에서 두 항목이 회귀했다. Chrome은 290/355다.
+Passes rose from 294 to 306. RUB recovered 14 checks and regressed on two vertical writing cases. Chrome passed 290/355.
 
-[공통 표본 집계](trend-svg-text-R125.json)
+[Paired results](trend-svg-text-R125.json)
 
-### 서브그리드 · 125
+### Subgrid · 125
 
-66개 문서 중 Chrome의 응답이 두 번 연속 중단된 두 문서가 있다. 공통 판정에서 스크립트 하나와 화면 한 쌍을 제외했다. 나머지는 스크립트 RUB 183/255, Chrome 254/255, 화면 RUB 21/39, Chrome 37/39다. 재실행은 묶음 크기를 128에서 8로 줄였으며 원래 측정과 제외 항목이 같았다.
+Chrome stopped responding twice in a row on two of the 66 documents. We excluded one script test and one image pair from the comparison. RUB passed 183/255 script assertions and matched 21/39 image pairs. Chrome passed 254/255 and matched 37/39. Reducing the batch size from 128 to 8 on the rerun led to the same exclusions.
 
-[공통 표본 집계](trend-subgrid-R125.json)
+[Paired results](trend-subgrid-R125.json)
 
-### 미디어 쿼리 · 127
+### Media queries · 127
 
-`@custom-media` 규칙과 중첩 창의 크기 변경을 반영했다. 38개 문서의 공통 판정 1,809개 중 RUB 1,743개, Chrome 1,685개가 통과했다. 양쪽에서 `navigator.preferences` 검사 도중 실행 오류가 발생한 문서 5개를 제외하면 1,743개 중 각각 100%, 96.67%다.
+RUB now handles `@custom-media` rules and resizing of nested windows. Of 1,809 shared assertions across 38 documents, RUB passed 1,743 and Chrome passed 1,685. After excluding 5 documents where both browsers encountered execution errors while testing `navigator.preferences`, RUB passed 100% of 1,743 checks and Chrome passed 96.67%.
 
-[공통 표본 집계](trend-media-query-R127.json)
+[Paired results](trend-media-query-R127.json)
 
-### 격자·쓰기 방향 · 127
+### Grid and writing modes · 127
 
-직교하는 쓰기 방향에서 패딩과 위치 제한을 반영했다. 234개 문서 중 스크립트 1,641개는 RUB 1,246개, Chrome 1,419개가 통과했고 화면 90쌍은 각각 59쌍과 80쌍이 일치했다. 125에서 화면 4쌍을 복구했다. 120에서 통과했던 세로쓰기 기준선 2쌍과 직교 서브그리드 1쌍은 여전히 다르다.
+RUB now accounts for padding and positioning constraints in orthogonal writing modes. Across 234 documents, RUB passed 1,246 of 1,641 script assertions and Chrome passed 1,419. Of 90 image pairs, RUB matched 59 and Chrome matched 80. RUB recovered 4 pairs compared with build 125. Of the pairs that matched in build 120, 2 vertical writing baseline cases and 1 orthogonal subgrid case still differ.
 
-[공통 표본 집계](trend-grid-logical-R127.json)
+[Paired results](trend-grid-logical-R127.json)
 
-### 세로쓰기 절대 위치 · 127
+### Absolute positioning in vertical writing · 127
 
-같은 XHTML 화면 비교 152쌍 중 RUB와 Chrome 모두 112쌍이 일치했다. 121, 126, 127에서 수치는 동일했다.
+RUB and Chrome each matched 112 of the same 152 XHTML image pairs. The counts were identical in builds 121, 126 and 127.
 
-[공통 표본 집계](trend-static-pos-R127.json)
+[Paired results](trend-static-pos-R127.json)
 
-### SVG의 style 요소 · 128
+### SVG style elements · 128
 
-5개 문서에서 CSSOM과 스타일 반영 시점을 검사했다. 124에서 2개, 127에서 11개, 128에서 15개가 통과했다. Chrome도 15/15다.
+We checked CSSOM behavior and the timing of style updates across 5 documents. Build 124 passed 2 checks, build 127 passed 11 and build 128 passed 15. Chrome also passed 15/15.
 
-[공통 표본 집계](trend-svg-style-wpt-R128.json)
+[Paired results](trend-svg-style-wpt-R128.json)
 
-### SVG 텍스트 · 128
+### SVG text · 128
 
-40개 문서에서 RUB는 이전 310개에서 321개로 늘었고 Chrome은 290/355다. 별도로 검사한 RUB 화면 회귀 사례는 209개 모두 통과했다.
+Across 40 documents, RUB improved from 310 to 321 passes. Chrome passed 290/355. RUB also passed all 209 cases in a separate visual regression suite.
 
-[공통 표본 집계](trend-svg-text-R128.json)
+[Paired results](trend-svg-text-R128.json)
 
-### 글꼴 선택 · 128
+### Font matching · 128
 
-가중치와 폭, 기울기를 보고 불필요한 요청을 걸러낸 뒤에도 127과 128의 판정은 동일했다. 스크립트는 RUB 115/122와 Chrome 113/122, 화면은 5/9와 7/9다. 별도 로컬 폰트 15개 예제에서 RUB의 HTTP 요청은 15개에서 9개로 줄었다. Chrome도 같은 글꼴 9개를 요청했다.
+Filtering unnecessary requests by weight, width and slant left the results unchanged between builds 127 and 128. RUB passed 115/122 script assertions and matched 5/9 image pairs. Chrome passed 113/122 and matched 7/9. In a separate local example with 15 fonts, RUB reduced its HTTP requests from 15 to 9. Chrome requested the same 9 fonts.
 
-[공통 표본 집계](trend-html-font-matching-R128.json)
+[Paired results](trend-html-font-matching-R128.json)
 
-### HTML 스타일시트 연결 · 128
+### HTML stylesheet linking · 128
 
-HTML과 스타일시트 연결 및 갱신 동작을 50개 문서로 검사했다. RUB 207/236, Chrome 230/236이다. 자원 누락이나 실행 오류가 발생한 문서 5개를 제외하면 RUB 173/197, Chrome 195/197이다. 127보다 13건 늘었다.
+We tested how HTML links to stylesheets and handles updates across 50 documents. RUB passed 207/236 checks and Chrome passed 230/236. Excluding 5 documents with missing resources or execution errors, RUB passed 173/197 and Chrome passed 195/197. RUB gained 13 passes over build 127.
 
-[공통 표본 집계](trend-html-style-R128.json)
+[Paired results](trend-html-style-R128.json)
 
-### CSS 사용자 정의 함수 · 129
+### CSS custom functions · 129
 
-CSS 함수 정의와 자료형, CSSOM 편집 및 조건부 본문을 적용했다. 30개 문서에서 RUB는 92개에서 425개로 올랐으며 Chrome은 443/461이다. 도우미 경로 오류가 난 3개 문서의 결과는 별도 표에 기록했다. 누락된 이미지 요청이 있던 문서까지 제외하면 RUB 411/437, Chrome 423/437이다.
+RUB now supports CSS function definitions, data types, CSSOM editing and conditional function bodies. Across 30 documents, RUB rose from 92 to 425 passes. Chrome passed 443/461. The results for 3 documents with helper script path errors appear in a separate table. After also excluding a document with a missing image request, RUB passed 411/437 and Chrome passed 423/437.
 
-[공통 표본 집계](trend-func-R129.json)
+[Paired results](trend-func-R129.json)
 
-### CSS 함수 보충 검사 · 129
+### Additional CSS function tests · 129
 
-세 문서가 요청하는 `functions/resources/utils.js` 경로에서 같은 버전의 `css/css-mixins/resources/utils.js`를 제공했다. RUB는 3개에서 13개로 올랐고 Chrome은 16/18이다. 경로를 조정했으므로 원본과 합산하지 않는다. 재현 절차는 `tests/compat/layout/README.md`에 있다.
+For three documents that requested `functions/resources/utils.js`, we served `css/css-mixins/resources/utils.js` from the same revision at the requested path. RUB improved from 3 passes to 13. Chrome passed 16/18. Because the path changed, we keep these results separate from the original sample. See `tests/compat/layout/README.md` for instructions to reproduce the run.
 
-[공통 표본 집계](trend-func-sup-R129.json)
+[Paired results](trend-func-sup-R129.json)
 
-### CSS 조건식 · 129
+### CSS conditionals · 129
 
-11개 문서에서 RUB는 282개에서 299개로 올랐다. Chrome은 297/306이다. `local-if-substitution.html`은 함수 표본에도 포함되므로 양쪽의 통과 수를 합산할 수 없다.
+Across 11 documents, RUB went from 282 passes to 299. Chrome passed 297/306. The function sample also includes `local-if-substitution.html`, so adding the two pass counts would double-count some checks.
 
-[공통 표본 집계](trend-ifcss-R129.json)
+[Paired results](trend-ifcss-R129.json)
 
-### HTML 스타일시트 연결 · 129
+### HTML stylesheet linking · 129
 
-50개 문서의 공통 판정은 RUB 226/236, Chrome 230/236이다. 양쪽 모두 같은 문서 한 건에서 시간 초과가 발생했다. 요청 누락과 실행 오류 문서 6개를 빼면 RUB 189/196, Chrome 194/196이다.
+On the shared assertions across 50 documents, RUB passed 226/236 and Chrome passed 230/236. Both browsers timed out on the same document. After excluding 6 documents with missing requests or execution errors, RUB passed 189/196 and Chrome passed 194/196.
 
-[공통 표본 집계](trend-html-style-R129.json)
+[Paired results](trend-html-style-R129.json)
 
-### CSSOM 스타일시트 추가 검사 · 129
+### Additional CSSOM stylesheet tests · 129
 
-스타일시트 가져오기, 원본 접근 권한과 목록 갱신을 수정했다. RUB는 120개에서 143개로 올랐다. Chrome은 146/148이다. 요청 누락이 발생한 두 문서를 제외하면 각각 130/134와 132/134다.
+We fixed stylesheet imports, origin access checks and list updates. RUB improved from 120 passes to 143. Chrome passed 146/148. Excluding two documents with missing requests, RUB passed 130/134 and Chrome passed 132/134.
 
-[공통 표본 집계](trend-sheet-extra-R129.json)
+[Paired results](trend-sheet-extra-R129.json)
 
-### CSS 사용자 정의 함수 · 130
+### CSS custom functions · 130
 
-지역 변수·매개변수의 순환 참조를 분리하고, 스타일 조회·단위·attr()·섀도 트리의 의존성을 호출한 요소 기준으로 처리했다. 원본 30개 문서 중 세 문서는 양쪽 브라우저에서 공용 스크립트 경로가 맞지 않아 실행 오류가 났다. 추가 확인 결과를 별도로 제시한다.
+RUB now handles cycles in local variables and parameters separately. It resolves dependencies involving style queries, units, attr() and shadow trees relative to the calling element. Of the original 30 documents, three had execution errors in both browsers because the path to a shared script was incorrect. The follow-up results appear separately.
 
-[공통 표본 집계](trend-func-R130.json)
+[Paired results](trend-func-R130.json)
 
-### CSS 함수 보충 검사 · 130
+### Additional CSS function tests · 130
 
-원본에서 경로 오류가 난 세 페이지에 같은 리비전의 스크립트를 요청 경로로 제공했다. 매개변수 유효 범위·상대 단위·선언 위치를 검사했다. 기본 표본과 합산하지 않았다.
+For the three pages with path errors in the original run, we served the script from the same revision at the requested path. We tested parameter scope, relative units and declaration locations. We kept these results separate from the baseline sample.
 
-[공통 표본 집계](trend-func-sup-R130.json)
+[Paired results](trend-func-sup-R130.json)
 
-### CSS 조건식 · 130
+### CSS conditionals · 130
 
-함수 안에서 조건에 사용된 등록 변수와 인수를 올바른 범위에서 계산한다. 사용자 정의 함수와 일부 검사가 겹친다.
+RUB now evaluates registered variables and arguments used in conditions within functions in the correct scope. Some checks overlap with the custom function tests.
 
-[공통 표본 집계](trend-ifcss-R130.json)
+[Paired results](trend-ifcss-R130.json)
 
-### CSS 사용자 정의 함수 · 131
+### CSS custom functions · 131
 
-반환값이 revert-layer 또는 revert-rule일 때 이전 선언의 우선순위·의존성·순환 여부를 다시 검사했다. 같은 섀도 트리에서 일반 선택자와 :host의 part 매칭을 구분했다. 원본 30개 문서 중 공통 스크립트 경로 오류가 난 세 문서는 아래에서 별도 검사했다. 요청과 실행 오류가 하나도 없는 26개 문서만 보면 RUB 437/437, Chrome 423/437이다.
+When a function returns revert-layer or revert-rule, RUB rechecks the precedence and dependencies of earlier declarations and looks for cycles. Within the same shadow tree, RUB now distinguishes part matching for ordinary selectors from matching for :host. We retested three of the original 30 documents with shared script path errors separately below. Across the 26 documents with no request or execution errors, RUB passed 437/437 checks and Chrome passed 423/437.
 
-[공통 표본 집계](trend-func-R131.json)
+[Paired results](trend-func-R131.json)
 
-### CSS 함수 보충 검사 · 131
+### Additional CSS function tests · 131
 
-원본 경로 오류가 난 문서 세 개에 동일한 공통 스크립트를 요청 위치로 복사해 검사했다. 기본 표본 합계에서 제외한다.
+We retested the three documents with path errors after copying the same shared script to the requested location. These results are excluded from the baseline totals.
 
-[공통 표본 집계](trend-func-sup-R131.json)
+[Paired results](trend-func-sup-R131.json)
 
-### CSS 조건식 · 131
+### CSS conditionals · 131
 
-CSS 함수의 선언 우선순위와 섀도 트리 선택 규칙을 바꾼 뒤 같은 표본을 다시 검사했다. 사용자 정의 함수와 일부 검사가 겹친다.
+We reran the same sample after changing CSS function declaration precedence and shadow tree selector rules. Some checks overlap with the custom function tests.
 
-[공통 표본 집계](trend-ifcss-R131.json)
+[Paired results](trend-ifcss-R131.json)
 
-### 글꼴 선택 · 131
+### Font matching · 131
 
-가변 글꼴에서 선언된 너비와 굵기 범위를 적용하고 기울기를 더 세밀하게 비교했다. 글꼴 선택 화면 일치가 5쌍에서 8쌍으로 늘었다. 한 화면과 스크립트 7건에는 차이가 남았다.
+RUB now respects the declared width and weight ranges for variable fonts and compares slant more precisely. Font matching improved from 5 to 8 matching image pairs. Differences remain in one image pair and 7 script assertions.
 
-[공통 표본 집계](trend-html-font-matching-R131.json)
+[Paired results](trend-html-font-matching-R131.json)
