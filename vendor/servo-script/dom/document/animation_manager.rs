@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::dom::cssplayback::{CssRegistry, WeakAnimation};
 use cssparser::ToCss;
 use embedder_traits::{AnimationState as AnimationsPresentState, UntrustedNodeAddress};
 use indexmap::IndexSet;
@@ -23,7 +24,6 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::refcounted::Trusted;
-use script_bindings::weakref::WeakRef;
 use serde::{Deserialize, Serialize};
 use servo_base::id::PipelineId;
 use servo_constellation_traits::ScriptToConstellationMessage;
@@ -36,8 +36,8 @@ use style::selector_parser::PseudoElement;
 use stylo_atoms::Atom;
 use timers::TimerId;
 
-use crate::dom::animation::Animation as ScriptAnimation;
 use crate::dom::NodeFlags;
+use crate::dom::animation::Animation as ScriptAnimation;
 use crate::dom::animationevent::AnimationEvent;
 use crate::dom::animationplaybackevent::{PlaybackKind, PlaybackRecord};
 use crate::dom::bindings::codegen::Bindings::AnimationEventBinding::AnimationEventInit;
@@ -75,11 +75,14 @@ pub(crate) struct AnimationManager {
     /// Weak entries let GC collect detached target/effect cycles. Only ticking
     /// animations request callbacks. Paused and filling effects remain on the target.
     #[no_trace]
-    script_animations: DomRefCell<IndexSet<WeakRef<ScriptAnimation>>>,
+    script_animations: DomRefCell<IndexSet<WeakAnimation>>,
+
+    pub(crate) css: CssRegistry,
+    transition_generation: Cell<u64>,
 
     /// Includes paused and filling effects that do not need a frame tick.
     /// Weak targets allow detached DOM subtrees to be garbage collected.
-    targeted_effects: DomRefCell<FxHashSet<WeakRef<ScriptAnimation>>>,
+    targeted_effects: DomRefCell<FxHashSet<WeakAnimation>>,
     next_target_sweep: Cell<usize>,
 
     /// Only overlapping finished effects need a replacement pass. Retain
@@ -116,6 +119,8 @@ impl AnimationManager {
             animating_images: Default::default(),
             has_running_animations: Cell::new(false),
             script_animations: Default::default(),
+            css: CssRegistry::default(),
+            transition_generation: Cell::new(0),
             targeted_effects: Default::default(),
             next_target_sweep: Cell::new(64),
             replacement_targets: Default::default(),
@@ -139,6 +144,7 @@ impl AnimationManager {
     pub(crate) fn clear(&self) {
         self.sets.sets.write().clear();
         self.script_animations.borrow_mut().clear();
+        self.css.clear();
         *self.targeted_effects.borrow_mut() = FxHashSet::default();
         self.next_target_sweep.set(64);
         self.replacement_targets.borrow_mut().clear();
@@ -229,6 +235,13 @@ impl AnimationManager {
             .remove(&NoTrace(opaque_node));
     }
 
+    pub(crate) fn animation_node(&self, key: OpaqueNode) -> Option<DomRoot<Node>> {
+        self.rooted_animation_nodes
+            .borrow()
+            .get(&NoTrace(key))
+            .map(Dom::as_rooted)
+    }
+
     /// This does five things:
     ///  - Cancel animations for any nodes that are no longer being rendered or delegating rendering.
     ///  - Process any new animations that were discovered after reflow.
@@ -236,6 +249,7 @@ impl AnimationManager {
     ///  - Root any nodes with newly animating images
     ///  - Schedule an image update for newly animating images
     pub(crate) fn do_post_reflow_update(&self, window: &Window, now: f64) {
+        self.css.mark_dirty();
         let mut sets = self.sets.sets.write();
         {
             let rooted_nodes = self.rooted_animation_nodes.borrow();
@@ -249,6 +263,8 @@ impl AnimationManager {
         }
 
         let pipeline_id = window.pipeline_id();
+        self.transition_generation
+            .set(self.transition_generation.get().wrapping_add(1));
         self.root_newly_animating_dom_nodes(&sets);
 
         for (key, set) in sets.iter_mut() {
@@ -374,10 +390,10 @@ impl AnimationManager {
     /// upcast subclass and cannot safely be used as a WeakRef<Element>.
     pub(crate) fn set_targeted_effect(&self, animation: &ScriptAnimation, active: bool) {
         let mut targets = self.targeted_effects.borrow_mut();
-        let key = WeakRef::new(animation);
+        let key = WeakAnimation::new(animation);
         if active {
             if targets.len() >= self.next_target_sweep.get() {
-                targets.retain(WeakRef::is_alive);
+                targets.retain(WeakAnimation::is_alive);
                 self.next_target_sweep.set((targets.len() * 2).max(64));
             }
             targets.insert(key);
@@ -426,7 +442,7 @@ impl AnimationManager {
         let was_empty = entries.is_empty();
         // Preserve frame callback order without scanning the document's
         // entire running set for every play or seek.
-        let weak = WeakRef::new(animation);
+        let weak = WeakAnimation::new(animation);
         if running {
             entries.insert(weak);
         } else {
@@ -442,13 +458,16 @@ impl AnimationManager {
     pub(crate) fn queue_replacement(&self, window: &Window, target: &Element) {
         let mut targets = self.replacement_targets.borrow_mut();
         if targets.insert(Dom::from_ref(target)) && targets.len() == 1 {
-            window.send_to_constellation(ScriptToConstellationMessage::ChangeRunningAnimationsState(
-                AnimationsPresentState::AnimationsPresent,
-            ));
+            window.send_to_constellation(
+                ScriptToConstellationMessage::ChangeRunningAnimationsState(
+                    AnimationsPresentState::AnimationsPresent,
+                ),
+            );
         }
     }
 
     pub(crate) fn tick_script_animations(&self, cx: &mut js::context::JSContext, window: &Window) {
+        self.css.sync(cx, &self.sets);
         let no_gc = cx.no_gc();
         let mut entries = self.script_animations.safe_borrow_mut(no_gc);
         if entries.is_empty() && self.replacement_targets.borrow().is_empty() {
@@ -497,18 +516,20 @@ impl AnimationManager {
         if events.len() == 1 {
             // A manual finish/cancel also needs a render opportunity.
             // During a frame the running animation set is mutably borrowed.
-            window.send_to_constellation(ScriptToConstellationMessage::ChangeRunningAnimationsState(
-                AnimationsPresentState::AnimationsPresent,
-            ));
+            window.send_to_constellation(
+                ScriptToConstellationMessage::ChangeRunningAnimationsState(
+                    AnimationsPresentState::AnimationsPresent,
+                ),
+            );
         }
     }
 
     fn handle_animation_presence_or_pending_events_change(&self, window: &Window) {
         let has_running_animations =
             self.has_running_animations.get() || !self.script_animations.borrow().is_empty();
-        let has_pending_events =
-            !self.pending_events.borrow().is_empty() || !self.playback_events.borrow().is_empty() ||
-            !self.replacement_targets.borrow().is_empty();
+        let has_pending_events = !self.pending_events.borrow().is_empty()
+            || !self.playback_events.borrow().is_empty()
+            || !self.replacement_targets.borrow().is_empty();
 
         // Do not send the AnimationCallbacksAbsent state until all pending
         // animation events are delivered.
@@ -579,6 +600,9 @@ impl AnimationManager {
         for animation in set.animations.iter_mut() {
             if animation.state == AnimationState::Running && animation.has_ended(now) {
                 animation.state = AnimationState::Finished;
+                if animation.web.is_some() {
+                    self.css.mark_dirty();
+                }
                 self.add_animation_event(
                     key,
                     animation,
@@ -592,6 +616,9 @@ impl AnimationManager {
         for transition in set.transitions.iter_mut() {
             if transition.state == AnimationState::Running && transition.has_ended(now) {
                 transition.state = AnimationState::Finished;
+                if transition.web.is_some() {
+                    self.css.mark_dirty();
+                }
                 self.add_transition_event(
                     key,
                     transition,
@@ -653,6 +680,7 @@ impl AnimationManager {
 
         for transition in set.transitions.iter_mut() {
             if transition.is_new {
+                transition.generation = self.transition_generation.get();
                 self.add_transition_event(
                     key,
                     transition,
@@ -678,8 +706,8 @@ impl AnimationManager {
                 continue;
             }
 
-            if set.animations.iter().any(|animation| animation.is_new) ||
-                set.transitions.iter().any(|transition| transition.is_new)
+            if set.animations.iter().any(|animation| animation.is_new)
+                || set.transitions.iter().any(|transition| transition.is_new)
             {
                 root_node_and_mark_as_having_animated(&mut rooted_nodes, opaque_node);
             }
@@ -701,10 +729,15 @@ impl AnimationManager {
         // rebuilding two document-sized hash sets on every frame. Keep
         // pending events and pseudo-only targets alive for dispatch.
         let mut extra = style::FxHashSet::default();
-        extra.extend(sets.keys().filter(|k| k.pseudo_element.is_some()).map(|k| k.node));
+        extra.extend(
+            sets.keys()
+                .filter(|k| k.pseudo_element.is_some())
+                .map(|k| k.node),
+        );
         extra.extend(pending.iter().map(|event| event.node));
         rooted.retain(|node, _| {
-            sets.contains_key(&AnimationSetKey::new_for_non_pseudo(node.0)) || extra.contains(&node.0)
+            sets.contains_key(&AnimationSetKey::new_for_non_pseudo(node.0))
+                || extra.contains(&node.0)
         });
     }
 
@@ -719,15 +752,15 @@ impl AnimationManager {
         // Calculate the `elapsed-time` property of the event and take the absolute
         // value to prevent -0 values.
         let elapsed_time = match event_type {
-            TransitionOrAnimationEventType::TransitionRun |
-            TransitionOrAnimationEventType::TransitionStart => transition
+            TransitionOrAnimationEventType::TransitionRun
+            | TransitionOrAnimationEventType::TransitionStart => transition
                 .property_animation
                 .duration
                 .min((-transition.delay).max(0.)),
             TransitionOrAnimationEventType::TransitionEnd => transition.property_animation.duration,
             TransitionOrAnimationEventType::TransitionCancel => {
                 (now - transition.start_time).max(0.)
-            },
+            }
             _ => unreachable!(),
         }
         .abs();
@@ -757,8 +790,8 @@ impl AnimationManager {
         pipeline_id: PipelineId,
     ) {
         let iteration_index = match animation.iteration_state {
-            KeyframesIterationState::Finite(current, _) |
-            KeyframesIterationState::Infinite(current) => current,
+            KeyframesIterationState::Finite(current, _)
+            | KeyframesIterationState::Infinite(current) => current,
         };
 
         let active_duration = match animation.iteration_state {
@@ -771,16 +804,16 @@ impl AnimationManager {
         let elapsed_time = match event_type {
             TransitionOrAnimationEventType::AnimationStart => {
                 (-animation.delay).max(0.).min(active_duration)
-            },
+            }
             TransitionOrAnimationEventType::AnimationIteration => {
                 iteration_index * animation.duration
-            },
+            }
             TransitionOrAnimationEventType::AnimationEnd => {
                 (iteration_index * animation.duration) + animation.current_iteration_duration()
-            },
+            }
             TransitionOrAnimationEventType::AnimationCancel => {
                 (iteration_index * animation.duration) + (now - animation.started_at).max(0.)
-            },
+            }
             _ => unreachable!(),
         }
         .abs();
@@ -846,7 +879,7 @@ impl AnimationManager {
                 None => {
                     warn!("Tried to send an event for an unrooted node");
                     continue;
-                },
+                }
             };
 
             let event_atom = match event.event_type {
@@ -936,14 +969,14 @@ impl TransitionOrAnimationEventType {
     /// Whether or not this event is a transition-related event.
     pub(crate) fn is_transition_event(&self) -> bool {
         match *self {
-            Self::TransitionRun |
-            Self::TransitionEnd |
-            Self::TransitionCancel |
-            Self::TransitionStart => true,
-            Self::AnimationEnd |
-            Self::AnimationIteration |
-            Self::AnimationStart |
-            Self::AnimationCancel => false,
+            Self::TransitionRun
+            | Self::TransitionEnd
+            | Self::TransitionCancel
+            | Self::TransitionStart => true,
+            Self::AnimationEnd
+            | Self::AnimationIteration
+            | Self::AnimationStart
+            | Self::AnimationCancel => false,
         }
     }
 }

@@ -5645,9 +5645,10 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
             // element. Invalid selectors throw even when the stack is empty.
             let selector = &selector.str();
             let window = self.owner_window();
-            if window.parse_style_pseudo(selector).is_none() &&
-                !Animation::valid_functional_pseudo(selector)
-            {
+            if let Some(pseudo) = window.parse_style_pseudo(selector) {
+                return Ok(Animation::for_pseudo(cx, self.upcast(), options.subtree, pseudo));
+            }
+            if !Animation::valid_functional_pseudo(selector) {
                 return Err(Error::Syntax(None));
             }
             return Ok(Vec::new());

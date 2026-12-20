@@ -69,8 +69,132 @@ async function animationLists() {
   await test("css/list-long-shorten", [32, 60], () => read(["slide", 600]));
   await test("css/list-cancel", [32, 0], () => read());
 }
+async function cssObjects() {
+  const frames = "grow 1s -0.25s linear paused both";
+  const styled = (value=frames) => {
+    const node = fresh();
+    node.style.animation = value;
+    return node;
+  };
+  await test("css-object/identity", [true,true,"grow",true,true,"paused",25], () => {
+    const node = styled();
+    const a = node.getAnimations()[0];
+    return [a instanceof CSSAnimation, a instanceof Animation, a.animationName,
+      a.effect.target === node, document.getAnimations().includes(a), a.playState, width(node)];
+  });
+  await test("css-object/timing", [true,1000,-250,1,"both","normal",0.25], () => {
+    const a = styled().getAnimations()[0];
+    const effect = a.effect, timing = effect.getTiming();
+    return [effect instanceof KeyframeEffect, timing.duration, timing.delay,
+      timing.iterations, timing.fill, timing.direction, effect.getComputedTiming().progress];
+  });
+  await test("css-object/keyframes", [[0,"0px"],[1,"100px"]], () =>
+    styled().getAnimations()[0].effect.getKeyframes().map(k=>[k.computedOffset,k.width]));
+  await test("css-object/list", ["grow,slide,grow",true,false], () => {
+    const node = styled(frames+",slide 2s linear paused both,"+frames);
+    const list = node.getAnimations();
+    node.style.animation = frames;
+    const one = node.getAnimations();
+    return [list.map(a=>a.animationName).join(","), list[2] === one[0], list[0] === one[0]];
+  });
+  await test("css-object/css-change", [true,750,-500,67], () => {
+    const node = styled();
+    const first = node.getAnimations()[0];
+    node.style.animation = "grow .75s -.5s linear paused both";
+    const second = node.getAnimations()[0];
+    const timing = second.effect.getTiming();
+    return [second === first, timing.duration, timing.delay, Math.round(width(node))];
+  });
+  await test("css-object/playback", [true,75,100,"finished",1,32,"idle",0], async () => {
+    const node = styled();
+    const a = node.getAnimations()[0];
+    const ready = await a.ready;
+    a.currentTime = 500;
+    const result = [ready === a, width(node)];
+    a.finish();
+    await a.finished;
+    result.push(width(node),a.playState,node.getAnimations().length);
+    a.cancel();
+    return result.concat(width(node),a.playState,node.getAnimations().length);
+  });
+  await test("css-object/pause", ["paused",50,true,true], async () => {
+    const node = styled("grow 10s linear both");
+    const a = node.getAnimations()[0];
+    a.pause();
+    await a.ready;
+    a.currentTime = 5000;
+    const result = [a.playState, width(node)];
+    a.play();
+    await a.ready; await next(); await next();
+    result.push(a.currentTime >= 5000,node.getAnimations()[0] === a);
+    a.cancel();
+    return result;
+  });
+  await test("css-object/tree-order", ["b-grow","a-slide","a-js","b-js"], () => {
+    const parent = fresh(), b = document.createElement("div"), a = document.createElement("div");
+    parent.replaceChildren(b,a);
+    const left = a.animate(move, {duration:2000,id:"a-js"});
+    const right = b.animate(move, {duration:2000,id:"b-js"});
+    a.style.animation="slide 3s linear";
+    b.style.animation=frames;
+    const list = parent.getAnimations({subtree:true}).map(anim =>
+      anim.id || (anim.effect.target===a?"a-":"b-")+anim.animationName);
+    left.cancel(); right.cancel();
+    return list;
+  });
+  await test("css-object/pseudo", [0,1,true,true,"::before",25], () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = ".rub-generated::before{content:'x';display:block;animation:"+frames+"}";
+    document.head.append(sheet);
+    try {
+      const node = fresh();
+      node.classList.add("rub-generated");
+      const all = node.getAnimations({subtree:true});
+      const a = all[0];
+      return [node.getAnimations().length, all.length, a.effect.target===node,
+        document.getAnimations().includes(a), a.effect.pseudoElement,
+        parseFloat(getComputedStyle(node,"::before").width)];
+    } finally { sheet.remove(); }
+  });
+  const transition = () => {
+    const node = fresh();
+    node.style.transition = "width 10s linear, opacity 10s linear";
+    width(node);
+    node.style.width = "96px";
+    node.style.opacity = "0";
+    return node;
+  };
+  await test("transition-object/identity", ["opacity,width",true,true,true,true], () => {
+    const node = transition();
+    const list = node.getAnimations();
+    const a = list[1];
+    return [list.map(t=>t.transitionProperty).join(","),a instanceof CSSTransition,
+      a.effect.target===node, a===node.getAnimations()[1], document.getAnimations().includes(a)];
+  });
+  await test("transition-object/control", [64,true,96,1], async () => {
+    const node = transition(), a = node.getAnimations().find(t=>t.transitionProperty==="width");
+    a.pause(); await a.ready;
+    a.currentTime = 5000;
+    const result = [width(node)];
+    a.finish();
+    result.push((await a.finished)===a, width(node), node.getAnimations().length);
+    return result;
+  });
+  await test("transition-object/copy", [true,2,true,64], () => {
+    const node = transition(), a = node.getAnimations().find(t=>t.transitionProperty==="width");
+    const effect = new KeyframeEffect(a.effect);
+    const other = fresh();
+    effect.target = other;
+    const b = new Animation(effect, document.timeline);
+    b.currentTime = 5000;
+    const result = [effect !== a.effect, effect.getKeyframes().length, effect.target === other,width(other)];
+    b.cancel();
+    return result;
+  });
+}
 async function run() {
   await animationLists();
+  await cssObjects();
   element = fresh();
   element.style.animation = "roll 2s -0.5s linear paused both";
   await next(); await next();

@@ -66,7 +66,7 @@ enum PendingAction {
 #[dom_struct]
 pub(crate) struct Animation {
     event_target: EventTarget,
-    composite_order: u64,
+    composite_order: Cell<u64>,
     replace_state: Cell<AnimationReplaceState>,
     timeline: MutNullableDom<AnimationTimeline>,
     associated_effect: MutNullableDom<AnimationEffect>,
@@ -93,7 +93,7 @@ pub(crate) struct Animation {
 
 // Order animation creation and deferred completion checks on the script
 // thread. A seek from a canceled generation cannot settle a later playback.
-fn next_serial() -> u64 {
+pub(crate) fn next_serial() -> u64 {
     thread_local! {
         static NEXT: Cell<u64> = const { Cell::new(0) };
     }
@@ -120,22 +120,112 @@ impl MicrotaskRunnable for CheckFinished {
 }
 
 impl Animation {
-    /// <https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations>
-    /// The common single-element query needs just the target's existing
-    /// stack. Subtree queries merge these stacks in global composite order.
-    pub(crate) fn for_target(
+    pub(crate) fn new_inherited() -> Self {
+        Self {
+            event_target: EventTarget::new_inherited(),
+            composite_order: Cell::new(next_serial()),
+            replace_state: Cell::new(AnimationReplaceState::Active),
+            timeline: Default::default(),
+            associated_effect: Default::default(),
+            id: Default::default(),
+            start_time: Cell::new(None),
+            hold_time: Cell::new(None),
+            rate: Cell::new(1.0),
+            pending: Cell::new(None),
+            ready: Default::default(),
+            finished: Default::default(),
+            finished_notified: Cell::new(false),
+            deferred_finish: Cell::new(None),
+            resolutions: Default::default(),
+            scheduled_delivery: Cell::new(false),
+            sample: Default::default(),
+            container_sample: Default::default(),
+        }
+    }
+
+    pub(crate) fn initialize_css(
+        &self,
+        no_gc: &NoGC,
+        window: &Window,
+        effect: &KeyframeEffect,
+        timing: &crate::dom::cssplayback::CssTiming,
+    ) {
+        let timeline = window.document_unrooted(no_gc).Timeline();
+        self.timeline.set(Some(timeline.upcast()));
+        self.set_associated_effect(no_gc, Some(effect.upcast()));
+        self.sync_css_timing(no_gc, timing, None);
+    }
+
+    pub(crate) fn sync_css_timing(
+        &self,
+        no_gc: &NoGC,
+        timing: &crate::dom::cssplayback::CssTiming,
+        frames: Option<Vec<style::animation::WebKeyframe>>,
+    ) {
+        if let Some(effect) = self.GetEffect() {
+            effect.set_css_timing(timing);
+            if let Some(frames) = frames
+                && let Some(keyframes) = effect.downcast::<KeyframeEffect>()
+            {
+                keyframes.set_css_frames(frames);
+            }
+        }
+        self.start_time.set(timing.start);
+        self.hold_time.set(if timing.finished {
+            Some(self.end())
+        } else {
+            timing.hold
+        });
+        self.update_finished(no_gc);
+    }
+
+    // The first play after leaving the CSS list assigns the animation its
+    // global order. Cancel/play on an already free animation keeps that order.
+    pub(crate) fn reset_css_order(&self) {
+        self.composite_order.set(u64::MAX);
+    }
+
+    pub(crate) fn css_relevant(&self) -> bool {
+        match self.PlayState() {
+            AnimationPlayState::Idle => false,
+            AnimationPlayState::Finished => {
+                self.GetEffect().is_some_and(|e| e.progress().is_some())
+            }
+            _ => true,
+        }
+    }
+
+    pub(crate) fn for_pseudo(
         cx: &mut JSContext,
         root: &Node,
         subtree: bool,
+        pseudo: style::selector_parser::PseudoElement,
     ) -> Vec<DomRoot<Self>> {
         let doc = root.owner_doc();
         if root.is_connected_with_browsing_context(cx.no_gc()) {
-            doc.window().reflow_for_non_flushing_update_the_rendering_queries(cx);
+            doc.window()
+                .reflow_for_non_flushing_update_the_rendering_queries(cx);
         }
-        let mut result = Vec::new();
+        doc.animation_manager()
+            .css
+            .collect(cx, root, subtree, Some(pseudo))
+    }
+
+    /// <https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations>
+    /// The common single-element query needs just the target's existing
+    /// stack. Subtree queries merge these stacks in global composite order.
+    pub(crate) fn for_target(cx: &mut JSContext, root: &Node, subtree: bool) -> Vec<DomRoot<Self>> {
+        let doc = root.owner_doc();
+        if root.is_connected_with_browsing_context(cx.no_gc()) {
+            doc.window()
+                .reflow_for_non_flushing_update_the_rendering_queries(cx);
+        }
+        let mut result = doc.animation_manager().css.collect(cx, root, subtree, None);
         if subtree {
-            doc.animation_manager().collect_targeted_effects(root, &mut result);
-            result.sort_unstable_by_key(|animation| animation.composite_order);
+            let start = result.len();
+            doc.animation_manager()
+                .collect_targeted_effects(root, &mut result);
+            result[start..].sort_unstable_by_key(|animation| animation.composite_order.get());
         } else if let Some(element) = root.downcast::<Element>() {
             let rare = element.rare_data();
             if let Some(stack) = rare.as_ref().and_then(|r| r.script_animations.as_ref()) {
@@ -153,12 +243,22 @@ impl Animation {
     /// when their effect type is not implemented by the style backend.
     pub(crate) fn valid_functional_pseudo(selector: &str) -> bool {
         use cssparser::Parser;
-        let Some(function) = selector.strip_prefix("::") else { return false };
+        let Some(function) = selector.strip_prefix("::") else {
+            return false;
+        };
         let mut parser = Parser::new(function);
-        let Ok(name) = parser.expect_function().cloned() else { return false };
+        let Ok(name) = parser.expect_function().cloned() else {
+            return false;
+        };
         let part = name.eq_ignore_ascii_case("part");
-        let transition = ["view-transition-group", "view-transition-image-pair",
-            "view-transition-old", "view-transition-new"].iter().any(|s| name.eq_ignore_ascii_case(s));
+        let transition = [
+            "view-transition-group",
+            "view-transition-image-pair",
+            "view-transition-old",
+            "view-transition-new",
+        ]
+        .iter()
+        .any(|s| name.eq_ignore_ascii_case(s));
         if !part && !transition && !name.eq_ignore_ascii_case("highlight") {
             return false;
         }
@@ -243,8 +343,9 @@ impl Animation {
         let remove = remove || self.ReplaceState() == AnimationReplaceState::Removed;
         match stack
             .entries
-            .binary_search_by_key(&self.composite_order, |entry| entry.composite_order)
-        {
+            .binary_search_by_key(&self.composite_order.get(), |entry| {
+                entry.composite_order.get()
+            }) {
             Ok(index) if remove => {
                 stack.entries.remove(index);
                 register(self, false);
@@ -261,7 +362,8 @@ impl Animation {
             && self.PlayState() == AnimationPlayState::Finished
         {
             let doc = node.owner_doc_unrooted(no_gc);
-            doc.animation_manager().queue_replacement(doc.window(), target);
+            doc.animation_manager()
+                .queue_replacement(doc.window(), target);
         }
         Self::compose_stack(no_gc, node, data);
     }
@@ -272,26 +374,37 @@ impl Animation {
     /// effect. A persisted effect covers lower layers but is never removed.
     pub(crate) fn remove_replaced(no_gc: &NoGC, target: &Element) {
         let mut data = target.ensure_rare_data(no_gc);
-        let Some(stack) = data.script_animations.as_mut() else { return };
+        let Some(stack) = data.script_animations.as_mut() else {
+            return;
+        };
         if stack.entries.len() < 2 {
             return;
         }
         let mut covered = style::properties::PropertyDeclarationIdSet::default();
         let mut changed = false;
         for entry in stack.entries.iter().rev() {
-            if entry.Pending() || entry.PlayState() != AnimationPlayState::Finished ||
-                entry.timeline.get().is_none()
+            if entry.Pending()
+                || entry.PlayState() != AnimationPlayState::Finished
+                || entry.timeline.get().is_none()
             {
                 continue;
             }
             let sample = entry.sample.borrow();
-            let Some(sample) = sample.as_ref() else { continue };
-            if entry.ReplaceState() == AnimationReplaceState::Active &&
-                sample.declarations().iter().all(|decl| covered.contains(decl.id()))
+            let Some(sample) = sample.as_ref() else {
+                continue;
+            };
+            if entry.ReplaceState() == AnimationReplaceState::Active
+                && sample
+                    .declarations()
+                    .iter()
+                    .all(|decl| covered.contains(decl.id()))
             {
                 changed = true;
-                target.upcast::<Node>().owner_doc_unrooted(no_gc)
-                    .animation_manager().set_targeted_effect(entry, false);
+                target
+                    .upcast::<Node>()
+                    .owner_doc_unrooted(no_gc)
+                    .animation_manager()
+                    .set_targeted_effect(entry, false);
                 entry.replace_state.set(AnimationReplaceState::Removed);
                 entry.queue_playback(no_gc, PlaybackKind::Remove);
             } else {
@@ -301,7 +414,9 @@ impl Animation {
             }
         }
         if changed {
-            stack.entries.retain(|entry| entry.ReplaceState() != AnimationReplaceState::Removed);
+            stack
+                .entries
+                .retain(|entry| entry.ReplaceState() != AnimationReplaceState::Removed);
             Self::compose_stack(no_gc, target.upcast(), data);
         }
     }
@@ -311,7 +426,9 @@ impl Animation {
         node: &Node,
         mut data: script_bindings::cell::RefMut<'_, Box<crate::dom::raredata::ElementRareData>>,
     ) {
-        let Some(stack) = data.script_animations.as_mut() else { return };
+        let Some(stack) = data.script_animations.as_mut() else {
+            return;
+        };
         // The common single-effect case shares the sample without copying
         // every property into a second declaration block on every frame.
         let next = match stack.entries.as_slice() {
@@ -365,6 +482,9 @@ impl Animation {
     }
 
     pub(crate) fn remove_sample(&self, no_gc: &NoGC) {
+        if let Some(playback) = self.css_playback() {
+            playback.apply(no_gc, None, None);
+        }
         if let Some(effect) = self.GetEffect()
             && let Some(keyframes) = effect.downcast::<KeyframeEffect>()
             && let Some(target) = keyframes.target()
@@ -392,6 +512,9 @@ impl Animation {
     }
 
     fn schedule(&self, action: PendingAction, hold: f64) {
+        if self.composite_order.get() == u64::MAX {
+            self.composite_order.set(next_serial());
+        }
         // The hold value is immediately visible. Resolve the start time
         // only against the first frame ready to display the new effect.
         self.seek(hold, false);
@@ -464,13 +587,19 @@ impl Animation {
             && let Some(target) = keyframes.target()
         {
             let progress = effect.progress().map(|(_, progress)| progress);
+            if let Some(playback) = self.css_playback()
+                && playback.apply(no_gc, Some(keyframes), progress)
+            {
+                self.update_finished(no_gc);
+                return running && !done && time.is_some();
+            }
             *self.container_sample.borrow_mut() =
                 progress.and_then(|p| keyframes.container_sample(p));
             *self.sample.borrow_mut() = progress.and_then(|p| keyframes.sample(p)).map(Arc::new);
             // Keep a delayed, newly played animation alive on its target
             // until the first frame, even when it has no backwards fill.
-            let active = time.is_some_and(|t| !self.finished_at(t)) ||
-                (self.Pending() && self.now().is_some());
+            let active = time.is_some_and(|t| !self.finished_at(t))
+                || (self.Pending() && self.now().is_some());
             self.update_stack(no_gc, &target, progress.is_none() && !active);
         }
         self.update_finished(no_gc);
@@ -568,26 +697,7 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
     ) -> DomRoot<Self> {
         let animation = reflect_weak_referenceable_dom_object_with_proto(
             cx,
-            Rc::new(Self {
-                event_target: EventTarget::new_inherited(),
-                composite_order: next_serial(),
-                replace_state: Cell::new(AnimationReplaceState::Active),
-                timeline: Default::default(),
-                associated_effect: Default::default(),
-                id: Default::default(),
-                start_time: Cell::new(None),
-                hold_time: Cell::new(None),
-                rate: Cell::new(1.0),
-                pending: Cell::new(None),
-                ready: Default::default(),
-                finished: Default::default(),
-                finished_notified: Cell::new(false),
-                deferred_finish: Cell::new(None),
-                resolutions: Default::default(),
-                scheduled_delivery: Cell::new(false),
-                sample: Default::default(),
-                container_sample: Default::default(),
-            }),
+            Rc::new(Self::new_inherited()),
             window,
             proto,
         );

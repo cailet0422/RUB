@@ -90,6 +90,15 @@ impl AnimationEffect {
         }
     }
 
+    pub(crate) fn set_css_timing(&self, timing: &crate::dom::cssplayback::CssTiming) {
+        let mut properties = self.specified_timing_properties.borrow_mut();
+        properties.start_delay = Finite::wrap(timing.delay);
+        properties.iteration_duration = IterationDurationOrAuto::Duration(timing.duration);
+        properties.fill_mode = timing.fill;
+        properties.iteration_count = timing.iterations;
+        properties.playback_direction = timing.direction;
+    }
+
     pub(crate) fn copy_timing_from(&self, source: &Self) {
         *self.specified_timing_properties.borrow_mut() =
             source.specified_timing_properties.borrow().clone();

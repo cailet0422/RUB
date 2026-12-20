@@ -28,4 +28,6 @@ python3 -B tests/compat/wpt/run.py ./target/debug/rub --root "$WPT_ROOT" --suite
 
 문서 타임라인을 기준으로 `effect.getComputedTiming().startTime`의 시작 원점도 검사합니다. Chromium 156에서는 이 속성이 정의되지 않아 `waapi/effect-boundaries`에 차이가 있습니다. RUB에서 키보드로 버튼을 누를 때 발생하는 클릭의 `isTrusted`가 거짓이면 `components/trusted-activation`이 실패합니다. 이 검사는 실제 입력이 필요한 다운로드나 권한 제어를 완화하지 않습니다.
 
-CSSAnimation 객체를 반환하는 `getAnimations()`, 의사 요소, 스크롤 타임라인, 실행 중 바뀌는 CSS 변수의 재계산, 모든 합성 규칙과 이벤트 순서까지 보장하는 검사는 아닙니다.
+CSS로 시작한 애니메이션과 트랜지션은 스크립트가 조회할 때 해당 `CSSAnimation`과 `CSSTransition` 객체를 만듭니다. 같은 대상을 다시 조회해 객체가 유지되는지, 반복된 이름이 뒤에서부터 매칭되는지, 지연 시간과 재생 시간이 바뀔 때 실제 위치가 맞는지, `::before`의 효과를 구분하는지, 일시 정지와 탐색 및 취소가 그려진 결과에 반영되는지 검사합니다. 트랜지션은 생성 순서와 속성 이름으로 정렬하고 지연 시간이 있는 0초 전환도 검사합니다.
+
+Chrome for Testing 159에서도 반복 이름의 객체 연결, 합성 순서와 `getComputedTiming()` 속성에 차이가 있어 대조군의 결과와 자체 기대값을 구별합니다. 스크립트로 만든 효과를 모든 의사 요소에 직접 적용하는 기능, 스크롤 타임라인, 실행 중 바뀌는 CSS 변수의 재계산 및 모든 이벤트 순서는 추가 검증이 필요합니다.

@@ -408,7 +408,7 @@ impl Animation {
                     start_percentage: next_relevant_keyframe.start_percentage,
                     value: &animation_value,
                 }
-            },
+            }
         };
 
         Some(parameters)
@@ -556,9 +556,36 @@ impl ComputedKeyframe {
     }
 }
 
+/// Script allocates a handle only if a page requests a DOM object. No DOM
+/// pointers cross the style thread boundary. A sample is present only after
+/// script takes control of playback, and keeps the original cascade position.
+#[derive(Clone, Debug, MallocSizeOf)]
+pub struct WebAnimation {
+    /// Identity in the owning document, stable across CSS list changes.
+    pub id: u64,
+    /// Rebuild script-visible keyframes after matching a changed CSS rule.
+    pub changed: bool,
+    /// None uses the CSS clock. An empty sample has no effect.
+    pub sample: Option<Vec<AnimationValue>>,
+}
+
+/// One computed keyframe for lazy exposure through the Web Animations API.
+/// Missing properties are absent, as required for sparse keyframes.
+pub struct WebKeyframe {
+    /// Normalized position in the iteration.
+    pub offset: f64,
+    /// Curve for this interval.
+    pub easing: TimingFunction,
+    /// Only declarations that are present at this offset.
+    pub values: Vec<AnimationValue>,
+}
+
 /// A CSS Animation
 #[derive(Clone, MallocSizeOf)]
 pub struct Animation {
+    /// Script-facing state, allocated on demand.
+    pub web: Option<Box<WebAnimation>>,
+
     /// The name of this animation as defined by the style.
     pub name: Atom,
 
@@ -602,11 +629,30 @@ pub struct Animation {
 }
 
 impl Animation {
+    /// Export computed keyframes when the DOM asks for them, not per frame.
+    pub fn web_keyframes(&self) -> Vec<WebKeyframe> {
+        self.computed_steps
+            .iter()
+            .map(|frame| WebKeyframe {
+                offset: frame.start_percentage,
+                easing: frame.timing_function.clone(),
+                values: frame
+                    .values
+                    .iter()
+                    .filter_map(|value| match value {
+                        AnimationValueOrReference::AnimationValue(v) => Some(v.clone()),
+                        AnimationValueOrReference::NotDefinedHere(_) => None,
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// Given the current time, advances this animation to the next iteration,
     /// updates times, and then toggles the direction if appropriate. Otherwise
     /// does nothing. Returns true if this animation has iterated.
     pub fn iterate_if_necessary(&mut self, time: f64) -> bool {
-        if !self.iteration_over(time) {
+        if self.duration == 0.0 || !self.iteration_over(time) {
             return false;
         }
 
@@ -630,10 +676,10 @@ impl Animation {
         match self.iteration_state {
             KeyframesIterationState::Finite(ref mut current, max) => {
                 *current = (*current + n).min(max);
-            },
+            }
             KeyframesIterationState::Infinite(ref mut current) => {
                 *current += n;
-            },
+            }
         }
 
         if let AnimationState::Paused(ref mut progress) = self.state {
@@ -654,8 +700,8 @@ impl Animation {
                         "Current animation direction can only be `normal` or `reverse`."
                     ),
                 };
-            },
-            _ => {},
+            }
+            _ => {}
         }
 
         n
@@ -697,136 +743,87 @@ impl Animation {
     /// not take into account canceling i.e. when an animation or transition is
     /// canceled due to changes in the style.
     pub fn has_ended(&self, time: f64) -> bool {
-        if !self.on_last_iteration() {
+        if self.duration > 0.0 && !self.on_last_iteration() {
             return false;
         }
 
         let progress = match self.state {
             AnimationState::Finished => return true,
             AnimationState::Paused(progress) => progress,
-            AnimationState::Running => (time - self.started_at) / self.duration,
+            AnimationState::Running => self.progress_at(time),
             AnimationState::Pending | AnimationState::Canceled => return false,
         };
 
         progress >= self.current_iteration_end_progress()
     }
 
-    /// Updates the appropiate state from other animation.
-    ///
-    /// This happens when an animation is re-submitted to layout, presumably
-    /// because of an state change.
-    ///
-    /// There are some bits of state we can't just replace, over all taking in
-    /// account times, so here's that logic.
-    fn update_from_other(&mut self, other: Self, now: f64) {
-        use self::AnimationState::*;
+    /// Preserve the same local time on a matching CSS animation. Delays
+    /// and iteration durations may both change in one style update. Keeping
+    /// the previous fraction instead of elapsed time drifts on every edit.
+    fn update_from_other(&mut self, mut other: Self, now: f64) {
+        use AnimationState::*;
 
-        debug!(
-            "KeyframesAnimationState::update_from_other({:?}, {:?})",
-            self, other
-        );
+        let iteration = match self.iteration_state {
+            KeyframesIterationState::Finite(n, _) | KeyframesIterationState::Infinite(n) => n,
+        };
+        let origin = self.started_at - iteration * self.duration - self.delay;
+        let was_pending = self.state == Pending;
+        let was_finished = self.state == Finished;
+        let local = match self.state {
+            Paused(p) if self.duration > 0.0 => (iteration + p) * self.duration + self.delay,
+            Paused(_) => 0.0,
+            _ => now - origin,
+        };
 
-        // NB: We shall not touch the started_at field, since we don't want to
-        // restart the animation.
-        let old_started_at = self.started_at;
-        let old_delay = self.delay;
-        let old_duration = self.duration;
-        let old_direction = self.current_direction;
-        let old_state = self.state.clone();
-        let old_iteration_state = self.iteration_state.clone();
-
+        other.web = self.web.take();
+        if let Some(web) = other.web.as_mut() {
+            web.changed = true;
+        }
+        other.is_new = false;
+        other.started_at = now - local + other.delay;
+        let progress = other.progress_at(now);
+        if matches!(other.state, Paused(_)) {
+            other.state = Paused(progress);
+        } else if progress >= 0.0 && !was_pending {
+            other.state = Running;
+        }
+        // A freshly generated rule is at iteration zero. Apply the elapsed
+        // iterations once, also deriving the new alternate/reverse direction.
+        if other.duration > 0.0 {
+            other.iterate_by(progress);
+        }
+        if was_finished && other.has_ended(now) {
+            other.state = Finished;
+        }
+        if other.web.as_ref().is_some_and(|web| web.sample.is_some()) {
+            other.state = Paused(0.0);
+        }
         *self = other;
-        self.current_direction = old_direction;
+    }
 
-        if self.delay != old_delay {
-            // `started_at` incorporates the delay, so changing the delay necessarily changes `started_at`.
-            // Note: `started_at` may actually be in the future.
-            self.started_at = old_started_at + (self.delay - old_delay);
-
-            match old_state {
-                Paused(old_progress) => {
-                    let mut progress = old_progress + (old_delay - self.delay) / self.duration;
-                    progress -= self.iterate_by(progress);
-                    self.state = Paused(progress);
-                },
-                Finished => {
-                    if self.has_ended(now) {
-                        self.state = Finished;
-                    } else if self.started_at <= now {
-                        self.state = Running;
-                    } else {
-                        self.state = Pending;
-                    }
-                },
-                Canceled | Pending | Running => {
-                    // Re-advance iterations from a fresh iteration state.
-                    let new_starting_progress = (now - self.started_at) / self.duration;
-                    match self.iteration_state {
-                        KeyframesIterationState::Finite(ref mut current, _) => *current = 0.0,
-                        _ => {},
-                    }
-                    if let AnimationState::Paused(starting_progress) = &mut self.state {
-                        *starting_progress = new_starting_progress;
-                    }
-                    self.iterate_by(new_starting_progress);
-                },
-            }
-
-            // Don't check old_state when delay changed.
-            if self.state == Pending && self.started_at <= now {
-                self.state = Running;
-            }
+    /// Zero-duration animations still have delay, events and fill behavior.
+    /// At the boundary the last keyframe wins without dividing by zero.
+    fn progress_at(&self, time: f64) -> f64 {
+        if self.duration > 0.0 {
+            (time - self.started_at) / self.duration
+        } else if time < self.started_at {
+            -1.0
         } else {
-            self.started_at = old_started_at;
-
-            // Don't update the iteration count, just the iteration limit.
-            // TODO: see how changing the limit affects rendering in other browsers.
-            // We might need to keep the iteration count even when it's infinite.
-            match (&mut self.iteration_state, old_iteration_state) {
-                (
-                    &mut KeyframesIterationState::Finite(ref mut iters, _),
-                    KeyframesIterationState::Finite(old_iters, _),
-                ) => *iters = old_iters,
-                _ => {},
-            }
-
-            // Don't pause or restart animations that should remain finished.
-            // We call mem::replace because `has_ended(...)` looks at `Animation::state`.
-            let new_state = std::mem::replace(&mut self.state, Running);
-            if old_state == Finished && self.has_ended(now) {
-                self.state = Finished;
-            } else {
-                self.state = new_state;
-            }
-
-            // If we're unpausing the animation, fake the start time so we seem to
-            // restore it.
-            //
-            // If the animation keeps paused, keep the old value.
-            //
-            // If we're pausing the animation, compute the progress value.
-            match (&mut self.state, &old_state) {
-                (&mut Pending, &Paused(progress)) => {
-                    self.started_at = now - (self.duration * progress);
-                },
-                (&mut Paused(ref mut new), &Paused(old)) => *new = old,
-                (&mut Paused(ref mut progress), &Running) => {
-                    *progress = (now - old_started_at) / old_duration
-                },
-                _ => {},
-            }
-
-            // Try to detect when we should skip straight to the running phase to
-            // avoid sending multiple animationstart events.
-            if self.state == Pending && self.started_at <= now && old_state != Pending {
-                self.state = Running;
-            }
+            1.0
         }
     }
 
     /// Fill in an `AnimationValueMap` with values calculated from this animation at
     /// the given time value.
     fn get_property_declaration_at_time(&self, now: f64, map: &mut AnimationValueMap) {
+        if let Some(sample) = self.web.as_ref().and_then(|web| web.sample.as_ref()) {
+            if self.state != AnimationState::Canceled {
+                for value in sample {
+                    map.insert(value.id().to_owned(), value.clone());
+                }
+            }
+            return;
+        }
         if self.computed_steps.is_empty() {
             // Nothing to do.
             return;
@@ -836,8 +833,8 @@ impl Animation {
         // >1.0 (after end or during multiple iterations).
         let progress = match self.state {
             AnimationState::Running | AnimationState::Pending | AnimationState::Finished => {
-                (now - self.started_at) / self.duration
-            },
+                self.progress_at(now)
+            }
             AnimationState::Paused(progress) => progress,
             AnimationState::Canceled => return,
         };
@@ -905,7 +902,7 @@ impl Animation {
                 prev_keyframe_index = next_keyframe_index
                     .and_then(|pos| if pos != 0 { Some(pos - 1) } else { None })
                     .unwrap_or(0);
-            },
+            }
             AnimationDirection::Reverse => {
                 next_keyframe_index = self
                     .computed_steps
@@ -922,7 +919,7 @@ impl Animation {
                         }
                     })
                     .unwrap_or(num_steps - 1)
-            },
+            }
             _ => unreachable!(),
         }
 
@@ -1018,6 +1015,13 @@ impl fmt::Debug for Animation {
 /// A CSS Transition
 #[derive(Clone, Debug, MallocSizeOf)]
 pub struct Transition {
+    /// The style change event that created this transition. Several
+    /// generations can have identical timeline timestamps.
+    pub generation: u64,
+
+    /// Script-facing state, allocated on demand.
+    pub web: Option<Box<WebAnimation>>,
+
     /// The start time of this transition, which is the current value of the animation
     /// timeline when this transition was created plus any animation delay.
     pub start_time: f64,
@@ -1045,6 +1049,20 @@ pub struct Transition {
 }
 
 impl Transition {
+    /// Transition endpoints and timing for the corresponding keyframe effect.
+    pub fn web_keyframes(&self) -> Vec<WebKeyframe> {
+        let property = &self.property_animation;
+        [&property.from, &property.to]
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| WebKeyframe {
+                offset: index as f64,
+                easing: property.timing_function.clone(),
+                values: vec![value.clone()],
+            })
+            .collect()
+    }
+
     fn new(
         start_time: f64,
         delay: f64,
@@ -1060,6 +1078,8 @@ impl Transition {
             duration,
         };
         Self {
+            generation: 0,
+            web: None,
             start_time,
             delay,
             property_animation,
@@ -1136,7 +1156,7 @@ impl Transition {
             .animate(&replaced_animation.to, procedure)
         {
             Ok(new_start) => self.property_animation.from = new_start,
-            Err(..) => {},
+            Err(..) => {}
         }
     }
 
@@ -1566,18 +1586,24 @@ impl ElementAnimationSet {
                     if transition.state == AnimationState::Canceled {
                         continue;
                     }
-                },
+                }
                 IgnoreTransitions::CanceledAndFinished => {
                     if transition.state == AnimationState::Canceled
                         || transition.state == AnimationState::Finished
                     {
                         continue;
                     }
-                },
+                }
             }
 
-            let value = transition.calculate_value(now);
-            map.insert(value.id().to_owned(), value);
+            if let Some(sample) = transition.web.as_ref().and_then(|web| web.sample.as_ref()) {
+                for value in sample {
+                    map.insert(value.id().to_owned(), value.clone());
+                }
+            } else {
+                let value = transition.calculate_value(now);
+                map.insert(value.id().to_owned(), value);
+            }
         }
 
         Some(map)
@@ -1830,9 +1856,6 @@ pub fn maybe_start_animations<E>(
 
         debug!("maybe_start_animations: name={}", name);
         let duration = style.animation_duration_mod(i).seconds() as f64;
-        if duration == 0. {
-            continue;
-        }
 
         let Some(keyframe_animation) = context.stylist.lookup_keyframes(name, element) else {
             continue;
@@ -1857,15 +1880,21 @@ pub fn maybe_start_animations<E>(
         let initial_direction = match animation_direction {
             AnimationDirection::Normal | AnimationDirection::Alternate => {
                 AnimationDirection::Normal
-            },
+            }
             AnimationDirection::Reverse | AnimationDirection::AlternateReverse => {
                 AnimationDirection::Reverse
-            },
+            }
         };
 
         let now = context.current_time_for_animations;
         let started_at = now + delay;
-        let starting_progress = (now - started_at) / duration;
+        let starting_progress = if duration > 0.0 {
+            -delay / duration
+        } else if delay > 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
         let state = match style.animation_play_state_mod(i) {
             AnimationPlayState::Paused => AnimationState::Paused(starting_progress),
             AnimationPlayState::Running => AnimationState::Pending,
@@ -1897,6 +1926,7 @@ pub fn maybe_start_animations<E>(
         );
 
         let mut new_animation = Animation {
+            web: None,
             name: name.clone(),
             properties_changed: keyframe_animation.properties_changed.clone(),
             computed_steps,
@@ -1912,25 +1942,23 @@ pub fn maybe_start_animations<E>(
             is_new: true,
         };
 
-        // If we started with a negative delay, make sure we iterate the animation if
-        // the delay moves us past the first iteration.
-        new_animation.iterate_by(starting_progress);
-
         animation_state.dirty = true;
 
         let index = if indexed {
             by_name.get_mut(name).and_then(|indices| indices.pop())
         } else {
             previous.iter().rposition(|old| {
-                old.as_ref().is_some_and(|v| {
-                    v.state != AnimationState::Canceled && &v.name == name
-                })
+                old.as_ref()
+                    .is_some_and(|v| v.state != AnimationState::Canceled && &v.name == name)
             })
         };
         if let Some(mut old) = index.and_then(|index| previous[index].take()) {
             old.update_from_other(new_animation, context.current_time_for_animations);
             animation_state.animations.push(old);
         } else {
+            if duration > 0.0 {
+                new_animation.iterate_by(starting_progress);
+            }
             animation_state.animations.push(new_animation);
         }
     }

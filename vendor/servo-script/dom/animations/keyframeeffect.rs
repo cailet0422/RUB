@@ -82,12 +82,8 @@ pub(crate) struct KeyframeEffect {
     animationeffect: AnimationEffect,
 
     /// <https://drafts.csswg.org/web-animations-1/#effect-target-target-element>
-    // FIXME: Store a target pseudo-selector
-    // to fully match the concept of the effect target
-    //
-    // https://drafts.csswg.org/web-animations-1/#effect-target-target-pseudo-selector
-    // https://drafts.csswg.org/web-animations-1/#keyframe-effect-effect-target.
     target_element: MutNullableDom<Element>,
+    pseudo_element: DomRefCell<Option<DOMString>>,
 
     /// <https://drafts.csswg.org/web-animations-1/#keyframe>
     keyframes: DomRefCell<Vec<Keyframe>>,
@@ -102,6 +98,7 @@ impl KeyframeEffect {
         Self {
             animationeffect: AnimationEffect::new_inherited(window),
             target_element: Default::default(),
+            pseudo_element: Default::default(),
             keyframes: Default::default(),
             composite: Cell::new(CompositeOperation::Replace),
             tracks: Default::default(),
@@ -250,6 +247,71 @@ impl Track {
 impl KeyframeEffect {
     pub(crate) fn target(&self) -> Option<DomRoot<Element>> {
         self.target_element.get()
+    }
+
+    pub(crate) fn initialize_css(
+        &self,
+        target: &Element,
+        pseudo: Option<style::selector_parser::PseudoElement>,
+        frames: Vec<style::animation::WebKeyframe>,
+    ) {
+        self.target_element.set(Some(target));
+        *self.pseudo_element.borrow_mut() = pseudo.map(|p| DOMString::from(cssparser::ToCss::to_css_string(&p)));
+        self.set_css_frames(frames);
+    }
+
+    // CSS has already resolved units, logical properties and the cascade.
+    // Build both the DOM representation and interpolation tracks directly,
+    // avoiding any string round-trip or style flush under the layout lock.
+    pub(crate) fn set_css_frames(&self, frames: Vec<style::animation::WebKeyframe>) {
+        let mut tracks = FxHashMap::default();
+        let mut keyframes = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let mut declarations = Vec::with_capacity(frame.values.len());
+            for value in frame.values {
+                let property_id = match value.id() {
+                    PropertyDeclarationId::Longhand(id) => PropertyId::NonCustom(id.into()),
+                    PropertyDeclarationId::Custom(name) => PropertyId::Custom(name.clone()),
+                };
+                let mut block = PropertyDeclarationBlock::default();
+                block.push(value.uncompute(), Importance::Normal);
+                declarations.push(KeyframePropertyDeclaration { property_id, block });
+                let track = tracks
+                    .entry(value.id().to_owned())
+                    .or_insert_with(|| Track { points: Vec::new() });
+                track.points.push(TrackPoint {
+                    offset: frame.offset,
+                    easing: frame.easing.clone(),
+                    value,
+                    container_input: None,
+                });
+            }
+            keyframes.push(Keyframe {
+                computed_offset: frame.offset,
+                offset: Finite::new(frame.offset),
+                easing_function: frame.easing,
+                composite: CompositeOperationOrAuto::Auto,
+                declarations,
+            });
+        }
+        *self.keyframes.borrow_mut() = keyframes;
+        *self.tracks.borrow_mut() = Some(Arc::new(CompiledTracks {
+            tracks: tracks.into_values().collect(),
+            container_style: None,
+        }));
+    }
+
+    pub(crate) fn sample_css(&self, progress: Option<f64>, values: &mut Vec<AnimationValue>) {
+        values.clear();
+        if let Some(progress) = progress
+            && let Some(tracks) = self.tracks.borrow().as_ref()
+        {
+            values.extend(
+                tracks.tracks.iter().filter_map(|track| {
+                    track.sample(progress, |point| Cow::Borrowed(&point.value))
+                }),
+            );
+        }
     }
 
     pub(crate) fn sample(&self, progress: f64) -> Option<PropertyDeclarationBlock> {
@@ -457,6 +519,27 @@ impl KeyframeEffectMethods<crate::DomTypeHolder> for KeyframeEffect {
         }
     }
 
+    fn GetPseudoElement(&self) -> Option<DOMString> {
+        self.pseudo_element.borrow().clone()
+    }
+
+    fn SetPseudoElement(&self, pseudo: Option<DOMString>) -> Fallible<()> {
+        if *self.pseudo_element.borrow() == pseudo {
+            return Ok(());
+        }
+        if let Some(selector) = pseudo.as_ref()
+            && self
+                .animationeffect
+                .window()
+                .parse_style_pseudo(&selector.str())
+                .is_none()
+            && !crate::dom::animation::Animation::valid_functional_pseudo(&selector.str())
+        {
+            return Err(Error::Syntax(None));
+        }
+        Err(Error::NotSupported(None))
+    }
+
     fn Composite(&self) -> CompositeOperation {
         self.composite.get()
     }
@@ -519,7 +602,9 @@ impl KeyframeEffectMethods<crate::DomTypeHolder> for KeyframeEffect {
     ) -> Fallible<DomRoot<KeyframeEffect>> {
         let copy = Self::new_with_proto(cx, window, proto);
         copy.target_element.set(source.target().as_deref());
-        copy.animationeffect.copy_timing_from(&source.animationeffect);
+        *copy.pseudo_element.borrow_mut() = source.pseudo_element.borrow().clone();
+        copy.animationeffect
+            .copy_timing_from(&source.animationeffect);
         copy.composite.set(source.composite.get());
         *copy.keyframes.borrow_mut() = source.keyframes.borrow().clone();
         // Immutable tracks can be shared until either copy changes. The
