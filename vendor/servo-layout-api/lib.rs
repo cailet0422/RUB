@@ -405,6 +405,7 @@ pub trait Layout {
         node: TrustedNodeAddress,
         animations: DocumentAnimationSet,
         animation_timeline_value: f64,
+        cache: Option<&mut style::traversal::UndisplayedStyleCache>,
     ) -> Option<ServoArc<ComputedValues>>;
 
     fn query_resolved_style(

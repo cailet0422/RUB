@@ -410,6 +410,13 @@ fn stroke_style(
 /// After the caller flushes layout, recover the cascade for SVG children
 /// without retained style in the replaced image subtree.
 pub(super) fn resolve_style(element: &Element) -> Option<servo_arc::Arc<ComputedValues>> {
+    resolve_style_with_cache(element, None)
+}
+
+pub(super) fn resolve_style_with_cache(
+    element: &Element,
+    cache: Option<&mut style::traversal::UndisplayedStyleCache>,
+) -> Option<servo_arc::Arc<ComputedValues>> {
     element.style_without_reflow().or_else(|| {
         let node = element.upcast::<Node>();
         let document = node.owner_document();
@@ -418,6 +425,7 @@ pub(super) fn resolve_style(element: &Element) -> Option<servo_arc::Arc<Computed
             node.to_trusted_node_address(),
             document.animation_manager().sets(),
             document.current_animation_timeline_value(),
+            cache,
         );
         resolved
     })

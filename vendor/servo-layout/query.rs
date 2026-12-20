@@ -578,6 +578,7 @@ fn resolve_grid_template(
 pub(crate) fn resolve_unstyled_element(
     context: &SharedStyleContext,
     node: ServoLayoutNode<'_>,
+    cache: Option<&mut style::traversal::UndisplayedStyleCache>,
 ) -> Option<ServoArc<ComputedValues>> {
     let mut tlc = ThreadLocalStyleContext::new();
     let mut context = StyleContext {
@@ -591,7 +592,7 @@ pub(crate) fn resolve_unstyled_element(
         unsafe { element.dangerous_style_element() },
         RuleInclusion::All,
         None,
-        None,
+        cache,
     );
     Some(styles.primary().clone())
 }
@@ -607,7 +608,7 @@ pub fn process_resolved_style_request_for_unstyled_node(
         return String::new();
     }
 
-    let Some(computed) = resolve_unstyled_element(context, node) else {
+    let Some(computed) = resolve_unstyled_element(context, node, None) else {
         return String::new();
     };
     let style = &*computed;

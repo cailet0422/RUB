@@ -557,6 +557,7 @@ impl Layout for LayoutThread {
         node: TrustedNodeAddress,
         animations: DocumentAnimationSet,
         animation_timeline_value: f64,
+        cache: Option<&mut style::traversal::UndisplayedStyleCache>,
     ) -> Option<ServoArc<ComputedValues>> {
         with_layout_state(|| {
             let node = unsafe { ServoLayoutNode::new(&node) };
@@ -576,7 +577,7 @@ impl Layout for LayoutThread {
                 TraversalFlags::empty(),
             );
 
-            crate::query::resolve_unstyled_element(&shared_style_context, node)
+            crate::query::resolve_unstyled_element(&shared_style_context, node, cache)
         })
     }
 

@@ -15,7 +15,7 @@ use style::values::computed::SVGPaintKind;
 use crate::dom::element::Element;
 use crate::dom::node::NodeTraits;
 use crate::dom::svg::bounds::non_rendering_container;
-use crate::dom::svg::hit_test::resolve_style;
+use crate::dom::svg::hit_test::resolve_style_with_cache;
 
 /// Only non-resource SVG presentation attributes. External references,
 /// local paint servers and the original inline declarations stay in XML.
@@ -85,6 +85,9 @@ fn declarations(element: &Element, style: &ComputedValues) -> u32 {
 pub(crate) struct SvgPaint {
     depth: usize,
     skipped: Option<usize>,
+    // Valid only during this synchronous, bounded XML traversal. Never
+    // reuse undisplayed ancestors across DOM edits or separate images.
+    ancestors: style::traversal::UndisplayedStyleCache,
     nodes: usize,
     bytes: usize,
 }
@@ -109,7 +112,15 @@ impl SvgPaint {
         self.nodes += 1;
         // resolve_style returns the primary unvisited style. Never read
         // visited_style or serialize CSS text, selectors, or URL values.
-        let Some(style) = resolve_style(element) else {
+        // Stylo also inserts leaves. Retain at most one small batch of
+        // otherwise unstyled nodes and their bounded ancestor chain.
+        if self.ancestors.len() >= 128 {
+            self.ancestors.clear();
+        }
+        // The outer SVG already has layout style. Its direct children
+        // have no unstyled SVG ancestor, so flat icons need no cache.
+        let cache = (self.depth > 2).then_some(&mut self.ancestors);
+        let Some(style) = resolve_style_with_cache(element, cache) else {
             return;
         };
         let mask = declarations(element, &style);
