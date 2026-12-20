@@ -39,6 +39,7 @@ use crate::dom::processinginstruction::ProcessingInstruction;
 use crate::dom::servoparser::{ParsingAlgorithm, Sink};
 use crate::dom::shadowroot::shadowroot::ShadowRoot;
 use crate::dom::svg::paint_style::SvgPaint;
+use crate::dom::svg::svgstyleelement::SVGStyleElement;
 
 #[derive(JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -176,11 +177,13 @@ enum SerializationCommand {
     OpenElement(DomRoot<Element>),
     CloseElement(QualName),
     SerializeNonelement(DomRoot<Node>),
+    ImageStyleText(String),
     SerializeShadowRoot(DomRoot<ShadowRoot>),
 }
 
 struct SerializationIterator {
     stack: Vec<SerializationCommand>,
+    image_snapshot: bool,
 
     /// Whether or not shadow roots should be serialized
     serialize_shadow_roots: bool,
@@ -199,6 +202,7 @@ impl SerializationIterator {
     ) -> SerializationIterator {
         let mut ret = SerializationIterator {
             stack: vec![],
+            image_snapshot: false,
             serialize_shadow_roots,
             shadow_roots,
         };
@@ -268,6 +272,27 @@ impl Iterator for SerializationIterator {
                     element.local_name().clone(),
                 );
                 self.stack.push(SerializationCommand::CloseElement(name));
+                if self.image_snapshot && element.local_name() == &local_name!("style") {
+                    // The XML renderer does not know which style blocks
+                    // were blocked by CSP or disabled in the document.
+                    let Some(style) = element.downcast::<SVGStyleElement>() else {
+                        return Some(res);
+                    };
+                    if let Some(text) = style.image_style_text() {
+                        if !text.is_empty() {
+                            self.stack.push(SerializationCommand::ImageStyleText(text));
+                        }
+                    } else {
+                        // Match the style block source used by CSP and
+                        // the stylesheet parser, even after a DOM edit.
+                        for child in element.upcast::<Node>().rev_children() {
+                            if matches!(child.type_id(), NodeTypeId::CharacterData(CharacterDataTypeId::Text(_))) {
+                                self.push_node(&child);
+                            }
+                        }
+                    }
+                    return Some(res);
+                }
                 self.handle_node_contents(cx, element.upcast());
             },
             SerializationCommand::SerializeShadowRoot(shadow_root) => {
@@ -322,6 +347,7 @@ fn serialize_fragment<S: Serializer>(
                 }
                 serializer.end_elem(name)?;
             },
+            SerializationCommand::ImageStyleText(text) => serializer.write_text(&text)?,
             SerializationCommand::SerializeNonelement(n) => match n.type_id() {
                 NodeTypeId::DocumentType => {
                     let doctype = n.downcast::<DocumentType>().unwrap();
@@ -387,18 +413,29 @@ fn serialize_fragment<S: Serializer>(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum SerializationPurpose {
+    Markup,
+    SvgImage,
+    SvgSprite,
+}
+
 pub(crate) struct HtmlSerialize<'a> {
     node: &'a Node,
-    for_paint: bool,
+    purpose: SerializationPurpose,
 }
 
 impl<'a> HtmlSerialize<'a> {
     pub(crate) fn new(node: &'a Node) -> HtmlSerialize<'a> {
-        HtmlSerialize { node, for_paint: false }
+        HtmlSerialize { node, purpose: SerializationPurpose::Markup }
+    }
+
+    pub(crate) fn for_svg_sprite(node: &'a Node) -> HtmlSerialize<'a> {
+        HtmlSerialize { node, purpose: SerializationPurpose::SvgSprite }
     }
 
     pub(crate) fn for_svg_paint(node: &'a Node) -> HtmlSerialize<'a> {
-        HtmlSerialize { node, for_paint: true }
+        HtmlSerialize { node, purpose: SerializationPurpose::SvgImage }
     }
 }
 
@@ -411,7 +448,12 @@ impl Serialize for HtmlSerialize<'_> {
         // TODO: https://github.com/servo/servo/issues/42839
         let mut cx = unsafe { temp_cx() };
         let cx = &mut cx;
-        let iter = SerializationIterator::new(cx, self.node, traversal_scope != IncludeNode, false, vec![]);
-        serialize_fragment(iter, serializer, self.for_paint.then(SvgPaint::default))
+        let mut iter =
+            SerializationIterator::new(cx, self.node, traversal_scope != IncludeNode, false, vec![]);
+        iter.image_snapshot = !matches!(self.purpose, SerializationPurpose::Markup);
+        // Sprite definitions keep their source presentation attributes.
+        // Only the consumer image receives the document's computed paint.
+        let paint = matches!(self.purpose, SerializationPurpose::SvgImage).then(SvgPaint::default);
+        serialize_fragment(iter, serializer, paint)
     }
 }

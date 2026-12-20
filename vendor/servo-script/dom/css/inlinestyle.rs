@@ -15,7 +15,6 @@ use servo_arc::Arc;
 use style::media_queries::MediaList as StyleMediaList;
 use style::stylesheets::{Stylesheet, StylesheetInDocument, UrlExtraData};
 
-use crate::dom::bindings::codegen::Bindings::NodeBinding::NodeMethods;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::bindings::str::DOMString;
@@ -101,6 +100,9 @@ impl InlineStyle {
         // Step 5: If the Should element's inline behavior be blocked by Content Security Policy? algorithm
         // returns "Blocked" when executed upon the style element, "style",
         // and the style element's child text content, then return. [CSP]
+        // Parse exactly the child text checked by CSP. Descendant text
+        // in a nested element is not part of a style block's source.
+        let data = node.child_text_content();
         let doc = owner.owner_document();
         let global = &owner.owner_global();
         if global.call_on_csp_list(|csp_list| {
@@ -109,7 +111,7 @@ impl InlineStyle {
                 global,
                 owner,
                 InlineCheckType::Style,
-                &node.child_text_content().str(),
+                &data.str(),
                 doc.get_current_parser_line(),
             )
         }) {
@@ -117,9 +119,6 @@ impl InlineStyle {
         }
 
         // Step 6. Create a CSS style sheet with the following properties:
-        let data = node
-            .GetTextContent()
-            .expect("Element.textContent must be a string");
         let shared_lock = node.owner_doc().style_shared_author_lock().clone();
         let mq = Arc::new(shared_lock.wrap(self.create_media_list(
             owner,
@@ -127,7 +126,7 @@ impl InlineStyle {
         )));
 
         // For duplicate style sheets with identical content, `StylesheetContents` can be reused
-        // to avoid reedundant parsing of the style sheets. Additionally, the cache hit rate of
+        // to avoid redundant parsing of the style sheets. Additionally, the cache hit rate of
         // stylo's `CascadeDataCache` can now be significantly improved. When shared `StylesheetContents`
         // is modified, copy-on-write will occur, see `CSSStyleSheet::will_modify`.
         let (cache_key, contents) = StylesheetContentsCache::get_or_insert_with(

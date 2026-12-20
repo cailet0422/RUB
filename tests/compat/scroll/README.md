@@ -191,6 +191,17 @@ identical sheets must remain independent after a CSSOM mutation.
 python3 tests/compat/scroll/run.py target/debug/rub --inline-style --json /tmp/rub-inline-style.json
 ```
 
+SVG stylesheets use the same style block processing. `--svg-style`
+checks sheet ownership, imports, detached and moved styles, retained
+rules and a nonce-restricted frame. `--svg-paint` samples pixels across
+an actual click that edits the CSSOM, changes a media condition and
+disables a sheet. XML serialization must still return the original
+source text.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-style --json /tmp/rub-svg-style.json
+```
+
 ## Inline SVG paint
 
 `--svg-paint` samples the pixels of a chart before and after a real

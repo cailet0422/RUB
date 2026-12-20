@@ -53,6 +53,7 @@ use crate::dom::html::htmlselectelement::HTMLSelectElement;
 use crate::dom::html::htmlslotelement::HTMLSlotElement;
 use crate::dom::html::htmlsourceelement::HTMLSourceElement;
 use crate::dom::html::htmlstyleelement::HTMLStyleElement;
+use crate::dom::svg::svgstyleelement::SVGStyleElement;
 use crate::dom::html::htmltablecellelement::HTMLTableCellElement;
 use crate::dom::html::htmltablecolelement::HTMLTableColElement;
 use crate::dom::html::htmltableelement::HTMLTableElement;
@@ -369,6 +370,9 @@ pub(crate) fn vtable_for(node: &Node) -> &dyn VirtualMethods {
         },
         NodeTypeId::Element(ElementTypeId::MathMLElement) => {
             node.downcast::<MathMLElement>().unwrap() as &dyn VirtualMethods
+        },
+        NodeTypeId::Element(ElementTypeId::SVGElement(SVGElementTypeId::SVGStyleElement)) => {
+            node.downcast::<SVGStyleElement>().unwrap() as &dyn VirtualMethods
         },
         NodeTypeId::Element(ElementTypeId::SVGElement(SVGElementTypeId::SVGGraphicsElement(
             SVGGraphicsElementTypeId::SVGGeometryElement(

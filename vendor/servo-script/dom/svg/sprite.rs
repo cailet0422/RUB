@@ -186,7 +186,7 @@ impl SVGSVGElement {
                     .ok()?;
             }
             let before = extra.bytes.len();
-            if extra.append(HtmlSerialize::new(node)).is_none() {
+            if extra.append(HtmlSerialize::for_svg_sprite(node)).is_none() {
                 extra.bytes.truncate(before);
                 break;
             }

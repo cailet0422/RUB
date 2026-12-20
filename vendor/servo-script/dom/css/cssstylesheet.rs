@@ -38,6 +38,7 @@ use crate::dom::bindings::str::{DOMString, USVString};
 use crate::dom::document::Document;
 use crate::dom::element::Element;
 use crate::dom::html::htmlstyleelement::HTMLStyleElement;
+use crate::dom::svg::svgstyleelement::SVGStyleElement;
 use crate::dom::medialist::MediaList;
 use crate::dom::node::NodeTraits;
 use crate::dom::promise::RootedPromise;
@@ -264,11 +265,11 @@ impl CSSStyleSheet {
             return;
         };
 
-        let Some(node) = node.downcast::<HTMLStyleElement>() else {
-            return;
-        };
-
-        node.will_modify_stylesheet(no_gc);
+        if let Some(node) = node.downcast::<HTMLStyleElement>() {
+            node.will_modify_stylesheet(no_gc);
+        } else if let Some(node) = node.downcast::<SVGStyleElement>() {
+            node.will_modify_stylesheet(no_gc);
+        }
     }
 
     pub(crate) fn update_style_stylesheet(
@@ -293,6 +294,9 @@ impl CSSStyleSheet {
     pub(crate) fn notify_invalidations(&self, no_gc: &NoGC) {
         if let Some(owner) = self.owner_node() {
             owner.stylesheet_list_owner().invalidate_stylesheets(no_gc);
+            if let Some(style) = owner.downcast::<SVGStyleElement>() {
+                style.invalidate_image(no_gc);
+            }
         }
         for adopter in self.adopters.borrow().iter() {
             adopter.invalidate_stylesheets(no_gc);

@@ -49,7 +49,7 @@ pub(crate) struct SVGElement {
 }
 
 impl SVGElement {
-    fn invalidate_ancestor_svg(&self, no_gc: &js::context::NoGC) {
+    pub(super) fn invalidate_ancestor_svg(&self, no_gc: &js::context::NoGC) {
         // Inline SVG paint comes from a serialized ancestor subtree. Changing
         // a descendant also changes that image, even if no CSS
         // declaration changed. Avoid walking detached clones during serialization.

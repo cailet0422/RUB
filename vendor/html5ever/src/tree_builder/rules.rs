@@ -1652,6 +1652,10 @@ where
             Token::Tag(tag @ tag!(</>)) => {
                 let mut first = true;
                 let mut stack_idx = self.open_elems.borrow().len() - 1;
+                // Foreign end tags truncate the stack directly. Remember
+                // just the SVG style blocks whose parser-inserted state
+                // needs to be cleared if this end tag actually matches.
+                let mut styles = Vec::new();
                 loop {
                     if stack_idx == 0 {
                         return ProcessResult::Done;
@@ -1664,6 +1668,9 @@ where
                         let node_name = self.sink.elem_name(&open_elems[stack_idx]);
                         html = *node_name.ns() == ns!(html);
                         eq = node_name.local_name().eq_ignore_ascii_case(&tag.name);
+                        if *node_name.ns() == ns!(svg) && *node_name.local_name() == local_name!("style") {
+                            styles.push(open_elems[stack_idx].clone());
+                        }
                     }
                     if !first && html {
                         let mode = self.mode.get();
@@ -1672,6 +1679,9 @@ where
 
                     if eq {
                         self.open_elems.borrow_mut().truncate(stack_idx);
+                        for style in styles {
+                            self.sink.pop(&style);
+                        }
                         return ProcessResult::Done;
                     }
 

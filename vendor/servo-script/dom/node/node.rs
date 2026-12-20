@@ -105,6 +105,7 @@ use crate::dom::html::htmlformelement::FormControl;
 use crate::dom::html::htmllinkelement::HTMLLinkElement;
 use crate::dom::html::htmlslotelement::{HTMLSlotElement, Slottable};
 use crate::dom::html::htmlstyleelement::HTMLStyleElement;
+use crate::dom::svg::svgstyleelement::SVGStyleElement;
 use crate::dom::htmlelement::PopoverState;
 use crate::dom::iterators::{
     ShadowIncluding, UnrootedAncestorIterator, UnrootedFollowingFlatTreeNodesTraversal,
@@ -2086,6 +2087,8 @@ impl Node {
         cx: &mut JSContext,
     ) -> Option<DomRoot<CSSStyleSheet>> {
         if let Some(node) = self.downcast::<HTMLStyleElement>() {
+            node.get_cssom_stylesheet(cx)
+        } else if let Some(node) = self.downcast::<SVGStyleElement>() {
             node.get_cssom_stylesheet(cx)
         } else if let Some(node) = self.downcast::<HTMLLinkElement>() {
             node.get_cssom_stylesheet(cx)

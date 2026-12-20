@@ -166,6 +166,7 @@ use crate::dom::html::htmlscriptelement::HTMLScriptElement;
 use crate::dom::html::htmlselectelement::HTMLSelectElement;
 use crate::dom::html::htmlslotelement::{HTMLSlotElement, Slottable};
 use crate::dom::html::htmlstyleelement::HTMLStyleElement;
+use crate::dom::svg::svgstyleelement::SVGStyleElement;
 use crate::dom::html::htmltablecellelement::HTMLTableCellElement;
 use crate::dom::html::htmltablecolelement::HTMLTableColElement;
 use crate::dom::html::htmltableelement::HTMLTableElement;
@@ -6245,6 +6246,10 @@ impl Element {
 
     pub(crate) fn as_stylesheet_owner(&self) -> Option<&dyn StylesheetOwner> {
         if let Some(s) = self.downcast::<HTMLStyleElement>() {
+            return Some(s as &dyn StylesheetOwner);
+        }
+
+        if let Some(s) = self.downcast::<SVGStyleElement>() {
             return Some(s as &dyn StylesheetOwner);
         }
 

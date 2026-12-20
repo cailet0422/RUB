@@ -1,0 +1,117 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inline stylesheet ownership and media</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="80" id="chart">
+<style id="empty"/>
+<style id="a">#sample {color:rgb(13, 32, 50)}</style>
+<style id="b" media="not all">#sample {color:rgb(77, 82, 90)}</style>
+<style id="disabled" type="text/plain">#sample {color:yellow}</style>
+<style id="external">@import url("/style-import.css");</style>
+<style id="svgText">text {font:20px monospace; fill:rgb(76, 38, 104)}</style>
+<text id="label" x="10" y="30">abc</text>
+</svg>
+<div id="sample">CSS</div>
+<div id="host"></div>
+<script>
+const el=id=>document.getElementById(id), sample=el("sample"), rows=[];
+function check(id,actual,expected){rows.push({id,actual:actual??null,expected,ok:actual===expected})}
+const color=()=>getComputedStyle(sample).color;
+const initial="rgb(13, 32, 50)";
+async function run(){
+  const a=el("a"), b=el("b"), owner=a.sheet;
+  check("interface",a instanceof SVGStyleElement,true);
+  check("style.title",a.title,"");
+  check("style.type",a.type,"");
+  check("style.media",a.media,"");
+  check("sheet.text",getComputedStyle(el("label")).fontSize,"20px");
+  check("sheet.fill",getComputedStyle(el("label")).fill,"rgb(76, 38, 104)");
+  check("import.active",getComputedStyle(sample).paddingTop,"18px");
+  check("owner",owner.ownerNode===a,true);
+  check("same",a.sheet===owner,true);
+  check("in.list",Array.from(document.styleSheets).includes(owner),true);
+  check("type.invalid",el("disabled").sheet,null);
+  check("initial",color(),initial);
+  check("self.closing",!!el("empty").sheet,true);
+  el("empty").textContent="#sample { margin-left:25px }";
+  check("self.change",getComputedStyle(sample).marginLeft,"25px");
+  const extra=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  extra.innerHTML='<g><style>#sample { margin-right:26px }</g>';
+  document.body.append(extra);
+  check("implicit.end",getComputedStyle(sample).marginRight,"26px");
+  extra.remove();
+  check("implicit.remove",getComputedStyle(sample).marginRight,"0px");
+  b.media="all";
+  check("media",color(),"rgb(77, 82, 90)");
+  b.disabled=true;
+  check("disabled",color(),initial);
+  b.disabled=false;
+  b.media="not all";
+  check("media.restore",color(),initial);
+  const style=document.createElementNS("http://www.w3.org/2000/svg","style");
+  style.textContent=a.textContent;
+  el("chart").append(style);
+  const second=style.sheet, held=second.cssRules[0], declaration=held.style;
+  second.insertRule("#sample{color:rgb(70,80,90)}",1);
+  check("insert",color(),"rgb(70, 80, 90)");
+  check("unshared",a.sheet.cssRules.length,1);
+  check("retained.owner",second.ownerNode===style,true);
+  check("retained.sheet",style.sheet===second,true);
+  check("retained.rule",held===second.cssRules[0],true);
+  check("retained.declaration",held.style===declaration,true);
+  second.deleteRule(1);
+  check("delete",color(),initial);
+  declaration.color="rgb(77, 82, 90)";
+  check("declaration.target",color(),"rgb(77, 82, 90)");
+  check("declaration.independent",owner.cssRules[0].style.color,initial);
+  style.textContent="#sample {color:rgb(9,10,11)}";
+  check("old.owner",second.ownerNode,null);
+  check("replaced",second!==style.sheet,true);
+  check("updated",color(),"rgb(9, 10, 11)");
+  style.remove();
+  check("removed.sheet",style.sheet,null);
+  check("removed.style",color(),initial);
+  const shadow=el("host").attachShadow({mode:"open"});
+  const shadowSample=sample.cloneNode(true);
+  shadow.append(style,shadowSample);
+  check("shadow.list",shadow.styleSheets.length,1);
+  check("shadow.style",getComputedStyle(shadowSample).color,"rgb(9, 10, 11)");
+  check("shadow.isolated",color(),initial);
+  el("chart").append(style);
+  check("move.document",color(),"rgb(9, 10, 11)");
+  check("move.shadow",shadow.styleSheets.length,0);
+  style.type="text/plain";
+  check("move.type",color(),initial);
+  style.type="text/css";
+  check("move.back",color(),"rgb(9, 10, 11)");
+  const feature=document.createElementNS("http://www.w3.org/2000/svg","style");
+  feature.textContent="@font-feature-values Test { @styleset { alt: 2 } }";
+  const clone=feature.cloneNode(true);
+  el("chart").append(feature,clone);
+  const rule=clone.sheet.cssRules[0];
+  check("feature.family",rule.fontFamily,"Test");
+  clone.sheet.insertRule("#sample { opacity: .7 }",1);
+  check("feature.retained",rule===clone.sheet.cssRules[0],true);
+  check("feature.owner",rule.parentStyleSheet===clone.sheet,true);
+  check("feature.unshared",feature.sheet.cssRules.length,1);
+  const block=document.createElementNS("http://www.w3.org/2000/svg","style");
+  const nested=document.createElementNS("http://www.w3.org/2000/svg","tspan");
+  nested.textContent="#sample { padding-left:73px }";
+  block.append("#sample { padding-bottom:23px }",nested);
+  el("chart").append(block);
+  check("children.direct",getComputedStyle(sample).paddingBottom,"23px");
+  check("children.nested",getComputedStyle(sample).paddingLeft,"0px");
+  check("children.source",block.textContent.includes("73px"),true);
+  const frame=document.createElement("iframe");
+  const loaded=new Promise(resolve=>frame.onload=resolve);
+  frame.srcdoc=`<!doctype html><meta http-equiv="Content-Security-Policy" content="style-src 'nonce-dGVzdA=='"><svg><style id="denied">p{color:red}</style><style id="allowed" nonce="dGVzdA==">p{padding-left:34px}</style></svg><p>test</p>`;
+  document.body.append(frame);
+  await loaded;
+  const d=frame.contentDocument, applied=frame.contentWindow.getComputedStyle(d.querySelector("p"));
+  check("csp.blocked",d.getElementById("denied").sheet,null);
+  check("csp.color",applied.color,"rgb(0, 0, 0)");
+  check("csp.allowed",!!d.getElementById("allowed").sheet,true);
+  check("csp.padding",applied.paddingLeft,"34px");
+}
+window.onload=()=>run().catch(e=>check("error",String(e),"done")).finally(()=>
+ fetch("/results",{method:"POST",body:JSON.stringify(rows)}));
+</script>
