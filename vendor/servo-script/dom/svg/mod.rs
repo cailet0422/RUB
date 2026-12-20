@@ -5,6 +5,7 @@
 mod bounds;
 mod coordinates;
 mod geometry;
+mod hit_test;
 pub(crate) mod svglength;
 pub(crate) mod svganimatedlength {
     pub(crate) use super::svglength::SVGAnimatedLength;

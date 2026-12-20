@@ -235,3 +235,5 @@ html/semantics/embedded-content/the-area-element/area-shape.html
 html/semantics/embedded-content/the-img-element/usemap-casing.html
 html/semantics/embedded-content/the-object-element/usemap-casing.html
 dom/nodes/moveBefore/moveBefore-image-map.html
+svg/types/scripted/SVGGeometryElement.isPointInStroke-closed-subpath-join.html
+svg/types/scripted/SVGGeometryElement.isPointInStroke-open-subpath-ends-meet.tentative.html

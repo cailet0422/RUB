@@ -556,6 +556,27 @@ fn resolve_grid_template(
 }
 
 #[expect(unsafe_code)]
+pub(crate) fn resolve_unstyled_element(
+    context: &SharedStyleContext,
+    node: ServoLayoutNode<'_>,
+) -> Option<ServoArc<ComputedValues>> {
+    let mut tlc = ThreadLocalStyleContext::new();
+    let mut context = StyleContext {
+        shared: context,
+        thread_local: &mut tlc,
+    };
+
+    let element = node.as_element()?;
+    let styles = resolve_style(
+        &mut context,
+        unsafe { element.dangerous_style_element() },
+        RuleInclusion::All,
+        None,
+        None,
+    );
+    Some(styles.primary().clone())
+}
+
 pub fn process_resolved_style_request_for_unstyled_node(
     context: &SharedStyleContext,
     node: ServoLayoutNode<'_>,
@@ -567,21 +588,10 @@ pub fn process_resolved_style_request_for_unstyled_node(
         return String::new();
     }
 
-    let mut tlc = ThreadLocalStyleContext::new();
-    let mut context = StyleContext {
-        shared: context,
-        thread_local: &mut tlc,
+    let Some(computed) = resolve_unstyled_element(context, node) else {
+        return String::new();
     };
-
-    let element = node.as_element().unwrap();
-    let styles = resolve_style(
-        &mut context,
-        unsafe { element.dangerous_style_element() },
-        RuleInclusion::All,
-        pseudo.as_ref(),
-        None,
-    );
-    let style = styles.primary();
+    let style = &*computed;
     let longhand_id = match *property {
         PropertyId::NonCustom(id) => match id.longhand_or_shorthand() {
             Ok(longhand_id) => longhand_id,

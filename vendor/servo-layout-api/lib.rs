@@ -398,6 +398,15 @@ pub trait Layout {
         node: Option<TrustedNodeAddress>,
         flags: ScrollContainerQueryFlags,
     ) -> Option<ScrollContainerResponse>;
+    /// Compute the primary style for an unstyled descendant of a replaced
+    /// SVG root. Resolve all properties together, without CSS serialization.
+    fn query_unstyled_svg_style(
+        &self,
+        node: TrustedNodeAddress,
+        animations: DocumentAnimationSet,
+        animation_timeline_value: f64,
+    ) -> Option<ServoArc<ComputedValues>>;
+
     fn query_resolved_style(
         &self,
         node: TrustedNodeAddress,

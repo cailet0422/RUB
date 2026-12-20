@@ -153,6 +153,20 @@ python3 tests/compat/scroll/run.py target/debug/rub --maps --json /tmp/rub-maps.
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --maps --json /tmp/chromium-maps.json
 ```
 
+## SVG point containment
+
+`--svg` calls `isPointInFill()` and `isPointInStroke()` in the local
+coordinate system of each shape. The cases cover open and closed paths,
+curves, fill rules, dash offsets, cap and join styles, `pathLength`, live
+point values, transforms and invalid coordinates. The HTML fixture also
+exercises SVG geometry in browsers that cannot run testharness scripts
+inside a standalone SVG document.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg --json /tmp/rub-svg.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg --json /tmp/chromium-svg.json
+```
+
 ## Same-document history
 
 `--history` checks the initial fragment position at load and whether a
@@ -197,6 +211,7 @@ The second command covers five overscroll parsing and logical-axis pages,
 32 pages for smooth scrolling, snap changes and scroll completion,
 57 scroll anchoring pages, 17 CSSOM View offset geometry pages,
 42 history and navigation pages, 35 range and rectangle pages,
-30 more point query pages, 11 caret pages and 8 image map pages.
+30 more point query pages, 11 caret pages, 8 image map pages and
+2 SVG stroke geometry pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.

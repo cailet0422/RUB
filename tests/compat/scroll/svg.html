@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SVG point containment in local coordinates</title>
+<style>
+  #pen { stroke:black; stroke-width:12px }
+  #ring { fill-rule:evenodd }
+</style>
+<svg id="view" width="360" height="240" viewBox="0 0 360 240">
+  <g id="art" transform="translate(14 35)">
+    <circle id="dot" r="30" stroke="red" stroke-width="8" />
+    <ellipse id="oval" cx="60" cy="80" rx="30" ry="20" stroke="green" stroke-width="10" />
+    <rect id="round" x="6" y="22" width="90" height="70" rx="15"/>
+    <path id="ring" d="M30,20h80v60h-80Z m20,20h40v20h-40Z" />
+    <polyline id="wedge" points="10,15 30,15 30,35" />
+    <path id="a" d="M10,10 A30 30 0 0 0 70 10Z" />
+    <path id="curve" d="M0,0C0,100 100,100 100,0" />
+    <path id="empty"/>
+  </g>
+  <g id="pen" fill="none">
+    <line id="guide" x1="20" y1="20" x2="100" y2="20" />
+    <path id="loop" d="M40 40 H100 V100 H40 Z" />
+    <path id="open" d="M40 40 H100 V100 H40 V40" />
+    <path id="dash" d="M10 130h80" stroke-dasharray="10" />
+    <circle id="dots" cx="90" cy="20" r="10" stroke-dasharray="10 60" stroke-width="2"/>
+    <line id="scaled" x1="0" x2="100" y1="25" y2="25" transform="scale(4)" vector-effect="non-scaling-stroke"/>
+  </g>
+</svg>
+<script>
+"use strict";
+const rows = [];
+const byId = id => document.getElementById(id);
+function check(id,actual,expected) {
+  rows.push({id, actual:actual??null, expected, ok:actual===expected});
+}
+function samples(id,method,points,variant="") {
+  const el=byId(id);
+  for(const [x,y,expected] of points) {
+    check([id,method,variant,x,y].join("."),el[method]({x,y}),expected);
+  }
+}
+const fill=(id,points,variant)=>samples(id,"isPointInFill",points,variant);
+const stroke=(id,points,variant)=>samples(id,"isPointInStroke",points,variant);
+function run() {
+  const dot=byId("dot");
+  check("fill.available",typeof dot.isPointInFill,"function");
+  check("stroke.available",typeof dot.isPointInStroke,"function");
+  if(!dot.isPointInFill||!dot.isPointInStroke) return;
+  check("fill.origin",dot.isPointInFill(),true);
+  check("fill.null",dot.isPointInFill(null),true);
+  check("stroke.origin",dot.isPointInStroke(),false);
+  for(const v of [NaN,Infinity,-Infinity]) {
+    const p={x:v,y:1};
+    check("bad.x."+v,dot.isPointInFill(p),false);
+    check("bad.y."+v,dot.isPointInStroke({x:30,y:v}),false);
+  }
+  fill("dot",[[30,0,true],[0,30,true],[-30,0,true],[31,0,false],[20,21,true],[25,23,false]]);
+  stroke("dot",[[27,0,true],[33,0,true],[35,0,false],[0,-30,true]]);
+  fill("oval",[[60,80,true],[60,100,true],[80,90,true],[88,96,false]]);
+  stroke("oval",[[60,80,false],[89,80,true],[90,84,true],[60,104,true],[60,106,false]]);
+  fill("round",[[6,22,false],[7,23,false],[15,31,true],[30,22,true],[96,70,true]]);
+  fill("ring",[[40,30,true],[60,50,false],[90,53,true],[110,60,true],[29,35,false]]);
+  byId("ring").style.fillRule="nonzero";
+  fill("ring",[[60,50,true]],"nonzero");
+  fill("wedge",[[24,22,true],[20,30,false],[20,25,true]]);
+  fill("curve",[[50,40,true],[50,83,false],[50,76,false],[50,74,true]]);
+  fill("a",[[40,28,true],[40,1,false],[40,45,false]]);
+  fill("empty",[[0,0,false]]);
+  stroke("empty",[[0,0,false]]);
+  stroke("guide",[[15,20,false],[30,15,true],[30,13,false]]);
+  byId("guide").style.strokeLinecap="round";
+  stroke("guide",[[15,20,true],[15,15,false]],"round");
+  byId("guide").style.strokeLinecap="square";
+  stroke("guide",[[15,15,true]],"square");
+  stroke("loop",[[35,35,true],[40,46,true],[70,70,false]]);
+  stroke("open",[[35,35,false],[41,35,true]]);
+  byId("loop").style.strokeLinejoin="bevel";
+  stroke("loop",[[35,35,false],[38,38,true]],"bevel");
+  stroke("dash",[[12,130,true],[23,130,false],[35,130,true],[42,130,false]]);
+  byId("dash").setAttribute("stroke-dashoffset","10");
+  stroke("dash",[[12,130,false],[23,130,true]],"offset");
+  byId("dash").removeAttribute("stroke-dashoffset");
+  byId("dash").setAttribute("pathLength","40");
+  stroke("dash",[[23,130,true],[35,130,false]],"pathLength");
+  stroke("dots",[[99,24,true],[96,28,true],[81,24,false]]);
+  stroke("scaled",[[45,26,true],[45,27,false]]);
+  byId("art").style.cssText="zoom:2;visibility:hidden;pointer-events:none";
+  stroke("oval",[[89,80,true],[60,106,false]],"hidden");
+  fill("oval",[[60,80,true],[60,104,false]],"hidden");
+  const p=byId("view").createSVGPoint();
+  p.x=10;p.y=5;
+  check("live.initial",dot.isPointInFill(p),true);
+  dot.setAttribute("r","4");
+  check("live.radius",dot.isPointInFill(p),false);
+  p.x=0;p.y=3;
+  check("live.point",dot.isPointInFill(p),true);
+}
+window.onload=()=>{
+  try{run()}catch(e){check("exception",String(e),"none")}
+  fetch("/results",{method:"POST",body:JSON.stringify(rows)});
+};
+</script>

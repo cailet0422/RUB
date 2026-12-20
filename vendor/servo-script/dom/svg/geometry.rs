@@ -7,7 +7,7 @@
 // every SVG element or forcing layout to measure a disconnected path.
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use kurbo::{Affine, Arc, CubicBez, ParamCurve, PathEl, Point, Rect, Shape, SvgArc, Vec2};
+use kurbo::{Affine, Arc, BezPath, CubicBez, ParamCurve, PathEl, Point, Rect, Shape, SvgArc, Vec2};
 use svgtypes::{PathParser, PathSegment, PointsParser};
 
 const MAX_BYTES: usize = 1024 * 1024;
@@ -22,6 +22,7 @@ pub(super) struct Measurement {
     sample: Option<Point>,
     pub(super) lines: usize,
     transform: Option<Affine>,
+    outline: Option<Box<BezPath>>,
     bounds: Option<Rect>,
     pub(super) first_line: Option<(Point, Point)>,
 }
@@ -39,9 +40,23 @@ impl Measurement {
             sample: None,
             lines: 0,
             transform: None,
+            outline: None,
             bounds: None,
             first_line: None,
         }
+    }
+
+    /// Only point containment needs a stored contour. Reuse the same
+    /// bounded subdivision and attribute parsing as the length queries.
+    pub(super) fn for_outline() -> Self {
+        Self {
+            outline: Some(Box::default()),
+            ..Self::new(f64::INFINITY)
+        }
+    }
+
+    pub(super) fn into_outline(self) -> Option<BezPath> {
+        self.outline.map(|path| *path)
     }
 
     pub(super) fn for_bounds(transform: Affine) -> Self {
@@ -72,6 +87,9 @@ impl Measurement {
 
     fn move_to(&mut self, to: Point) -> Option<()> {
         self.current = Some(checked(to)?);
+        if let Some(path) = &mut self.outline {
+            path.move_to(to);
+        }
         Some(())
     }
 
@@ -90,6 +108,9 @@ impl Measurement {
             self.current = Some(to);
             return Some(());
         }
+        if let Some(path) = &mut self.outline {
+            path.line_to(to);
+        }
         let len = from.distance(to);
         self.length += len;
         if self.sample.is_none() && len > 0. {
@@ -99,6 +120,16 @@ impl Measurement {
             self.requested -= len;
         }
         self.current = Some(to);
+        Some(())
+    }
+
+    fn close(&mut self, start: Point) -> Option<()> {
+        // A closed subpath joins the last and first segments. An open
+        // subpath that happens to end at its start still has two caps.
+        self.line(start)?;
+        if let Some(path) = &mut self.outline {
+            path.close_path();
+        }
         Some(())
     }
 
@@ -237,7 +268,7 @@ impl Measurement {
                         self.line(to)?;
                     }
                 }
-                PathSegment::ClosePath { .. } => self.line(start)?,
+                PathSegment::ClosePath { .. } => self.close(start)?,
             }
         }
         Some(())
@@ -260,7 +291,7 @@ impl Measurement {
             self.line(Point::new(x, y))?;
         }
         if close {
-            self.line(start)?;
+            self.close(start)?;
         }
         Some(())
     }
@@ -301,7 +332,17 @@ impl Measurement {
                     let r = Vec2::new((rx * a).hypot(ry * c), (rx * b).hypot(ry * d));
                     return self.include(Rect::from_points(p - r, p + r));
                 }
-                self.arc(Arc::new((x, y), (rx, ry), 0., TAU, 0.))?;
+                if self.outline.is_some() {
+                    // Place the extrema explicitly so a flattened contour
+                    // includes all four axial boundary points.
+                    for quadrant in 0..4 {
+                        let start = f64::from(quadrant) * FRAC_PI_2;
+                        self.arc(Arc::new((x, y), (rx, ry), start, FRAC_PI_2, 0.))?;
+                    }
+                    self.outline.as_mut()?.close_path();
+                } else {
+                    self.arc(Arc::new((x, y), (rx, ry), 0., TAU, 0.))?;
+                }
             }
             "rect" => {
                 let (x, y, w, h) = (value("x")?, value("y")?, value("width")?, value("height")?);
@@ -325,6 +366,9 @@ impl Measurement {
                     if rx > 0. {
                         self.arc(Arc::new((cx, cy), (rx, ry), angle, FRAC_PI_2, 0.))?;
                     }
+                }
+                if let Some(path) = &mut self.outline {
+                    path.close_path();
                 }
             }
             _ => return None,

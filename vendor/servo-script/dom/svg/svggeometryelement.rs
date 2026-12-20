@@ -3,10 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use dom_struct::dom_struct;
+use js::context::JSContext;
+use kurbo::Point;
 use html5ever::{LocalName, Prefix, ns};
 use stylo_dom::ElementState;
 use svgtypes::{Length, LengthUnit, ViewBox};
 
+use crate::dom::bindings::codegen::Bindings::DOMPointBinding::DOMPointInit;
 use crate::dom::bindings::codegen::Bindings::SVGGeometryElementBinding::SVGGeometryElementMethods;
 use crate::dom::bindings::error::{Error, Fallible};
 use crate::dom::bindings::inheritance::Castable;
@@ -75,6 +78,16 @@ impl SVGGeometryElementMethods<crate::DomTypeHolder> for SVGGeometryElement {
                 0.0,
             )
         })
+    }
+
+    /// <https://svgwg.org/svg2-draft/types.html#__svg__SVGGeometryElement__isPointInFill>
+    fn IsPointInFill(&self, cx: &mut JSContext, point: &DOMPointInit) -> bool {
+        self.contains_point(cx, Point::new(point.x, point.y), false)
+    }
+
+    /// <https://svgwg.org/svg2-draft/types.html#__svg__SVGGeometryElement__isPointInStroke>
+    fn IsPointInStroke(&self, cx: &mut JSContext, point: &DOMPointInit) -> bool {
+        self.contains_point(cx, Point::new(point.x, point.y), true)
     }
 
     fn GetTotalLength(&self) -> Fallible<Finite<f32>> {
@@ -177,7 +190,8 @@ pub(super) fn resolve_length(element: &Element, key: &str, value: Length) -> Opt
 }
 
 pub(super) fn read_length(element: &Element, key: &str) -> Option<Option<Length>> {
-    let Some(attr) = element.get_attribute_string_ref(&LocalName::from(key)) else {
+    // SVG attributes such as pathLength are case-sensitive even in HTML.
+    let Some(attr) = element.attribute_str_ref(&ns!(), &LocalName::from(key)) else {
         return Some(None);
     };
     let value = attr.value();
