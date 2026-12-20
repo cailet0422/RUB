@@ -62,6 +62,8 @@ enum SegmentStartSoftWrapPolicy {
 pub(crate) struct FontAndScriptInfo {
     /// The script used when shaping a [`TextRunSegment`].
     pub script: Script,
+    /// A run must use one glyph transform, including mixed-orientation text.
+    pub upright_glyphs: bool,
     /// The rest of the font information which is never modified.
     #[conditional_malloc_size_of]
     pub font_info: Arc<FontInfo>,
@@ -74,6 +76,7 @@ impl FontAndScriptInfo {
     pub(crate) fn simple_for_font(font: FontRef) -> Self {
         Self {
             script: Script::Common,
+            upright_glyphs: false,
             font_info: Arc::new(FontInfo::simple_for_font(font)),
         }
     }
@@ -262,6 +265,7 @@ impl TextRunSegment {
         if !script_is_specific(self.info.script) && script_is_specific(new_script) {
             self.info = FontAndScriptInfo {
                 script: new_script,
+                upright_glyphs: self.info.upright_glyphs,
                 font_info: self.info.font_info.clone(),
             };
         }
@@ -565,6 +569,10 @@ impl TextRun {
         let text_run_text =
             &formatting_context_text[Utf8CodeUnits::to_usize_range(&self.text_range)];
         let char_iterator = TwoCharsAtATimeIterator::new(text_run_text.chars());
+        use icu_properties::props::VerticalOrientation;
+        let mode = parent_style.writing_mode;
+        let orientations = (mode.is_vertical() && !mode.is_sideways() && !mode.is_upright())
+            .then(icu_properties::CodePointMapData::<VerticalOrientation>::new);
 
         // The next bytes index of the character within the entire inline formatting context's text.
         let mut next_byte_index = self.text_range.start;
@@ -610,7 +618,8 @@ impl TextRun {
                 continue;
             }
 
-            let (font, script, bidi_level) = if character_cannot_change_font(character) {
+            let inherited = character_cannot_change_font(character);
+            let (font, script, bidi_level) = if inherited {
                 (
                     None,
                     Script::Common,
@@ -629,8 +638,17 @@ impl TextRun {
                 )
             };
 
+            // UAX #50. Combining marks and joiners follow their base. For
+            // transformed characters use the prescribed fallback orientation.
+            let upright_glyphs = mode.is_upright() || orientations.as_ref().is_some_and(|map| {
+                if inherited && let Some(segment) = current.as_ref() {
+                    return segment.info.upright_glyphs;
+                }
+                matches!(map.get(character), VerticalOrientation::Upright | VerticalOrientation::TransformedUpright)
+            });
             // If the existing segment is compatible with the character, just merge the character into it.
             if let Some(current) = current.as_mut() &&
+                current.info.upright_glyphs == upright_glyphs &&
                 current.is_compatible(&font, script, bidi_level)
             {
                 current.update(
@@ -654,6 +672,7 @@ impl TextRun {
                 );
             let info = FontAndScriptInfo {
                 script,
+                upright_glyphs,
                 font_info: Arc::new(FontInfo {
                     font,
                     bidi_level,

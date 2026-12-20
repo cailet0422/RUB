@@ -138,6 +138,8 @@ pub(crate) struct TextFragment {
     /// Whether or not this [`TextFragment`] is an empty fragment added for the
     /// benefit of placing a text cursor on an otherwise empty editable line.
     pub is_empty_for_text_cursor: bool,
+    /// Paint upright glyphs within an otherwise vertical text line.
+    pub upright_glyphs: bool,
 }
 
 #[derive(MallocSizeOf)]

@@ -13,6 +13,7 @@ use icu_properties::props::BidiClass;
 use layout_api::LayoutNode;
 use servo_base::text::{AssumeUnder4GB, RangeAny, Utf8CodeUnits, Utf32CodeUnits};
 use style::computed_values::direction::T as Direction;
+use style::computed_values::unicode_bidi::T as UnicodeBidi;
 use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
 use style::dom::NodeInfo;
 use style::selector_parser::PseudoElement;
@@ -139,7 +140,7 @@ impl InlineFormattingContextBuilder {
         should_process_first_letter: bool,
     ) -> Self {
         let has_right_to_left_content = info.style.get_inherited_box().direction == Direction::Rtl;
-        Self {
+        let mut builder = Self {
             // For the purposes of `text-transform: capitalize` the start of the IFC is a word boundary.
             on_word_boundary: true,
             is_empty: true,
@@ -149,7 +150,21 @@ impl InlineFormattingContextBuilder {
             has_right_to_left_content,
             should_process_first_letter,
             ..Default::default()
+        };
+        // An atomic inline or block owns this paragraph. It never enters
+        // the ordinary inline-box path that inserts directional controls.
+        // The paragraph boundary terminates the override (UAX #9 X8).
+        if matches!(
+            info.style.get_text().unicode_bidi,
+            UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride
+        ) {
+            builder.push_control_character_string(if has_right_to_left_content {
+                "\u{202e}"
+            } else {
+                "\u{202d}"
+            });
         }
+        builder
     }
 
     pub(crate) fn currently_processing_inline_box(&self) -> bool {
@@ -157,6 +172,13 @@ impl InlineFormattingContextBuilder {
     }
 
     fn push_control_character_string(&mut self, string_to_push: &str) {
+        if string_to_push.is_empty() {
+            return;
+        }
+        // A right-to-left override on pure ASCII still requires bidi
+        // resolution, even when the surrounding paragraph is LTR.
+        self.has_right_to_left_content |= matches!(string_to_push,
+            "\u{202b}" | "\u{202e}" | "\u{2067}" | "\u{2068}\u{202e}");
         self.text_segments.push(string_to_push.to_owned());
         // string_to_push is always small
         self.current_text_offset += Utf8CodeUnits::length_of(AssumeUnder4GB, string_to_push);

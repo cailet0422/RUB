@@ -1256,7 +1256,18 @@ impl Fragment {
         // contain the inked portion of the glyphs. We assume that the descent and
         // ascent are big enough and then just expand the advance-based boundaries by
         // twice the size of the biggest advance in the advance dimention.
-        let glyph_bounds = rect.inflate(largest_advance * 2, Au::zero()).to_webrender();
+        let mode = parent_style.writing_mode;
+        let (glyph_bounds, glyph_options) = if mode.is_vertical() {
+            let options = vertical_glyphs(
+                &mut builder.glyph_buffer,
+                rect,
+                fragment,
+                mode.is_vertical_lr() && mode.intersects(style::logical_geometry::WritingMode::VERTICAL_SIDEWAYS),
+            );
+            (rect.inflate(Au::zero(), largest_advance * 2).to_webrender(), options)
+        } else {
+            (rect.inflate(largest_advance * 2, Au::zero()).to_webrender(), None)
+        };
         let common = builder.common_properties(state, glyph_bounds, &parent_style);
 
         // Shadows. According to CSS-BACKGROUNDS, text shadows render in *reverse* order (front to
@@ -1306,7 +1317,7 @@ impl Fragment {
             &builder.glyph_buffer,
             fragment.font_key,
             rgba(glyph_fill_color),
-            None,
+            glyph_options,
         );
 
         if builder
@@ -2590,6 +2601,58 @@ fn rgba(color: AbsoluteColor) -> wr::ColorF {
         rgba.components.2.clamp(0.0, 1.0),
         rgba.alpha.clamp(0.0, 1.0),
     )
+}
+
+/// The shaped run uses a horizontal pen. Convert it once in-place so
+/// WebRender can cache the rotated outlines with the same font instance.
+/// Upright characters are centered in their advancing cells. Only the
+/// sideways-lr writing mode turns the baseline counterclockwise.
+fn vertical_glyphs(
+    glyphs: &mut [GlyphInstance],
+    rect: PhysicalRect<Au>,
+    fragment: &TextFragment,
+    counterclockwise: bool,
+) -> Option<wr::GlyphOptions> {
+    let x = rect.min_x().to_f32_px();
+    let y = rect.min_y().to_f32_px();
+    let width = rect.size.width.to_f32_px();
+    let height = rect.size.height.to_f32_px();
+    let ascent = fragment.font_metrics.ascent.to_f32_px();
+    if fragment.upright_glyphs {
+        let mut consumed = Au(0);
+        for (instance, glyph) in glyphs.iter_mut().zip(fragment.glyphs.iter().flat_map(|s| s.glyphs())) {
+            let advance = glyph.advance();
+            let offset = glyph.offset().unwrap_or(Point2D::zero());
+            instance.point = LayoutPoint::new(
+                x + (width - advance.to_f32_px()) * 0.5 + offset.x.to_f32_px(),
+                y + (advance.to_f32_px() - width) * 0.5 + ascent +
+                    (consumed + offset.y).to_f32_px(),
+            );
+            consumed += advance;
+            if glyph.char_is_word_separator() {
+                consumed += fragment.justification_adjustment;
+            }
+        }
+        return None;
+    }
+
+    for instance in glyphs {
+        let pen = instance.point.x - x;
+        let across = instance.point.y - y;
+        instance.point = if counterclockwise {
+            LayoutPoint::new(x + across, y + height - pen)
+        } else {
+            LayoutPoint::new(x + width - across, y + pen)
+        };
+    }
+    Some(wr::GlyphOptions {
+        flags: wr::FontInstanceFlags::TRANSPOSE | if counterclockwise {
+            wr::FontInstanceFlags::FLIP_Y
+        } else {
+            wr::FontInstanceFlags::FLIP_X
+        },
+        ..Default::default()
+    })
 }
 
 /// Clear `glyphs` and fill it with a [`GlyphInstance`] for every glyph in the given

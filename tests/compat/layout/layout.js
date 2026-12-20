@@ -495,6 +495,33 @@ function columnSlices() {
     parts(fixture("", '<div style="block-size:12px"></div>', "block-size:18px;break-inside:avoid-column")));
 }
 
+function verticalText(name) {
+  const axes = ["vertical-rl","vertical-lr","sideways-rl","sideways-lr"];
+  for (const [i, mode] of axes.entries()) {
+    let text = byId("axis-" + i);
+    if (!text) {
+      text = document.createElement("div");
+      text.id = "axis-" + i;
+      text.style.cssText = "left:" + (770 + 64*i) + "px;top:50px;font:40px/40px RUBBase;" +
+        "writing-mode:" + mode + ";color:#1569d4;white-space:pre";
+      text.textContent = "Ax";
+      byId("board").appendChild(text);
+    }
+    if (name === "initial") {
+      for (const display of ["inline-block", "inline", "block"]) {
+        const root = box("width:240px", '<span style="display:' + display +
+          ';writing-mode:' + mode + ';font:40px/40px RUBBase;white-space:pre">Ax</span>');
+        const el = root.firstChild;
+        sample("axis." + display + "-" + mode, [mode,40,46,40,120], () => {
+          const before = [getComputedStyle(el).writingMode,w(el),h(el)];
+          el.style.height = "120px";
+          return [...before,w(el),h(el)];
+        });
+      }
+    }
+  }
+}
+
 function perpendicularAnchors() {
   const parent = box("position:relative;display:flow-root;width:200px;height:100px",
     '<div style="width:20px;height:15px;margin:10px;anchor-name:--pin"></div>' +
@@ -1107,6 +1134,7 @@ async function stage(name) {
       clipPaths(name, changed);
       gapRules(name, changed);
       gapLists(name, changed);
+      verticalText(name);
       let columns = byId("wrapRules");
       if (!columns) {
         columns = document.createElement("div");

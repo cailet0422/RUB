@@ -172,6 +172,15 @@ def inspect(browser, steps, report):
                 for index, colors in enumerate([auto, auto[::-1], [GREEN, ORANGE] * 2]):
                     groups["gap-pattern-" + str(index)] = [
                         (498 + index * 84 + i * 16, 484, color) for i, color in enumerate(colors)]
+                if name != "narrow":
+                    # The larger first glyph in "Ax" distinguishes the two
+                    # rotations. Sample inside the ink and in the empty sides.
+                    for i in range(4):
+                        points = ([(32, 10, BLUE), (32, 32, BG), (15, 32, BLUE), (19, 52, BG)]
+                                  if i < 3 else
+                                  [(8, 10, BG), (8, 32, BLUE), (18, 10, BLUE), (19, 52, BG)])
+                        groups["axis-" + str(i)] = [(770 + i * 64 + x, 50 + y, color)
+                                                   for x, y, color in points]
                 if name in ("initial", "zoom"):
                     groups["last-baseline"] = [(504, 408, ORANGE), (504, 436, RED)]
             for label, points in groups.items():
