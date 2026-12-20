@@ -39,7 +39,7 @@ use crate::context::{LayoutContext, LayoutImageCacheResult};
 use crate::dom::NodeExt;
 use crate::fragment_tree::{
     BaseFragment, BaseFragmentInfo, CollapsedBlockMargins, Fragment, FragmentAndLogicalRect,
-    FragmentChildren, IFrameFragment, ImageFragment,
+    FragmentChildren, FragmentImage, IFrameFragment, ImageFragment,
 };
 use crate::geom::{LogicalRect, LogicalVec2, PhysicalPoint, PhysicalRect, PhysicalSize};
 use crate::layout_box_base::{IndependentFormattingContextLayoutResult, LayoutBoxBase};
@@ -153,6 +153,7 @@ pub(crate) struct VideoInfo {
 #[derive(Debug, MallocSizeOf)]
 pub(crate) enum ReplacedContentKind {
     Image(ImageInfo),
+    MarkerGradient,
     IFrame(IFrameInfo),
     Canvas(CanvasInfo),
     Video(VideoInfo),
@@ -346,6 +347,30 @@ impl ReplacedContents {
         None
     }
 
+    /// A gradient has no intrinsic dimensions. Use the marker font's
+    /// half-ascent square, as for list images without a natural size.
+    pub fn gradient_marker(
+        node: ServoLayoutNode<'_>,
+        style: &ComputedValues,
+        context: &LayoutContext,
+    ) -> Self {
+        let ascent = crate::flow::inline::text_run::get_font_for_first_font_for_style(
+            style,
+            &context.font_context,
+        )
+        .map(|font| font.metrics().ascent.to_f32_px().round())
+        .unwrap_or_else(|| style.get_font().font_size.computed_size().px());
+        let side = ascent.max(0.) * 0.5;
+        Self {
+            base_fragment_info: node.into(),
+            kind: ReplacedContentKind::MarkerGradient,
+            is_content_replacement: false,
+            selected: Arc::new(AtomicBool::new(false)),
+            selected_style: SharedStyle::new(node.selected_style(&context.style_context)),
+            natural_size: NaturalSizes::from_width_and_height(side, side),
+        }
+    }
+
     pub fn from_image_url(
         node: ServoLayoutNode<'_>,
         context: &LayoutContext,
@@ -525,6 +550,24 @@ impl ReplacedContents {
                 LogicalVec2::from_physical_size(&size, style.writing_mode),
             )
         };
+        let image_fragment = |base, rect, image, url, load_time, showing_broken_image_icon| {
+            FragmentAndLogicalRect::new(
+                Fragment::Image(Arc::new(ImageFragment {
+                    base,
+                    style: style.clone().into(),
+                    selected_style: self.selected_style.clone(),
+                    clip,
+                    image,
+                    showing_broken_image_icon,
+                    url,
+                    load_time,
+                    natural_width: self.natural_size.width,
+                    natural_height: self.natural_size.height,
+                    selected: self.selected.clone(),
+                })),
+                logical_rect(rect),
+            )
+        };
         match &self.kind {
             ReplacedContentKind::Image(image_info) => image_info
                 .image
@@ -542,41 +585,38 @@ impl ReplacedContents {
                     )
                 })
                 .map(|image_key| {
-                    FragmentAndLogicalRect::new(
-                        Fragment::Image(Arc::new(ImageFragment {
-                            base,
-                            style: style.clone().into(),
-                            selected_style: self.selected_style.clone(),
-                            clip,
-                            image_key: Some(image_key),
-                            showing_broken_image_icon: image_info.showing_broken_image_icon,
-                            url: image_info.url.clone(),
-                            load_time: image_info.load_time,
-                            natural_width: self.natural_size.width,
-                            natural_height: self.natural_size.height,
-                            selected: self.selected.clone(),
-                        })),
-                        logical_rect(rect),
+                    image_fragment(
+                        base,
+                        rect,
+                        FragmentImage::Texture(image_key),
+                        image_info.url.clone(),
+                        image_info.load_time,
+                        image_info.showing_broken_image_icon,
                     )
                 })
                 .into_iter()
                 .collect(),
+            ReplacedContentKind::MarkerGradient => {
+                vec![image_fragment(
+                    base,
+                    rect,
+                    FragmentImage::MarkerGradient,
+                    None,
+                    None,
+                    false,
+                )]
+            },
             ReplacedContentKind::Video(video_info) => {
-                vec![FragmentAndLogicalRect::new(
-                    Fragment::Image(Arc::new(ImageFragment {
-                        base,
-                        style: style.clone().into(),
-                        selected_style: self.selected_style.clone(),
-                        clip,
-                        image_key: video_info.image_key,
-                        showing_broken_image_icon: false,
-                        url: video_info.poster_or_src_url.clone(),
-                        load_time: None,
-                        natural_width: self.natural_size.width,
-                        natural_height: self.natural_size.height,
-                        selected: self.selected.clone(),
-                    })),
-                    logical_rect(rect),
+                let image = video_info
+                    .image_key
+                    .map_or(FragmentImage::Pending, FragmentImage::Texture);
+                vec![image_fragment(
+                    base,
+                    rect,
+                    image,
+                    video_info.poster_or_src_url.clone(),
+                    None,
+                    false,
                 )]
             },
             ReplacedContentKind::IFrame(iframe) => {
@@ -615,21 +655,13 @@ impl ReplacedContents {
                     return vec![];
                 };
 
-                vec![FragmentAndLogicalRect::new(
-                    Fragment::Image(Arc::new(ImageFragment {
-                        base,
-                        style: style.clone().into(),
-                        selected_style: self.selected_style.clone(),
-                        clip,
-                        image_key: Some(image_key),
-                        showing_broken_image_icon: false,
-                        url: None,
-                        load_time: None,
-                        natural_width: self.natural_size.width,
-                        natural_height: self.natural_size.height,
-                        selected: self.selected.clone(),
-                    })),
-                    logical_rect(rect),
+                vec![image_fragment(
+                    base,
+                    rect,
+                    FragmentImage::Texture(image_key),
+                    None,
+                    None,
+                    false,
                 )]
             },
             ReplacedContentKind::SVGElement {
@@ -673,21 +705,13 @@ impl ReplacedContents {
                     )
                     .and_then(|image| image.id)
                     .map(|image_key| {
-                        FragmentAndLogicalRect::new(
-                            Fragment::Image(Arc::new(ImageFragment {
-                                base,
-                                style: style.clone().into(),
-                                selected_style: self.selected_style.clone(),
-                                clip,
-                                image_key: Some(image_key),
-                                showing_broken_image_icon: false,
-                                url: None,
-                                load_time: None,
-                                natural_width: self.natural_size.width,
-                                natural_height: self.natural_size.height,
-                                selected: self.selected.clone(),
-                            })),
-                            logical_rect(rect),
+                        image_fragment(
+                            base,
+                            rect,
+                            FragmentImage::Texture(image_key),
+                            None,
+                            None,
+                            false,
                         )
                     })
                     .into_iter()

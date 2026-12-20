@@ -12,3 +12,5 @@ lists-alias-cssom.html
 lists-ownership.html lists-ownership-ref.html
 lists-alternative-cssom.html
 lists-alternative.html lists-alternative-ref.html
+lists-gradient-cssom.html
+lists-gradient.html lists-gradient-ref.html

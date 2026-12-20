@@ -61,8 +61,9 @@ pub(crate) use crate::display_list::conversions::ToWebRender;
 use crate::display_list::paint_traversal::{PaintTraversal, PaintTraversalHandler, TraversalState};
 use crate::fragment_tree::{
     BackgroundMode, BaseFragment, BoxFragment, BoxFragmentWithStyle,
-    CumulativeContentRectCalculation, Fragment, FragmentFlags, FragmentStatus, FragmentTree,
-    IFrameFragment, ImageFragment, PositioningFragment, SpecificLayoutInfo, Tag, TextFragment,
+    CumulativeContentRectCalculation, Fragment, FragmentFlags, FragmentImage, FragmentStatus,
+    FragmentTree, IFrameFragment, ImageFragment, PositioningFragment, SpecificLayoutInfo, Tag,
+    TextFragment,
 };
 use crate::geom::{
     AuOrAuto, LengthPercentageOrAuto, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize,
@@ -202,6 +203,36 @@ impl InspectorHighlight {
 }
 
 impl DisplayListBuilder<'_> {
+    /// Use WebRender's gradient primitives for both tiled backgrounds
+    /// and a single non-repeated list marker.
+    fn push_gradient(
+        &mut self,
+        style: &ComputedValues,
+        image: &style::values::computed::image::Gradient,
+        common: &CommonItemProperties,
+        bounds: LayoutRect,
+        tile_size: LayoutSize,
+        tile_spacing: LayoutSize,
+    ) {
+        if tile_size.is_empty() {
+            return;
+        }
+        match gradient::build(style, image, tile_size, self) {
+            WebRenderGradient::Linear(gradient) => {
+                self.wr()
+                    .push_gradient(common, bounds, gradient, tile_size, tile_spacing)
+            },
+            WebRenderGradient::Radial(gradient) => {
+                self.wr()
+                    .push_radial_gradient(common, bounds, gradient, tile_size, tile_spacing)
+            },
+            WebRenderGradient::Conic(gradient) => {
+                self.wr()
+                    .push_conic_gradient(common, bounds, gradient, tile_size, tile_spacing)
+            },
+        }
+    }
+
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn build(
         stacking_context_tree: &mut StackingContextTree,
@@ -998,7 +1029,20 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             .to_webrender();
         let common = self.common_properties(state, clip, &style);
 
-        if let Some(image_key) = fragment.image_key {
+        if let FragmentImage::MarkerGradient = fragment.image {
+            if let style::values::computed::Image::Gradient(image) =
+                &style.get_list().list_style_image
+            {
+                self.push_gradient(
+                    &style,
+                    image,
+                    &common,
+                    rect,
+                    rect.size(),
+                    LayoutSize::zero(),
+                );
+            }
+        } else if let FragmentImage::Texture(image_key) = fragment.image {
             self.wr().push_image(
                 &common,
                 rect,
@@ -2054,35 +2098,14 @@ impl<'a> BuilderForBoxFragment<'a> {
 
                     match resolved_image {
                         ResolvedImage::Gradient(gradient) => {
-                            match gradient::build(style, gradient, layer.tile_size, builder) {
-                                WebRenderGradient::Linear(linear_gradient) => {
-                                    builder.wr().push_gradient(
-                                        &layer.common,
-                                        layer.bounds,
-                                        linear_gradient,
-                                        layer.tile_size,
-                                        layer.tile_spacing,
-                                    )
-                                },
-                                WebRenderGradient::Radial(radial_gradient) => {
-                                    builder.wr().push_radial_gradient(
-                                        &layer.common,
-                                        layer.bounds,
-                                        radial_gradient,
-                                        layer.tile_size,
-                                        layer.tile_spacing,
-                                    )
-                                },
-                                WebRenderGradient::Conic(conic_gradient) => {
-                                    builder.wr().push_conic_gradient(
-                                        &layer.common,
-                                        layer.bounds,
-                                        conic_gradient,
-                                        layer.tile_size,
-                                        layer.tile_spacing,
-                                    )
-                                },
-                            }
+                            builder.push_gradient(
+                                style,
+                                gradient,
+                                &layer.common,
+                                layer.bounds,
+                                layer.tile_size,
+                                layer.tile_spacing,
+                            );
                         },
                         ResolvedImage::Color(color) => {
                             let color = rgba(style.resolve_color(color));

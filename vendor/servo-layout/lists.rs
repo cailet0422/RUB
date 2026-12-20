@@ -41,9 +41,15 @@ pub(crate) fn make_marker<'dom>(
             )?),
             PseudoElementContentItem::Text(" ".into()),
         ]),
-        // XXX: Non-None image types unimplemented.
+        Image::Gradient(_) => Some(vec![
+            PseudoElementContentItem::Replaced(ReplacedContents::gradient_marker(
+                marker_info.node,
+                style,
+                context,
+            )),
+            PseudoElementContentItem::Text(" ".into()),
+        ]),
         Image::ImageSet(..)
-        | Image::Gradient(..)
         | Image::Image(..)
         | Image::CrossFade(..)
         | Image::PaintWorklet(..)

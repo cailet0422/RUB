@@ -143,6 +143,15 @@ pub(crate) struct TextFragment {
     pub upright_glyphs: bool,
 }
 
+/// A list gradient has no cached texture. Resolve it against the
+/// fragment's inherited marker style at display-list construction.
+#[derive(Clone, Copy, MallocSizeOf)]
+pub(crate) enum FragmentImage {
+    Texture(ImageKey),
+    Pending,
+    MarkerGradient,
+}
+
 #[derive(MallocSizeOf)]
 pub(crate) struct ImageFragment {
     pub base: BaseFragment,
@@ -151,7 +160,7 @@ pub(crate) struct ImageFragment {
     /// selected.
     pub selected_style: SharedStyle,
     pub clip: PhysicalRect<Au>,
-    pub image_key: Option<ImageKey>,
+    pub image: FragmentImage,
     pub showing_broken_image_icon: bool,
     pub url: Option<ServoUrl>,
     pub load_time: Option<CrossProcessInstant>,

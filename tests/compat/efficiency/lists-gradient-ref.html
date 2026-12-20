@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>List gradients and ordinary image fragments</title>
+<link rel="stylesheet" href="lists-gradient-font.css">
+<style>
+body { font:40px/48px MarkerMetrics; color:#198 }
+ul { margin:0; padding:0 }
+li { list-style:inside none; white-space:pre }
+span { display:inline-block; width:16px; height:16px }
+li:nth-child(1) span { background-image:linear-gradient(currentColor,currentColor) }
+li:nth-child(2) span { background-image:linear-gradient(90deg,red 50%,blue 50%) }
+li:nth-child(3) span { background-image:radial-gradient(white 50%,blue 50%) }
+li:nth-child(4) span { background-image:repeating-linear-gradient(orange,orange 2px,navy 2px,navy 4px) }
+li:nth-child(5) span { background-image:repeating-radial-gradient(lime,lime 2px,purple 2px,purple 4px) }
+li:nth-child(6) span { background-image:conic-gradient(red 25%,green 25%,green 50%,blue 50%) }
+</style>
+<ul>
+  <li><span></span></li>
+  <li><span></span></li>
+  <li><span></span></li>
+  <li><span></span></li>
+  <li><span></span></li>
+  <li><span></span></li>
+</ul>
+<span style="background:#1f427f"></span><span style="background:#381718"></span>

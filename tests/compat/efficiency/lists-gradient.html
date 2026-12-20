@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>List gradients and ordinary image fragments</title>
+<link rel="stylesheet" href="lists-gradient-font.css">
+<style>
+body { font:40px/48px MarkerMetrics; color:#198 }
+ul { margin:0; padding:0 }
+li { list-style:inside none; white-space:pre }
+li:nth-child(1) { list-style-image:linear-gradient(currentColor,currentColor) }
+li:nth-child(2) { list-style-image:linear-gradient(90deg,red 50%,blue 50%) }
+li:nth-child(3) { list-style-image:radial-gradient(white 50%,blue 50%) }
+li:nth-child(4) { list-style-image:repeating-linear-gradient(orange,orange 2px,navy 2px,navy 4px) }
+li:nth-child(5) { list-style-image:repeating-radial-gradient(lime,lime 2px,purple 2px,purple 4px) }
+li:nth-child(6) { list-style-image:conic-gradient(red 25%,green 25%,green 50%,blue 50%) }
+</style>
+<ul>
+  <li></li>
+  <li></li>
+  <li></li>
+  <li></li>
+  <li></li>
+  <li></li>
+</ul>
+<img alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOUd6pnIAUwkaR6VMOohiGlAQDgDgEAknNBxQAAAABJRU5ErkJggg=="><canvas width="16" height="16"></canvas>
+<script>
+const ctx = document.querySelector("canvas").getContext("2d");
+ctx.fillStyle = "#381718";
+ctx.fillRect(0, 0, 16, 16);
+</script>

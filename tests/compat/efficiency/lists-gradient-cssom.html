@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>List gradients and ordinary image fragments</title>
+<link rel="stylesheet" href="lists-gradient-font.css">
+<style>
+body { font:40px/48px MarkerMetrics; color:#198 }
+ul { margin:0; padding:0 }
+li { list-style:inside none; white-space:pre }
+span { display:inline-block; width:0; height:1px }
+</style>
+<ul><li><span></span></li></ul>
+<script>
+"use strict";
+const rows = [];
+const item = document.querySelector("li"), end = document.querySelector("span");
+function check(name, ok, value) {
+    rows.push([name, ok ? 0 : 1, ok ? "" : String(value)]);
+}
+function offset() {
+    return end.getBoundingClientRect().x - item.getBoundingClientRect().x;
+}
+const first = "linear-gradient(red,blue)";
+async function run() {
+    await document.fonts.load("40px MarkerMetrics", "A");
+    check("no marker", offset() === 0, offset());
+    item.style.listStyleImage = first;
+    const initial = offset();
+    check("gradient occupies a marker box", initial >= 16, initial);
+    for (const value of ["radial-gradient(white, blue)", "conic-gradient(red, green, red)",
+                         "repeating-linear-gradient(red,blue 4px)"]) {
+        item.style.listStyleImage = value;
+        check(value + " uses the same natural size", initial === offset(), offset());
+    }
+    item.style.fontSize = "20px";
+    check("marker shrinks with its font", offset() >= 8 && offset() < initial, offset());
+    item.style.listStyleImage = "none";
+    check("removing image clears its box", offset() === 0, offset());
+    item.style.fontSize = "40px";
+    item.style.listStyleImage = first;
+    check("restoring the gradient", initial === offset(), offset());
+}
+run().catch(error => check("load marker font", false, error)).then(() => {
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+});
+</script>

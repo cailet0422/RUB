@@ -295,3 +295,12 @@ test `alternative_text_is_used_for_name_from_content` checks AccessKit
 labels for links and headings. These are the roles that currently support
 names from descendants. This test does not exercise a platform screen
 reader. An individual generated alternative is limited to 16 KiB of UTF-8.
+
+The gradient pair compares six list markers with ordinary gradient
+backgrounds on 16px squares. The test face has an ascent of 800 units
+per 1,000 and uses a 40px font. The CSS embeds the existing
+[metrics font](../layout/testfont.py) so the server needs only this
+suite's root. Distinct stops avoid a one-channel rounding difference
+between Chrome's interpolated backgrounds and marker images. The pair
+also checks ordinary PNG and canvas image fragments. The script exercises
+marker appearance, font-size changes and removal.
