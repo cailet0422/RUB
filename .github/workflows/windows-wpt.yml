@@ -1,4 +1,4 @@
-name: Measure fonts and SVG on Windows before the Hangul fix
+name: Measure fonts and SVG on Windows after the Hangul fix
 on:
   push:
     branches: [release/rub-stage]
@@ -17,10 +17,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [beta1, chrome159]
+        engine: [beta2]
     env:
       RUB_WPT_FOCUS: fonts
-      RUB_BINARY_SHA: "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
+      RUB_BINARY_SHA: "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d"
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -39,25 +39,16 @@ jobs:
         shell: pwsh
         run: |
           if ((git -C source rev-parse HEAD) -ne "4e0746933ff073576390d6ed7ea30b2dc8984d13") { throw 'Wrong tests' }
-      - name: Retrieve the verified beta.1 release
-        if: matrix.engine == 'beta1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-beta-windows
+          run-id: 50587920278
+          path: beta
+          github-token: ${{ github.token }}
+      - name: Verify the Windows beta
         shell: pwsh
         run: |
-          New-Item -ItemType Directory beta | Out-Null
-          Invoke-WebRequest -Uri 'https://github.com/cailet0422/RUB/releases/download/v0.5.0-beta.1/rub-beta.exe' -OutFile beta/rub-beta.exe
-          if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $env:RUB_BINARY_SHA) { throw 'Wrong beta' }
-      - name: Verify Chrome for Testing 159
-        if: matrix.engine == 'chrome159'
-        shell: pwsh
-        run: |
-          $env:CFT_BINARY_SHA = "4b1329067f1aff5e187ddee67383f26281951f6435569cd5129659b7b429d521"
-          curl.exe --proto '=https' --proto-redir '=https' -fsSL --retry 3 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip' -o chrome.zip
-          if ($LASTEXITCODE -ne 0) { throw 'Chrome download failed' }
-          if ((Get-FileHash chrome.zip -Algorithm SHA256).Hash -ne '15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31') { throw 'Wrong archive' }
-          tar.exe -xf chrome.zip
-          if ($LASTEXITCODE -ne 0) { throw 'Chrome extraction failed' }
-          if ((Get-FileHash chrome-win64/chrome.exe -Algorithm SHA256).Hash -ne $env:CFT_BINARY_SHA) { throw 'Wrong executable' }
-          "CFT_BINARY_SHA=$env:CFT_BINARY_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $env:RUB_BINARY_SHA) { throw 'Unexpected release build' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
