@@ -1094,6 +1094,9 @@ impl IndependentFormattingContext {
             containing_block,
             preferred_aspect_ratio,
             &lazy_block_size,
+            // A perpendicular line has to wrap inside the inset-modified
+            // area. The solver has already removed the insets and PBM.
+            block_stretch_size.filter(|_| block_box_offsets.either_specified()),
         );
         let IndependentFormattingContextLayoutResult {
             content_inline_size_for_table,

@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Percentage padding and inset-modified grid areas</title>
+<style>
+#outer { writing-mode:vertical-rl; width:400px; height:300px; }
+#inner { display:grid; writing-mode:horizontal-tb; grid-template-columns:100px; padding:10% }
+#inner div { width:100px; height:10px; }
+#line { position:relative; display:grid; grid:72px / 150px; width:150px; place-items:start; font:16px/19px monospace }
+#line > div { grid-area:1/1/2/2; writing-mode:vertical-lr; }
+#positioned { position:absolute; }
+</style>
+<div id="outer"><div id="inner"><div id="child"></div></div></div>
+<div id="line"><div id="positioned">aaa aaa</div><div id="flow">aaa aaa</div></div>
+<script>
+const rows = [];
+function check(name,a,b) {
+  const ok = a.length === b.length && a.every((x,i) => Math.abs(x-b[i]) < 0.02);
+  rows.push([name,ok ? 0 : 1,JSON.stringify({actual:a,expected:b})]);
+}
+const box = id => document.getElementById(id).getBoundingClientRect();
+for (const [mode,height] of [["vertical-rl",300],["vertical-lr",250],["vertical-rl",340]]) {
+  const outer = document.getElementById("outer");
+  outer.style.writingMode = mode;
+  outer.style.height = height+"px";
+  const a = box("child"), b = box("inner");
+  check("padding " + mode + " " + height,[a.left-b.left,a.top-b.top],[height/10,height/10]);
+}
+const positioned = document.getElementById("positioned");
+const flow = document.getElementById("flow");
+for (const mode of ["vertical-lr","vertical-rl"]) {
+  flow.style.writingMode = positioned.style.writingMode = mode;
+  for (const [top,bottom] of [["20px","auto"],["auto","18px"],["25%","auto"]]) {
+    positioned.style.top = top;
+    positioned.style.bottom = bottom;
+    // Percentage margins refer to a different axis, so use the equivalent length.
+    flow.style.marginTop = top === "auto" ? "0px" : top === "25%" ? "18px" : top;
+    flow.style.marginBottom = bottom === "auto" ? "0px" : bottom;
+    const actual = box("positioned"), reference = box("flow");
+    check(mode+" inset "+top+" "+bottom,[actual.width,actual.height],[reference.width,reference.height]);
+  }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

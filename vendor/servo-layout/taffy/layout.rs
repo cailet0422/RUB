@@ -80,6 +80,7 @@ struct TaffyContainerContext<'a> {
     content_box_size_override: &'a ContainingBlock<'a>,
     style: &'a ComputedValues,
     inherited: Option<&'a ResolvedTracks<'a>>,
+    resolved_padding: Option<&'a taffy::Rect<Au>>,
     share_budget: usize,
     fragment_flags: FragmentFlags,
     specific_layout_info: Option<SpecificLayoutInfo>,
@@ -389,6 +390,7 @@ impl taffy::LayoutGridContainer for TaffyContainerContext<'_> {
     ) -> Self::GridContainerStyle<'_> {
         let mut style = TaffyStyloStyle::new(self.style, self.fragment_flags);
         style.inherited = self.inherited;
+        style.resolved_padding = self.resolved_padding;
         style
     }
 
@@ -493,6 +495,7 @@ impl ComputeInlineContentSizes for TaffyContainer {
             content_box_size_override: containing_block,
             // Intrinsic sizing precedes resolution of the current parent span.
             inherited: None,
+            resolved_padding: None,
             share_budget: SHARE_BUDGET,
             style,
             fragment_flags: self.fragment_flags,
@@ -580,8 +583,13 @@ impl TaffyContainer {
             ),
             style: container_style,
         };
+        // Reuse the resolved padding when computing track space. After
+        // a quarter turn Taffy's parent width is the parent's block size,
+        // but padding percentages still use the parent's inline size.
+        let padding = axes.offsets(pbm.padding.to_physical(parent_mode));
         let mut container_ctx = TaffyContainerContext {
             inherited: inherited.as_ref(),
+            resolved_padding: Some(&padding),
             share_budget: SHARE_BUDGET,
             layout_context,
             positioning_context,
@@ -634,7 +642,6 @@ impl TaffyContainer {
             _ => panic!("Servo is only configured to use Taffy for CSS Grid layout"),
         };
 
-        let padding = axes.offsets(pbm.padding.to_physical(parent_mode));
         let border = axes.offsets(pbm.border.to_physical(parent_mode));
         let content_box_offset = PhysicalVec::new(
             padding.left + border.left,

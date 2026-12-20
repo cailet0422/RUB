@@ -822,6 +822,7 @@ impl IndependentFormattingContext {
         containing_block: &ContainingBlock,
         preferred_aspect_ratio: Option<AspectRatio>,
         lazy_block_size: &LazySize,
+        positioned_block_space: Option<Au>,
     ) -> (IndependentFormattingContextLayoutResult, bool) {
         use style::values::computed::Size as StyleSize;
 
@@ -855,9 +856,10 @@ impl IndependentFormattingContext {
                 layout_context,
                 &ConstraintSpace::new(block, self.style(), None),
             ).sizes;
-            let inline = match inline_size {
-                StyleSize::MinContent => sizes.min_content,
-                StyleSize::MaxContent => sizes.max_content,
+            let inline = match (inline_size, positioned_block_space) {
+                (StyleSize::MinContent, _) => sizes.min_content,
+                (StyleSize::MaxContent, _) => sizes.max_content,
+                (_, Some(available)) => sizes.shrink_to_fit(available),
                 _ => {
                     let available = containing_block.block_size().unwrap_or_else(|| {
                         let viewport = layout_context.style_context.stylist.device().au_viewport_size();
@@ -959,6 +961,7 @@ impl IndependentFormattingContext {
             containing_block,
             preferred_aspect_ratio,
             lazy_block_size,
+            None,
         )
         .0
     }

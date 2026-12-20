@@ -23,6 +23,7 @@ pub struct TaffyStyloStyle<'a, T: Deref<Target = ComputedValues>> {
     pub style: T,
     pub(in crate::taffy) axes: GridAxes,
     pub(in crate::taffy) inherited: Option<&'a crate::taffy::subgrid::ResolvedTracks<'a>>,
+    pub(in crate::taffy) resolved_padding: Option<&'a taffy::Rect<app_units::Au>>,
     pub fragment_flags: FragmentFlags,
 }
 
@@ -32,6 +33,7 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<'_, T> {
             axes: GridAxes(style.writing_mode),
             style,
             inherited: None,
+            resolved_padding: None,
             fragment_flags,
         }
     }
@@ -165,6 +167,9 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<'_,
 
     #[inline]
     fn padding(&self) -> taffy::Rect<taffy::LengthPercentage> {
+        if let Some(padding) = self.resolved_padding {
+            return padding.map(|v| taffy::LengthPercentage::length(v.to_f32_px()));
+        }
         let padding_styles = self.style.get_padding();
         self.axes.sides(taffy::Rect {
             left: convert::length_percentage(&padding_styles.padding_left.0),
