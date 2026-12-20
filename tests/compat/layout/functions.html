@@ -121,11 +121,6 @@ check("replace descriptor block", () => {
   return rule.cssRules[0].style.cssText;
 }, "--a: 11px; result: var(--a);");
 check("block change", () => style.marginLeft, "11px");
-const root = document.getElementById("host").attachShadow({mode:"open"});
-root.innerHTML = "<style>@function --tree() {result:inner} span {--t: --tree(); --s: --call-tree()}</style><span></span>";
-const inner = getComputedStyle(root.querySelector("span"));
-check("shadow definition", () => inner.getPropertyValue("--t").trim(), "inner");
-check("definition scope", () => inner.getPropertyValue("--s").trim(), "outer");
 check("syntax valid", () => CSS.supports("top", "--fn({1, 2}, --foo())"));
 for (const invalid of ["--fn(,)","--fn(1,)","--fn(1 {})","--fn({}1)","--fn(!)","--fn(;)"]) {
   check("reject " + invalid, () => CSS.supports("top", invalid), false);
@@ -138,5 +133,39 @@ for (const invalid of ["--bad ()", "--bad(--x *)", "--bad(--x: 1px !important)",
     return invalidSheet.cssRules.length;
   }, 0);
 }
+const rollback = document.createElement("style");
+rollback.textContent = `
+  @function --undo() { result: revert-rule; }
+  @function --layer-undo() { result: revert-layer; }
+  @layer lower, upper;
+  @layer lower { #target { --lower: var(--base); } }
+  @layer upper {
+    #target { --lower: wrong; }
+    #target { --lower: --layer-undo(); }
+  }
+  #target { --base: pass; --earlier: var(--lower); --cyclic: var(--cyclic); }
+  #target { --earlier: --undo(); --cyclic: --undo(); }
+  #target { --earlier: --undo(); --read: var(--earlier); --rescued: var(--cyclic, safe); }
+  #host::part(label) { --outer-part: outer; }
+`;
+document.head.append(rollback);
+check("layer rollback skips same layer", () => style.getPropertyValue("--lower").trim(), "pass");
+check("chained rollback visits dependencies", () => style.getPropertyValue("--read").trim(), "pass");
+check("rollback detects new cycle", () => style.getPropertyValue("--rescued").trim(), "safe");
+target.style.setProperty("--base", "changed");
+check("rollback updates dependencies", () => style.getPropertyValue("--read").trim(), "changed");
+const root = document.getElementById("host").attachShadow({mode:"open"});
+root.innerHTML = `<style>@function --tree() {result:inner} span {--t: --tree(); --s: --call-tree()}
+  ::part(label) { --bare: wrong; }
+  #host::part(label) { --id: wrong; }
+  :host::part(label) { --host: host; }
+</style><span part=label></span>`;
+const inner = getComputedStyle(root.querySelector("span"));
+check("shadow definition", () => inner.getPropertyValue("--t").trim(), "inner");
+check("definition scope", () => inner.getPropertyValue("--s").trim(), "outer");
+check("bare part skips current shadow host", () => inner.getPropertyValue("--bare"), "");
+check("id cannot select shadow host", () => inner.getPropertyValue("--id"), "");
+check("explicit host part", () => inner.getPropertyValue("--host").trim(), "host");
+check("outer part selector", () => inner.getPropertyValue("--outer-part").trim(), "outer");
 parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
 </script>

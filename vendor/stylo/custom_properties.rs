@@ -752,7 +752,9 @@ pub fn handle_invalid_at_computed_value_time(
         .remove_var(registration, name);
 }
 
-/// Replace substitution functions in a pre-existing variable value.
+/// Apply the substituted value, returning a rollback request if a CSS-wide
+/// keyword emerged. Install the inherited or initial value first, since
+/// there may be no earlier applicable declaration.
 pub fn substitute_references_if_needed_and_apply(
     name: &Name,
     kind: SubstitutionFunctionKind,
@@ -760,7 +762,7 @@ pub fn substitute_references_if_needed_and_apply(
     stylist: &Stylist,
     context: &mut computed::Context,
     attribute_tracker: &mut AttributeTracker,
-) {
+) -> Option<crate::applicable_declarations::RevertKind> {
     debug_assert_ne!(kind, SubstitutionFunctionKind::Env);
     let is_var = matches!(kind, SubstitutionFunctionKind::Var);
     let registration = stylist.get_custom_property_registration(name);
@@ -771,7 +773,7 @@ pub fn substitute_references_if_needed_and_apply(
             .builder
             .substitution_functions
             .insert_var(registration, name, computed_value);
-        return;
+        return None;
     }
 
     let url_data = &value.url_data;
@@ -790,7 +792,7 @@ pub fn substitute_references_if_needed_and_apply(
         } else {
             context.builder.substitution_functions.remove_attr(name);
         }
-        return;
+        return None;
     };
 
     // If variable fallback results in a wide keyword, deal with it now.
@@ -803,9 +805,6 @@ pub fn substitute_references_if_needed_and_apply(
         };
 
         if let Ok(kw) = css_wide_kw {
-            // TODO: It's unclear what this should do for revert / revert-layer, see
-            // https://github.com/w3c/csswg-drafts/issues/9131. For now treating as unset
-            // seems fine?
             match (kw, registration.inherits(), context.is_root_element()) {
                 (CSSWideKeyword::Initial, _, _)
                 | (CSSWideKeyword::Revert, false, _)
@@ -845,7 +844,7 @@ pub fn substitute_references_if_needed_and_apply(
                     };
                 },
             }
-            return;
+            return kw.revert_kind();
         }
     }
 
@@ -860,7 +859,7 @@ pub fn substitute_references_if_needed_and_apply(
                 Ok(v) => v,
                 Err(()) => {
                     handle_invalid_at_computed_value_time(name, registration, context);
-                    return;
+                    return None;
                 },
             };
             context
@@ -885,6 +884,7 @@ pub fn substitute_references_if_needed_and_apply(
             unreachable!("Only variables and attributes have a substitution map entry")
         },
     }
+    None
 }
 
 /// Computes `css` against the registration of a custom property.

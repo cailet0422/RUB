@@ -895,17 +895,24 @@ struct RevertedSet {
 
 #[derive(Default)]
 struct SeenSubstitutionFunctions<'a> {
-    /// Keep the declaration's tree scope only until its references are resolved.
+    /// Preserve tree scope and layer for substitutions that can yield revert.
     /// None marks a property with no dependencies.
-    var: PrecomputedHashMap<&'a Name, Option<CascadeLevel>>,
+    var: PrecomputedHashMap<&'a Name, Option<CascadePriority>>,
     /// The non-custom declarations with `attr()` references.
     attr: Vec<(LonghandId, Arc<UnparsedValue>)>,
 }
+
+type CustomFallbacks<'a> = PrecomputedHashMap<
+    &'a Name,
+    std::collections::VecDeque<(&'a CustomDeclaration, CascadePriority)>,
+>;
 
 #[derive(Default)]
 struct SeenSet<'a> {
     longhands: LonghandIdSet,
     custom: SeenSubstitutionFunctions<'a>,
+    /// Only allocate when an unresolved winner shadows an earlier declaration.
+    alternatives: Option<Box<CustomFallbacks<'a>>>,
 }
 
 /// Only registered (typed) properties emit a non-custom edge, from their own value.
@@ -1954,7 +1961,13 @@ impl<'a> Cascade<'a> {
         }
 
         let entry = match self.seen.custom.var.entry(name) {
-            Entry::Occupied(..) => return,
+            Entry::Occupied(entry) => {
+                if entry.get().is_some() {
+                    self.seen.alternatives.get_or_insert_with(Default::default)
+                        .entry(name).or_default().push_back((declaration, priority));
+                }
+                return;
+            },
             Entry::Vacant(v) => v,
         };
 
@@ -1990,7 +2003,7 @@ impl<'a> Cascade<'a> {
             CustomDeclarationValue::CSSWideKeyword(..) => false,
         };
         self.may_have_custom_property_cycles |= has_references;
-        entry.insert(has_references.then(|| priority.cascade_level()));
+        entry.insert(has_references.then_some(priority));
 
         match value {
             CustomDeclarationValue::Unparsed(unparsed_value) => {
@@ -2066,6 +2079,30 @@ impl<'a> Cascade<'a> {
                 },
             },
         }
+    }
+
+    /// The original seen map is detached while resolving dependencies.
+    /// Reuse the regular cascade for the remaining candidates, including
+    /// chained rollbacks and the special inheritance of registered values.
+    fn rollback_custom(
+        &mut self,
+        context: &mut computed::Context,
+        name: &Name,
+        priority: CascadePriority,
+        kind: RevertKind,
+    ) -> Option<CascadePriority> {
+        let mut candidates = self.seen.alternatives.as_mut()?.remove(name)?;
+        self.reverted.custom.insert(name.clone(), (priority, kind));
+        while let Some((decl, priority)) = candidates.pop_front() {
+            self.cascade_custom_property(context, decl, priority);
+            if let Some(pending) = self.seen.custom.var.remove(name) {
+                if pending.is_some() && !candidates.is_empty() {
+                    self.seen.alternatives.as_mut().unwrap().insert(&decl.name, candidates);
+                }
+                return pending;
+            }
+        }
+        None
     }
 
     /// Fast check to avoid calling maybe_note_non_custom_dependency in ~all cases.
@@ -2347,7 +2384,7 @@ fn substitute_all(
         /// Information of each variable indexed by the order index.
         var_info: SmallVec<[VarInfo; 5]>,
         /// The original scope is needed even when reached via a variable dependency.
-        scopes: &'a PrecomputedHashMap<&'a Name, Option<CascadeLevel>>,
+        priorities: &'a PrecomputedHashMap<&'a Name, Option<CascadePriority>>,
         /// The stack of order index of visited variables. It contains
         /// all unfinished strong connected components.
         stack: SmallVec<[usize; 5]>,
@@ -2738,6 +2775,33 @@ fn substitute_all(
         references_from_non_custom_properties: &NonCustomReferenceMap<Vec<Arc<UnparsedValue>>>,
         context: &mut Context<'a, 'b, 'c, 'd, 'e>,
     ) -> Option<usize> {
+        let mut current = var;
+        let mut priority = match &current {
+            VarType::Custom(name) => context.priorities.get(name).copied().flatten(),
+            _ => None,
+        };
+        // A stylesheet may contain a long sequence of revert-rule results.
+        // Consume one candidate at a time without growing the call stack.
+        loop {
+            let mut retry = None;
+            let result = traverse_candidate(
+                current, references_from_non_custom_properties, context, priority, &mut retry,
+            );
+            let Some((next, next_priority)) = retry else {
+                return result;
+            };
+            current = next;
+            priority = Some(next_priority);
+        }
+    }
+
+    fn traverse_candidate<'a, 'b, 'c, 'd, 'e>(
+        var: VarType,
+        references_from_non_custom_properties: &NonCustomReferenceMap<Vec<Arc<UnparsedValue>>>,
+        context: &mut Context<'a, 'b, 'c, 'd, 'e>,
+        priority: Option<CascadePriority>,
+        retry: &mut Option<(VarType, CascadePriority)>,
+    ) -> Option<usize> {
         // Some shortcut checks.
         // The non-custom (font/line-height/color-scheme) dependencies of this value, carried out
         // of the match so we can create the corresponding nodes once we've pushed this variable.
@@ -2835,10 +2899,8 @@ fn substitute_all(
         let mut lowlink = index;
         if let Some((name, v)) = value.as_ref() {
             let old_scope = context.computed_context.scope;
-            if matches!(var, VarType::Custom(_))
-                && let Some(Some(scope)) = context.scopes.get(name)
-            {
-                context.computed_context.scope = *scope;
+            if let Some(p) = priority {
+                context.computed_context.scope = p.cascade_level();
             }
             visit_value_references(
                 Some(&var),
@@ -2973,12 +3035,10 @@ fn substitute_all(
                         SubstitutionFunctionKind::Attr
                     };
                     let old_scope = context.computed_context.scope;
-                    if kind == SubstitutionFunctionKind::Var
-                        && let Some(Some(scope)) = context.scopes.get(name)
-                    {
-                        context.computed_context.scope = *scope;
+                    if let Some(p) = priority {
+                        context.computed_context.scope = p.cascade_level();
                     }
-                    substitute_references_if_needed_and_apply(
+                    let rollback = substitute_references_if_needed_and_apply(
                         name,
                         kind,
                         v,
@@ -2987,6 +3047,15 @@ fn substitute_all(
                         context.attribute_tracker,
                     );
                     context.computed_context.scope = old_scope;
+                    if let (Some(p), Some(kind)) = (priority, rollback)
+                        && let Some(next) = context.cascade.rollback_custom(
+                            context.computed_context, name, p, kind,
+                        )
+                    {
+                        // Revisit dependencies of this candidate in its own scope.
+                        context.index_map.var.remove(name);
+                        *retry = Some((var, next));
+                    }
                 }
             },
             VarType::NonCustom(non_custom) => {
@@ -3003,7 +3072,7 @@ fn substitute_all(
         non_custom_index_map: NonCustomReferenceMap::default(),
         stack: SmallVec::new(),
         var_info: SmallVec::new(),
-        scopes: &seen.var,
+        priorities: &seen.var,
         stylist,
         computed_context: &mut *computed_context,
         cascade: &mut *cascade,

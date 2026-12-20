@@ -259,3 +259,9 @@ The local `functions.html` fixture also checks descriptor enumeration,
 live CSSOM edits, tree scope, parameter defaults, attribute invalidation,
 conditional groups, recursive calls, invalid declarations and nested
 substitution inside a standard property.
+
+The same fixture checks that returning `revert-rule` or `revert-layer`
+from a function revisits the next eligible declaration and its dependencies.
+It distinguishes `:host::part()` in the same shadow tree from an ordinary
+host selector in the outer tree. The fixture checks part matching at element
+creation. Live edits of part names can still differ across engines.
