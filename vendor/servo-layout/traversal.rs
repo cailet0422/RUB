@@ -68,7 +68,11 @@ where
             &mut element_data,
             note_child,
         );
-        self.context.counters.observe(&element_data);
+        self.context.counters.observe(
+            self.context,
+            dangerous_style_element,
+            &element_data,
+        );
         if element_data.styles.primary.as_ref().is_some_and(|s| crate::svg_paths::uses_resource(s)) {
             self.saw_svg_path.store(true, Ordering::Relaxed);
         }

@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>List markers in cascade layers, shadow trees and slots</title>
+<style>
+body { font:20px/26px monospace }
+ol, ul { margin:0; padding:0 }
+li { width:max-content; white-space:pre; list-style:inside disc }
+#measure { position:absolute; white-space:pre }
+</style>
+<body>
+<span id="measure"></span>
+<div id="inside"></div>
+<div id="slot"><li>Y</li><li id="assigned">Y</li></div>
+<script>
+"use strict";
+const rows = [];
+const byId = id => document.getElementById(id);
+function verify(name, item, text) {
+    const measure = byId("measure");
+    measure.textContent = text;
+    const expected = measure.offsetWidth;
+    const actual = item.offsetWidth;
+    const ok = actual === expected && expected > 0;
+    rows.push([name, ok ? 0 : 1, ok ? "" : "expected " + expected + ", got " + actual]);
+}
+const marker = '{content:counter(list-item,symbols(symbolic "X")) " "}';
+const shadow = byId("inside").attachShadow({mode:"open"});
+shadow.innerHTML = '<style>li{width:max-content;white-space:pre;list-style:inside disc} li::marker' +
+    marker + '</style><ol><li>Y</li><li id="nested">Y</li></ol>';
+const slot = byId("slot").attachShadow({mode:"open"});
+slot.innerHTML = '<style>::slotted(li){list-style-type:symbols(symbolic "X") !important}</style><ul><slot></slot></ul>';
+verify("shadow marker", shadow.getElementById("nested"), "XX Y");
+verify("slotted marker", byId("assigned"), "XX Y");
+shadow.querySelector("ol").prepend(document.createElement("li"));
+verify("shadow insertion", shadow.getElementById("nested"), "XXX Y");
+const layered = document.createElement("style");
+layered.textContent = '@layer labels { *::marker ' + marker + ' }';
+document.head.appendChild(layered);
+const ordered = document.createElement("ol");
+ordered.innerHTML = '<li>Y</li><li id="layered">Y</li>';
+document.body.appendChild(ordered);
+verify("layered universal marker", byId("layered"), "XX Y");
+ordered.prepend(document.createElement("li"));
+verify("author override on a bullet list", byId("layered"), "XXX Y");
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

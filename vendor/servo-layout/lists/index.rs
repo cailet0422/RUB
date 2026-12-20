@@ -3,18 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use layout_api::{LayoutDamage, LayoutElement, LayoutNode, PseudoElementChain};
+use rustc_hash::FxHashMap;
 use script::layout_dom::ServoLayoutNode;
 use smallvec::SmallVec;
 use style::computed_values::contain::T as Contain;
 use style::counter_style::CounterStyle;
 use style::data::ElementData;
-use style::dom::{NodeInfo, OpaqueNode};
+use style::dom::{NodeInfo, OpaqueNode, TElement};
 use style::selector_parser::PseudoElement;
+use style::stylesheets::Origin;
 use style::values::computed::ContentVisibility;
 use style::values::generics::counters::{Content, ContentItem};
 use stylo_atoms::Atom;
@@ -30,6 +31,7 @@ use crate::dom_traversal::NodeAndStyleInfo;
 #[derive(Default)]
 pub(crate) struct CounterIndex {
     needed: AtomicBool,
+    document_marker_rules: OnceLock<bool>,
     box_damage: AtomicBool,
     entries: OnceLock<Arc<Entries>>,
 }
@@ -41,8 +43,8 @@ type Key = (OpaqueNode, PseudoElementChain);
 
 #[derive(Default, PartialEq)]
 struct Entries {
-    markers: HashMap<Key, Snapshot>,
-    generated: HashMap<(Key, usize), Snapshot>,
+    markers: FxHashMap<Key, Snapshot>,
+    generated: FxHashMap<(Key, usize), Snapshot>,
     history: Vec<Snapshot>,
     rules: RuleUse,
 }
@@ -81,10 +83,30 @@ fn key(info: &NodeAndStyleInfo) -> Key {
     (info.node.opaque(), info.pseudo_element_chain())
 }
 
+fn numbered(style: &CounterStyle) -> bool {
+    !style.is_bullet() && !matches!(style, CounterStyle::None | CounterStyle::String(_))
+}
+
 impl CounterIndex {
+    /// UA rules style the marker but do not assign content or
+    /// list-style-type. With no other rule for ::marker, its type comes
+    /// from its originating element. Query the rule maps once per reflow,
+    /// including selectors under cascade layers. Shadow trees and nested
+    /// pseudo-elements are always handled separately.
+    fn document_marker_rules(&self, context: &LayoutContext) -> bool {
+        *self.document_marker_rules.get_or_init(|| {
+            let data = context.style_context.stylist.cascade_data();
+            [Origin::Author, Origin::User].into_iter().any(|origin| {
+                data.borrow_for_origin(origin)
+                    .normal_rules(&[PseudoElement::Marker])
+                    .is_some()
+            })
+        })
+    }
+
     /// Called during the existing style traversal. Most pages only need
     /// to check display and the presence of eager pseudo-elements.
-    pub fn observe(&self, data: &ElementData) {
+    pub fn observe<E: TElement>(&self, context: &LayoutContext, element: E, data: &ElementData) {
         if !self.box_damage.load(Ordering::Relaxed)
             && LayoutDamage::from(data.damage).intersects(LayoutDamage::BoxDamage)
         {
@@ -96,7 +118,12 @@ impl CounterIndex {
         let Some(style) = data.styles.primary.as_ref() else {
             return;
         };
-        let list = style.get_box().display.is_list_item();
+        let list = style.get_box().display.is_list_item()
+            && (numbered(&style.get_list().list_style_type.0)
+                || self.document_marker_rules(context)
+                || element.containing_shadow().is_some()
+                || element.shadow_root().is_some()
+                || element.assigned_slot().is_some());
         if list
             || data
                 .styles
@@ -192,7 +219,7 @@ impl CounterIndex {
 }
 
 enum Step<'dom> {
-    Element(ServoLayoutNode<'dom>, usize),
+    Element(ServoLayoutNode<'dom>, usize, bool),
     Pseudo(ServoLayoutNode<'dom>, PseudoElement, usize),
     Leave(Scope),
 }
@@ -201,15 +228,16 @@ impl Entries {
     fn collect(context: &LayoutContext, root: ServoLayoutNode<'_>) -> Self {
         let mut result = Self::default();
         let mut counters = Counters::default();
-        let mut steps = vec![Step::Element(root, 0)];
+        let mut steps = vec![Step::Element(root, 0, false)];
+        let marker_rules = context.counters.document_marker_rules(context);
         let list_item = Atom::from("list-item");
         while let Some(step) = steps.pop() {
-            let (info, depth, pseudo, has_pseudos) = match step {
+            let (info, depth, pseudo, has_pseudos, shadow) = match step {
                 Step::Leave(scope) => {
                     counters.leave_children(scope);
                     continue;
                 }
-                Step::Element(node, depth) => {
+                Step::Element(node, depth, shadow) => {
                     let Some(element) = node.as_element() else {
                         continue;
                     };
@@ -221,7 +249,13 @@ impl Entries {
                         continue;
                     };
                     let info = NodeAndStyleInfo::new(node, style.clone());
-                    (info, depth, false, !data.styles.pseudos.is_empty())
+                    (
+                        info,
+                        depth,
+                        false,
+                        !data.styles.pseudos.is_empty(),
+                        shadow || element.is_shadow_host(),
+                    )
                 }
                 Step::Pseudo(node, pseudo, depth) => {
                     let Some(element) = node.as_element().and_then(|e| e.with_pseudo(pseudo))
@@ -236,6 +270,7 @@ impl Entries {
                         NodeAndStyleInfo::new(element.as_node(), style),
                         depth,
                         true,
+                        false,
                         false,
                     )
                 }
@@ -261,20 +296,29 @@ impl Entries {
                     || box_style.get_container_type().is_size_container_type());
             let child_depth = depth + 1;
             let scope = counters.enter_children(child_depth, isolated);
-            if display.is_list_item()
-                && let Some(marker) = info.with_pseudo_element(context, PseudoElement::Marker)
-            {
-                let style = &marker.style.get_list().list_style_type.0;
-                if matches!(marker.style.get_counters().content, Content::Normal)
-                    && !style.is_bullet()
-                    && !matches!(style, CounterStyle::None | CounterStyle::String(_))
+            if display.is_list_item() {
+                // Box construction still styles and paints every marker.
+                // Only resolve it twice if its content may be customized.
+                let marker = if marker_rules || shadow || pseudo {
+                    info.with_pseudo_element(context, PseudoElement::Marker)
+                } else {
+                    None
+                };
+                let style = marker.as_ref().map_or(&info.style, |marker| &marker.style);
+                let list_type = &style.get_list().list_style_type.0;
+                if numbered(list_type)
+                    && marker.as_ref().is_none_or(|marker| {
+                        matches!(marker.style.get_counters().content, Content::Normal)
+                    })
                 {
-                    result.rules.observe(context, style);
+                    result.rules.observe(context, list_type);
                     result
                         .markers
                         .insert(key(&info), counters.snapshot(&list_item, depth));
                 }
-                result.generated_values(context, &marker, child_depth, &mut counters);
+                if let Some(marker) = marker {
+                    result.generated_values(context, &marker, child_depth, &mut counters);
+                }
             }
             if pseudo {
                 counters.leave_children(scope);
@@ -289,7 +333,7 @@ impl Entries {
                 info.node
                     .flat_tree_children()
                     .filter(|node| node.is_element())
-                    .map(|node| Step::Element(node, child_depth)),
+                    .map(|node| Step::Element(node, child_depth, shadow)),
             );
             steps[start..].reverse();
             if has_pseudos {
