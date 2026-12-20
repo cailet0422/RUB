@@ -44,6 +44,37 @@ struct Entries {
     markers: HashMap<Key, Snapshot>,
     generated: HashMap<(Key, usize), Snapshot>,
     history: Vec<Snapshot>,
+    rules: RuleUse,
+}
+
+/// A stylesheet or media query can change @counter-style without changing
+/// the computed list-style-type or the counter value. Decimal and built-in
+/// bullet markers cannot be overridden and need no additional work.
+#[derive(Default, PartialEq)]
+enum RuleUse {
+    #[default]
+    None,
+    Redefinable,
+    Custom,
+}
+
+impl RuleUse {
+    fn observe(&mut self, context: &LayoutContext, style: &CounterStyle) {
+        if *self == Self::Custom {
+            return;
+        }
+        let CounterStyle::Name(name) = style else {
+            return;
+        };
+        if name.0 == stylo_atoms::atom!("decimal") || style.is_bullet() {
+            return;
+        }
+        *self = if super::custom::lookup(context, &name.0).is_some() {
+            Self::Custom
+        } else {
+            Self::Redefinable
+        };
+    }
 }
 
 fn key(info: &NodeAndStyleInfo) -> Key {
@@ -93,26 +124,35 @@ impl CounterIndex {
         previous: &PreviousCounters,
         root: ServoLayoutNode<'_>,
         stylesheets_changed: bool,
+        device_changed: bool,
     ) -> bool {
         let mut previous = previous.0.borrow_mut();
         if previous.is_none() && !self.needed.load(Ordering::Relaxed) {
             return false;
         }
         let mut changed = false;
-        if previous.is_none() || self.box_damage.load(Ordering::Relaxed) || stylesheets_changed {
+        let recheck_rules = stylesheets_changed
+            || (device_changed
+                && previous
+                    .as_ref()
+                    .is_some_and(|entries| entries.rules != RuleUse::None));
+        if previous.is_none() || self.box_damage.load(Ordering::Relaxed) || recheck_rules {
             let entries = Entries::collect(context, root);
             if let Some(old) = previous.as_ref() {
                 // New and removed boxes get normal damage. Only a changed
                 // existing label can require a rebuild outside the dirty
                 // subtree, e.g. inserting an item before a following sibling.
                 let history_changed = old.history != entries.history;
-                changed = entries.markers.iter().any(|(key, current)| {
-                    old.markers.get(key).is_some_and(|prior| prior != current)
-                }) || entries.generated.iter().any(|(key, current)| {
-                    old.generated
-                        .get(key)
-                        .is_some_and(|prior| prior != current || history_changed)
-                });
+                changed = (recheck_rules
+                    && (old.rules == RuleUse::Custom || entries.rules == RuleUse::Custom))
+                    || entries.markers.iter().any(|(key, current)| {
+                        old.markers.get(key).is_some_and(|prior| prior != current)
+                    })
+                    || entries.generated.iter().any(|(key, current)| {
+                        old.generated
+                            .get(key)
+                            .is_some_and(|prior| prior != current || history_changed)
+                    });
             }
             if entries.markers.is_empty() && entries.generated.is_empty() {
                 *previous = None;
@@ -209,7 +249,7 @@ impl Entries {
                 apply_changes(&info, depth, &mut counters, &list_item);
             }
             if pseudo {
-                result.generated_values(&info, depth, &mut counters);
+                result.generated_values(context, &info, depth, &mut counters);
             }
             let visibility = *box_style.get_content_visibility();
             if visibility == ContentVisibility::Hidden {
@@ -229,11 +269,12 @@ impl Entries {
                     && !style.is_bullet()
                     && !matches!(style, CounterStyle::None | CounterStyle::String(_))
                 {
+                    result.rules.observe(context, style);
                     result
                         .markers
                         .insert(key(&info), counters.snapshot(&list_item, depth));
                 }
-                result.generated_values(&marker, child_depth, &mut counters);
+                result.generated_values(context, &marker, child_depth, &mut counters);
             }
             if pseudo {
                 counters.leave_children(scope);
@@ -267,13 +308,20 @@ impl Entries {
         result
     }
 
-    fn generated_values(&mut self, info: &NodeAndStyleInfo, depth: usize, counters: &mut Counters) {
+    fn generated_values(
+        &mut self,
+        context: &LayoutContext,
+        info: &NodeAndStyleInfo,
+        depth: usize,
+        counters: &mut Counters,
+    ) {
         let Content::Items(items) = &info.style.get_counters().content else {
             return;
         };
         for (index, item) in items.items.iter().enumerate() {
             let values = match item {
-                ContentItem::Counter(name, _) | ContentItem::Counters(name, _, _) => {
+                ContentItem::Counter(name, style) | ContentItem::Counters(name, _, style) => {
+                    self.rules.observe(context, style);
                     counters.snapshot(&name.0, depth)
                 }
                 _ => continue,

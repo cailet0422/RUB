@@ -4,7 +4,7 @@
 
 use style::counter_style::{CounterStyle, Symbol, SymbolsType};
 
-fn symbol_text(symbol: &Symbol) -> &str {
+pub(super) fn symbol_text(symbol: &Symbol) -> &str {
     match symbol {
         Symbol::String(text) => text,
         Symbol::Ident(ident) => &ident.0,
@@ -42,7 +42,7 @@ fn digits(
     Some(text)
 }
 
-fn symbols_value(value: i32, ty: SymbolsType, symbols: &[Symbol]) -> Option<String> {
+pub(super) fn symbols_value(value: i64, ty: SymbolsType, symbols: &[Symbol]) -> Option<String> {
     let count = symbols.len();
     if count == 0 {
         return None;
@@ -50,7 +50,7 @@ fn symbols_value(value: i32, ty: SymbolsType, symbols: &[Symbol]) -> Option<Stri
     let position = usize::try_from(value).ok().and_then(|n| n.checked_sub(1));
     match ty {
         SymbolsType::Cyclic => {
-            let index = (i64::from(value) - 1).rem_euclid(count as i64);
+            let index = (value - 1).rem_euclid(count as i64);
             Some(symbol_text(&symbols[index as usize]).to_owned())
         }
         SymbolsType::Fixed => Some(symbol_text(symbols.get(position?)?).to_owned()),
@@ -142,7 +142,7 @@ fn alphabet(value: i32, symbols: &str) -> Option<String> {
     )
 }
 
-fn named(value: i32, name: &str, rtl: bool) -> Option<String> {
+pub(super) fn named(value: i32, name: &str, rtl: bool) -> Option<String> {
     let first_digit = match name {
         "decimal" => return Some(value.to_string()),
         "decimal-leading-zero" => return Some(format!("{value:02}")),
@@ -210,14 +210,34 @@ fn named(value: i32, name: &str, rtl: bool) -> Option<String> {
 }
 
 /// <https://drafts.csswg.org/css-counter-styles-3/#generate-a-counter>
-pub(super) fn represent(style: &CounterStyle, value: i32, rtl: bool) -> String {
-    match style {
+pub(super) fn represent(
+    context: &crate::context::LayoutContext,
+    style: &CounterStyle,
+    value: i32,
+    rtl: bool,
+    marker: bool,
+) -> String {
+    if let CounterStyle::Name(name) = style
+        && let Some(text) = super::custom::represent(context, &name.0, value, rtl, marker)
+    {
+        return text;
+    }
+    let mut text = match style {
         CounterStyle::Name(name) => named(value, &name.0, rtl),
-        CounterStyle::Symbols { ty, symbols } => symbols_value(value, *ty, &symbols.0),
+        CounterStyle::Symbols { ty, symbols } => symbols_value(i64::from(value), *ty, &symbols.0),
         CounterStyle::None => Some(String::new()),
         CounterStyle::String(text) => Some(text.to_string()),
     }
-    .unwrap_or_else(|| value.to_string())
+    .unwrap_or_else(|| value.to_string());
+    if marker {
+        let suffix = match style {
+            CounterStyle::Name(name) => super::marker_suffix(&name.0),
+            CounterStyle::Symbols { .. } => " ",
+            CounterStyle::String(_) | CounterStyle::None => "",
+        };
+        text.push_str(suffix);
+    }
+    text
 }
 
 #[cfg(test)]

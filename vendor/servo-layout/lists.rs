@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+mod custom;
 mod format;
 mod index;
 mod regional;
@@ -41,12 +42,12 @@ pub(crate) fn make_marker<'dom>(
             PseudoElementContentItem::Text(" ".into()),
         ]),
         // XXX: Non-None image types unimplemented.
-        Image::ImageSet(..) |
-        Image::Gradient(..) |
-        Image::Image(..) |
-        Image::CrossFade(..) |
-        Image::PaintWorklet(..) |
-        Image::None => None,
+        Image::ImageSet(..)
+        | Image::Gradient(..)
+        | Image::Image(..)
+        | Image::CrossFade(..)
+        | Image::PaintWorklet(..)
+        | Image::None => None,
         Image::LightDark(..) => unreachable!("light-dark() should be disabled"),
     };
 
@@ -55,7 +56,9 @@ pub(crate) fn make_marker<'dom>(
         Content::None => return None,
         Content::Normal => marker_image().or_else(|| {
             Some(vec![PseudoElementContentItem::Text(marker_string(
-                context, info, &list_style.list_style_type,
+                context,
+                info,
+                &list_style.list_style_type,
             )?)])
         })?,
     };
@@ -79,7 +82,7 @@ pub(crate) fn counter_text(
         if i > 0 {
             text.push_str(separator.unwrap_or_default());
         }
-        text.push_str(&format::represent(style, value, rtl));
+        text.push_str(&format::represent(context, style, value, rtl, false));
     }
     text
 }
@@ -90,37 +93,9 @@ fn marker_string(
     info: &NodeAndStyleInfo,
     list_style_type: &ListStyleType,
 ) -> Option<String> {
-    let suffix = match &list_style_type.0 {
-        CounterStyle::None => return None,
-        CounterStyle::String(string) => return Some(string.to_string()),
-        CounterStyle::Name(name) => match name.0 {
-            atom!("disc") |
-            atom!("circle") |
-            atom!("square") |
-            atom!("disclosure-open") |
-            atom!("disclosure-closed") => " ",
-            atom!("hiragana") |
-            atom!("hiragana-iroha") |
-            atom!("katakana") |
-            atom!("katakana-iroha") |
-            atom!("cjk-decimal") |
-            atom!("cjk-earthly-branch") |
-            atom!("cjk-heavenly-stem") |
-            atom!("japanese-informal") |
-            atom!("japanese-formal") |
-            atom!("simp-chinese-informal") |
-            atom!("simp-chinese-formal") |
-            atom!("trad-chinese-informal") |
-            atom!("trad-chinese-formal") |
-            atom!("cjk-ideographic") => "\u{3001}", /* "、" */
-            atom!("korean-hangul-formal") |
-            atom!("korean-hanja-informal") |
-            atom!("korean-hanja-formal") => ", ",
-            atom!("ethiopic-numeric") => "/ ",
-            _ => ". ",
-        },
-        CounterStyle::Symbols { .. } => " ",
-    };
+    if matches!(list_style_type.0, CounterStyle::None) {
+        return None;
+    }
     // The built-in bullet symbols are independent of the counter value.
     let value = if list_style_type.0.is_bullet() {
         0
@@ -128,7 +103,40 @@ fn marker_string(
         context.counters.marker(info)
     };
     let rtl = !info.style.writing_mode.is_bidi_ltr();
-    let mut text = format::represent(&list_style_type.0, value, rtl);
-    text.push_str(suffix);
-    Some(text)
+    Some(format::represent(
+        context,
+        &list_style_type.0,
+        value,
+        rtl,
+        true,
+    ))
+}
+
+fn marker_suffix(name: &stylo_atoms::Atom) -> &'static str {
+    match *name {
+        atom!("disc")
+        | atom!("circle")
+        | atom!("square")
+        | atom!("disclosure-open")
+        | atom!("disclosure-closed") => " ",
+        atom!("hiragana")
+        | atom!("hiragana-iroha")
+        | atom!("katakana")
+        | atom!("katakana-iroha")
+        | atom!("cjk-decimal")
+        | atom!("cjk-earthly-branch")
+        | atom!("cjk-heavenly-stem")
+        | atom!("japanese-informal")
+        | atom!("japanese-formal")
+        | atom!("simp-chinese-informal")
+        | atom!("simp-chinese-formal")
+        | atom!("trad-chinese-informal")
+        | atom!("trad-chinese-formal")
+        | atom!("cjk-ideographic") => "\u{3001}", /* "、" */
+        atom!("korean-hangul-formal")
+        | atom!("korean-hanja-informal")
+        | atom!("korean-hanja-formal") => ", ",
+        atom!("ethiopic-numeric") => "/ ",
+        _ => ". ",
+    }
 }

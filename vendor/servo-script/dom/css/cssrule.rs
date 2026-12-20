@@ -10,6 +10,7 @@ use script_bindings::reflector::Reflector;
 use style::shared_lock::{SharedRwLock, SharedRwLockReadGuard};
 use style::stylesheets::{CssRule as StyleCssRule, CssRuleType};
 
+use super::csscounterstylerule::CSSCounterStyleRule;
 use super::cssfontfacerule::CSSFontFaceRule;
 use super::cssfontfeaturevaluesrule::CSSFontFeatureValuesRule;
 use super::cssimportrule::CSSImportRule;
@@ -61,6 +62,8 @@ impl CSSRule {
 
     pub(crate) fn as_specific(&self) -> &dyn SpecificCSSRule {
         if let Some(rule) = self.downcast::<CSSStyleRule>() {
+            rule as &dyn SpecificCSSRule
+        } else if let Some(rule) = self.downcast::<CSSCounterStyleRule>() {
             rule as &dyn SpecificCSSRule
         } else if let Some(rule) = self.downcast::<CSSFontFaceRule>() {
             rule as &dyn SpecificCSSRule
@@ -132,7 +135,13 @@ impl CSSRule {
             StyleCssRule::FontFeatureValues(rule) => DomRoot::upcast(
                 CSSFontFeatureValuesRule::new(cx, window, parent_rule, parent_stylesheet, rule),
             ),
-            StyleCssRule::CounterStyle(_) => unimplemented!(),
+            StyleCssRule::CounterStyle(rule) => DomRoot::upcast(CSSCounterStyleRule::new(
+                cx,
+                window,
+                parent_rule,
+                parent_stylesheet,
+                rule,
+            )),
             StyleCssRule::Keyframes(s) => DomRoot::upcast(CSSKeyframesRule::new(
                 cx,
                 window,
@@ -270,7 +279,11 @@ impl CSSRule {
                 }
             },
             StyleCssRule::FontFeatureValues(_) => unimplemented!(),
-            StyleCssRule::CounterStyle(_) => unimplemented!(),
+            StyleCssRule::CounterStyle(s) => {
+                if let Some(rule) = self.downcast::<CSSCounterStyleRule>() {
+                    rule.update_rule(s.clone());
+                }
+            },
             StyleCssRule::Keyframes(s) => {
                 if let Some(rule) = self.downcast::<CSSKeyframesRule>() {
                     rule.update_rule(s.clone(), guard);

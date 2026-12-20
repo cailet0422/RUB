@@ -249,3 +249,14 @@ described in [the WPT runner guide](../wpt/README.md). For these lists
 use the pinned WPT checkout or its fixture database as `--root` and
 include `--batch-size 128 --continue-on-error`. Verify missing assets
 and incomplete pages separately.
+
+The custom counter fixtures cover live CSSOM mutation, rule insertion
+and deletion, prefix and suffix inheritance, fallback, cycles, negative
+values and padding. The script measures the generated text after each
+mutation. A successful descriptor getter alone does not verify rendering.
+The regional reference includes Hebrew zero, which uses decimal fallback
+outside the CSS range of 1 to 10,999.
+
+When comparing the pinned reference pairs, check both pages. Some
+symbols() tests use an @counter-style rule on the reference side.
+An engine missing both features can produce identical blank output.

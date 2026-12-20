@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Named counters, inheritance, fallback, padding and cycles</title>
+<style>
+body { font: 18px/24px monospace }
+ol { padding:0; margin:0; list-style:inside original }
+@counter-style original { system:fixed 2; symbols:"two" "three"; prefix:"<"; suffix:"> "; fallback:alternate }
+@counter-style alternate { system:extends decimal; negative:"(" ")"; pad:4 "0"; prefix:"["; suffix:"] " }
+@counter-style alphabet { system:alphabetic; symbols:a b }
+@counter-style padded { system:extends alphabet; pad:"_" 5 }
+@counter-style roman { system:additive; additive-symbols: 5 V, 4 IV, 1 I, 0 Z }
+@counter-style binary { system:numeric; symbols:"o" "x"; negative:"~" }
+@counter-style repeat { system:symbolic; symbols:"A" "B"; range: 1 5; fallback:roman }
+@counter-style loop1 { system:fixed; symbols:"Z"; fallback:loop2 }
+@counter-style loop2 { system:fixed; symbols:"Y"; fallback:loop1 }
+@counter-style cycle { system:extends other; pad:3 "0" }
+@counter-style other { system:extends cycle }
+div::before { content:counter(item, var(--system)) }
+</style>
+<body>
+<ol>
+    <li value="2">first</li>
+    <li>second</li>
+    <li>third</li>
+    <li value="-2">last</li>
+</ol>
+<div style="counter-reset:item 4;--system:padded"></div>
+<div style="counter-reset:item 9;--system:roman"></div>
+<div style="counter-reset:item 0;--system:roman"></div>
+<div style="counter-reset:item -13;--system:binary"></div>
+<div style="counter-reset:item 5;--system:repeat"></div>
+<div style="counter-reset:item 7;--system:repeat"></div>
+<div style="counter-reset:item 8;--system:loop1"></div>
+<div style="counter-reset:item 9;--system:cycle"></div>

@@ -1742,6 +1742,7 @@ impl LayoutThread {
             &self.previous_counters,
             root_node,
             reflow_request.stylesheets_changed(),
+            device_has_changed,
         );
         let damage_from_environment = if counters_changed {
             LayoutDamage::BoxDamage | LayoutDamage::Relayout

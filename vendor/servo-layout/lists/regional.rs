@@ -265,6 +265,10 @@ impl EastAsian {
     }
 }
 
+pub(super) fn negative_sign(name: &str) -> &'static str {
+    EastAsian::new(name).map_or("-", |system| system.negative)
+}
+
 pub(super) fn represent(value: i32, name: &str) -> Option<String> {
     match name {
         "armenian" | "upper-armenian" | "lower-armenian" => {

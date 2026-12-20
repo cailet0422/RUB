@@ -2,3 +2,5 @@ lists-dynamic.html
 lists-ordinal.html lists-ordinal-ref.html
 lists-values.html lists-values-ref.html
 lists-regional.html lists-regional-ref.html
+lists-cssom.html
+lists-custom.html lists-custom-ref.html

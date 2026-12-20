@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSSCounterStyleRule and live counter invalidation</title>
+<style>
+body { font: 20px/1.3 monospace }
+span { display:inline-block; white-space:pre }
+#value { counter-reset:n 2 }
+#value::before { content:counter(n, labels) }
+</style>
+<style id="rules">
+@counter-style labels { system:fixed; symbols:"X" "XY"; }
+</style>
+<span id="value"></span><span id="measure"></span>
+<script>
+"use strict";
+const rows = [];
+function equals(name, actual, expected) {
+    const ok = actual === expected;
+    rows.push([name, ok ? 0 : 1, ok ? "" : "expected " + expected + ", got " + actual]);
+}
+function label(name, text) {
+    const measure = document.getElementById("measure");
+    measure.textContent = text;
+    equals(name, document.getElementById("value").offsetWidth, measure.offsetWidth);
+}
+try {
+    const sheet = document.getElementById("rules").sheet;
+    const rule = sheet.cssRules[0];
+    equals("CSSRule constant", CSSRule.COUNTER_STYLE_RULE, 11);
+    equals("interface", rule instanceof CSSCounterStyleRule, true);
+    equals("rule type", rule.type, 11);
+    equals("name getter", rule.name, "labels");
+    equals("unset descriptor", rule.pad, "");
+    label("initial representation", "XY");
+    rule.symbols = '"X" "XXXXX"';
+    equals("serialized symbols", rule.symbols, '"X" "XXXXX"');
+    label("mutated symbols", "XXXXX");
+    const initialSystem = rule.system;
+    rule.system = "numeric";
+    equals("system cannot change", rule.system, initialSystem);
+    rule.system = "fixed 2";
+    equals("fixed offset changed", rule.system, "fixed 2");
+    label("changed first value", "X");
+    rule.pad = '3 "0"';
+    label("live pad", "00X");
+    rule.name = "DECIMAL";
+    equals("protected name", rule.name, "labels");
+    rule.name = "other";
+    label("renamed rule falls back", "2");
+    rule.name = "labels";
+    label("renamed rule restored", "00X");
+    const added = sheet.insertRule('@counter-style labels { system:cyclic; symbols:"YYYY"; }', 1);
+    label("inserted later definition", "YYYY");
+    sheet.deleteRule(added);
+    label("restored earlier definition", "00X");
+    sheet.deleteRule(0);
+    equals("detached rule", rule.parentStyleSheet, null);
+    label("deleted style falls back to decimal", "2");
+} catch (e) {
+    rows.push(["CSSOM mutation", 1, String(e)]);
+}
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>
