@@ -1517,6 +1517,33 @@ impl<'dom> LayoutDom<'dom, Element> {
         }
     }
 
+    /// <https://html.spec.whatwg.org/multipage/#lists>
+    fn list_type_hint(&self) -> Option<specified::ListStyleType> {
+        use style::counter_style::CounterStyle;
+        use style::values::CustomIdent;
+
+        let value = self.get_attr_val_for_layout(&ns!(), &local_name!("type"))?;
+        let ordered = self.local_name() != &local_name!("ul");
+        let unordered = self.local_name() != &local_name!("ol");
+        let name = match value {
+            "1" if ordered => "decimal",
+            "a" if ordered => "lower-alpha",
+            "A" if ordered => "upper-alpha",
+            "i" if ordered => "lower-roman",
+            "I" if ordered => "upper-roman",
+            _ if unordered && value.eq_ignore_ascii_case("circle") => "circle",
+            _ if unordered && value.eq_ignore_ascii_case("square") => "square",
+            _ if unordered && value.eq_ignore_ascii_case("disc") => "disc",
+            _ if unordered && value.eq_ignore_ascii_case("none") => {
+                return Some(specified::ListStyleType(CounterStyle::None));
+            },
+            _ => return None,
+        };
+        Some(specified::ListStyleType(CounterStyle::Name(CustomIdent(
+            Atom::from(name),
+        ))))
+    }
+
     fn compute_presentational_hints(&self) -> Option<ServoArc<Locked<PropertyDeclarationBlock>>> {
         // TODO: Move HTML presentational hints handling into
         // HTMLElement::synthesize_presentational_hints_for_legacy_attributes
@@ -1550,6 +1577,16 @@ impl<'dom> LayoutDom<'dom, Element> {
             push(PropertyDeclaration::XLang(specified::XLang(Atom::from(
                 lang.to_owned(),
             ))));
+        }
+
+        if self.is_html_element()
+            && matches!(
+                self.local_name(),
+                &local_name!("ol") | &local_name!("ul") | &local_name!("li")
+            )
+            && let Some(list_type) = self.list_type_hint()
+        {
+            push(PropertyDeclaration::ListStyleType(list_type));
         }
 
         // Ordered list attributes participate in the normal cascade. The
@@ -5681,6 +5718,7 @@ impl VirtualMethods for Element {
         if attr.namespace() == &ns!() && self.is_html_element() &&
             matches!(
                 (self.local_name(), attr.local_name()),
+                (&local_name!("ol") | &local_name!("ul") | &local_name!("li"), &local_name!("type")) |
                 (&local_name!("ol"), &local_name!("start") | &local_name!("reversed")) |
                 (&local_name!("li"), &local_name!("value"))
             )

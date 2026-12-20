@@ -6,3 +6,4 @@ lists-cssom.html
 lists-custom.html lists-custom-ref.html
 lists-marker-context.html
 lists-boundaries.html
+lists-reflected.html

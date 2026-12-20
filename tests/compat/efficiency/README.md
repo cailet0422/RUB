@@ -267,3 +267,13 @@ change together. The test reads the second marker's width and checks the
 height of 360 unchanged rows after a color change. Each result contains
 six samples for each operation. Compare timings only when all twelve
 checks pass in both builds.
+
+HTML list coverage uses the same WPT runner and database. The
+`wpt-html-lists-script.txt` and `wpt-html-lists-ref.txt` manifests
+select the five testharness pages and 28 match pairs in the HTML
+grouping-content directories for li, ol and ul. Manual pages are
+excluded. The local reflection script checks IDL defaults and live
+attribute conversions separately from marker appearance. It also reads
+the width of a following marker and a generated label immediately after
+changing their counters. Inserting unrelated nodes before these reads
+would trigger extra layout and mask stale content.

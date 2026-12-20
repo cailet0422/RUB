@@ -692,9 +692,21 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
             false
         };
 
+        // Changing a counter source can update labels on other elements,
+        // e.g. li[value] renumbers all its following siblings. Preserve
+        // content damage for the layout counter prepass to find them.
+        let counters_changed = || {
+            let old = old.get_counters();
+            let new = new.get_counters();
+            !std::ptr::eq(old, new) &&
+                (old.counter_reset != new.counter_reset ||
+                    old.counter_increment != new.counter_increment ||
+                    old.counter_set != new.counter_set)
+        };
+
         if box_tree_needs_rebuild() {
             RestyleDamage::from_bits_retain(LayoutDamage::BoxDamage.bits())
-        } else if text_shaping_needs_recollect() {
+        } else if counters_changed() || text_shaping_needs_recollect() {
             RestyleDamage::from_bits_retain(LayoutDamage::DescendantHasBoxDamage.bits())
         } else {
             // This element needs to be laid out again, but does not have any damage to

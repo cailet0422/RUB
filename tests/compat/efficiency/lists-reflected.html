@@ -1,0 +1,106 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HTML list reflection and presentational hints</title>
+<body>
+<ol reversed><li>One</li><li>Two</li><li>Three</li></ol>
+<ul><li>Item</li></ul>
+<script>
+"use strict";
+const rows = [];
+function check(name, actual, expected) {
+    const ok = Object.is(actual, expected);
+    rows.push([name, ok ? 0 : 1, ok ? "" : "expected " + expected + ", got " + actual]);
+}
+const ol = document.querySelector("ol");
+const ul = document.querySelector("ul");
+const li = ol.firstElementChild;
+check("reversed present", ol.reversed, true);
+check("missing start on reversed list", ol.start, 1);
+ol.append(document.createElement("li"));
+check("reversed start IDL does not count children", ol.start, 1);
+ol.reversed = false;
+check("reversed removed", ol.hasAttribute("reversed"), false);
+ol.setAttribute("reversed", "false");
+check("presence makes a boolean true", ol.reversed, true);
+ol.reversed = false;
+check("ordinary missing start", ol.start, 1);
+for (const [text, start] of [["",1], ["invalid",1], ["12x",12], [" -2 ",-2], ["0",0], ["2147483648",1]]) {
+    ol.setAttribute("start", text);
+    check("parsed start " + JSON.stringify(text), ol.start, start);
+}
+ol.start = -17;
+check("start attribute reflects negative IDL", ol.getAttribute("start"), "-17");
+ol.start = 4294967297;
+check("start conversion to long", ol.start, 1);
+ol.compact = true;
+check("compact setter", ol.hasAttribute("compact"), true);
+ol.removeAttribute("compact");
+check("compact getter", ol.compact, false);
+const computed = element => getComputedStyle(element).listStyleType;
+for (const [element, types] of [
+    [ol, [["i","lower-roman"],["I","upper-roman"],["A","upper-alpha"],["a","lower-alpha"],["1","decimal"],["I ","decimal"],["disc","decimal"]]],
+    [ul, [["CiRcLe","circle"],["SQUARE","square"],["none","none"],["A","disc"]]],
+    [li, [["A","upper-alpha"],["i","lower-roman"],["Circle","circle"],["square","square"],["none","none"]]]
+]) {
+    check(element.tagName + " absent type", element.type, "");
+    for (const [type, expected] of types) {
+        const label = element.tagName + " type " + JSON.stringify(type);
+        element.type = type;
+        check(label + " reflected", element.getAttribute("type"), type);
+        check(label + " style", computed(element), expected);
+    }
+}
+ol.type = "I";
+li.removeAttribute("type");
+check("child inherits marker type", computed(li), "upper-roman");
+li.type = "1";
+check("explicit decimal child override", computed(li), "decimal");
+li.type = "invalid";
+check("invalid type falls back to inherited value", computed(li), "upper-roman");
+li.type = "a";
+li.style.listStyleType = "square";
+check("author CSS beats type hint", computed(li), "square");
+li.style.listStyleType = "";
+check("restored type hint", computed(li), "lower-alpha");
+
+// Do not write any unrelated nodes between each number update and width
+// query. An extra DOM mutation could hide stale generated content.
+const list = document.createElement("ol");
+list.style.cssText = "list-style-position:inside;font:16px monospace";
+list.innerHTML = '<li>First</li><li style=\'list-style-type:symbols(symbolic "X");white-space:pre;width:max-content\'>Y</li>';
+document.body.append(list);
+const first = list.firstElementChild;
+const last = list.lastElementChild;
+const narrow = last.offsetWidth;
+first.value = 10;
+check("li.value renumbers its sibling", last.offsetWidth > narrow, true);
+first.removeAttribute("value");
+check("removing li value restores numbering", last.offsetWidth, narrow);
+list.start = 7;
+const forward = last.offsetWidth;
+check("start renumbers descendants", forward > narrow, true);
+list.reversed = true;
+const backward = last.offsetWidth;
+check("reversed updates counting direction", backward > narrow && backward < forward, true);
+list.removeAttribute("start");
+check("reversed default reset follows child count", last.offsetWidth < narrow, true);
+
+const group = document.createElement("div");
+group.style.counterReset = "n 2";
+group.innerHTML = '<style>#counter-result::before { content:counter(n, symbols(symbolic "X")); }</style>' +
+    '<div style="counter-increment:n"></div><span id="counter-result">Y</span>';
+document.body.append(group);
+const step = group.querySelector("div");
+const result = group.querySelector("span");
+const three = result.offsetWidth;
+step.style.counterIncrement = "n 5";
+check("counter-increment updates generated sibling", result.offsetWidth > three, true);
+step.style.counterSet = "n 3";
+check("counter-set takes precedence after increment", result.offsetWidth, three);
+step.style.counterSet = "";
+step.style.counterIncrement = "n";
+check("restored sibling", result.offsetWidth, three);
+group.style.counterReset = "n 7";
+check("counter-reset updates nested label", result.offsetWidth > three, true);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>
