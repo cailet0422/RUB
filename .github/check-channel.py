@@ -19,7 +19,7 @@ import win32process
 
 STABLE = "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa"
 BETA = "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
-BETA_ZIP = "e60ed942c552cbb575c56f8ab771dba15b5dbcd07f21e7970a195e74afd79645"
+BETA_ZIP = "3ba92bc67247bab33bef6e89a6732f619c85b81c448a40e495fd5e7c8f6666b9"
 LIVE = False
 screens = Path("screens").resolve()
 screens.mkdir(exist_ok=True)

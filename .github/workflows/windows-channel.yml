@@ -12,8 +12,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 25
     env:
-      BETA_RUN: "50580597501"
-      BETA_SHA: "5e5f663ae34659f1eadfbf244556e0825a8493b5"
+      BETA_RUN: "50585590330"
+      BETA_SHA: "9268b634d5fd55c5fb090ecde7e8b59e2553bac0"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,7 +23,7 @@ jobs:
         with:
           name: rub-beta-windows
           path: beta
-          run-id: 50580597501
+          run-id: 50585590330
           github-token: ${{ github.token }}
       - name: Validate the pinned beta executable
         shell: pwsh
