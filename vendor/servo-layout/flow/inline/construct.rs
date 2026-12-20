@@ -81,6 +81,9 @@ pub(crate) struct InlineFormattingContextBuilder {
     /// Only bidi paragraphs with positioned descendants need placeholder levels.
     pub contains_positioned: bool,
 
+    /// The block requests a new base direction for each bidi paragraph.
+    pub plaintext: bool,
+
     /// The current list of [`InlineItem`]s in this [`InlineFormattingContext`] under
     /// construction. This is stored in a flat list to make it easy to access the last
     /// item.
@@ -151,6 +154,7 @@ impl InlineFormattingContextBuilder {
                 info, context,
             )],
             has_right_to_left_content,
+            plaintext: info.style.get_text().unicode_bidi == UnicodeBidi::Plaintext,
             should_process_first_letter,
             ..Default::default()
         };
@@ -292,6 +296,11 @@ impl InlineFormattingContextBuilder {
         assert!(self.currently_processing_inline_box());
         self.contains_floats = self.contains_floats || block_level.borrow().contains_floats();
         self.inline_items.push(InlineItem::BlockLevel(block_level));
+        if self.plaintext {
+            // A block interrupting an inline box separates the surrounding
+            // bidi paragraphs. Like other control characters this is not a run.
+            self.push_control_character_string("\u{2029}");
+        }
     }
 
     pub(crate) fn start_inline_box(

@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Independent paragraph direction for line breaks and wraps</title>
+<style>
+div { font:20px/25px monospace; width:160px }
+</style>
+<div style="unicode-bidi:plaintext">אבג ABC<br>200 A<br>אב</div>
+<div dir="rtl" style="unicode-bidi:plaintext; white-space:pre">... ABC
+אב 10
+123</div>
+<div style="unicode-bidi:plaintext">אבג ABC ABC ABC ABC ABC ABC</div>
+<div style="unicode-bidi:plaintext"><bdi>ABC</bdi> אב</div>

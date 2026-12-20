@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Paragraph alignment for unicode-bidi plaintext</title>
+<style>
+div { width:240px; white-space:pre; font:20px/26px monospace }
+#test { unicode-bidi:plaintext }
+</style>
+<div id="test"></div>
+<div id="control"></div>
+<script>
+"use strict";
+const test = document.getElementById("test"), control = document.getElementById("control");
+const rows = [];
+function edges(box) {
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    const rect = range.getBoundingClientRect(), outer = box.getBoundingClientRect();
+    return [rect.left - outer.left, outer.right - rect.right];
+}
+function check(name, a, b) {
+    const ok = a.every((v, i) => Math.abs(v - b[i]) < 0.1);
+    rows.push([name, ok ? 0 : 1, ok ? "" : a.join(",") + " vs " + b.join(",")]);
+}
+for (const direction of ["ltr", "rtl"]) {
+    test.dir = direction;
+    for (const [text, resolved] of [["ABC","ltr"], ["אב","rtl"], ["اب","rtl"], ["123","ltr"],
+                                     ["...","ltr"], ["😀 אב","rtl"], ["123 A","ltr"]]) {
+        test.textContent = control.textContent = text;
+        control.dir = resolved;
+        for (const align of ["start", "end", "left", "right", "center", "justify"]) {
+            test.style.textAlign = control.style.textAlign = align;
+            for (const indent of [0, 16]) {
+                test.style.textIndent = control.style.textIndent = indent + "px";
+                check([direction, text, align, indent].join(" "), edges(test), edges(control));
+            }
+        }
+    }
+}
+
+test.style.cssText = "white-space:pre; text-align:start";
+test.dir = "ltr";
+for (const br of ["newline", "br"]) {
+    const first = document.createElement("span"), second = document.createElement("span");
+    first.textContent = "אב";
+    second.textContent = "AB";
+    test.replaceChildren(first, br === "br" ? document.createElement("br") : "\n", second);
+    const outer = test.getBoundingClientRect();
+    check(br + " first", [first.getBoundingClientRect().right], [outer.right]);
+    check(br + " second", [second.getBoundingClientRect().left], [outer.left]);
+}
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>

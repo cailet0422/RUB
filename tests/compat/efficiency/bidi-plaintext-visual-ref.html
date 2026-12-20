@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Independent paragraph direction for line breaks and wraps</title>
+<style>
+div { font:20px/25px monospace; width:160px }
+</style>
+<div dir="rtl">אבג ABC</div>
+<div dir="ltr">200 A</div>
+<div dir="rtl">אב</div>
+<div dir="ltr">... ABC</div>
+<div dir="rtl">אב 10</div>
+<div dir="ltr">123</div>
+<div dir="rtl">אבג ABC ABC ABC ABC ABC ABC</div>
+<div dir="rtl"><bdi>ABC</bdi> אב</div>

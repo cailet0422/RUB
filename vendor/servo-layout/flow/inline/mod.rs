@@ -193,6 +193,9 @@ pub(crate) struct InlineFormattingContext {
     /// will require reordering during layout.
     has_right_to_left_content: bool,
 
+    /// Whether the root box has unicode-bidi: plaintext.
+    plaintext: bool,
+
     /// The cached multiplier for `tab-size: <number>`:
     /// <https://drafts.csswg.org/css-text/#tab-size-property>
     /// > the advance width of the space character (U+0020) of the nearest block container ancestor
@@ -260,6 +263,9 @@ impl BlockLevelBox {
             true,  /* forced_line_break */
             false, /* for_block_level */
         );
+        if let Some(paragraph) = &mut layout.plaintext {
+            paragraph.advance();
+        }
     }
 }
 
@@ -972,6 +978,30 @@ struct InlineContainerState {
     font_metrics: Arc<FontMetrics>,
 }
 
+/// A plaintext block aligns each bidi paragraph independently. Reuse its
+/// base direction across soft wraps. Keep only a borrowed suffix during
+/// layout, so no per-line or per-paragraph data survives in the box tree.
+/// <https://drafts.csswg.org/css-writing-modes-4/#valdef-unicode-bidi-plaintext>
+struct PlaintextParagraph<'a> {
+    text: &'a str,
+    rtl: bool,
+}
+
+impl<'a> PlaintextParagraph<'a> {
+    fn new(text: &'a str) -> Self {
+        // UAX #9 P2 skips isolates. P3 defaults an all-neutral paragraph to LTR.
+        Self {
+            text,
+            rtl: unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl,
+        }
+    }
+
+    fn advance(&mut self) {
+        let rest = self.text.split_once(['\n', '\u{2029}']).map_or("", |(_, rest)| rest);
+        *self = Self::new(rest);
+    }
+}
+
 struct InlineFormattingContextLayout<'layout_data> {
     positioning_context: &'layout_data mut PositioningContext,
     placement_state: PlacementState<'layout_data>,
@@ -980,6 +1010,7 @@ struct InlineFormattingContextLayout<'layout_data> {
 
     /// The [`InlineFormattingContext`] that we are laying out.
     ifc: &'layout_data InlineFormattingContext,
+    plaintext: Option<PlaintextParagraph<'layout_data>>,
 
     /// The [`InlineContainerState`] for the container formed by the root of the
     /// [`InlineFormattingContext`]. This is effectively the "root inline box" described
@@ -1457,19 +1488,25 @@ impl InlineFormattingContextLayout<'_> {
             };
         }
 
+        // Start, end and text-indent are relative to the paragraph. Physical
+        // left/right and the containing block's coordinate system stay fixed.
+        let reversed = self.plaintext.as_ref().is_some_and(|paragraph| {
+            paragraph.rtl == style.writing_mode.is_bidi_ltr()
+        });
+        let line_left_is_start = style.writing_mode.line_left_is_inline_start() != reversed;
         let text_align = match text_align_keyword {
             TextAlignKeyword::Start => TextAlign::Start,
             TextAlignKeyword::Center | TextAlignKeyword::MozCenter => TextAlign::Center,
             TextAlignKeyword::End => TextAlign::End,
             TextAlignKeyword::Left | TextAlignKeyword::MozLeft => {
-                if style.writing_mode.line_left_is_inline_start() {
+                if line_left_is_start {
                     TextAlign::Start
                 } else {
                     TextAlign::End
                 }
             },
             TextAlignKeyword::Right | TextAlignKeyword::MozRight => {
-                if style.writing_mode.line_left_is_inline_start() {
+                if line_left_is_start {
                     TextAlign::End
                 } else {
                     TextAlign::Start
@@ -1492,14 +1529,13 @@ impl InlineFormattingContextLayout<'_> {
         // line box."
         let text_indent = self.current_line.start_position.inline;
         let line_length = self.current_line.inline_position - hanging_white_space - text_indent;
-        let adjusted_line_start = line_start +
-            match text_align {
-                TextAlign::Start => text_indent,
-                TextAlign::End => (available_space - line_length).max(text_indent),
-                TextAlign::Center => (available_space - line_length + text_indent)
-                    .scale_by(0.5)
-                    .max(text_indent),
-            };
+        let paragraph_start = match text_align {
+            TextAlign::Start => text_indent,
+            TextAlign::End => (available_space - line_length).max(text_indent),
+            TextAlign::Center => (available_space - line_length + text_indent)
+                .scale_by(0.5)
+                .max(text_indent),
+        };
 
         // Calculate the justification adjustment. This is simply the remaining space on the line,
         // divided by the number of justification opportunities that we recorded when building
@@ -1525,7 +1561,15 @@ impl InlineFormattingContextLayout<'_> {
         // that case, do not make any adjustment for justification.
         let justification_adjustment = justification_adjustment.max(Au::zero());
 
-        (adjusted_line_start, justification_adjustment)
+        let offset = if !reversed {
+            paragraph_start
+        } else if justification_adjustment > Au::zero() {
+            // Justified text fills the available width after the indent.
+            Au::zero()
+        } else {
+            available_space - line_length - paragraph_start
+        };
+        (line_start + offset, justification_adjustment)
     }
 
     fn place_float_fragment(&mut self, float: &mut FloatLineItem) {
@@ -1766,6 +1810,9 @@ impl InlineFormattingContextLayout<'_> {
             false, /* for_block_level */
         );
 
+        if let Some(paragraph) = &mut self.plaintext {
+            paragraph.advance();
+        }
         self.current_line.caret_placeholder = self.caret_placeholder.take();
     }
 
@@ -2160,7 +2207,8 @@ impl InlineFormattingContext {
                     }
                 }
             }
-            BidiLevels::resolve(&text_content, starting_bidi_level, &mut positions)
+            let base = (!builder.plaintext).then_some(starting_bidi_level);
+            BidiLevels::resolve(&text_content, base, &mut positions)
         } else {
             BidiLevels::default()
         };
@@ -2270,6 +2318,7 @@ impl InlineFormattingContext {
             contains_floats: builder.contains_floats,
             is_single_line_text_input,
             has_right_to_left_content,
+            plaintext: builder.plaintext,
             tab_size_multiplier: Default::default(),
         }
     }
@@ -2347,6 +2396,7 @@ impl InlineFormattingContext {
             sequential_layout_state,
             layout_context,
             ifc: self,
+            plaintext: self.plaintext.then(|| PlaintextParagraph::new(self.text_content())),
             fragments: Vec::new(),
             current_line: LineUnderConstruction::new(LogicalVec2 {
                 inline: self.inline_start_for_first_line(containing_block.into()),
@@ -3572,7 +3622,7 @@ impl BidiLevels {
     /// of the preceding text run. For example a number at the end of an RTL
     /// paragraph has an even level, but the following placeholder is RTL.
     /// <https://drafts.csswg.org/css-position-3/#staticpos-rect>
-    fn resolve(text: &str, base: Level, positions: &mut [&mut StaticPosition]) -> Self {
+    fn resolve(text: &str, base: Option<Level>, positions: &mut [&mut StaticPosition]) -> Self {
         const OBJECT: &str = "\u{fffc}";
         // Only bidi resolution sees the extra objects. Shaping, wrapping, DOM
         // offsets and selection must continue to use the original text.
@@ -3591,7 +3641,7 @@ impl BidiLevels {
             augmented.push_str(&text[start..]);
             augmented.as_str()
         };
-        let info = BidiInfo::new(input, Some(base));
+        let info = BidiInfo::new(input, base);
         let has_rtl = info.has_rtl();
         let mut levels = info.levels;
 

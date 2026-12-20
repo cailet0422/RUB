@@ -332,3 +332,12 @@ The bidi run checks include lines of one, two, eight, 31, 32, 33 and 37
 inlines in both directions, followed by a directional isolate and a
 change back to the original direction. These exercise both sides of
 the short-line allocation threshold.
+
+For `unicode-bidi: plaintext`, the script compares each paragraph with
+a control whose direction is explicit. The cases cover neutral content,
+mixed scripts, emoji, indentation, physical and logical alignment,
+line feeds and br elements. The paired visual test adds soft wrapping
+and an isolate before the first strong character. The separate
+`wpt-bidi-plaintext-ref.txt` selects 20 unmodified reference pairs from
+the pinned base and extra suites. Use a WPT checkout or fixture database
+containing both suites for those pairs.
