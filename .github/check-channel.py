@@ -18,8 +18,8 @@ import win32gui
 import win32process
 
 STABLE = "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa"
-BETA = "b63dcb241831971a88ad5fabc9e78fa07addfb66980f048518497fd4400704e9"
-BETA_ZIP = "0643673d00a10965edd6eec5bedf4d3f0d60e2c5eb172b1c81ac00939d02b16c"
+BETA = "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
+BETA_ZIP = "e60ed942c552cbb575c56f8ab771dba15b5dbcd07f21e7970a195e74afd79645"
 LIVE = False
 screens = Path("screens").resolve()
 screens.mkdir(exist_ok=True)

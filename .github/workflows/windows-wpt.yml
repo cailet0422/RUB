@@ -1,4 +1,4 @@
-name: Check Windows Chrome for Testing 159 on 9019 XHTML reference pages
+name: Compare the packaged Windows browser on Web Platform Tests
 on:
   push:
     branches: [release/rub-stage]
@@ -41,11 +41,11 @@ jobs:
     timeout-minutes: 160
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 4
       matrix:
-        part: [xhtml]
+        part: [cases, script, visual, xhtml]
     env:
-      CFT_BINARY_SHA: "4b1329067f1aff5e187ddee67383f26281951f6435569cd5129659b7b429d521"
+      RUB_BINARY_SHA: "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -56,22 +56,22 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: "e0d9b4388e3337feeebee58c4e4967362a6ad6b7"
+          ref: "5e5f663ae34659f1eadfbf244556e0825a8493b5"
           path: source
           sparse-checkout: tests
           persist-credentials: false
-      - name: Verify Chrome for Testing and the pinned test runner
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-beta-windows
+          run-id: 50580597501
+          path: beta
+          github-token: ${{ github.token }}
+      - name: Verify the executable and the pinned test suite
         shell: pwsh
         run: |
-          if ((git -C source rev-parse HEAD) -ne "e0d9b4388e3337feeebee58c4e4967362a6ad6b7") { throw 'Wrong tests' }
-          git -C source apply --reverse --check ../staging/.github/cft-job.patch
-          if ($LASTEXITCODE -ne 0) { throw 'Missing Chrome window selection in the pinned helper' }
-          curl.exe --proto '=https' --proto-redir '=https' -fsSL --retry 3 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip' -o chrome.zip
-          if ($LASTEXITCODE -ne 0) { throw 'Chrome download failed' }
-          if ((Get-FileHash chrome.zip -Algorithm SHA256).Hash -ne '15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31') { throw 'Wrong archive' }
-          tar.exe -xf chrome.zip
-          if ($LASTEXITCODE -ne 0) { throw 'Chrome extraction failed' }
-          if ((Get-FileHash chrome-win64/chrome.exe -Algorithm SHA256).Hash -ne $env:CFT_BINARY_SHA) { throw 'Wrong executable' }
+          $expected = "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
+          if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong beta' }
+          if ((git -C source rev-parse HEAD) -ne "5e5f663ae34659f1eadfbf244556e0825a8493b5") { throw 'Wrong tests' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cft159-wpt-${{ matrix.part }}
+          name: rub-wpt-${{ matrix.part }}
           path: |
             reports/*.json
             reports/*.zip
