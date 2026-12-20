@@ -241,9 +241,17 @@ impl SystemFontService {
         descriptor_to_match: Option<&FontDescriptor>,
         family: &SingleFontFamily,
     ) -> Vec<FontTemplateRef> {
-        // TODO(Issue #188): look up localized font family names if canonical name not found
-        // look up canonical name
         let family_name = self.family_name_for_single_font_family(family);
+        // For instance, Malgun Gothic is indexed as 맑은 고딕 on ko-KR.
+        // The proxy already caches both hits and misses per descriptor.
+        #[cfg(target_os = "windows")]
+        let family_name = if self.local_families.families.contains_key(&family_name) {
+            family_name
+        } else if let Some(indexed) = crate::platform::font_list::indexed_family_name(&family_name) {
+            indexed
+        } else {
+            return Vec::new();
+        };
         // Common legacy web aliases on Linux. Respect an actual installed
         // family first. Missing aliases fall through to the next CSS family.
         #[cfg(target_os = "linux")]

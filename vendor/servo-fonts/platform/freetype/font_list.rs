@@ -185,6 +185,16 @@ pub fn fallback_font_families(options: FallbackFontSelectionOptions) -> Vec<&'st
 
     if let Some(block) = options.character.block() {
         match block {
+            UnicodeBlock::HangulJamo |
+            UnicodeBlock::HangulJamoExtendedA |
+            UnicodeBlock::HangulJamoExtendedB |
+            UnicodeBlock::HangulSyllables |
+            UnicodeBlock::HangulCompatibilityJamo => {
+                families.extend([
+                    "NanumGothic", "NanumBarunGothic", "Malgun Gothic",
+                    "UnDotum", "Noto Serif CJK KR", "Noto Serif KR",
+                ]);
+            },
             // In Japanese typography, it is not common to use different fonts
             // for Kanji(Han), Hiragana, and Katakana within the same document.
             // We uniformly fallback to Japanese fonts when the document language is Japanese.

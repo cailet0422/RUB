@@ -28,6 +28,19 @@ where
     }
 }
 
+/// The family list contains one display name per family, selected using
+/// GetUserDefaultLocaleName. DirectWrite's FindFamilyName accepts every
+/// localized name, including English on a Korean installation and vice versa.
+/// Return the name used by the index so aliases share one set of templates.
+pub(crate) fn indexed_family_name(name: &str) -> Option<LowercaseFontFamilyName> {
+    // FindFamilyName takes a NUL-terminated string.
+    if name.is_empty() || name.contains('\0') {
+        return None;
+    }
+    let family = FontCollection::system().font_family_by_name(name).ok()??;
+    Some(family.family_name().ok()?.into())
+}
+
 pub(crate) fn for_each_variation<F>(family_name: &str, mut callback: F)
 where
     F: FnMut(FontTemplate),
@@ -129,7 +142,10 @@ pub fn fallback_font_families(options: FallbackFontSelectionOptions) -> Vec<&'st
                     UnicodeBlock::HangulSyllables |
                     UnicodeBlock::HangulJamoExtendedB |
                     UnicodeBlock::HangulCompatibilityJamo => {
-                        families.push("Malgun Gothic");
+                        families.extend([
+                            "Malgun Gothic", "Gulim", "Dotum", "Batang",
+                            "Noto Sans KR", "Noto Sans CJK KR", "NanumGothic",
+                        ]);
                     },
 
                     UnicodeBlock::Ethiopic |
