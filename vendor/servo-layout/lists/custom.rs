@@ -64,12 +64,6 @@ impl<'a> Resolved<'a> {
             let System::Extends(base) = current.resolved_system() else {
                 break;
             };
-            if let Some(index) = rules.iter().position(|seen| seen.name() == base) {
-                // Each member of a cycle behaves as though it extended
-                // decimal directly. Keep the path up to its first member.
-                rules.truncate(index + 1);
-                break;
-            }
             if rules.len() >= MAX_CHAIN {
                 break;
             }
@@ -77,6 +71,12 @@ impl<'a> Resolved<'a> {
                 builtin = Some(&base.0);
                 break;
             };
+            if let Some(index) = rules.iter().position(|seen| std::ptr::eq(*seen, next)) {
+                // Each member of a cycle behaves as though it extended
+                // decimal directly. Keep the path up to its first member.
+                rules.truncate(index + 1);
+                break;
+            }
             current = next;
         }
         Self { rules, builtin }

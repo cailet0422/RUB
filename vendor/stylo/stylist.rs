@@ -2444,8 +2444,8 @@ impl ExtraStyleData {
         rule: &Arc<Locked<CounterStyleRule>>,
         layer: LayerId,
     ) -> Result<(), AllocErr> {
-        let name = &rule.read_with(guard).name().0;
-        self.counter_styles.try_insert(name, rule.clone(), layer)
+        let name = rule.read_with(guard).canonical_name();
+        self.counter_styles.try_insert(&name, rule.clone(), layer)
     }
 
     /// Add the given @position-try rule.

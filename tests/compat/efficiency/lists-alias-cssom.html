@@ -4,6 +4,12 @@
 <style id="rules">
 @counter-style labels { system:extends Japanese-Informal; fallback:CJK-IDEOGRAPHIC; speak-as:spell-out; }
 </style>
+<style id="aliases">
+@counter-style Japanese-Informal { system:cyclic; symbols:"XXXX"; }
+#use::before { content:counter(x, japanese) }
+#use, #expected { font:20px monospace }
+</style>
+<span id="use"></span><span id="expected">XXXX</span>
 <script>
 "use strict";
 const rows = [];
@@ -31,5 +37,11 @@ for (const [name, canonical] of [
     probe.style.content = "counter(x, " + name + ")";
     check("generated " + name, probe.style.content, "counter(x, " + canonical + ")");
 }
+const declared = document.getElementById("aliases").sheet.cssRules[0];
+check("declaration retains legacy spelling", declared?.name, "japanese-informal");
+check("serialized rule preserves its own name",
+      declared?.cssText.startsWith("@counter-style japanese-informal {"), true);
+check("canonical reference finds legacy declaration",
+      document.getElementById("use").offsetWidth, document.getElementById("expected").offsetWidth);
 parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
 </script>

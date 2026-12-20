@@ -203,6 +203,25 @@ fn parse_counter_style_name(input: &mut Parser) -> Result<CustomIdent, ParseErro
 
 /// This allows the reserved counter style names "decimal" and "disc".
 fn counter_style_name_from_ident<'i>(ident: &CowRcStr<'i>) -> Result<CustomIdent, ParseError> {
+    let name = declared_name(ident)?;
+    Ok(CustomIdent(canonical_name(name.0)))
+}
+
+// A declaration's own CSSOM name retains its spelling after case
+// folding. References use the canonical name, including inside other
+// counter-style descriptors and in the cascading style map.
+fn canonical_name(name: Atom) -> Atom {
+    match name {
+        atom!("japanese-informal") => Atom::from("japanese"),
+        atom!("korean-hangul-formal") => Atom::from("korean-hangul"),
+        atom!("korean-hanja-informal") => Atom::from("korean-hanja"),
+        atom!("simp-chinese-informal") => Atom::from("simp-chinese"),
+        atom!("trad-chinese-informal") | atom!("cjk-ideographic") => Atom::from("trad-chinese"),
+        _ => name,
+    }
+}
+
+fn declared_name(ident: &CowRcStr<'_>) -> Result<CustomIdent, ParseError> {
     macro_rules! predefined {
         ($($name: tt,)+) => {{
             ascii_case_insensitive_phf_map! {
@@ -213,20 +232,10 @@ fn counter_style_name_from_ident<'i>(ident: &CowRcStr<'i>) -> Result<CustomIdent
                 }
             }
 
-            // Keep the static-atom path for common styles. East Asian
-            // aliases serialize as their canonical name. The canonical
-            // spellings need dynamic atoms in some embedders.
+            // Keep the static-atom path for common styles. Some newer
+            // predefined spellings require dynamic atoms.
             if let Some(lower_case) = predefined::get(&ident) {
-                return Ok(CustomIdent(match *lower_case {
-                    atom!("japanese-informal") => Atom::from("japanese"),
-                    atom!("korean-hangul-formal") => Atom::from("korean-hangul"),
-                    atom!("korean-hanja-informal") => Atom::from("korean-hanja"),
-                    atom!("simp-chinese-informal") => Atom::from("simp-chinese"),
-                    atom!("trad-chinese-informal") | atom!("cjk-ideographic") => {
-                        Atom::from("trad-chinese")
-                    },
-                    _ => lower_case.clone(),
-                }));
+                return Ok(CustomIdent(lower_case.clone()));
             }
             let canonical = match_ignore_ascii_case! { &ident,
                 "japanese" => "japanese",
@@ -256,7 +265,7 @@ fn is_valid_name_definition(ident: &CustomIdent) -> bool {
 
 /// Parse the prelude of an @counter-style rule
 pub fn parse_counter_style_name_definition(input: &mut Parser) -> Result<CustomIdent, ParseError> {
-    parse_counter_style_name(input).and_then(|ident| {
+    declared_name(input.expect_ident()?).and_then(|ident| {
         if !is_valid_name_definition(&ident) {
             Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError))
         } else {
@@ -434,6 +443,11 @@ impl CounterStyleRule {
     /// Get the name of the counter style rule.
     pub fn name(&self) -> &CustomIdent {
         &self.name
+    }
+
+    /// Key used by the cascade, after resolving legacy aliases.
+    pub(crate) fn canonical_name(&self) -> Atom {
+        canonical_name(self.name.0.clone())
     }
 
     /// Set the name of the counter style rule. Caller must ensure that
