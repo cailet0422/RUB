@@ -304,3 +304,26 @@ suite's root. Distinct stops avoid a one-channel rounding difference
 between Chrome's interpolated backgrounds and marker images. The pair
 also checks ordinary PNG and canvas image fragments. The script exercises
 marker appearance, font-size changes and removal.
+
+## Bidirectional static positions
+
+```sh
+d=tests/compat/efficiency
+python3 -B tests/compat/wpt/run.py target/release/rub --root "$d" \
+  --suite "$d/bidi-static.txt" --json /tmp/rub-bidi.json
+```
+
+The scripts place a zero-width inline box at each boundary, switch its
+position to absolute with automatic insets, and compare its inline
+coordinate. They check Arabic, Hebrew, emoji, numbers, directional
+isolation, horizontal and vertical flows, adjacent boxes, line wrapping
+and DOM ranges. The visual test draws a green bar at each hypothetical
+position and compares those bars with in-flow boxes.
+
+The 152 pairs in `wpt-bidi-static-ref.txt` are also in the pinned XHTML
+suite. They use absolute positioning with automatic insets on both sides
+of the parent's inline axis, split evenly between LTR and RTL parents.
+Use the WPT checkout or XHTML fixture database as `--root`, with
+`--batch-size 96 --continue-on-error`. These include orthogonal cases
+that also fail in other engines. Check each pair against its WPT
+reference before comparing browser totals.

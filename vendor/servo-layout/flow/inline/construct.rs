@@ -23,7 +23,7 @@ use unicode_categories::UnicodeCategories;
 use super::text_run::TextRun;
 use super::{
     InlineBox, InlineBoxIdentifier, InlineBoxes, InlineFormattingContext, InlineItem,
-    SharedInlineStyles,
+    SharedInlineStyles, StaticPosition,
 };
 use crate::cell::ArcRefCell;
 use crate::context::LayoutContext;
@@ -77,6 +77,9 @@ pub(crate) struct InlineFormattingContextBuilder {
 
     /// Whether or not this inline formatting context will contain floats.
     pub contains_floats: bool,
+
+    /// Only bidi paragraphs with positioned descendants need placeholder levels.
+    pub contains_positioned: bool,
 
     /// The current list of [`InlineItem`]s in this [`InlineFormattingContext`] under
     /// construction. This is stored in a flat list to make it easy to access the last
@@ -248,9 +251,13 @@ impl InlineFormattingContextBuilder {
             .unwrap_or_else(absolutely_positioned_box_creator);
 
         // We cannot just reuse the old inline item, because the `current_text_offset` may have changed.
+        self.contains_positioned = true;
         let inline_level_box = InlineItem::OutOfFlowAbsolutelyPositionedBox(
             absolutely_positioned_box,
-            self.current_text_offset,
+            StaticPosition {
+                offset: self.current_text_offset,
+                bidi_level: None,
+            },
         );
 
         self.inline_items.push(inline_level_box.clone());

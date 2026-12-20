@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Static positions in mixed-direction inline formatting contexts</title>
+<style>
+#container {
+    position:relative;
+    width:360px;
+    height:360px;
+    white-space:nowrap;
+    font:20px/24px monospace;
+}
+i { display:inline-block; width:0; height:0 }
+</style>
+<div id="container"></div>
+<script>
+"use strict";
+const box = document.getElementById("container");
+const rows = [];
+function check(name, ok, detail) {
+    rows.push([name, ok ? 0 : 1, ok ? "" : detail]);
+}
+function compare(left, right, nested) {
+    const marker = document.createElement("i");
+    const host = nested ? document.createElement("bdi") : box;
+    if (nested) {
+        host.dir = box.dir === "ltr" ? "rtl" : "ltr";
+        box.replaceChildren("אב ", host, " 01");
+    }
+    host.replaceChildren(left, marker, right);
+    const axis = box.style.writingMode === "horizontal-tb" ? "x" : "y";
+    const before = marker.getBoundingClientRect()[axis];
+    marker.style.position = "absolute";
+    const after = marker.getBoundingClientRect()[axis];
+    const name = [box.style.writingMode, box.dir, nested ? "bdi" : "plain", left + "|" + right].join(" ");
+    check(name, Math.abs(before - after) < 0.1, before + " vs " + after);
+}
+for (const direction of ["ltr", "rtl"]) {
+    box.dir = direction;
+    for (const mode of ["horizontal-tb", "vertical-lr", "vertical-rl"]) {
+        box.style.writingMode = mode;
+        for (const text of ["AA", "00", "אב", "اب", "אב 00", "AA אב", "אב AA", "🌍א", "1 2 34"]) {
+            compare("", text, false);
+            compare(text, "", false);
+            compare(text, text, false);
+        }
+        compare("12", "", true);
+        compare("אב", "01", true);
+        compare("", "🛰️A", true);
+    }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

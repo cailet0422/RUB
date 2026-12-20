@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Out-of-flow boxes leave text wrapping and DOM offsets intact</title>
+<style>
+div { position:relative; font:20px/24px monospace; width:48px }
+i { position:absolute; width:0; height:0 }
+</style>
+<div></div>
+<script>
+"use strict";
+const box = document.querySelector("div");
+const rows = [];
+function check(name, ok, detail) {
+    rows.push([name, ok ? 0 : 1, ok ? "" : String(detail)]);
+}
+for (const direction of ["rtl", "ltr"]) {
+    box.dir = direction;
+    for (const value of ["AAAA", "אבגד", "12אב", "a🌎ב", "אב🛰️", "あいう"]) {
+        const left = document.createTextNode(value), right = document.createTextNode(value);
+        const a = document.createElement("i"), b = document.createElement("i");
+        box.replaceChildren(left, right);
+        const initial = box.offsetHeight;
+        const range = document.createRange();
+        range.selectNodeContents(right);
+        box.insertBefore(a, right);
+        box.insertBefore(b, right);
+        check(direction + " adjacent positions " + value,
+              a.getBoundingClientRect().x === b.getBoundingClientRect().x, a.offsetLeft);
+        check(direction + " wrapping " + value, initial === box.offsetHeight, box.offsetHeight);
+        check(direction + " offsets " + value,
+              range.endOffset === value.length && range.toString() === value &&
+              box.textContent === value + value, range.toString());
+        a.remove();
+        b.remove();
+        check(direction + " removal " + value, initial === box.offsetHeight, box.offsetHeight);
+    }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

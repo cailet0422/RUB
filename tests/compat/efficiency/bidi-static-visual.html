@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hypothetical inline positions at direction boundaries</title>
+<style>
+div { position:relative; width:360px; white-space:nowrap; font:20px/32px monospace }
+i { position:absolute; display:inline-block; width:0; height:0; vertical-align:top }
+i::after { content:""; position:absolute; left:-1px; top:0; width:2px; height:28px; background:green }
+</style>
+<div dir="rtl">AA<i></i></div>
+<div dir="rtl"><i></i>1234</div>
+<div dir="ltr">אב<i></i></div>
+<div dir="ltr">مرحبا 123<i></i>مرحبا 123</div>
+<div dir="rtl">אב 00<i></i>אב 00</div>
+<div dir="rtl">AA 123<i></i>אב</div>
+<div dir="ltr">AA <bdi dir="rtl">12<i></i></bdi> אב</div>
+<div dir="rtl">אב <bdi dir="ltr"><i></i>AA</bdi> 01</div>
+<div dir="ltr">אב <bdi dir="rtl">אב<i></i>01</bdi> 01</div>
+<div dir="rtl">אב <bdi dir="ltr">אב<i></i>01</bdi> 01</div>

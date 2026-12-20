@@ -266,7 +266,9 @@ impl LineItemLayout<'_, '_> {
                     LineItem::InlineStartBoxPaddingBorderMargin(_) => last_level,
                     LineItem::InlineEndBoxPaddingBorderMargin(_) => last_level,
                     LineItem::Atomic(_, atomic) => atomic.bidi_level,
-                    LineItem::AbsolutelyPositioned(..) => last_level,
+                    LineItem::AbsolutelyPositioned(_, absolute) => {
+                        absolute.bidi_level.unwrap_or(last_level)
+                    },
                     LineItem::Float(..) => {
                         // At this point the float is already positioned, so it doesn't really matter what
                         // position it's fragment has in the order of line items.
@@ -944,6 +946,8 @@ impl AtomicLineItem {
 
 pub(super) struct AbsolutelyPositionedLineItem {
     pub absolutely_positioned_box: ArcRefCell<AbsolutelyPositionedBox>,
+    /// Level of the hypothetical inline box, if the paragraph requires bidi.
+    pub bidi_level: Option<Level>,
     /// Whether the line would be phantom if it were to end before the abspos.
     /// This is used when computing the static position (in the block axis) of
     /// an abspos whose original display had a block outer display type.

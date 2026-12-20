@@ -114,7 +114,7 @@ use style::properties::ComputedValues;
 use style::values::computed::BaselineShift;
 use style::values::generics::box_::BaselineShiftKeyword;
 use style::values::generics::font::LineHeight;
-use style::values::specified::box_::BaselineSource;
+use style::values::specified::box_::{BaselineSource, DisplayOutside};
 use style::values::specified::text::TextAlignKeyword;
 use style::values::specified::{AlignmentBaseline, DominantBaseline, TextAlignLast, TextJustify};
 use text_run::{TextRun, get_font_for_first_font_for_style};
@@ -270,7 +270,7 @@ pub(crate) enum InlineItem {
     TextRun(ArcRefCell<TextRun>),
     OutOfFlowAbsolutelyPositionedBox(
         ArcRefCell<AbsolutelyPositionedBox>,
-        Utf8CodeUnits, /* offset_in_text */
+        StaticPosition,
     ),
     OutOfFlowFloatBox(ArcRefCell<FloatBox>),
     Atomic(
@@ -378,10 +378,10 @@ impl InlineItem {
             },
             Self::EndInlineBox(inline_box) => WeakInlineItem::EndInlineBox(inline_box.downgrade()),
             Self::TextRun(text_run) => WeakInlineItem::TextRun(text_run.downgrade()),
-            Self::OutOfFlowAbsolutelyPositionedBox(positioned_box, offset_in_text) => {
+            Self::OutOfFlowAbsolutelyPositionedBox(positioned_box, position) => {
                 WeakInlineItem::OutOfFlowAbsolutelyPositionedBox(
                     positioned_box.downgrade(),
-                    *offset_in_text,
+                    *position,
                 )
             },
             Self::OutOfFlowFloatBox(float_box) => {
@@ -402,7 +402,7 @@ pub(crate) enum WeakInlineItem {
     TextRun(WeakRefCell<TextRun>),
     OutOfFlowAbsolutelyPositionedBox(
         WeakRefCell<AbsolutelyPositionedBox>,
-        Utf8CodeUnits, /* offset_in_text */
+        StaticPosition,
     ),
     OutOfFlowFloatBox(WeakRefCell<FloatBox>),
     Atomic(
@@ -419,10 +419,10 @@ impl WeakInlineItem {
             Self::StartInlineBox(inline_box) => InlineItem::StartInlineBox(inline_box.upgrade()?),
             Self::EndInlineBox(inline_box) => InlineItem::EndInlineBox(inline_box.upgrade()?),
             Self::TextRun(text_run) => InlineItem::TextRun(text_run.upgrade()?),
-            Self::OutOfFlowAbsolutelyPositionedBox(positioned_box, offset_in_text) => {
+            Self::OutOfFlowAbsolutelyPositionedBox(positioned_box, position) => {
                 InlineItem::OutOfFlowAbsolutelyPositionedBox(
                     positioned_box.upgrade()?,
-                    *offset_in_text,
+                    *position,
                 )
             },
             Self::OutOfFlowFloatBox(float_box) => {
@@ -2147,10 +2147,22 @@ impl InlineFormattingContext {
         // This is to prevent a double borrow.
         let text_content: String = builder.text_segments.into_iter().collect();
 
-        let bidi_levels = BidiLevels {
-            info: builder
-                .has_right_to_left_content
-                .then(|| BidiInfo::new(&text_content, Some(starting_bidi_level))),
+        let bidi_levels = if builder.has_right_to_left_content {
+            let mut positions = smallvec::SmallVec::<[&mut StaticPosition; 4]>::new();
+            if builder.contains_positioned {
+                for item in &mut builder.inline_items {
+                    if let InlineItem::OutOfFlowAbsolutelyPositionedBox(child, position) = item {
+                        let child = child.borrow();
+                        let display = child.context.style().get_box().original_display;
+                        if display.outside() == DisplayOutside::Inline {
+                            positions.push(position);
+                        }
+                    }
+                }
+            }
+            BidiLevels::resolve(&text_content, starting_bidi_level, &mut positions)
+        } else {
+            BidiLevels::default()
         };
 
         let shared_inline_styles = builder
@@ -2242,7 +2254,7 @@ impl InlineFormattingContext {
             &layout_context.font_context,
         );
 
-        let has_right_to_left_content = bidi_levels.info.as_ref().is_some_and(BidiInfo::has_rtl);
+        let has_right_to_left_content = bidi_levels.has_rtl;
         builder
             .text_content_slot
             .set(text_content)
@@ -2379,11 +2391,12 @@ impl InlineFormattingContext {
                         *bidi_level,
                     );
                 },
-                InlineItem::OutOfFlowAbsolutelyPositionedBox(positioned_box, _) => {
+                InlineItem::OutOfFlowAbsolutelyPositionedBox(positioned_box, position) => {
                     layout.push_line_item_to_unbreakable_segment(LineItem::AbsolutelyPositioned(
                         layout.current_inline_box_identifier(),
                         AbsolutelyPositionedLineItem {
                             absolutely_positioned_box: positioned_box.clone(),
+                            bidi_level: position.bidi_level,
                             preceding_line_content_would_produce_phantom_line: layout
                                 .current_line
                                 .is_phantom() &&
@@ -3540,15 +3553,75 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
     }
 }
 
-pub(crate) struct BidiLevels<'a> {
-    info: Option<BidiInfo<'a>>,
+/// The hypothetical position of an out-of-flow box in IFC text. Retain
+/// the UTF-8 offset separately from the resolved placeholder level.
+#[derive(Clone, Copy, Debug, MallocSizeOf)]
+pub(crate) struct StaticPosition {
+    offset: Utf8CodeUnits,
+    bidi_level: Option<Level>,
 }
 
-impl BidiLevels<'_> {
+#[derive(Default)]
+pub(crate) struct BidiLevels {
+    levels: Vec<Level>,
+    has_rtl: bool,
+}
+
+impl BidiLevels {
+    /// Resolve an inline static position as an object, not as a continuation
+    /// of the preceding text run. For example a number at the end of an RTL
+    /// paragraph has an even level, but the following placeholder is RTL.
+    /// <https://drafts.csswg.org/css-position-3/#staticpos-rect>
+    fn resolve(text: &str, base: Level, positions: &mut [&mut StaticPosition]) -> Self {
+        const OBJECT: &str = "\u{fffc}";
+        // Only bidi resolution sees the extra objects. Shaping, wrapping, DOM
+        // offsets and selection must continue to use the original text.
+        let mut augmented;
+        let input = if positions.is_empty() {
+            text
+        } else {
+            augmented = String::with_capacity(text.len() + positions.len() * OBJECT.len());
+            let mut start = 0;
+            for position in positions.iter() {
+                let end = usize::from(position.offset);
+                augmented.push_str(&text[start..end]);
+                augmented.push_str(OBJECT);
+                start = end;
+            }
+            augmented.push_str(&text[start..]);
+            augmented.as_str()
+        };
+        let info = BidiInfo::new(input, Some(base));
+        let has_rtl = info.has_rtl();
+        let mut levels = info.levels;
+
+        // Compact the UTF-8-indexed levels in one forward pass. Multiple
+        // adjacent placeholders may share one original byte offset.
+        let mut removed = 0;
+        let mut start = 0;
+        for position in positions {
+            let end = usize::from(position.offset);
+            if removed != 0 {
+                levels.copy_within(start + removed..end + removed, start);
+            }
+            position.bidi_level = Some(levels[end + removed]);
+            start = end;
+            removed += OBJECT.len();
+        }
+        if removed != 0 {
+            levels.copy_within(start + removed.., start);
+            levels.truncate(text.len());
+        }
+        // Drop the class and paragraph arrays before shaping.
+        Self { levels, has_rtl }
+    }
+
     fn level(&self, byte_offset_in_ifc_text: usize) -> Level {
-        self.info
-            .as_ref()
-            .map_or_else(Level::ltr, |info| info.levels[byte_offset_in_ifc_text])
+        if self.levels.is_empty() {
+            Level::ltr()
+        } else {
+            self.levels[byte_offset_in_ifc_text]
+        }
     }
 }
 
