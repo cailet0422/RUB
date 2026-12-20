@@ -25,6 +25,143 @@ use crate::dom::svg::svgsvgelement::SVGSVGElement;
 
 const MAX_STROKE_SEGMENTS: usize = 16_384;
 
+/// Circles and ellipses use constant space regardless of radius. Keep curved
+/// fill edges exact and reserve path subdivision for patterned strokes and
+/// transforms that change the stroke width in local coordinates.
+pub(super) struct Oval {
+    center: Point,
+    rx: f64,
+    ry: f64,
+    half_stroke: f64,
+    fill: bool,
+}
+
+impl Oval {
+    pub(super) fn new(
+        element: &Element,
+        style: Option<&ComputedValues>,
+        fill: bool,
+        stroke: bool,
+    ) -> Option<Self> {
+        let (rx, ry) = match &**element.local_name() {
+            "circle" => {
+                let radius = length(element, "r")??;
+                (radius, radius)
+            }
+            "ellipse" => {
+                let x = length(element, "rx")?.filter(|v| *v >= 0.);
+                let y = length(element, "ry")?.filter(|v| *v >= 0.);
+                (x.or(y)?, y.or(x)?)
+            }
+            _ => return None,
+        };
+        let center = Point::new(
+            length(element, "cx")?.unwrap_or(0.),
+            length(element, "cy")?.unwrap_or(0.),
+        );
+        if !(rx > 0. && ry > 0. && center.x.abs() + rx <= 1e8 && center.y.abs() + ry <= 1e8) {
+            return None;
+        }
+        let half_stroke = if stroke {
+            if style.is_some_and(|s| {
+                matches!(
+                    &s.get_inherited_svg().stroke_dasharray,
+                    SVGStrokeDashArray::Values(values) if !values.is_empty()
+                )
+            }) || element
+                .get_attribute_string_ref(&LocalName::from("vector-effect"))
+                .is_some_and(|v| v.value().as_ref() == "non-scaling-stroke")
+            {
+                return None;
+            }
+            stroke_style(element, style, 0.)?.width * 0.5
+        } else {
+            0.
+        };
+        Some(Self {
+            center,
+            rx,
+            ry,
+            half_stroke,
+            fill,
+        })
+    }
+
+    pub(super) fn bounds(&self) -> kurbo::Rect {
+        kurbo::Rect::new(
+            self.center.x - self.rx,
+            self.center.y - self.ry,
+            self.center.x + self.rx,
+            self.center.y + self.ry,
+        )
+    }
+
+    pub(super) fn contains(&self, point: Point) -> bool {
+        let p = point - self.center;
+        let (x, y) = (p.x.abs(), p.y.abs());
+        let tolerance = self.half_stroke + 1e-7;
+        if x > self.rx + tolerance || y > self.ry + tolerance {
+            return false;
+        }
+        if self.rx == self.ry {
+            let distance = x * x + y * y;
+            let outer = self.rx + tolerance;
+            let inner = (self.rx - tolerance).max(0.);
+            return distance <= outer * outer && (self.fill || distance >= inner * inner);
+        }
+        let normalized = (x / self.rx).hypot(y / self.ry);
+        if self.fill && normalized <= 1. {
+            return true;
+        }
+        // Scaling the unit circle cannot shorten any distance by more
+        // than the smaller radius. Reject easy misses before solving.
+        if (normalized - 1.).abs() * self.rx.min(self.ry) > tolerance {
+            return false;
+        }
+        if self.rx > self.ry {
+            ellipse_distance(x, y, self.rx, self.ry) <= tolerance
+        } else {
+            ellipse_distance(y, x, self.ry, self.rx) <= tolerance
+        }
+    }
+}
+
+/// Closest Euclidean distance to the ellipse in one quadrant (a > b).
+/// At a minimum the displacement is normal to the ellipse. Writing
+/// u = lambda + b^2 gives cos(t) = a*x/(u+a^2-b^2), sin(t) = b*y/u.
+/// Their squared sum decreases monotonically to 1 on the bracket. On
+/// the major axis the minimum may instead be at u=0 (two equal points).
+fn ellipse_distance(x: f64, y: f64, a: f64, b: f64) -> f64 {
+    let difference = (a - b) * (a + b);
+    let ax = a * x;
+    let by = b * y;
+    if y == 0. {
+        let cos = (ax / difference).min(1.);
+        return (x - a * cos).hypot(b * (1. - cos * cos).sqrt());
+    }
+    if x == 0. {
+        return (y - b).abs();
+    }
+    let mut lo = by.max(ax - difference);
+    let mut hi = ax + by;
+    if ax < difference {
+        // Keep the bracket tight even arbitrarily close to the major axis.
+        let cos = ax / difference;
+        hi = hi.min(by / ((1. - cos) * (1. + cos)).sqrt());
+    }
+    for _ in 0..52 {
+        let u = (lo + hi) * 0.5;
+        let cos = ax / (u + difference);
+        let sin = by / u;
+        if cos * cos + sin * sin > 1. {
+            lo = u;
+        } else {
+            hi = u;
+        }
+    }
+    (x - a * (ax / (hi + difference))).hypot(y - b * (by / hi))
+}
+
 pub(super) struct Outline {
     pub(super) path: BezPath,
     length: f64,
@@ -339,6 +476,9 @@ impl SVGGeometryElement {
                 resolve_style(element)
             })
             .flatten();
+        if let Some(oval) = Oval::new(element, style.as_deref(), !stroke, stroke) {
+            return oval.contains(point);
+        }
         let Some(outline) = Outline::new(self) else {
             return false;
         };

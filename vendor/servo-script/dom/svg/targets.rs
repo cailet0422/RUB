@@ -22,7 +22,7 @@ use crate::dom::element::Element;
 use crate::dom::html::htmlimageelement::HTMLImageElement;
 use crate::dom::node::Node;
 use crate::dom::svg::coordinates::{local_transform, nested_viewport, viewport};
-use crate::dom::svg::hit_test::{Outline, StrokeOutline, display_none, resolve_style};
+use crate::dom::svg::hit_test::{Outline, Oval, StrokeOutline, display_none, resolve_style};
 use crate::dom::svg::svgelement::SVGElement;
 use crate::dom::svg::svggeometryelement::{SVGGeometryElement, length};
 use crate::dom::svg::svgsvgelement::SVGSVGElement;
@@ -44,11 +44,16 @@ struct Hit {
     shape: Target,
 }
 
+enum Region {
+    Outline(Outline, bool),
+    Oval(Oval),
+}
+
 struct Target {
     inverse: Affine,
     bounds: Rect,
     bbox: bool,
-    fill: Option<(Outline, bool)>,
+    region: Option<Region>,
     stroke: Option<StrokeOutline>,
     text: Option<std::rc::Rc<super::text_metrics::Metrics>>,
 }
@@ -66,25 +71,25 @@ impl MallocSizeOf for Target {
 
 impl Target {
     fn path_elements(&self) -> usize {
-        let fill = self
-            .fill
-            .as_ref()
-            .map_or(0, |(p, _)| p.path.elements().len());
+        let fill = match &self.region {
+            Some(Region::Outline(p, _)) => p.path.elements().len(),
+            _ => 0,
+        };
         let stroke = self.stroke.as_ref().map_or(0, |p| p.path.elements().len());
         fill + stroke
     }
 
     fn contains(&self, p: Point) -> bool {
         let local = self.inverse * p;
+        if let Some(Region::Oval(oval)) = &self.region {
+            return oval.contains(local);
+        }
         if self.bounds.inflate(1e-7, 1e-7).contains(local)
             && (self.bbox
                 || self.text.as_ref().is_some_and(|metrics| {
                     metrics.cells.iter().any(|cell| cell.bounds.contains(local))
                 })
-                || self
-                    .fill
-                    .as_ref()
-                    .is_some_and(|(outline, evenodd)| outline.in_fill(*evenodd, local)))
+                || matches!(&self.region, Some(Region::Outline(path,evenodd)) if path.in_fill(*evenodd,local)))
         {
             return true;
         }
@@ -174,65 +179,72 @@ impl Builder {
         }
 
         let mut text = None;
-        let mut fill = None;
+        let mut region = None;
         let mut stroke = None;
         let mut bbox = policy.bbox;
-        let bounds = if let Some(geometry) = geometry {
-            let key = if tag == "path" { "d" } else { "points" };
-            if matches!(tag, "path" | "polygon" | "polyline")
-                && let Some(attr) =
-                    element.get_attribute_string_ref(&html5ever::LocalName::from(key))
-            {
-                self.bytes = self.bytes.saturating_sub(attr.value().as_ref().len());
-                if self.bytes == 0 {
+        let bounds =
+            if let Some(oval) = Oval::new(element, Some(&style), policy.fill, policy.stroke) {
+                let bounds = oval.bounds();
+                if policy.fill || policy.stroke {
+                    region = Some(Region::Oval(oval));
+                }
+                bounds
+            } else if let Some(geometry) = geometry {
+                let key = if tag == "path" { "d" } else { "points" };
+                if matches!(tag, "path" | "polygon" | "polyline")
+                    && let Some(attr) =
+                        element.get_attribute_string_ref(&html5ever::LocalName::from(key))
+                {
+                    self.bytes = self.bytes.saturating_sub(attr.value().as_ref().len());
+                    if self.bytes == 0 {
+                        return None;
+                    }
+                }
+                let outline = Outline::new(geometry)?;
+                let bounds = outline.path.bounding_box();
+                if policy.stroke {
+                    stroke = outline.stroke_outline(element, Some(&style));
+                }
+                if policy.fill && tag != "line" {
+                    region = Some(Region::Outline(
+                        outline,
+                        style.get_inherited_svg().fill_rule == FillRule::Evenodd,
+                    ));
+                }
+                bounds
+            } else if tag == "text" {
+                let label =
+                    element.downcast::<super::svgtextcontentelement::SVGTextContentElement>()?;
+                let metrics = label.metrics_after_layout();
+                self.segments = self.segments.saturating_sub(metrics.count);
+                let bounds = metrics.bounds()?;
+                if policy.fill || policy.stroke {
+                    text = Some(metrics);
+                }
+                bounds
+            } else if matches!(tag, "image" | "foreignObject") {
+                bbox |= policy.fill || policy.stroke;
+                let x = length(element, "x")?.unwrap_or(0.);
+                let y = length(element, "y")?.unwrap_or(0.);
+                let width = length(element, "width")??;
+                let height = length(element, "height")??;
+                if width <= 0. || height <= 0. {
                     return None;
                 }
-            }
-            let outline = Outline::new(geometry)?;
-            let bounds = outline.path.bounding_box();
-            if policy.stroke {
-                stroke = outline.stroke_outline(element, Some(&style));
-            }
-            if policy.fill && tag != "line" {
-                fill = Some((
-                    outline,
-                    style.get_inherited_svg().fill_rule == FillRule::Evenodd,
-                ));
-            }
-            bounds
-        } else if tag == "text" {
-            let label =
-                element.downcast::<super::svgtextcontentelement::SVGTextContentElement>()?;
-            let metrics = label.metrics_after_layout();
-            self.segments = self.segments.saturating_sub(metrics.count);
-            let bounds = metrics.bounds()?;
-            if policy.fill || policy.stroke {
-                text = Some(metrics);
-            }
-            bounds
-        } else if matches!(tag, "image" | "foreignObject") {
-            bbox |= policy.fill || policy.stroke;
-            let x = length(element, "x")?.unwrap_or(0.);
-            let y = length(element, "y")?.unwrap_or(0.);
-            let width = length(element, "width")??;
-            let height = length(element, "height")??;
-            if width <= 0. || height <= 0. {
-                return None;
-            }
-            Rect::new(x, y, x + width, y + height)
-        } else {
-            self.children(node, matrix, depth + 1)?
-        };
+                Rect::new(x, y, x + width, y + height)
+            } else {
+                self.children(node, matrix, depth + 1)?
+            };
         if !bounds.is_finite() {
             return None;
         }
-        if bbox || fill.is_some() || stroke.is_some() || text.is_some() {
+        if bbox || region.is_some() || stroke.is_some() || text.is_some() {
             let shape = Target {
                 inverse,
                 bounds,
                 bbox,
                 text,
-                fill,
+                region,
                 stroke,
             };
             self.segments = self.segments.saturating_sub(shape.path_elements());

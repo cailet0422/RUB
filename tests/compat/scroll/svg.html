@@ -57,6 +57,25 @@ function run() {
   stroke("dot",[[27,0,true],[33,0,true],[35,0,false],[0,-30,true]]);
   fill("oval",[[60,80,true],[60,100,true],[80,90,true],[88,96,false]]);
   stroke("oval",[[60,80,false],[89,80,true],[90,84,true],[60,104,true],[60,106,false]]);
+  // Walk along the Euclidean unit normal. Scaling both radii by the
+  // stroke width gives the wrong answer between the principal axes.
+  for(const [rx,ry] of [[30,20],[20,30]]) {
+    const ellipse=byId("oval");
+    ellipse.setAttribute("rx",rx);
+    ellipse.setAttribute("ry",ry);
+    for(const angle of [0.6,1.23,2.4,3.7,5.5]) {
+      const x=Math.cos(angle),y=Math.sin(angle);
+      const norm=Math.hypot(x/rx,y/ry);
+      for(const d of [-5.3,-4.7,4.7,5.3]) {
+        const point={x:60+rx*x+d*x/(norm*rx),y:80+ry*y+d*y/(norm*ry)};
+        const key="oval."+rx+"."+angle+"."+d;
+        check(key+".fill",ellipse.isPointInFill(point),d<0);
+        check(key+".stroke",ellipse.isPointInStroke(point),Math.abs(d)<5);
+      }
+    }
+  }
+  byId("oval").setAttribute("rx",30);
+  byId("oval").setAttribute("ry",20);
   fill("round",[[6,22,false],[7,23,false],[15,31,true],[30,22,true],[96,70,true]]);
   fill("ring",[[40,30,true],[60,50,false],[90,53,true],[110,60,true],[29,35,false]]);
   byId("ring").style.fillRule="nonzero";
