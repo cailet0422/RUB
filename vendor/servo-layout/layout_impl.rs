@@ -481,6 +481,23 @@ impl Layout for LayoutThread {
     }
 
     #[servo_tracing::instrument(skip_all)]
+    fn query_range_areas(&self, nodes: &[layout_api::RangeArea]) -> CSSPixelRectVec {
+        with_layout_state(|| {
+            let tree = self.stacking_context_tree.borrow();
+            let Some(tree) = tree.as_ref() else {
+                return Vec::new();
+            };
+            let selected = nodes.iter().map(|item| {
+                // SAFETY: Script roots the entire selection for the duration
+                // of this synchronous query, just like query_box_areas above.
+                let node = unsafe { ServoLayoutNode::new(&item.node) };
+                (node, item.start, item.end)
+            });
+            crate::query::range::client_rects(self, tree, selected)
+        })
+    }
+
+    #[servo_tracing::instrument(skip_all)]
     fn query_client_rect(&self, node: TrustedNodeAddress) -> Rect<i32, CSSPixel> {
         with_layout_state(|| {
             let node = unsafe { ServoLayoutNode::new(&node) };

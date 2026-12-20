@@ -3407,6 +3407,37 @@ impl Window {
         result
     }
 
+    /// Resolve all selected boxes and text fragments against one layout.
+    pub(crate) fn range_areas_query(
+        &self,
+        cx: &mut JSContext,
+        nodes: &[DomRoot<Node>],
+        start: (&Node, u32),
+        end: (&Node, u32),
+    ) -> CSSPixelRectVec {
+        let document = self.Document();
+        for node in nodes {
+            document.auto_visibility().expose_for_query(node, cx.no_gc());
+        }
+        self.layout_reflow(cx, QueryMsg::BoxAreas);
+        let areas: Vec<_> = nodes
+            .iter()
+            .map(|node| layout_api::RangeArea {
+                node: node.to_trusted_node_address(),
+                start: (&**node == start.0).then_some(start.1),
+                end: (&**node == end.0).then_some(end.1),
+            })
+            .collect();
+        let result = self.layout.borrow().query_range_areas(&areas);
+        if result.is_empty() && nodes.iter().any(|node| {
+            document.auto_visibility().materialize_missing_box(node, cx.no_gc())
+        }) {
+            self.layout_reflow(cx, QueryMsg::BoxAreas);
+            return self.layout.borrow().query_range_areas(&areas);
+        }
+        result
+    }
+
     pub(crate) fn client_rect_query(&self, cx: &mut JSContext, node: &Node) -> Rect<i32, CSSPixel> {
         node.owner_doc_unrooted(cx.no_gc()).auto_visibility().expose_for_query(node, cx.no_gc());
         self.layout_reflow(cx, QueryMsg::ClientRectQuery);

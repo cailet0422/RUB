@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -60,12 +60,12 @@ def inspect(browser, messages, args):
         y, x = divmod(offset // 3, image.width)
         return x, y
 
-    path, data = messages.get(timeout=100 if args.smooth or args.measure else 60 if args.lookup else 30)
+    path, data = messages.get(timeout=100 if args.smooth or args.measure or args.range else 60 if args.lookup else 30)
     if any(getattr(args, mode) for mode in DIRECT_MODES):
         if path != "/results" or not isinstance(data, list) or not data:
             raise RuntimeError(data)
-        if args.lookup or args.measure:
-            for row in data:
+        for row in data:
+            if "iterations" in row and "ms" in row:
                 print(f"{row['id']:18} {row['iterations']:5} iterations  {row['ms']:.3f} ms")
         return data
     if path != "/ready":
@@ -121,10 +121,14 @@ def main():
     modes.add_argument("--lookup", action="store_true", help="time offset and transform queries on sibling frames")
     modes.add_argument("--smooth", action="store_true", help="check smooth scrolling, cancellation and events")
     modes.add_argument("--history", action="store_true", help="check same-document history and scroll restoration")
+    modes.add_argument("--range-extended", action="store_true", help="also probe orthogonal inline blocks, bidi overrides and sideways text")
+    modes.add_argument("--range", action="store_true", help="check DOM range geometry and caret positions")
     modes.add_argument("--anchor", action="store_true", help="check scroll anchoring and its suppression")
     modes.add_argument("--geometry", action="store_true", help="check offset parents and CSSOM geometry")
     modes.add_argument("--measure", action="store_true", help="time anchoring and inline offset queries")
     args = parser.parse_args()
+    if args.range_extended:
+        args.range = args.extended = True
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"

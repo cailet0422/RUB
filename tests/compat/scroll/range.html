@@ -1,0 +1,163 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Range client rectangles</title>
+<style>
+  body { margin:0; font:20px/28px monospace; font-kerning:none; font-variant-ligatures:none }
+  #host { position:absolute; top:75px; left:110px; width:620px }
+  span, b { font:inherit; white-space:pre }
+  #unit { position:absolute; left:4px; top:10px }
+</style>
+<span id="unit">abcdefgh</span>
+<div id="host"></div>
+<script>
+"use strict";
+const host = document.getElementById("host");
+const unit = document.getElementById("unit").getBoundingClientRect().width / 8;
+const rows = [];
+function check(id, actual, expected) {
+  rows.push({id, actual:actual ?? null, expected, ok:actual === expected});
+}
+function near(id, actual, expected) {
+  rows.push({id, actual:actual ?? null, expected, ok:Number.isFinite(actual) && Math.abs(actual - expected) < 1});
+}
+function range(a, i, b, j) {
+  const r = document.createRange();
+  r.setStart(a, i);
+  r.setEnd(b, j);
+  return r;
+}
+function piece(node, i, j) {
+  return range(node, i, node, j).getBoundingClientRect();
+}
+function span(text, css = "") {
+  const el = document.createElement("span");
+  el.style.cssText = css;
+  el.textContent = text;
+  host.replaceChildren(el);
+  return el;
+}
+function line(name, mode, rtl = false, fixed = false, override = false) {
+  const vertical = mode !== "horizontal-tb";
+  const reversed = rtl !== (mode === "sideways-lr");
+  const content = rtl && !override ? "אאאאאאאא" : "abcdefgh";
+  const width = fixed ? span(content).getBoundingClientRect().width : 0;
+  const box = fixed ? "display:block;inline-size:" + width + "px" : "display:inline-block";
+  const el = span(content, box + ";text-orientation:sideways;writing-mode:" + mode +
+    (rtl ? ";direction:rtl" : "") + (override ? ";unicode-bidi:bidi-override" : ""));
+  const bounds = el.getBoundingClientRect();
+  const origin = vertical ? bounds.top : bounds.left;
+  const extent = vertical ? bounds.height : bounds.width;
+  check(name + ".base", extent > 0, true);
+  const text = el.firstChild;
+  const middle = piece(text, 2, 5);
+  near(name + ".start", vertical ? middle.top : middle.left, origin + extent * (reversed ? 3 : 2) / 8);
+  near(name + ".advance", vertical ? middle.height : middle.width, extent * 3 / 8);
+  check(name + ".thickness", (vertical ? middle.width : middle.height) > 0, true);
+  const caret = piece(text, 3, 3);
+  near(name + ".caret", vertical ? caret.top : caret.left, origin + extent * (reversed ? 5 : 3) / 8);
+  near(name + ".empty", vertical ? caret.height : caret.width, 0);
+}
+function cluster(name, text, split) {
+  const node = span(text).firstChild;
+  const full = piece(node, 1, 3);
+  check(name + ".base", full.width > 0, true);
+  for (const [a, b] of [[1, split],[split, 3]]) {
+    const partial = piece(node, a, b);
+    near(name + ".left." + a, partial.left, full.left);
+    near(name + ".width." + a, partial.width, full.width);
+  }
+}
+// A range ending at an ancestor must stop before the first unrelated
+// sibling. Report timing but base the result only on the selected area.
+function measure(tail) {
+  host.innerHTML = '<span>abcd</span>' + '<span>xyz</span>'.repeat(tail);
+  const r = range(host.firstChild.firstChild, 1, host, 1);
+  const expected = 3 * unit;
+  const iterations = 20;
+  r.getBoundingClientRect();
+  const before = performance.now();
+  let total = 0;
+  for (let i = 0; i < iterations; i++) total += r.getBoundingClientRect().width;
+  const ms = performance.now() - before;
+  const actual = total / iterations;
+  rows.push({id:"range.tail." + tail, iterations, ms, actual, expected,
+             ok:Math.abs(actual - expected) < 1});
+}
+function run() {
+  line("horizontal", "horizontal-tb");
+  line("hebrew", "horizontal-tb", true);
+  line("fixed.horizontal", "horizontal-tb", false, true);
+  line("fixed.hebrew", "horizontal-tb", true, true);
+  line("fixed.vertical.rl", "vertical-rl", false, true);
+  line("fixed.vertical.lr", "vertical-lr", false, true);
+  line("fixed.vertical.hebrew", "vertical-rl", true, true);
+  if (location.hash === "#extended") {
+    line("rtl", "horizontal-tb", true, false, true);
+    line("vertical.rl", "vertical-rl");
+    line("vertical.lr", "vertical-lr");
+    line("vertical.rtl", "vertical-rl", true, false, true);
+    line("sideways.lr", "sideways-lr");
+    line("fixed.rtl", "horizontal-tb", true, true, true);
+    line("fixed.vertical.rtl", "vertical-rl", true, true, true);
+    line("fixed.sideways.lr", "sideways-lr", false, true);
+  }
+  cluster("surrogate", "A\uD83D\uDE00Z", 2);
+  cluster("combining", "Ae\u0301Z", 2);
+
+  const spaces = span("a    b", "white-space:normal");
+  const b = piece(spaces.firstChild, 5, 6);
+  near("spaces.start", b.left, spaces.getBoundingClientRect().left + 2 * unit);
+  near("spaces.width", b.width, unit);
+  const upper = span("aßz", "text-transform:uppercase");
+  near("uppercase.following", piece(upper.firstChild, 2, 3).left,
+       upper.getBoundingClientRect().left + 3 * unit);
+  near("uppercase.expanded", piece(upper.firstChild, 1, 2).width, 2 * unit);
+
+  const wrapped = span("abcdefgh", "display:block;white-space:pre-wrap;word-break:break-all;width:4.1ch");
+  const lines = range(wrapped.firstChild, 1, wrapped.firstChild, 7).getClientRects();
+  check("wrapped.count", lines.length, 2);
+  near("wrapped.first", lines[0]?.width, 3 * unit);
+  near("wrapped.last", lines[1]?.width, 3 * unit);
+  near("wrapped.line-height", lines[1]?.top - lines[0]?.top, 28);
+
+  host.innerHTML = '<span>ab</span><b><span>cd</span></b><span>ef</span>';
+  const first = host.firstChild.firstChild;
+  const mid = host.children[1];
+  const last = host.lastChild.firstChild;
+  const elements = document.createRange();
+  elements.selectNode(mid);
+  check("nested.count", elements.getClientRects().length, 2);
+  near("nested.width", elements.getBoundingClientRect().width, 2 * unit);
+  const crossing = range(first, 1, last, 1);
+  check("cross.count", crossing.getClientRects().length, 4);
+  near("cross.width", crossing.getBoundingClientRect().width, 4 * unit);
+  near("end.ancestor", range(first, 1, host, 2).getBoundingClientRect().width, 3 * unit);
+  near("start.ancestor", range(host, 1, last, 1).getBoundingClientRect().width, 3 * unit);
+  check("element.caret", range(host, 1, host, 1).getClientRects().length, 0);
+  host.replaceChildren();
+  const detached = range(first, 0, first, 1);
+  check("detached.count", detached.getClientRects().length, 0);
+  check("detached.width", detached.getBoundingClientRect().width, 0);
+
+  const transformed = span("abcdef", "display:inline-block;transform:translate(21px,31px) scale(1.5)");
+  const matrix = piece(transformed.firstChild, 2, 5);
+  near("transform.left", matrix.left, transformed.getBoundingClientRect().left + 3 * unit);
+  near("transform.width", matrix.width, 4.5 * unit);
+
+  const scroll = span("abcdefghijklmnopqrstuvwxyz", "display:block;overflow:auto;width:100px;height:60px");
+  scroll.scrollLeft = 80;
+  near("scroll.left", piece(scroll.firstChild, 12, 15).left,
+       scroll.getBoundingClientRect().left + 12 * unit - scroll.scrollLeft);
+  const shadow = document.createElement("div");
+  host.replaceChildren(shadow);
+  const root = shadow.attachShadow({mode:"open"});
+  const node = document.createTextNode("abcdef");
+  root.append(node);
+  near("shadow.width", piece(node, 2, 5).width, 3 * unit);
+  for (const tail of [0, 64, 1024]) measure(tail);
+}
+window.onload = () => {
+  try { run(); } catch (e) { check("exception", String(e), "none"); }
+  fetch("/results", {method:"POST", body:JSON.stringify(rows)});
+};
+</script>

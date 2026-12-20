@@ -385,6 +385,8 @@ pub trait Layout {
         exclude_transform_and_inline: bool,
     ) -> Option<Rect<Au, CSSPixel>>;
     fn query_box_areas(&self, node: TrustedNodeAddress, area: BoxAreaType) -> CSSPixelRectVec;
+    /// Return the border boxes and partial text rectangles in DOM range order.
+    fn query_range_areas(&self, nodes: &[RangeArea]) -> CSSPixelRectVec;
     fn query_client_rect(&self, node: TrustedNodeAddress) -> Rect<i32, CSSPixel>;
     fn query_current_css_zoom(&self, node: TrustedNodeAddress) -> f32;
     fn query_element_inner_outer_text(&self, node: TrustedNodeAddress) -> String;
@@ -500,6 +502,15 @@ pub enum BoxAreaType {
 }
 
 pub type CSSPixelRectVec = Vec<Rect<Au, CSSPixel>>;
+
+/// An element whose parent is not fully selected, or a selected text node.
+/// Boundary offsets use DOM UTF-16 code units. Missing bounds mean the
+/// corresponding edge of the text.
+pub struct RangeArea {
+    pub node: TrustedNodeAddress,
+    pub start: Option<u32>,
+    pub end: Option<u32>,
+}
 
 /// Whether or not this node is being rendered or delegates rendering according
 /// to the HTML standard.

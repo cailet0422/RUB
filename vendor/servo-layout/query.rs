@@ -64,6 +64,8 @@ use crate::layout_impl::LayoutThread;
 use crate::style_ext::ComputedValuesExt;
 use crate::taffy::SpecificTaffyGridInfo;
 
+pub(crate) mod range;
+
 /// Calculate the cumulative transform from the root scroll node for `fragments`.
 fn root_transform_for_fragments(
     scroll_tree: &ScrollTree,

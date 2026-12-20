@@ -96,9 +96,28 @@ python3 tests/compat/scroll/run.py target/debug/rub --geometry --json /tmp/rub-g
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --geometry --json /tmp/chromium-geometry.json
 ```
 
+`--range` checks text selections and caret positions in horizontal, vertical,
+and right-to-left Hebrew text, partial surrogate pairs and combining
+sequences, collapsed spaces and text expansion. It checks wrapped lines,
+nested elements, transforms, scrolling and shadow trees. Three timing cases
+read a small range ending at its ancestor 20 times with 0, 64 and 1,024
+unrelated siblings. Only the selected width determines pass or fail.
+
+`--range-extended` adds orthogonal inline blocks, ASCII text with
+`unicode-bidi: bidi-override`, and `writing-mode: sideways-lr`. These
+probes depend on support for the corresponding layout features and report
+all mismatches. The core tests use sized vertical blocks and Hebrew text
+to isolate range geometry from these layout dependencies.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --range --json /tmp/rub-range.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --range --json /tmp/chromium-range.json
+```
+
 ## Same-document history
 
-`--history` clicks a real fragment link and checks the order of `popstate`,
+`--history` checks the initial fragment position at load and whether a
+handler can override it. It clicks a real fragment link and checks the order of `popstate`,
 scroll restoration and `hashchange`. It then checks manual and automatic
 restoration for duplicate URLs, replacement of a middle entry, back and
 forward jumps, pruning after a new branch and rejected cross-origin URLs.
@@ -137,7 +156,7 @@ python3 tests/compat/wpt/run.py target/debug/rub --root /path/to/wpt \
 
 The second command covers five overscroll parsing and logical-axis pages,
 32 pages for smooth scrolling, snap changes and scroll completion,
-57 scroll anchoring pages, 17 CSSOM View offset geometry pages and
-42 history and navigation pages.
+57 scroll anchoring pages, 17 CSSOM View offset geometry pages,
+42 history and navigation pages and 35 range and rectangle pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.
