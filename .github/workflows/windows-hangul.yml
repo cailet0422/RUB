@@ -1,10 +1,11 @@
-name: Check Hangul rendering in the public Windows beta
+name: Check all Windows Hangul syllables across the beta update
 on:
   push:
     branches: [release/rub-stage]
-    paths: ['.github/workflows/windows-hangul.yml', '.github/hangul.py']
+    paths: ['.github/workflows/windows-hangul.yml', '.github/all-hangul.py']
 permissions:
   contents: read
+  actions: read
 
 jobs:
   hangul:
@@ -19,17 +20,26 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 9268b634d5fd55c5fb090ecde7e8b59e2553bac0
+          ref: c3e5e1c105a8a5df0b58460e442e5cd8176d3326
           path: source
-          sparse-checkout: tests
+          sparse-checkout: |
+            tests
+            docs/device
           persist-credentials: false
-      - name: Verify the public executable before running it
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-beta-windows
+          run-id: 50587920278
+          path: source/beta
+          github-token: ${{ github.token }}
+      - name: Verify both binaries before launching them
         shell: pwsh
         run: |
-          Copy-Item .github/hangul.py source/tests/compat/hangul.py
-          New-Item -ItemType Directory source/beta | Out-Null
-          Invoke-WebRequest -Uri 'https://github.com/cailet0422/RUB/releases/download/v0.5.0-beta.1/rub-beta.exe' -OutFile source/beta/rub-beta.exe
-          if ((Get-FileHash source/beta/rub-beta.exe -Algorithm SHA256).Hash -ne 'e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372') { throw 'Unexpected beta binary' }
+          if ((Get-FileHash source/beta/rub-beta.exe -Algorithm SHA256).Hash -ne 'bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d') { throw 'Unexpected new executable' }
+          if ((git -C source rev-parse HEAD) -ne 'c3e5e1c105a8a5df0b58460e442e5cd8176d3326') { throw 'Unexpected test page' }
+          New-Item -ItemType Directory source/previous | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/cailet0422/RUB/releases/download/v0.5.0-beta.1/rub-beta.exe' -OutFile source/previous/rub-beta.exe
+          if ((Get-FileHash source/previous/rub-beta.exe -Algorithm SHA256).Hash -ne 'e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372') { throw 'Unexpected previous executable' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -50,6 +60,8 @@ jobs:
         run: |
           Get-Culture
           python -B tests/compat/hangul.py beta/rub-beta.exe --out screens/en-US.png
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected glyphs with default culture' }
+          python -B ../.github/all-hangul.py beta/rub-beta.exe screens/en-US-full
       - name: Capture a Korean user locale on the same desktop
         shell: pwsh
         working-directory: source
@@ -60,6 +72,12 @@ jobs:
             Set-Culture -Culture ko-KR
             python -c "import ctypes as c; b=c.create_unicode_buffer(85); assert c.windll.kernel32.GetUserDefaultLocaleName(b,85); print('DirectWrite user locale',b.value); assert b.value=='ko-KR'"
             if ($LASTEXITCODE -ne 0) { throw 'Failed to switch user locale' }
+            python -B ../.github/all-hangul.py previous/rub-beta.exe screens/previous-full --baseline
+            if ($LASTEXITCODE -ne 0) { throw 'Previous behavior changed' }
+            python -B ../.github/all-hangul.py beta/rub-beta.exe screens/ko-KR-full
+            if ($LASTEXITCODE -ne 0) { throw 'The new beta did not draw all modern Hangul syllables' }
+            python -B tests/compat/hangul.py beta/rub-beta.exe --encoding EUC-KR --out screens/ko-KR-legacy.png
+            if ($LASTEXITCODE -ne 0) { throw 'Legacy strings failed' }
             python -B tests/compat/hangul.py beta/rub-beta.exe --out screens/ko-KR.png
             if ($LASTEXITCODE -ne 0) { throw 'Hangul failed with a ko-KR user locale' }
           } finally {
@@ -68,7 +86,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rub-hangul
-          path: source/screens/*.png
+          name: rub-hangul-update
+          path: source/screens/*
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 7
