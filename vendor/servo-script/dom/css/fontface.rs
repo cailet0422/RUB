@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
 
 use cssparser::Parser;
@@ -163,47 +164,52 @@ fn parse_font_face_descriptors(
     }
 }
 
+/// CSS serializations are Rust strings. A DOMString field would register
+/// a long-lived script root for every descriptor of every stylesheet face.
+/// Keep default values borrowed and materialize DOM strings at the API.
 #[derive(Clone, MallocSizeOf)]
 pub(crate) struct FontFaceDescriptors {
-    ascent_override: DOMString,
-    descent_override: DOMString,
-    display: DOMString,
-    feature_settings: DOMString,
-    line_gap_override: DOMString,
-    style: DOMString,
-    unicode_range: DOMString,
-    variation_settings: DOMString,
-    weight: DOMString,
-    width: DOMString,
+    ascent_override: Cow<'static, str>,
+    descent_override: Cow<'static, str>,
+    display: Cow<'static, str>,
+    feature_settings: Cow<'static, str>,
+    line_gap_override: Cow<'static, str>,
+    style: Cow<'static, str>,
+    unicode_range: Cow<'static, str>,
+    variation_settings: Cow<'static, str>,
+    weight: Cow<'static, str>,
+    width: Cow<'static, str>,
 }
 
 impl From<&FontFaceInputDescriptors> for FontFaceDescriptors {
     fn from(descriptors: &FontFaceInputDescriptors) -> Self {
         Self {
-            ascent_override: descriptors.ascentOverride.clone(),
-            descent_override: descriptors.descentOverride.clone(),
-            display: descriptors.display.clone(),
-            feature_settings: descriptors.featureSettings.clone(),
-            line_gap_override: descriptors.lineGapOverride.clone(),
-            style: descriptors.style.clone(),
-            unicode_range: descriptors.unicodeRange.clone(),
-            variation_settings: descriptors.variationSettings.clone(),
-            weight: descriptors.weight.clone(),
+            ascent_override: descriptors.ascentOverride.to_string().into(),
+            descent_override: descriptors.descentOverride.to_string().into(),
+            display: descriptors.display.to_string().into(),
+            feature_settings: descriptors.featureSettings.to_string().into(),
+            line_gap_override: descriptors.lineGapOverride.to_string().into(),
+            style: descriptors.style.to_string().into(),
+            unicode_range: descriptors.unicodeRange.to_string().into(),
+            variation_settings: descriptors.variationSettings.to_string().into(),
+            weight: descriptors.weight.to_string().into(),
             width: descriptors
                 .width
-                .clone()
-                .unwrap_or(descriptors.stretch.clone()),
+                .as_ref()
+                .unwrap_or(&descriptors.stretch)
+                .to_string()
+                .into(),
         }
     }
 }
 
 /// Converts the descriptors of a `@font-face` rule (as defined by stylo) to
-/// the the IDL `FontFaceDescriptors` dictionary used by the JS interface.
+/// the IDL `FontFaceDescriptors` dictionary used by the JS interface.
 fn serialize_parsed_descriptors(descriptors: &Descriptors) -> FontFaceDescriptors {
     // A CSS rule need not spell out every descriptor. Expose its defaults
     // and retain them for load() if the FontFace is later disconnected.
-    fn descriptor<T: ToCss>(value: &Option<T>, default: &str) -> DOMString {
-        value.as_ref().map_or_else(|| default.into(), |v| v.to_css_string().into())
+    fn descriptor<T: ToCss>(value: &Option<T>, default: &'static str) -> Cow<'static, str> {
+        value.as_ref().map_or(Cow::Borrowed(default), |v| Cow::Owned(v.to_css_string()))
     }
 
     FontFaceDescriptors {
@@ -260,16 +266,16 @@ impl FontFace {
                 family_name: DomRefCell::default(),
                 urls: Default::default(),
                 descriptors: DomRefCell::new(FontFaceDescriptors {
-                    ascent_override: DOMString::new(),
-                    descent_override: DOMString::new(),
-                    display: DOMString::new(),
-                    feature_settings: DOMString::new(),
-                    line_gap_override: DOMString::new(),
-                    style: DOMString::new(),
-                    unicode_range: DOMString::new(),
-                    variation_settings: DOMString::new(),
-                    weight: DOMString::new(),
-                    width: DOMString::new(),
+                    ascent_override: Cow::Borrowed(""),
+                    descent_override: Cow::Borrowed(""),
+                    display: Cow::Borrowed(""),
+                    feature_settings: Cow::Borrowed(""),
+                    line_gap_override: Cow::Borrowed(""),
+                    style: Cow::Borrowed(""),
+                    unicode_range: Cow::Borrowed(""),
+                    variation_settings: Cow::Borrowed(""),
+                    weight: Cow::Borrowed(""),
+                    width: Cow::Borrowed(""),
                 }),
                 status: Cell::new(FontFaceLoadStatus::Error),
                 template: RefCell::default(),
@@ -559,121 +565,121 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-style>
     fn Style(&self) -> DOMString {
-        self.descriptors.borrow().style.clone()
+        self.descriptors.borrow().style.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-style>
     fn SetStyle(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.style = value;
+        new_descriptors.style = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-weight>
     fn Weight(&self) -> DOMString {
-        self.descriptors.borrow().weight.clone()
+        self.descriptors.borrow().weight.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-weight>
     fn SetWeight(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.weight = value;
+        new_descriptors.weight = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-width>
     fn Width(&self) -> DOMString {
-        self.descriptors.borrow().width.clone()
+        self.descriptors.borrow().width.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-width>
     fn SetWidth(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.width = value;
+        new_descriptors.width = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-unicoderange>
     fn UnicodeRange(&self) -> DOMString {
-        self.descriptors.borrow().unicode_range.clone()
+        self.descriptors.borrow().unicode_range.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-unicoderange>
     fn SetUnicodeRange(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.unicode_range = value;
+        new_descriptors.unicode_range = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-featuresettings>
     fn FeatureSettings(&self) -> DOMString {
-        self.descriptors.borrow().feature_settings.clone()
+        self.descriptors.borrow().feature_settings.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-featuresettings>
     fn SetFeatureSettings(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.feature_settings = value;
+        new_descriptors.feature_settings = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-variationsettings>
     fn VariationSettings(&self) -> DOMString {
-        self.descriptors.borrow().variation_settings.clone()
+        self.descriptors.borrow().variation_settings.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-variationsettings>
     fn SetVariationSettings(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.variation_settings = value;
+        new_descriptors.variation_settings = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-display>
     fn Display(&self) -> DOMString {
-        self.descriptors.borrow().display.clone()
+        self.descriptors.borrow().display.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-display>
     fn SetDisplay(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.display = value;
+        new_descriptors.display = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-ascentoverride>
     fn AscentOverride(&self) -> DOMString {
-        self.descriptors.borrow().ascent_override.clone()
+        self.descriptors.borrow().ascent_override.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-ascentoverride>
     fn SetAscentOverride(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.ascent_override = value;
+        new_descriptors.ascent_override = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-descentoverride>
     fn DescentOverride(&self) -> DOMString {
-        self.descriptors.borrow().descent_override.clone()
+        self.descriptors.borrow().descent_override.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-descentoverride>
     fn SetDescentOverride(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.descent_override = value;
+        new_descriptors.descent_override = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-linegapoverride>
     fn LineGapOverride(&self) -> DOMString {
-        self.descriptors.borrow().line_gap_override.clone()
+        self.descriptors.borrow().line_gap_override.as_ref().into()
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontface-linegapoverride>
     fn SetLineGapOverride(&self, value: DOMString) -> ErrorResult {
         let mut new_descriptors = self.descriptors.borrow().clone();
-        new_descriptors.line_gap_override = value;
+        new_descriptors.line_gap_override = value.to_string().into();
         self.validate_and_set_descriptors(new_descriptors)
     }
 

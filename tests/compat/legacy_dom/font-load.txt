@@ -9,3 +9,4 @@ font-cycle.html
 font-table.xht
 font-face-order.html
 font-bulk.html
+font-descriptors.html

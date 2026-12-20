@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FontFace CSS serialization, descriptor mutation and rule lifetime</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+const fonts = document.fonts;
+const src = "url(data:font/woff;base64,AA==)";
+const keys = ["style", "weight", "stretch", "unicodeRange", "featureSettings",
+    "variationSettings", "display", "ascentOverride", "descentOverride", "lineGapOverride"];
+const input = {
+    style: "italic", weight: "650", stretch: "condensed", unicodeRange: "U+41-5A",
+    featureSettings: '"kern" 0', variationSettings: '"wght" 650', display: "swap",
+    ascentOverride: "75%", descentOverride: "20%", lineGapOverride: "5%"
+};
+const check = (name, ok, detail = "") => rows.push([name, ok ? 0 : 1, String(detail)]);
+try {
+    const direct = new FontFace("Retain", src, input);
+    check("valid input", direct.status === "unloaded", direct.status);
+    const constructed = keys.map(name => direct[name]);
+    const assigned = new FontFace("Updated", src);
+    for (const key of keys) assigned[key] = input[key];
+    keys.forEach((key,i) => {
+        check("setter serializes " + key, constructed[i] === assigned[key], assigned[key]);
+    });
+    const style = document.createElement("style");
+    style.textContent = '@font-face{font-family:Retain;src:' + src +
+        ';font-style:italic;font-weight:650;font-stretch:condensed;unicode-range:U+41-5A;' +
+        'font-feature-settings:"kern" 0;font-variation-settings:"wght" 650;font-display:swap;' +
+        'ascent-override:75%;descent-override:20%;line-gap-override:5%}';
+    document.head.append(style);
+    const [held] = Array.from(fonts);
+    const css = keys.map(name => held[name]);
+    keys.forEach((key,i) => {
+        check("stylesheet serializes " + key, constructed[i] === css[i], css[i]);
+    });
+    style.sheet.deleteRule(0);
+    check("stylesheet disconnected", !fonts.has(held));
+    style.sheet.insertRule("@font-face {font-family:Retain; src:" + src + ";font-style:normal}");
+    const [replacement] = Array.from(fonts);
+    check("new rule has independent face", held !== replacement && replacement.style === "normal");
+    keys.forEach((key,i) => {
+        check("retained " + key, css[i] === held[key], held[key]);
+    });
+    for (const [key, invalid] of [
+        ["style", "italic italic"], ["weight", "10000"], ["unicodeRange","U+ZZ"],
+        ["display", "invalid"], ["featureSettings", '"bad" 1'],
+        ["variationSettings", '"abcd" invalid'], ["ascentOverride","-10%"],
+        ["descentOverride", "2px"], ["lineGapOverride", "1em"], ["weight", "\uD800"]
+    ]) {
+        const old = direct[key];
+        let exception;
+        try { direct[key] = invalid; } catch (e) { exception = e.name; }
+        check("reject " + key + " " + invalid.length, exception === "SyntaxError" && direct[key] === old,
+            String(exception) + " " + direct[key]);
+    }
+    const family = '"A한🙂B"';
+    direct.family = family;
+    check("UTF-16 family after validation", direct.family === family, direct.family);
+    style.remove();
+    check("end with no selected faces", fonts.size === 0 && direct.status === "unloaded");
+} catch (error) {
+    check("setup", false, error);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>
