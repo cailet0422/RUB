@@ -221,6 +221,12 @@ pub struct FontContext {
     /// yet downloaded are also included.
     known_font_face_rules: Mutex<KnownFontFaceRules>,
 
+    // Glyph matching also runs on layout workers. Only the script thread
+    // creates DOM promises and starts a fetch with an up-to-date client.
+    pending_font_requests: AtomicBool,
+    #[ignore_malloc_size_of = "Task sender, does not retain DOM objects"]
+    request_notification: Mutex<Option<Box<dyn Fn() + Send>>>,
+
     /// A lazily-computed map of feature names from `@font-feature-value` rules.
     font_feature_value_map: RwLock<Option<FontFeatureValueMap>>,
 
@@ -311,6 +317,8 @@ impl FontContext {
             },
             currently_downloading_fonts: Default::default(),
             known_font_face_rules: Default::default(),
+            pending_font_requests: Default::default(),
+            request_notification: Default::default(),
             font_feature_value_map: Default::default(),
             number_of_loading_web_fonts: Default::default(),
         }
@@ -455,6 +463,84 @@ impl FontContext {
         font
     }
 
+    /// Register a task sender for font matches outside document reflows
+    /// (e.g. Canvas). No network or DOM work runs on the matching thread.
+    pub fn set_font_request_notification(&self, notify: Box<dyn Fn() + Send>) {
+        *self.request_notification.lock() = Some(notify);
+    }
+
+    /// Fast path for reflows with no newly selected stylesheet fonts.
+    pub fn has_pending_font_requests(&self) -> bool {
+        self.pending_font_requests.load(Ordering::Acquire)
+    }
+
+    /// Stale stylesheet entries disappear at cascade time. Never retain a
+    /// separate queue of DOM nodes or removed stylesheet rules.
+    pub fn take_stylesheet_font_requests(&self) -> Vec<ServoArc<FontFaceRuleInfo>> {
+        if !self.pending_font_requests.swap(false, Ordering::AcqRel) {
+            return vec![];
+        }
+        self.known_font_face_rules.lock().contents.values().flatten()
+            .filter(|entry| !entry.started && entry.demanded.load(Ordering::Acquire))
+            .map(|entry| entry.font_face_rule_entry.clone())
+            .collect()
+    }
+
+    /// Wait for results only for selected CSS fonts. Unused @font-face
+    /// declarations and unrelated FontFace.load() requests are independent.
+    /// Removing the rule also removes it from this set in the same reflow.
+    pub fn has_load_blocking_stylesheet_fonts(&self) -> bool {
+        self.known_font_face_rules.lock().contents.values().flatten().any(|entry| {
+            entry.started && !entry.delivered && entry.demanded.load(Ordering::Acquire)
+        })
+    }
+
+    /// Begin a still-active CSS rule exactly once, for either text shaping
+    /// or an explicit FontFace.load(). Drop all locks before local lookup,
+    /// which can complete synchronously and update this context.
+    pub fn request_stylesheet_font(
+        self: &Arc<Self>,
+        rule: &ServoArc<FontFaceRuleInfo>,
+        document: &WebFontDocumentContext,
+    ) -> bool {
+        let Some(family) = &rule.descriptors.font_family else { return false };
+        let (webview, callback) = {
+            let mut rules = self.known_font_face_rules.lock();
+            let Some(entry) = rules.contents.get_mut(&family.name.clone().into()).and_then(|entries| {
+                entries.iter_mut().find(|entry| ServoArc::ptr_eq(rule, &entry.font_face_rule_entry))
+            }) else { return false };
+            if entry.started {
+                return true;
+            }
+            entry.started = true;
+            let Some(loader) = rules.loader.clone() else { return false };
+            loader
+        };
+        self.load_single_font_face_rule(webview, rule.clone(), callback, document);
+        true
+    }
+
+    pub(crate) fn stylesheet_candidates(
+        &self,
+        family: &FontFamilyDescriptor,
+    ) -> Vec<StylesheetCandidate> {
+        if family.scope != FontSearchScope::Any {
+            return Vec::new();
+        }
+        let SingleFontFamily::FamilyName(name) = &family.family else {
+            return Vec::new();
+        };
+        let rules = self.known_font_face_rules.lock();
+        let Some(entries) = rules.contents.get(&name.name.clone().into()) else {
+            return Vec::new();
+        };
+        entries.iter().filter(|entry| !entry.demanded.load(Ordering::Relaxed))
+            .map(|entry| StylesheetCandidate {
+                rule: entry.font_face_rule_entry.clone(),
+                demanded: entry.demanded.clone(),
+            }).collect()
+    }
+
     fn matching_web_font_templates(
         &self,
         descriptor_to_match: &FontDescriptor,
@@ -489,6 +575,19 @@ impl FontContext {
     /// Try to find matching templates in this [`FontContext`], first looking in the list of web fonts and
     /// falling back to asking the [`super::SystemFontService`] for a matching system font.
     pub fn matching_templates(
+        &self,
+        descriptor_to_match: &FontDescriptor,
+        family_descriptor: &FontFamilyDescriptor,
+    ) -> Vec<FontTemplateRef> {
+        // SVG has its own resolver and requests a family without a single
+        // codepoint. Ordinary shaping uses the character-aware path instead.
+        for request in self.stylesheet_candidates(family_descriptor) {
+            request.demand(self, None);
+        }
+        self.resolved_templates(descriptor_to_match, family_descriptor)
+    }
+
+    pub(crate) fn resolved_templates(
         &self,
         descriptor_to_match: &FontDescriptor,
         family_descriptor: &FontFamilyDescriptor,
@@ -742,7 +841,7 @@ impl FontContext {
         self.known_font_face_rules
             .lock()
             .contents
-            .get(&family.name)
+            .get(&family.name.clone().into())
             .is_some_and(|entries| {
                 entries
                     .iter()
@@ -761,7 +860,7 @@ impl FontContext {
             return;
         };
         let mut rules = self.known_font_face_rules.lock();
-        let Some(entry) = rules.contents.get_mut(&family.name).and_then(|entries| {
+        let Some(entry) = rules.contents.get_mut(&family.name.clone().into()).and_then(|entries| {
             entries
                 .iter_mut()
                 .find(|entry| ServoArc::ptr_eq(&entry.font_face_rule_entry, rule))
@@ -786,6 +885,7 @@ impl FontContext {
             .flatten()
             .filter_map(|entry| {
                 let result = entry.completion.take()?;
+                entry.delivered = true;
                 Some((
                     entry.font_face_rule_entry.clone(),
                     result.ok().map(|template| *template),
@@ -961,27 +1061,19 @@ impl FontContextWebFontMethods for Arc<FontContext> {
         stylist: &Stylist,
         guards: &StylesheetGuards<'_>,
         callback: StylesheetWebFontLoadFinishedCallback,
-        document_context: &WebFontDocumentContext,
+        _document_context: &WebFontDocumentContext,
     ) -> WebFontSetDifference {
-        let difference = self
-            .known_font_face_rules
-            .lock()
-            .diff_old_and_new_font_face_rules(stylist, guards);
-
-        for added_rule in &difference.added_font_faces {
-            self.load_single_font_face_rule(
-                webview_id,
-                added_rule.clone(),
-                callback.clone(),
-                document_context,
-            );
-        }
+        let difference = {
+            let mut rules = self.known_font_face_rules.lock();
+            let difference = rules.diff_old_and_new_font_face_rules(stylist, guards);
+            rules.loader = (!rules.contents.is_empty()).then_some((webview_id, callback));
+            difference
+        };
         for removed_rule in &difference.removed_font_faces {
             self.remove_single_font_face_rule(removed_rule, &mut self.web_fonts.write());
         }
 
-        if !difference.removed_font_faces.is_empty() || difference.cascade_index_of_any_rule_changed
-        {
+        if !difference.is_empty() || difference.cascade_index_of_any_rule_changed {
             // Font matching may now yield different results, so invalidate resolved font groups.
             self.resolved_font_groups.write().clear();
         }
@@ -1733,6 +1825,35 @@ impl Hash for FontGroupCacheKey {
     }
 }
 
+/// A family cache can be shared by multiple text runs. A rule is requested
+/// once, and only if a shaped character intersects its unicode-range.
+#[derive(MallocSizeOf)]
+pub(crate) struct StylesheetCandidate {
+    #[conditional_malloc_size_of]
+    rule: ServoArc<FontFaceRuleInfo>,
+    #[conditional_malloc_size_of]
+    demanded: Arc<AtomicBool>,
+}
+
+impl StylesheetCandidate {
+    pub(crate) fn demand(&self, context: &FontContext, character: Option<char>) {
+        if self.demanded.load(Ordering::Relaxed) {
+            return;
+        }
+        if let (Some(ch), Some(ranges)) = (character, &self.rule.descriptors.unicode_range) &&
+            !ranges.iter().any(|range| range.start <= ch as u32 && ch as u32 <= range.end)
+        {
+            return;
+        }
+        if !self.demanded.swap(true, Ordering::Release) &&
+            !context.pending_font_requests.swap(true, Ordering::AcqRel) &&
+            let Some(notify) = context.request_notification.lock().as_ref()
+        {
+            notify();
+        }
+    }
+}
+
 #[derive(Default, MallocSizeOf)]
 struct KnownFontFaceRules {
     /// Used to distinguish new, incoming `@font-face` rules from existing ones.
@@ -1742,7 +1863,9 @@ struct KnownFontFaceRules {
     generation: bool,
     /// Maps from a font family name to a list of `@font-face` rules declaring fonts
     /// that belong to said family.
-    contents: HashMap<Atom, Vec<KnownFontFaceRule>>,
+    contents: HashMap<LowercaseFontFamilyName, Vec<KnownFontFaceRule>>,
+    #[ignore_malloc_size_of = "Shared with layout's stylesheet font callback"]
+    loader: Option<(WebViewId, StylesheetWebFontLoadFinishedCallback)>,
     has_completions: bool,
 }
 
@@ -1750,6 +1873,11 @@ struct KnownFontFaceRules {
 struct KnownFontFaceRule {
     #[conditional_malloc_size_of]
     font_face_rule_entry: ServoArc<FontFaceRuleInfo>,
+    /// Shared with the lazy family template cache, one bit per CSS rule.
+    #[conditional_malloc_size_of]
+    demanded: Arc<AtomicBool>,
+    started: bool,
+    delivered: bool,
     // One result per active rule. Removing a rule also drops any undelivered result.
     completion: Option<Result<Box<(LowercaseFontFamilyName, FontTemplate)>, ()>>,
     generation: bool,
@@ -1817,7 +1945,7 @@ impl KnownFontFaceRules {
             }
 
             let known_font_faces_for_family =
-                self.contents.entry(font_family.name.clone()).or_default();
+                self.contents.entry(font_family.name.clone().into()).or_default();
 
             let mut conflicting_declaration_with_higher_priority_exists = false;
             let mut index_of_existing_entry_for_this_rule = None;
@@ -1889,6 +2017,9 @@ impl KnownFontFaceRules {
                     .push(font_face_rule_entry.clone());
                 known_font_faces_for_family.push(KnownFontFaceRule {
                     font_face_rule_entry,
+                    demanded: Default::default(),
+                    started: false,
+                    delivered: false,
                     completion: None,
                     generation: self.generation,
                 });

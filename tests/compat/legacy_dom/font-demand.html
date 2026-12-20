@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS-connected fonts load when used</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(name, condition, detail = "") {
+    rows.push([name, condition ? 0 : 1, String(detail)]);
+}
+const fonts = document.fonts;
+const url = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBETGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhyR+Bl8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQC/+wTSAAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const urlY = "url(data:font/woff;base64,d09GRgABAAAAAAKMAAoAAAAAAzAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBETWNtYXAAAAGcAAAAMQAAADwApABEZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACHAAABF22w27lwb3N0AAACfAAAABAAAAAoAAgAPAABAAAAAQAA4dKCdl8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwInPsgQBIKTBEMiv8t2BgYFZgOIGmXoGBAQDAGATTAAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRP7/D+SD6f8P/68EqwICAI7FCOIAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2MMQrCQBBF38YlRhAbLSzTJU1O4C2yJ1iSNU1IyMIewls7iVMoKDgww/uPzwAFdwzrGI7bXSdjL+nFlgtn5Vy4YoexBzFXbsoZJ5yypcYr58IPF7p56t2SfAxtGNLo47sqv7hGnTwNdMxM9MILSV5Hca3sIGnc8q9W+Wev+ew9AXSbMZQAeJxjYGLAD5jB2AYAANAARQ==)";
+function sheet(rules) {
+    const style = document.createElement("style");
+    style.textContent = rules;
+    document.head.append(style);
+    return style;
+}
+function family(name) {
+    return Array.from(fonts).filter(font => font.family.replaceAll('"', '') === name);
+}
+async function run() {
+    await fonts.ready;
+    const style = sheet(
+        '@font-face {font-family: Example; src:' + url + ';unicode-range:U+0058}' +
+        '@font-face {font-family: Example; src:' + urlY + ';unicode-range:U+0059}' +
+        '@font-face {font-family: Explicit; src:' + url + '}' +
+        '@font-face {font-family: Drawing; src:' + url + '}' +
+        '@font-face {font-family: Unused; src:' + url + '}'
+    );
+    const marker = document.createElement("span");
+    marker.style.cssText = "font:100px eXample;display:inline-block";
+    document.body.append(marker);
+    const width = () => marker.getBoundingClientRect().width;
+    const [unused] = family("Unused");
+    const [explicit] = family("Explicit");
+    const [drawing] = family("Drawing");
+    check("unreferenced stylesheet face is not loading", unused.status === "unloaded", unused.status);
+    check("default CSS weight", unused.weight === "normal", unused.weight);
+    check("default CSS style", unused.style === "normal", unused.style);
+    check("default CSS display", unused.display === "auto", unused.display);
+    check("default CSS Unicode range", unused.unicodeRange.toUpperCase() === "U+0-10FFFF", unused.unicodeRange);
+    check("unloaded face does not satisfy check", !fonts.check("100px Explicit", "X"));
+    marker.textContent = "XXX";
+    width();
+    await fonts.ready;
+    const examples = family("Example");
+    check("case-insensitive family", Math.abs(width() - 180) < .25, width());
+    check("one selected Unicode range", examples.filter(face => face.status === "loaded").length === 1, examples.map(face => face.status));
+    check("other range still idle", examples.filter(face => face.status === "unloaded").length === 1);
+    check("matching range ready", fonts.check("100px EXAMPLE", "X"));
+    check("unmatched range not ready", !fonts.check("100px EXAMPLE", "Y"));
+    const first = explicit.load();
+    check("explicit request shares its promise", first === explicit.loaded && first === explicit.load());
+    check("another CSS face can be loaded directly", (await first) === explicit && explicit.status === "loaded");
+    await fonts.ready;
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = "100px Drawing";
+    ctx.measureText("XX");
+    await fonts.ready;
+    check("canvas selects a CSS face", drawing.status === "loaded", drawing.status);
+    check("canvas uses the loaded face", Math.abs(ctx.measureText("XX").width - 120) < .25);
+    marker.textContent = "Y";
+    width();
+    await fonts.ready;
+    check("text mutation loads the other range", examples.every(face => face.status === "loaded"));
+    check("other families still idle", unused.status === "unloaded", unused.status);
+    style.remove();
+    width();
+    check("removed rule no longer in set", !fonts.has(unused));
+    check("detached unused face can still load", await unused.load() === unused);
+    marker.style.fontFamily = "Added";
+    marker.textContent = "XX";
+    width();
+    sheet('@font-face {font-family: Added; src:' + url + '}');
+    width();
+    await fonts.ready;
+    check("new rule affects existing text", Math.abs(width() - 120) < .25, width());
+}
+run().catch(error => rows.push(["Setup", 1, String(error)])).finally(() => {
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+});
+</script>

@@ -181,6 +181,30 @@ impl FontFaceSet {
         }
     }
 
+    /// Both explicit FontFace.load() and shaping can initiate a CSS load.
+    /// Only the first face in a batch starts the set's loading cycle.
+    pub(super) fn begin_stylesheet_load(&self, cx: &mut JSContext) {
+        if !self.set_entries.borrow().iter().any(|face| face.Status() == FontFaceLoadStatus::Loading) {
+            self.switch_to_loading(cx);
+        }
+    }
+
+    pub(crate) fn start_requested_stylesheet_loads(&self, cx: &mut JSContext) {
+        let requests = self.global().font_context().take_stylesheet_font_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let entries = self.set_entries.borrow();
+        let targets: Vec<_> = requests.into_iter().filter_map(|rule| {
+            entries.iter().find(|face| face.is_connected_to_font_face_rule(&rule))
+                .map(|face| face.as_rooted())
+        }).collect();
+        drop(entries);
+        for face in targets {
+            let _ = face.Load(cx);
+        }
+    }
+
     /// Respond to CSS loads after layout has registered the matching DOM objects.
     /// Snapshot the targets before resolving promises so no borrow spans script.
     pub(crate) fn complete_stylesheet_loads(&self, cx: &mut JSContext) {
@@ -484,6 +508,7 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
             // There may be pending style changes that cause new web fonts to start loading,
             // re-initializing document.fonts.ready.
             self.flush_author_font_set(cx);
+            self.start_requested_stylesheet_loads(cx);
         }
         self.promise.borrow().root(cx)
     }

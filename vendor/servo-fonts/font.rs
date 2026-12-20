@@ -50,7 +50,7 @@ use webrender_api::{
     FontInstanceFlags, FontInstanceKey, FontInstancePlatformOptions, FontVariation,
 };
 
-use crate::font_context::SkrifaFontCache;
+use crate::font_context::{SkrifaFontCache, StylesheetCandidate};
 use crate::font_feature_values::ResolvedFontVariantAlternates;
 use crate::platform::font::{FontTable, PlatformFont};
 use crate::platform::font_list::fallback_font_families;
@@ -1020,6 +1020,7 @@ impl FontGroup {
 
         if let Some(font) = self.find(
             font_context,
+            options.character,
             &char_in_template,
             &font_has_glyph_and_presentation,
         ) {
@@ -1076,7 +1077,7 @@ impl FontGroup {
         // > Note: it does not matter whether that font actually has a glyph for the space character.
         let space_in_template = |template: FontTemplateRef| template.char_in_unicode_range(' ');
         let font_predicate = |_: &FontRef| true;
-        self.find(font_context, &space_in_template, &font_predicate)
+        self.find(font_context, ' ', &space_in_template, &font_predicate)
             .or_else(|| {
                 self.find_fallback_using_system_font_list(
                     font_context,
@@ -1093,12 +1094,13 @@ impl FontGroup {
     fn find(
         &self,
         font_context: &FontContext,
+        character: char,
         template_predicate: &impl Fn(FontTemplateRef) -> bool,
         font_predicate: &impl Fn(&FontRef) -> bool,
     ) -> Option<FontRef> {
         self.families
             .iter()
-            .flat_map(|family| family.templates(font_context, &self.descriptor))
+            .flat_map(|family| family.templates(font_context, &self.descriptor, character))
             .find_map(|template| {
                 template.font_if_matches(
                     font_context,
@@ -1121,6 +1123,7 @@ impl FontGroup {
         template_predicate: &impl Fn(FontTemplateRef) -> bool,
         font_predicate: &impl Fn(&FontRef) -> bool,
     ) -> Option<FontRef> {
+        let character = options.character;
         iter::once(FontFamilyDescriptor::default())
             .chain(
                 fallback_font_families(options)
@@ -1135,7 +1138,7 @@ impl FontGroup {
             )
             .find_map(|family_descriptor| {
                 FontGroupFamily::from(family_descriptor)
-                    .templates(font_context, &self.descriptor)
+                    .templates(font_context, &self.descriptor, character)
                     .find_map(|template| {
                         template.font_if_matches(
                             font_context,
@@ -1196,7 +1199,13 @@ impl FontGroupFamilyTemplate {
 #[derive(MallocSizeOf)]
 struct FontGroupFamily {
     family_descriptor: FontFamilyDescriptor,
-    members: OnceLock<Vec<FontGroupFamilyTemplate>>,
+    members: OnceLock<FontGroupMembers>,
+}
+
+#[derive(MallocSizeOf)]
+struct FontGroupMembers {
+    resolved: Box<[FontGroupFamilyTemplate]>,
+    deferred: Box<[StylesheetCandidate]>,
 }
 
 impl From<FontFamilyDescriptor> for FontGroupFamily {
@@ -1217,16 +1226,20 @@ impl FontGroupFamily {
         &self,
         font_context: &FontContext,
         font_descriptor: &FontDescriptor,
+        character: char,
     ) -> impl Iterator<Item = &FontGroupFamilyTemplate> {
-        self.members
-            .get_or_init(|| {
-                font_context
-                    .matching_templates(font_descriptor, &self.family_descriptor)
-                    .into_iter()
-                    .map(Into::into)
-                    .collect()
-            })
-            .iter()
+        let members = self.members.get_or_init(|| FontGroupMembers {
+            resolved: font_context
+                .resolved_templates(font_descriptor, &self.family_descriptor)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            deferred: font_context.stylesheet_candidates(&self.family_descriptor).into_boxed_slice(),
+        });
+        for candidate in &members.deferred {
+            candidate.demand(font_context, Some(character));
+        }
+        members.resolved.iter()
     }
 }
 

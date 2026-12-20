@@ -25,6 +25,7 @@ use style_traits::{ParsingMode, ToCss};
 
 use crate::css::css::{parser_context_for_document_with_reporter, parser_context_for_worker};
 use crate::dom::bindings::buffer_source::get_buffer_source_copy;
+use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::FontFaceBinding::{
     FontFaceDescriptors as FontFaceInputDescriptors, FontFaceLoadStatus, FontFaceMethods,
 };
@@ -199,17 +200,23 @@ impl From<&FontFaceInputDescriptors> for FontFaceDescriptors {
 /// Converts the descriptors of a `@font-face` rule (as defined by stylo) to
 /// the the IDL `FontFaceDescriptors` dictionary used by the JS interface.
 fn serialize_parsed_descriptors(descriptors: &Descriptors) -> FontFaceDescriptors {
+    // A CSS rule need not spell out every descriptor. Expose its defaults
+    // and retain them for load() if the FontFace is later disconnected.
+    fn descriptor<T: ToCss>(value: &Option<T>, default: &str) -> DOMString {
+        value.as_ref().map_or_else(|| default.into(), |v| v.to_css_string().into())
+    }
+
     FontFaceDescriptors {
-        ascent_override: descriptors.ascent_override.to_css_string().into(),
-        descent_override: descriptors.descent_override.to_css_string().into(),
-        display: descriptors.font_display.to_css_string().into(),
-        feature_settings: descriptors.font_feature_settings.to_css_string().into(),
-        line_gap_override: descriptors.line_gap_override.to_css_string().into(),
-        style: descriptors.font_style.to_css_string().into(),
-        unicode_range: descriptors.unicode_range.to_css_string().into(),
-        variation_settings: descriptors.font_variation_settings.to_css_string().into(),
-        weight: descriptors.font_weight.to_css_string().into(),
-        width: descriptors.font_width.to_css_string().into(),
+        ascent_override: descriptor(&descriptors.ascent_override, "normal"),
+        descent_override: descriptor(&descriptors.descent_override, "normal"),
+        display: descriptor(&descriptors.font_display, "auto"),
+        feature_settings: descriptor(&descriptors.font_feature_settings, "normal"),
+        line_gap_override: descriptor(&descriptors.line_gap_override, "normal"),
+        style: descriptor(&descriptors.font_style, "normal"),
+        unicode_range: descriptor(&descriptors.unicode_range, "U+0-10FFFF"),
+        variation_settings: descriptor(&descriptors.font_variation_settings, "normal"),
+        weight: descriptor(&descriptors.font_weight, "normal"),
+        width: descriptor(&descriptors.font_width, "normal"),
     }
 }
 
@@ -331,7 +338,7 @@ impl FontFace {
     ) -> Self {
         Self {
             reflector: Reflector::new(),
-            status: Cell::new(FontFaceLoadStatus::Loading),
+            status: Cell::new(FontFaceLoadStatus::Unloaded),
             descriptors: DomRefCell::new(descriptors),
             associated_sets: DomRefCell::default(),
             family_name: DomRefCell::new(family_name.traced()),
@@ -686,6 +693,19 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
         if self.status.get() != FontFaceLoadStatus::Unloaded {
             return self.font_status_promise.root(cx);
         }
+        let rule = self.css_font_face_rule().clone();
+        if let Some(rule) = rule {
+            let global = self.global();
+            if let Some(window) = global.downcast::<Window>() {
+                window.Document().Fonts(cx).begin_stylesheet_load(cx);
+            }
+            self.status.set(FontFaceLoadStatus::Loading);
+            if !global.font_context().request_stylesheet_font(&rule, &global.web_font_context(cx.no_gc())) {
+                self.status.set(FontFaceLoadStatus::Error);
+                self.font_status_promise.reject_error(cx, Error::Abort(None));
+            }
+            return self.font_status_promise.root(cx);
+        }
         let Some(sources) = self.urls.safe_borrow_mut(cx.no_gc()).take() else {
             return self.font_status_promise.root(cx);
         };
@@ -732,9 +752,15 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
 
         // We parse the descriptors again because they are stored as `DOMString`s in this `FontFace`
         // but the `load_web_font_for_script` API needs parsed values.
-        let parsed_font_face_rule = self
-            .font_face_rule(&global)
-            .expect("Parsing shouldn't fail as descriptors are valid by construction");
+        let parsed_font_face_rule = match self.font_face_rule(&global) {
+            Ok(rule) => rule,
+            Err(error) => {
+                self.status.set(FontFaceLoadStatus::Error);
+                self.font_status_promise.reject_error(cx, error);
+                self.notify_associated_sets(cx);
+                return self.font_status_promise.root(cx);
+            },
+        };
 
         // Construct a WebFontDocumentContext object for this global.
         let document_context = global.web_font_context(cx.no_gc());

@@ -1676,7 +1676,7 @@ impl LayoutThread {
         // A new font match can change glyph advances even when none of the
         // computed font-family declarations change. Rebuild during this pass
         // so the first synchronous geometry query sees the new matches.
-        let fonts_changed = !stylist_update.changed_web_fonts.removed_font_faces.is_empty() ||
+        let fonts_changed = !stylist_update.changed_web_fonts.is_empty() ||
             stylist_update.changed_web_fonts.cascade_index_of_any_rule_changed;
         if fonts_changed && let Some(mut data) = dangerous_root_element.mutate_data() {
             data.hint.insert(RestyleHint::recascade_subtree());

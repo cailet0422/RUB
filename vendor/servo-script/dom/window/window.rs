@@ -4150,7 +4150,7 @@ impl Window {
         cx: &mut JSContext,
         changed_web_fonts: WebFontSetDifference,
     ) {
-        if changed_web_fonts.is_empty() {
+        if changed_web_fonts.is_empty() && !self.layout().font_context().has_pending_font_requests() {
             return;
         }
 
@@ -4158,11 +4158,23 @@ impl Window {
         let fonts = document.Fonts(cx);
         if !changed_web_fonts.removed_font_faces.is_empty() {
             fonts.notify_font_face_rules_removed(cx, &changed_web_fonts.removed_font_faces);
+            if document.ReadyState() != DocumentReadyState::Complete {
+                document.queue_load_blocker_check();
+            }
         }
 
         if !changed_web_fonts.added_font_faces.is_empty() {
-            fonts.switch_to_loading(cx);
-
+            // Canvas and SVG can match outside a reflow. A pipeline id and
+            // task sender suffice here; retaining a Window would form a cycle.
+            let pipeline = self.pipeline_id();
+            let tasks = self.as_global_scope().task_manager().font_loading_task_source().to_sendable();
+            self.font_context().set_font_request_notification(Box::new(move || {
+                tasks.queue(task!(request_stylesheet_fonts: move |cx| {
+                    if let Some(document) = ScriptThread::find_document(pipeline) {
+                        document.Fonts(cx).start_requested_stylesheet_loads(cx);
+                    }
+                }));
+            }));
             for new_web_font in changed_web_fonts.added_font_faces {
                 if let Some(font_face) = FontFace::new_for_web_font(cx, self.upcast(), new_web_font)
                 {
@@ -4170,6 +4182,7 @@ impl Window {
                 }
             }
         }
+        fonts.start_requested_stylesheet_loads(cx);
     }
 
     /// Resolve the LCP candidate OpaqueNode to a DOM Element and store it on the document.

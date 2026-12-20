@@ -1887,6 +1887,7 @@ impl ScriptThread {
                 let document = self.documents.borrow().find_document(pipeline_id);
                 if let Some(document) = document {
                     document.Fonts(cx).complete_stylesheet_loads(cx);
+                    document.wait_until_load_blockers_have_resolved(cx);
                 }
             },
             ScriptThreadMessage::IFrameLoadFinished {

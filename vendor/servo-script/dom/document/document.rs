@@ -2476,6 +2476,10 @@ impl Document {
             _ => {},
         }
 
+        self.queue_load_blocker_check();
+    }
+
+    pub(crate) fn queue_load_blocker_check(&self) {
         // Step 8. Spin the event loop until there is nothing that delays the load event in the Document.
         let document = Trusted::new(self);
         self.owner_global()
@@ -3080,6 +3084,19 @@ impl Document {
 
             let not_ready_for_load = loader.is_blocked() || loader.events_inhibited();
             if not_ready_for_load {
+                return;
+            }
+        }
+
+        // CSS font loads discovered while rendering participate in the
+        // initial load. Font delivery and stylesheet removals retry this
+        // step, using the same one-shot guard as the other document loads.
+        if self.has_browsing_context && self.is_fully_active() {
+            let context = self.window().font_context();
+            if context.has_pending_font_requests() {
+                self.Fonts(cx).start_requested_stylesheet_loads(cx);
+            }
+            if context.has_load_blocking_stylesheet_fonts() {
                 return;
             }
         }
