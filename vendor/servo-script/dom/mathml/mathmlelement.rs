@@ -20,7 +20,7 @@ use style::rule_cache::RuleCacheConditions;
 use style::rule_tree::RuleCascadeFlags;
 use style::stylesheets::container_rule::ContainerSizeQuery;
 use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
-use style::values::computed::{Context, ToComputedValue};
+use style::values::computed::{Context, LengthPercentage, ToComputedValue};
 use style::values::generics::NonNegative;
 use style::values::specified::{FontSize, Integer, Length, MathDepth, MathStyle, Size, TextTransform};
 use style_traits::ParsingMode;
@@ -109,7 +109,8 @@ impl VirtualMethods for MathMLElement {
         if *attr.namespace() == ns!() && matches!(
             (element.local_name(), attr.local_name()),
             (&local_name!("mspace"), &local_name!("height")) |
-            (&local_name!("mo"), &local_name!("lspace") | &local_name!("rspace"))
+            (&local_name!("mo"), &local_name!("lspace") | &local_name!("rspace")) |
+            (&local_name!("mfrac"), &local_name!("linethickness"))
         ) {
             self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
         }
@@ -339,6 +340,41 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
         style: &ComputedValues,
         values: [Option<&str>; N],
     ) -> [Option<Au>; N] {
+        self.with_length_context(shared, style, |parser, context| {
+            values.map(|value| {
+                let length = cssparser::Parser::new(value?)
+                    .parse_entirely(|input| Length::parse(parser, input))
+                    .ok()?;
+                Some(Au::from(length.to_computed_value(context)))
+            })
+        })
+    }
+
+    /// <https://w3c.github.io/mathml-core/#fractions-mfrac>
+    /// Percentages resolve against the font's default rule thickness at layout.
+    pub(crate) fn fraction_rule(
+        self,
+        shared: &SharedStyleContext,
+        style: &ComputedValues,
+    ) -> LengthPercentage {
+        let element = self.upcast::<Element>();
+        let Some(value) = element.get_attr_val_for_layout(&ns!(), &local_name!("linethickness")) else {
+            return LengthPercentage::hundred_percent();
+        };
+        self.with_length_context(shared, style, |parser, context| {
+            cssparser::Parser::new(value)
+                .parse_entirely(|input| style::values::specified::LengthPercentage::parse(parser, input))
+                .map(|specified| specified.to_computed_value(context))
+                .unwrap_or_else(|_| LengthPercentage::hundred_percent())
+        })
+    }
+
+    fn with_length_context<T>(
+        self,
+        shared: &SharedStyleContext,
+        style: &ComputedValues,
+        resolve: impl FnOnce(&ParserContext<'_>, &Context<'_>) -> T,
+    ) -> T {
         let document = self.upcast::<Node>().owner_doc_for_layout();
         let url_data = UrlExtraData(document.url_for_layout().get_arc());
         let parser = ParserContext::new(
@@ -365,12 +401,7 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
             &DummyElementContext,
             &mut caches,
         );
-        values.map(|value| {
-            let length = cssparser::Parser::new(value?)
-                .parse_entirely(|input| Length::parse(&parser, input))
-                .ok()?;
-            Some(Au::from(length.to_computed_value(&context)))
-        })
+        resolve(&parser, &context)
     }
 
     fn parse_mathml_attribute<F>(

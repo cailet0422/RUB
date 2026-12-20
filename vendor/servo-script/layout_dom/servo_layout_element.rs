@@ -80,6 +80,18 @@ impl<'dom> ServoLayoutElement<'dom> {
             self.element.is::<MathMLElement>()
     }
 
+    /// The mfrac rule thickness, including percentages relative to the font default.
+    pub fn math_fraction_rule(
+        &self,
+        shared: &SharedStyleContext,
+        style: &ComputedValues,
+    ) -> Option<LengthPercentage> {
+        if self.local_name() != &local_name!("mfrac") || !self.pseudo_element_chain.is_empty() {
+            return None;
+        }
+        Some(self.element.downcast::<MathMLElement>()?.fraction_rule(shared, style))
+    }
+
     /// <https://w3c.github.io/mathml-core/#layout-of-mrow>
     pub fn math_row_adds_spacing(&self) -> bool {
         let name: &str = self.local_name().as_ref();

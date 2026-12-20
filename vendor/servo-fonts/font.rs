@@ -263,6 +263,21 @@ impl malloc_size_of::MallocSizeOf for CachedShapeData {
     }
 }
 
+/// Parameters from the first available font for an mfrac, in CSS app units.
+/// <https://w3c.github.io/mathml-core/#layout-constants-mathconstants>
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MathFractionMetrics {
+    pub axis: Au,
+    pub rule: Au,
+    pub numerator_shift: Au,
+    pub numerator_gap: Au,
+    pub denominator_shift: Au,
+    pub denominator_gap: Au,
+    pub stack_top_shift: Au,
+    pub stack_bottom_shift: Au,
+    pub stack_gap: Au,
+}
+
 pub struct Font {
     pub(crate) handle: PlatformFont,
     pub(crate) template: FontTemplateRef,
@@ -463,6 +478,61 @@ impl Font {
             fraction(constants.script_percent_scale_down()),
             fraction(constants.script_script_percent_scale_down()),
         )
+    }
+
+    /// Fraction and stack constants use the same em scale as shaped glyphs.
+    /// Fonts without MATH fall back to x-height and underline thickness.
+    pub fn math_fraction_metrics(&self, display: bool) -> MathFractionMetrics {
+        let font = self.skrifa_font();
+        let constants = font.tables().math().ok().and_then(|table| table.math_constants().ok());
+        let units = font.units_per_em();
+        let Some(constants) = constants.filter(|_| units != 0) else {
+            let metrics = self.metrics();
+            let rule = metrics.underline_size.max(Au(0));
+            let gap = rule * if display { 3 } else { 1 };
+            return MathFractionMetrics {
+                axis: metrics.x_height / 2,
+                rule,
+                numerator_gap: gap,
+                denominator_gap: gap,
+                stack_gap: rule * if display { 7 } else { 3 },
+                ..Default::default()
+            };
+        };
+        let scaled = |value: i16| self.descriptor.pt_size.scale_by(f32::from(value) / f32::from(units));
+        let select = |compact: i16, normal: i16| scaled(if display { normal } else { compact });
+        MathFractionMetrics {
+            axis: scaled(constants.axis_height().value().to_i16()),
+            rule: scaled(constants.fraction_rule_thickness().value().to_i16()).max(Au(0)),
+            numerator_shift: select(
+                constants.fraction_numerator_shift_up().value().to_i16(),
+                constants.fraction_numerator_display_style_shift_up().value().to_i16(),
+            ),
+            numerator_gap: select(
+                constants.fraction_numerator_gap_min().value().to_i16(),
+                constants.fraction_num_display_style_gap_min().value().to_i16(),
+            ),
+            denominator_shift: select(
+                constants.fraction_denominator_shift_down().value().to_i16(),
+                constants.fraction_denominator_display_style_shift_down().value().to_i16(),
+            ),
+            denominator_gap: select(
+                constants.fraction_denominator_gap_min().value().to_i16(),
+                constants.fraction_denom_display_style_gap_min().value().to_i16(),
+            ),
+            stack_top_shift: select(
+                constants.stack_top_shift_up().value().to_i16(),
+                constants.stack_top_display_style_shift_up().value().to_i16(),
+            ),
+            stack_bottom_shift: select(
+                constants.stack_bottom_shift_down().value().to_i16(),
+                constants.stack_bottom_display_style_shift_down().value().to_i16(),
+            ),
+            stack_gap: select(
+                constants.stack_gap_min().value().to_i16(),
+                constants.stack_display_style_gap_min().value().to_i16(),
+            ),
+        }
     }
 
     /// Return a reference to the [`SkrifaFont`] for this [`Font`].

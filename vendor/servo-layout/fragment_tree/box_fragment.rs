@@ -73,6 +73,7 @@ pub(crate) enum SpecificLayoutInfo {
     Columns(Box<[ColumnRow]>),
     Grid(Box<SpecificTaffyGridInfo>),
     FlexRules(Box<[crate::flexbox::DecoratedLine]>),
+    MathFraction { top: Au, thickness: Au },
     TableCellWithCollapsedBorders,
     TableGridWithCollapsedBorders(Box<SpecificTableGridInfo>),
     TableWrapper,

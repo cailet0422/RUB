@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MathML fraction layout and OpenType MATH metrics</title>
+<meta name="timeout" content="long">
+<body>
+<script>
+"use strict";
+const rows = [];
+function close(label, actual, expected) {
+    rows.push([label, Math.abs(actual - expected) < .2 ? 0 : 1, "expected " + expected + ", got " + actual]);
+}
+async function run() {
+    // Original 1000-unit font. At 100px, the axis is 8px above the baseline.
+    // The default bar is 6px thick. Normal numerator and denominator gaps are
+    // 6px and 7px. Compact gaps are 2px and 3px. Stack gaps are 16px and 8px.
+    const font = new FontFace("Fractions", "url(data:font/woff;base64,d09GRgABAAAAAAL4AAsAAAAABEQAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABNQVRIAAACnAAAAFoAAAEUAY8K4U9TLzIAAAF4AAAALgAAAGBFAERMY21hcAAAAbAAAAAxAAAAPACiAEVnbHlmAAAB7AAAABoAAAAajZ7yamhlYWQAAAEIAAAANgAAADYZD/dqaGhlYQAAAUAAAAAfAAAAJAV6AcRobXR4AAABqAAAAAgAAAAIAlgAMmxvY2EAAAHkAAAACAAAAAgAAAANbWF4cAAAAWAAAAAYAAAAIAAFAAZuYW1lAAACCAAAAIIAAAEFGwneA3Bvc3QAAAKMAAAAEAAAACgACAA7AAEAAAABAAA2xA8IXw889QADA+gAAAAA29DaAAAAAADb0NoAADIAAAImAooAAAADAAIAAAAAAAB4nGNgZGBgVvhvwcDAFMFgxGDEpMYAFEEBjAA9MQJEAHicY2BkYGBgZmBhANEMDEwMaAAAAS0ADHicY2BmimCcwMDKwMJAGDAic+yBAEgpMEQwK/y3YGBgVmA4gaZegYEBAL/7BNIAAAJYAAAAAAAyeJxjYGBgYmBgYAZiESDJCKZZGDSANBuQZgTKKjBE/P8P5IPp/w//rwKrAgIAjqgI4QAAAAAAAAAAAAANAAEAMgAAAiYCigADAAAzESERMgH0Aor9dgAAAHicjYq7DoJAEEXP4gYfBYnGDyDBltKPsAUS6y1WGhoWtvLnHXASY6DgJjNz5uQCB14YphhO856SsJfvy5YLZ+VUuGCHsUcxV+7KCRkPZcuNp3Iq/K776IJv/DBWvo2dCz+RL0yphpqeiCPgaWQGRiq5rdhu9muNfEOn/O98AIxOLOoAAHicY2BiwA+YwdgaAADPAER4nGNgZGBg4GJ4wPCBIYDBhgEGAhgoB25AnALENlDzQHgBFnUgNRVAHAXEeUAsAtUDwnJQc8gHHFBajIER6E8Q4ANCRiAUYZAB00xAMSDJ1AWhGb8AALDrCXQAAA==)");
+    document.fonts.add(font);
+    await font.load();
+    const host = document.createElement("div");
+    host.innerHTML = '<math style="font:100px Fractions" displaystyle="true">' +
+        '<mspace width="1px" height="8px" depth="8px"></mspace>' +
+        '<mfrac><mspace width="52px" height="20px" depth="4px"></mspace>' +
+        '<mspace width="32px" height="16px" depth="5px"></mspace></mfrac></math>';
+    document.body.appendChild(host);
+    const root = host.firstElementChild;
+    const [marker, fraction] = root.children;
+    const [num, den] = fraction.children;
+    function check(name, up, down, width = 54) {
+        const baseline = marker.getBoundingClientRect().top + 8;
+        const box = fraction.getBoundingClientRect();
+        const a = num.getBoundingClientRect();
+        const b = den.getBoundingClientRect();
+        close(name + " width", box.width, width);
+        close(name + " numerator centered", (a.left + a.right - box.left - box.right) / 2, 0);
+        close(name + " denominator centered", (b.left + b.right - box.left - box.right) / 2, 0);
+        close(name + " numerator baseline", baseline - a.top - 20, up);
+        close(name + " denominator baseline", b.top + 16 - baseline, down);
+        close(name + " height", box.height, up + 20 + down + 5);
+    }
+    check("normal", 21, 18);
+    fraction.setAttribute("linethickness", "200%");
+    check("percentage", 24, 21);
+    fraction.setAttribute("linethickness", ".2em");
+    check("relative", 28, 25);
+    fraction.setAttribute("linethickness", "invalid");
+    check("invalid", 21, 18);
+    fraction.setAttribute("linethickness", "-2px");
+    check("negative", 19, 17);
+    fraction.setAttribute("linethickness", "0");
+    check("stack", 19, 17);
+    fraction.setAttribute("displaystyle", "false");
+    check("compact stack", 14.5, 13.5);
+    fraction.removeAttribute("linethickness");
+    check("compact", 17, 14);
+    root.setAttribute("dir", "rtl");
+    check("RTL", 17, 14);
+    den.setAttribute("width", "66px");
+    check("wider denominator", 17, 14, 68);
+    fraction.style.width = "100px";
+    check("CSS width", 17, 14, 102);
+    fraction.style.width = "";
+    const extra = den.cloneNode();
+    fraction.append(extra);
+    close("three children use a row", fraction.getBoundingClientRect().width, 186);
+    extra.style.display = "none";
+    check("two in-flow children", 17, 14, 68);
+}
+run().catch(e => rows.push(["Setup",1,String(e)])).finally(() => {
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+});
+</script>

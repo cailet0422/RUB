@@ -13,6 +13,7 @@ use style::context::SharedStyleContext;
 use style::logical_geometry::LogicalAxis;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
+use style::values::computed::LengthPercentage;
 
 use crate::containing_block::{
     ConstraintSpace, ContainingBlock, ContainingBlockSize, IndefiniteContainingBlock,
@@ -26,6 +27,7 @@ use crate::flow::{BlockFormattingContext, ContentAlignment};
 use crate::fragment_tree::{BaseFragmentInfo, FragmentFlags};
 use crate::geom::LogicalVec2;
 use crate::layout_box_base::{IndependentFormattingContextLayoutResult, LayoutBoxBase};
+use crate::math_fraction::MathFraction;
 use crate::positioned::{LayoutRootLayoutInputs, PositioningContext};
 use crate::replaced::ReplacedContents;
 use crate::sizing::{
@@ -67,17 +69,30 @@ pub(crate) enum IndependentFormattingContextContents {
     /// An empty MathML spacer whose requested baseline comes from its
     /// height attribute, independently of the used CSS block size.
     MathSpace { ascent: Au },
-    /// Keep the parent row direction with math operands only. A later CSS
-    /// margin or font update can then recompute the layout-only spacing.
-    MathOperand(
-        BlockFormattingContext,
-        #[ignore_malloc_size_of = "Inline direction enum"] Direction,
-    ),
+    MathFlow(BlockFormattingContext, MathLayout),
     Flow(BlockFormattingContext),
     Flex(FlexContainer),
     Grid(TaffyContainer),
     Table(Table),
     // Other layout modes go here
+}
+
+/// Extra data belongs only to formula boxes. Keep operator spacing
+/// independent of fraction layout so an embellished fraction gets both.
+#[derive(Debug, MallocSizeOf)]
+pub(crate) struct MathLayout {
+    #[ignore_malloc_size_of = "Inline direction enum"]
+    parent_direction: Option<Direction>,
+    #[ignore_malloc_size_of = "Stylo value uses its own allocator measurement trait"]
+    fraction_rule: Option<LengthPercentage>,
+}
+
+impl MathLayout {
+    fn fraction<'a>(&'a self, flow: &'a BlockFormattingContext) -> Option<MathFraction<'a>> {
+        let rule = self.fraction_rule.as_ref()?;
+        let children = flow.inline_formatting_context()?.math_pair()?;
+        Some(MathFraction { children, rule })
+    }
 }
 
 impl IndependentFormattingContextContents {
@@ -87,8 +102,8 @@ impl IndependentFormattingContextContents {
         node: &ServoLayoutNode,
         style: &Arc<ComputedValues>,
     ) -> Option<Arc<ComputedValues>> {
-        let Self::MathOperand(_, direction) = self else { return None };
-        node.as_element()?.style_with_operator_gaps(context, style, *direction)
+        let Self::MathFlow(_, math) = self else { return None };
+        node.as_element()?.style_with_operator_gaps(context, style, math.parent_direction?)
     }
 
     fn subtree_size(&self) -> usize {
@@ -97,7 +112,7 @@ impl IndependentFormattingContextContents {
             IndependentFormattingContextContents::Replaced(_, widget) => widget
                 .as_ref()
                 .map_or(0, |widget| widget.borrow().subtree_size()),
-            IndependentFormattingContextContents::MathOperand(block_formatting_context, _) |
+            IndependentFormattingContextContents::MathFlow(block_formatting_context, _) |
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.contents.subtree_size()
             },
@@ -160,10 +175,11 @@ impl IndependentFormattingContext {
         node_and_style_info: &NodeAndStyleInfo,
     ) {
         let mut contents = Contents::for_element(node_and_style_info.node, layout_context);
-        if let IndependentFormattingContextContents::MathOperand(_, direction) = &self.contents &&
+        if let IndependentFormattingContextContents::MathFlow(_, math) = &self.contents &&
+            let Some(direction) = math.parent_direction &&
             matches!(&contents, Contents::NonReplaced(NonReplacedContents::OfElement))
         {
-            contents = Contents::NonReplaced(NonReplacedContents::MathOperand(*direction));
+            contents = Contents::NonReplaced(NonReplacedContents::MathOperand(direction));
         }
         let display = match Display::from(node_and_style_info.style.get_box().display) {
             Display::None | Display::Contents => {
@@ -269,13 +285,17 @@ impl IndependentFormattingContext {
 
         match display_inside {
             DisplayInside::Flow { is_list_item } | DisplayInside::FlowRoot { is_list_item } => {
+                let mut fraction_rule = None;
                 if node_and_style_info.style.get_box().display.inside() ==
                     style::values::specified::box_::DisplayInside::Math &&
-                    let Some(ascent) = node_and_style_info.node.as_element().and_then(|element| {
-                        element.math_space_ascent(&context.style_context, &node_and_style_info.style)
-                    })
+                    let Some(element) = node_and_style_info.node.as_element()
                 {
-                    return IndependentFormattingContextContents::MathSpace { ascent };
+                    let shared = &context.style_context;
+                    let style = &node_and_style_info.style;
+                    if let Some(ascent) = element.math_space_ascent(shared, style) {
+                        return IndependentFormattingContextContents::MathSpace { ascent };
+                    }
+                    fraction_rule = element.math_fraction_rule(shared, style);
                 }
                 let direction = match &non_replaced_contents {
                     NonReplacedContents::MathOperand(direction) => Some(*direction),
@@ -289,9 +309,13 @@ impl IndependentFormattingContext {
                     is_list_item,
                     is_table_cell,
                 );
-                match direction {
-                    Some(direction) => IndependentFormattingContextContents::MathOperand(flow, direction),
-                    None => IndependentFormattingContextContents::Flow(flow),
+                if direction.is_some() || fraction_rule.is_some() {
+                    IndependentFormattingContextContents::MathFlow(flow, MathLayout {
+                        parent_direction: direction,
+                        fraction_rule,
+                    })
+                } else {
+                    IndependentFormattingContextContents::Flow(flow)
                 }
             },
             DisplayInside::Grid => {
@@ -481,7 +505,14 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Replaced(replaced, ..) => {
                 *replaced.selected_style.borrow_mut() = node.selected_style(context);
             },
-            IndependentFormattingContextContents::MathOperand(block_formatting_context, _) |
+            IndependentFormattingContextContents::MathFlow(flow, math) => {
+                if math.fraction_rule.is_some() {
+                    math.fraction_rule = node.as_element().and_then(|element| {
+                        element.math_fraction_rule(context, new_style)
+                    });
+                }
+                flow.repair_style(context, node, new_style);
+            },
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.repair_style(context, node, new_style);
             },
@@ -502,7 +533,7 @@ impl IndependentFormattingContext {
         matches!(
             self.contents,
             IndependentFormattingContextContents::Flow(_) |
-                IndependentFormattingContextContents::MathOperand(..)
+                IndependentFormattingContextContents::MathFlow(..)
         )
     }
 
@@ -632,7 +663,7 @@ impl IndependentFormattingContext {
             // The outer flow, margins and absolute offsets use the parent's
             // axes. Descendants of an orthogonal block use its own inline
             // and block sizes. Never export a perpendicular baseline.
-            IndependentFormattingContextContents::MathOperand(bfc, _) |
+            IndependentFormattingContextContents::MathFlow(bfc, _) |
             IndependentFormattingContextContents::Flow(bfc)
                 if containing_block_for_children.style.writing_mode.is_horizontal() !=
                     containing_block.style.writing_mode.is_horizontal() &&
@@ -692,7 +723,20 @@ impl IndependentFormattingContext {
                 result.depends_on_block_constraints = true;
                 result
             },
-            IndependentFormattingContextContents::MathOperand(bfc, _) |
+            IndependentFormattingContextContents::MathFlow(bfc, math)
+                if math.fraction_rule.is_some() => {
+                if let Some(fraction) = math.fraction(bfc) {
+                    return fraction.layout(layout_context, positioning_context, containing_block_for_children);
+                }
+                bfc.layout(
+                    layout_context,
+                    positioning_context,
+                    containing_block_for_children,
+                    lazy_block_size,
+                    Some(&self.base),
+                )
+            },
+            IndependentFormattingContextContents::MathFlow(bfc, _) |
             IndependentFormattingContextContents::Flow(bfc) => bfc.layout(
                 layout_context,
                 positioning_context,
@@ -934,7 +978,7 @@ impl IndependentFormattingContext {
                 replaced.layout_style(&self.base)
             },
             IndependentFormattingContextContents::MathSpace { .. } => LayoutStyle::Default(self.style()),
-            IndependentFormattingContextContents::MathOperand(fc, _) |
+            IndependentFormattingContextContents::MathFlow(fc, _) |
             IndependentFormattingContextContents::Flow(fc) => fc.layout_style(&self.base),
             IndependentFormattingContextContents::Flex(fc) => fc.layout_style(),
             IndependentFormattingContextContents::Grid(fc) => fc.layout_style(),
@@ -954,13 +998,13 @@ impl IndependentFormattingContext {
             // `aspect-ratio` doesn't apply to internal table boxes.
             // Note: Widgets ignore `display`, so check whether this actually is a
             // table cell in layout instead of checking the computed `display`.
-            IndependentFormattingContextContents::MathOperand(bfc, _) |
+            IndependentFormattingContextContents::MathFlow(bfc, _) |
             IndependentFormattingContextContents::Flow(bfc) if bfc.is_table_cell => None,
             // Aspect ratio on tables is underspecified.
             // https://github.com/w3c/csswg-drafts/issues/11419
             IndependentFormattingContextContents::Table(_) => None,
             IndependentFormattingContextContents::MathSpace { .. } |
-            IndependentFormattingContextContents::MathOperand(_, _) |
+            IndependentFormattingContextContents::MathFlow(_, _) |
             IndependentFormattingContextContents::Flow(_) |
             IndependentFormattingContextContents::Flex(_) |
             IndependentFormattingContextContents::Grid(_) => self
@@ -977,7 +1021,7 @@ impl IndependentFormattingContext {
                 }
             },
             IndependentFormattingContextContents::MathSpace { .. } => {},
-            IndependentFormattingContextContents::MathOperand(contents, _) |
+            IndependentFormattingContextContents::MathFlow(contents, _) |
             IndependentFormattingContextContents::Flow(contents) => {
                 contents.attached_to_tree(layout_box)
             },
@@ -1010,7 +1054,7 @@ impl IndependentFormattingContext {
 
     pub(crate) fn inline_formatting_context(&self) -> Option<&InlineFormattingContext> {
         match &self.contents {
-            IndependentFormattingContextContents::MathOperand(block_formatting_context, _) |
+            IndependentFormattingContextContents::MathFlow(block_formatting_context, _) |
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.inline_formatting_context()
             },
@@ -1020,7 +1064,7 @@ impl IndependentFormattingContext {
 
     pub(crate) fn content_alignment_for_block_formatting_context(&self) -> ContentAlignment {
         match &self.contents {
-            IndependentFormattingContextContents::MathOperand(block_formatting_context, _) |
+            IndependentFormattingContextContents::MathFlow(block_formatting_context, _) |
             IndependentFormattingContextContents::Flow(block_formatting_context) => {
                 block_formatting_context.content_alignment(&self.base)
             },
@@ -1043,7 +1087,12 @@ impl ComputeInlineContentSizes for IndependentFormattingContextContents {
                 sizes: ContentSizes::default(),
                 depends_on_block_constraints: false,
             },
-            Self::MathOperand(inner, _) |
+            Self::MathFlow(inner, math) => {
+                if let Some(fraction) = math.fraction(inner) {
+                    return fraction.inline_content_sizes(layout_context, constraint_space);
+                }
+                inner.compute_inline_content_sizes(layout_context, constraint_space)
+            },
             Self::Flow(inner) => {
                 inner.compute_inline_content_sizes(layout_context, constraint_space)
             },

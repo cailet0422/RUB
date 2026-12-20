@@ -2262,6 +2262,15 @@ impl InlineFormattingContext {
         }
     }
 
+    /// Reuse the ordinary child boxes and their incremental-layout links.
+    /// Other content (including an invalid child count) uses row layout.
+    pub(crate) fn math_pair(&self) -> Option<[&ArcRefCell<IndependentFormattingContext>; 2]> {
+        match self.inline_items.as_slice() {
+            [InlineItem::Atomic(a, ..), InlineItem::Atomic(b, ..)] => Some([a, b]),
+            _ => None,
+        }
+    }
+
     pub(crate) fn text_content(&self) -> &str {
         self.text_content.get().map_or("", String::as_str)
     }

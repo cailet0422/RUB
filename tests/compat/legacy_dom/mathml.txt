@@ -6,3 +6,4 @@ math-space.html
 math-display.html
 math-operator.html
 math-row.html
+math-fraction.html

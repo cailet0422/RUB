@@ -1805,6 +1805,17 @@ impl<'a> BuilderForBoxFragment<'a> {
         self.build_backdrop_filter(builder, state);
         self.build_background(builder, state);
         self.build_gap_rules(builder, state);
+        let style = self.fragment.style();
+        if style.get_box().display.inside() == style::values::specified::box_::DisplayInside::Math &&
+            let Some(SpecificLayoutInfo::MathFraction { top, thickness }) =
+                self.fragment.specific_layout_info().as_deref()
+        {
+            let mut bar = *self.content_rect();
+            bar.min.y += top.to_f32_px();
+            bar.max.y = bar.min.y + thickness.to_f32_px();
+            let common = builder.common_properties(state, bar, style);
+            builder.wr().push_rect(&common, bar, rgba(*style.get_color()));
+        }
         self.build_box_shadow(builder, state);
         if !self.fragment.is_table_grid_with_collapsed_borders() {
             self.build_border(builder, state);
