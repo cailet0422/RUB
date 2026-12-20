@@ -1,0 +1,17 @@
+css/css-animations/Document-getAnimations.tentative.html
+css/css-animations/Element-getAnimations-dynamic-changes.tentative.html
+css/css-animations/Element-getAnimations.tentative.html
+css/css-transitions/Document-getAnimations.tentative.html
+css/css-transitions/Element-getAnimations.tentative.html
+web-animations/animation-model/keyframe-effects/background-shorthand.html
+web-animations/interfaces/Animatable/getAnimations-iframe.html
+web-animations/interfaces/Animatable/getAnimations-pseudoElement-option-on-view-transition.html
+web-animations/interfaces/Animatable/getAnimations.html
+web-animations/interfaces/Animation/cancel-event-on-element-removal.html
+web-animations/interfaces/DocumentOrShadowRoot/getAnimations.html
+web-animations/interfaces/KeyframeEffect/copy-constructor.html
+web-animations/responsive/animation-on-pseudo-to-display-none.html
+web-animations/timing-model/animations/invalidating-animation-before-start-time-synced.html
+web-animations/timing-model/timelines/timelines.html
+web-animations/timing-model/timelines/update-and-send-events-replacement.html
+web-animations/timing-model/timelines/update-and-send-events.html

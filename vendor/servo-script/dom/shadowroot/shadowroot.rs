@@ -391,6 +391,14 @@ impl ShadowRootMethods<crate::DomTypeHolder> for ShadowRoot {
         self.custom_element_registry()
     }
 
+    /// <https://drafts.csswg.org/web-animations-1/#dom-documentorshadowroot-getanimations>
+    fn GetAnimations(
+        &self,
+        cx: &mut JSContext,
+    ) -> Vec<DomRoot<crate::dom::animation::Animation>> {
+        crate::dom::animation::Animation::for_target(cx, self.upcast(), true)
+    }
+
     /// <https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint>
     fn ElementFromPoint(
         &self,

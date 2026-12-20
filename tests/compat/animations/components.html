@@ -65,6 +65,76 @@ async function frame() {
   await tick(); await tick();
   return (await fetch("/frame/"+sample)).json();
 }
+async function animationQueries() {
+  const parent = document.createElement("section");
+  const a = document.createElement("div"), b = document.createElement("span");
+  const host = document.createElement("div");
+  const shadow = host.attachShadow({mode:"open"});
+  const part = document.createElement("div");
+  shadow.append(part);
+  parent.append(a, b, host);
+  document.body.append(parent);
+  const active = [];
+  const play = (el, number, options={}) => {
+    const anim = el.animate([{opacity:.3},{opacity:.7}],
+                            {id:"rub-"+number, duration:100000, ...options});
+    active.push(anim);
+    return anim;
+  };
+  const ids = list => list.filter(x=>x.id.startsWith("rub-")).map(x=>Number(x.id.slice(4)));
+  const tree = () => ids(parent.getAnimations({subtree:true}));
+  const scope = obj => ids(obj.getAnimations());
+  try {
+    const first = play(b,1), second = play(a,2), third = play(b,3), inside = play(part,4);
+    check("query-self",[],scope(parent));
+    check("query-own",[1,3],scope(b));
+    check("query-order",[1,2,3],tree());
+    check("query-document",[1,2,3],scope(document));
+    check("query-shadow",[4],scope(shadow));
+    check("query-stable-identity",true,b.getAnimations()[0]===first);
+    const returned = b.getAnimations();
+    returned.length = 0;
+    check("query-copy",[1,3],scope(b));
+    check("query-before",[],ids(b.getAnimations({pseudoElement:":before"})));
+    for (const value of ["", ":invalid-pseudo"]) {
+      let error = "missing";
+      try { b.getAnimations({pseudoElement:value}); } catch(e) { error=e.name; }
+      check("query-invalid-"+value,"SyntaxError",error);
+    }
+    second.pause();
+    second.currentTime = 25;
+    await second.ready;
+    check("query-paused",[1,2,3],tree());
+    third.effect.target = part;
+    check("query-retarget",[1,2],tree());
+    check("query-retarget-shadow",[3,4],scope(shadow));
+    third.effect.target = null;
+    check("query-null",[4],scope(shadow));
+    parent.remove();
+    check("query-detach",[],scope(document));
+    check("query-detached-target",[1,2],tree());
+    document.body.append(parent);
+    check("query-reattach",[1,2],scope(document));
+    const delayed = play(a,5,{delay:25000});
+    delayed.pause();
+    await delayed.ready;
+    check("query-before-phase",[2,5],scope(a));
+    delayed.cancel();
+    first.finish();
+    check("query-no-fill",[],scope(b));
+    const held = play(b,6,{fill:"forwards"});
+    held.finish();
+    check("query-filling",[6],scope(b));
+    held.cancel();
+    check("query-canceled",[],scope(b));
+    inside.cancel();
+    check("query-shadow-empty",[],scope(shadow));
+  } finally {
+    for (const animation of active) animation.cancel();
+    parent.remove();
+  }
+}
+
 async function exercise() {
   await tick(); await tick();
   check("loader-initial", [40,32], await frame());
@@ -189,6 +259,6 @@ async function exercise() {
     check("starting-restyle-"+type,[160,0],[position(),events.length]);
   }
 }
-exercise().catch(error=>check("script","completion",String(error)))
+exercise().then(animationQueries).catch(error=>check("script","completion",String(error)))
           .then(()=>fetch("/results",{method:"POST",body:JSON.stringify(results)}));
 </script>

@@ -84,6 +84,7 @@ use crate::css::stylesheet_loader::StylesheetOwner;
 use crate::dom::accessors::AttrStrRef;
 use crate::dom::activation::Activatable;
 use crate::dom::animation::Animation;
+use crate::dom::bindings::codegen::Bindings::AnimatableBinding::GetAnimationsOptions;
 use crate::dom::animations::keyframeeffect::KeyframeEffect;
 use crate::dom::attr::{Attr, is_relevant_attribute};
 use crate::dom::bindings::cell::AtomicSafeBorrowMut;
@@ -5596,6 +5597,27 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         part
     }
 
+    /// <https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations>
+    fn GetAnimations(
+        &self,
+        cx: &mut JSContext,
+        options: &GetAnimationsOptions,
+    ) -> Fallible<Vec<DomRoot<Animation>>> {
+        if let Some(selector) = &options.pseudoElement {
+            // Pseudo-element effects must not fall back to the originating
+            // element. Invalid selectors throw even when the stack is empty.
+            let selector = &selector.str();
+            let window = self.owner_window();
+            if window.parse_style_pseudo(selector).is_none() &&
+                !Animation::valid_functional_pseudo(selector)
+            {
+                return Err(Error::Syntax(None));
+            }
+            return Ok(Vec::new());
+        }
+        Ok(Animation::for_target(cx, self.upcast(), options.subtree))
+    }
+
     /// <https://drafts.csswg.org/web-animations-1/#dom-animatable-animate>
     fn Animate(
         &self,
@@ -6042,6 +6064,13 @@ impl VirtualMethods for Element {
 
     fn adopting_steps(&self, cx: &mut JSContext, old_doc: &Document) {
         self.super_type().unwrap().adopting_steps(cx, old_doc);
+        if let Some(stack) = self.rare_data().as_ref().and_then(|r| r.script_animations.as_ref()) {
+            let doc = self.upcast::<Node>().owner_doc();
+            for effect in &stack.entries {
+                old_doc.animation_manager().set_targeted_effect(effect, false);
+                doc.animation_manager().set_targeted_effect(effect, true);
+            }
+        }
     }
 
     fn post_connection_steps(&self, cx: &mut JSContext) {

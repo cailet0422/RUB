@@ -547,6 +547,22 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    pub(crate) fn parse_style_pseudo(&self, selector: &str) -> Option<PseudoElement> {
+        let name = selector.strip_prefix("::").or_else(|| {
+            selector
+                .strip_prefix(':')
+                .filter(|name| is_css2_pseudo_element(name))
+        })?;
+        SelectorParser {
+            stylesheet_origin: StyleOrigin::Author,
+            namespaces: &Default::default(),
+            url_data: &UrlExtraData(self.Document().url().get_arc()),
+            for_supports_rule: false,
+        }
+        .parse_pseudo_element(name)
+        .ok()
+    }
+
     pub(crate) fn script_thread(&self) -> Rc<ScriptThread> {
         Weak::upgrade(&self.weak_script_thread)
             .expect("Weak reference should always be upgradable when a ScriptThread is running")
@@ -2105,24 +2121,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             .filter(|pseudo| pseudo.starts_with(':'))
             .and_then(|pseudo| {
                 // Step 3.1: Parse pseudoElt as a <pseudo-element-selector>, and let type be the result.
-                let pseudo = pseudo.str();
-                let pseudo = pseudo
-                    .strip_prefix("::")
-                    .or_else(|| {
-                        pseudo
-                            .strip_prefix(":")
-                            .filter(|pseudo_name| is_css2_pseudo_element(pseudo_name))
-                    })
-                    .and_then(|pseudo_name| {
-                        SelectorParser {
-                            stylesheet_origin: StyleOrigin::Author,
-                            namespaces: &Default::default(),
-                            url_data: &UrlExtraData(self.Document().url().get_arc()),
-                            for_supports_rule: false,
-                        }
-                        .parse_pseudo_element(pseudo_name)
-                        .ok()
-                    });
+                let pseudo = self.parse_style_pseudo(&pseudo.str());
                 // Step 3.2: If type is failure, or is a ::slotted() or ::part()
                 // pseudo-element, let obj be null.
                 is_null = pseudo.is_none();

@@ -47,7 +47,7 @@ pub(crate) enum SampleLayer {
 /// references. Layout can read the immutable result but never the DOM objects.
 #[derive(Default, JSTraceable, MallocSizeOf)]
 pub(crate) struct ScriptAnimations {
-    entries: Vec<Dom<Animation>>,
+    pub(crate) entries: Vec<Dom<Animation>>,
     #[ignore_malloc_size_of = "shared with layout"]
     #[no_trace]
     pub(crate) rule: Option<Arc<PropertyDeclarationBlock>>,
@@ -120,6 +120,63 @@ impl MicrotaskRunnable for CheckFinished {
 }
 
 impl Animation {
+    /// <https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations>
+    /// The common single-element query needs just the target's existing
+    /// stack. Subtree queries merge these stacks in global composite order.
+    pub(crate) fn for_target(
+        cx: &mut JSContext,
+        root: &Node,
+        subtree: bool,
+    ) -> Vec<DomRoot<Self>> {
+        let doc = root.owner_doc();
+        if root.is_connected_with_browsing_context(cx.no_gc()) {
+            doc.window().reflow_for_non_flushing_update_the_rendering_queries(cx);
+        }
+        let mut result = Vec::new();
+        if subtree {
+            doc.animation_manager().collect_targeted_effects(root, &mut result);
+            result.sort_unstable_by_key(|animation| animation.composite_order);
+        } else if let Some(element) = root.downcast::<Element>() {
+            let rare = element.rare_data();
+            if let Some(stack) = rare.as_ref().and_then(|r| r.script_animations.as_ref()) {
+                result.extend(stack.entries.iter().map(|a| DomRoot::from_ref(&**a)));
+            }
+        }
+        result
+    }
+
+    pub(crate) fn target_element(&self) -> Option<DomRoot<Element>> {
+        self.GetEffect()?.downcast::<KeyframeEffect>()?.target()
+    }
+
+    /// Accept functional pseudo-elements with identifier arguments, even
+    /// when their effect type is not implemented by the style backend.
+    pub(crate) fn valid_functional_pseudo(selector: &str) -> bool {
+        use cssparser::Parser;
+        let Some(function) = selector.strip_prefix("::") else { return false };
+        let mut parser = Parser::new(function);
+        let Ok(name) = parser.expect_function().cloned() else { return false };
+        let part = name.eq_ignore_ascii_case("part");
+        let transition = ["view-transition-group", "view-transition-image-pair",
+            "view-transition-old", "view-transition-new"].iter().any(|s| name.eq_ignore_ascii_case(s));
+        if !part && !transition && !name.eq_ignore_ascii_case("highlight") {
+            return false;
+        }
+        let args: Result<_, cssparser::ParseError<()>> = parser.parse_nested_block(|args| {
+            if transition && args.try_parse(|p| p.expect_delim('*')).is_ok() {
+                return Ok(());
+            }
+            args.expect_ident()?;
+            if part {
+                while !args.is_exhausted() {
+                    args.expect_ident()?;
+                }
+            }
+            Ok(())
+        });
+        args.is_ok() && parser.is_exhausted()
+    }
+
     fn now(&self) -> Option<f64> {
         self.timeline.get().map(|t| t.current_time_ms())
     }
@@ -178,6 +235,11 @@ impl Animation {
         let node = target.upcast::<Node>();
         let mut data = target.ensure_rare_data(no_gc);
         let stack = data.script_animations.get_or_insert_with(Default::default);
+        let register = |animation: &Animation, active| {
+            node.owner_doc_unrooted(no_gc)
+                .animation_manager()
+                .set_targeted_effect(animation, active);
+        };
         let remove = remove || self.ReplaceState() == AnimationReplaceState::Removed;
         match stack
             .entries
@@ -185,8 +247,12 @@ impl Animation {
         {
             Ok(index) if remove => {
                 stack.entries.remove(index);
+                register(self, false);
             }
-            Err(index) if !remove => stack.entries.insert(index, Dom::from_ref(self)),
+            Err(index) if !remove => {
+                stack.entries.insert(index, Dom::from_ref(self));
+                register(self, true);
+            }
             _ => (),
         }
         // Once a later finished effect entirely replaces the declarations
@@ -221,6 +287,7 @@ impl Animation {
                         .all(|decl| next.contains(decl.id()))
                 });
                 if replaced {
+                    register(entry, false);
                     entry.replace_state.set(AnimationReplaceState::Removed);
                     entry.queue_playback(no_gc, PlaybackKind::Remove);
                 }
@@ -384,7 +451,8 @@ impl Animation {
             *self.sample.borrow_mut() = progress.and_then(|p| keyframes.sample(p)).map(Arc::new);
             // Keep a delayed, newly played animation alive on its target
             // until the first frame, even when it has no backwards fill.
-            let active = (running && !done) || (self.Pending() && self.now().is_some());
+            let active = time.is_some_and(|t| !self.finished_at(t)) ||
+                (self.Pending() && self.now().is_some());
             self.update_stack(no_gc, &target, progress.is_none() && !active);
         }
         self.update_finished(no_gc);

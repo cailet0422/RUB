@@ -18,7 +18,7 @@ use layout_api::AnimatingImages;
 use libc::c_void;
 use paint_api::ImageUpdate;
 use parking_lot::RwLock;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::domstring::TracedDOMString;
@@ -76,6 +76,11 @@ pub(crate) struct AnimationManager {
     #[no_trace]
     script_animations: DomRefCell<IndexSet<WeakRef<ScriptAnimation>>>,
 
+    /// Includes paused and filling effects that do not need a frame tick.
+    /// Weak targets allow detached DOM subtrees to be garbage collected.
+    targeted_effects: DomRefCell<FxHashSet<WeakRef<ScriptAnimation>>>,
+    next_target_sweep: Cell<usize>,
+
     /// Playback events retain their target only up to the next dispatch.
     playback_events: DomRefCell<Vec<(Dom<ScriptAnimation>, PlaybackRecord)>>,
 
@@ -106,6 +111,8 @@ impl AnimationManager {
             animating_images: Default::default(),
             has_running_animations: Cell::new(false),
             script_animations: Default::default(),
+            targeted_effects: Default::default(),
+            next_target_sweep: Cell::new(64),
             playback_events: Default::default(),
             rooted_animation_nodes: Default::default(),
             rooted_image_nodes: Default::default(),
@@ -126,6 +133,8 @@ impl AnimationManager {
     pub(crate) fn clear(&self) {
         self.sets.sets.write().clear();
         self.script_animations.borrow_mut().clear();
+        *self.targeted_effects.borrow_mut() = FxHashSet::default();
+        self.next_target_sweep.set(64);
         self.playback_events.borrow_mut().clear();
         self.animating_images.write().node_to_state_map.clear();
         self.rooted_animation_nodes.borrow_mut().clear();
@@ -351,6 +360,53 @@ impl AnimationManager {
 
         self.has_running_animations.set(new_value);
         self.handle_animation_presence_or_pending_events_change(window);
+    }
+
+    /// Index active effects only on stack insertion/removal, never per frame.
+    /// The animation is a concrete DOM object. A target element may be an
+    /// upcast subclass and cannot safely be used as a WeakRef<Element>.
+    pub(crate) fn set_targeted_effect(&self, animation: &ScriptAnimation, active: bool) {
+        let mut targets = self.targeted_effects.borrow_mut();
+        let key = WeakRef::new(animation);
+        if active {
+            if targets.len() >= self.next_target_sweep.get() {
+                targets.retain(WeakRef::is_alive);
+                self.next_target_sweep.set((targets.len() * 2).max(64));
+            }
+            targets.insert(key);
+        } else {
+            targets.remove(&key);
+            if targets.capacity() > 128 && targets.len() < targets.capacity() / 4 {
+                targets.shrink_to_fit();
+                self.next_target_sweep.set((targets.len() * 2).max(64));
+            }
+        }
+    }
+
+    /// Tree scopes follow the target, independently of which realm created
+    /// the animation or which document owns its timeline. Do not pierce a
+    /// shadow tree when walking from a host or its document.
+    pub(crate) fn collect_targeted_effects(
+        &self,
+        root: &Node,
+        result: &mut Vec<DomRoot<ScriptAnimation>>,
+    ) {
+        let mut targets = self.targeted_effects.borrow_mut();
+        if targets.is_empty() {
+            return;
+        }
+        targets.retain(|entry| {
+            let Some(animation) = entry.root() else {
+                return false;
+            };
+            let Some(element) = animation.target_element() else {
+                return false;
+            };
+            if root.is_inclusive_ancestor_of(element.upcast()) {
+                result.push(animation);
+            }
+            true
+        });
     }
 
     pub(crate) fn set_script_animation(
@@ -606,13 +662,24 @@ impl AnimationManager {
 
     // Unroot any nodes that we have rooted but are no longer tracking animations for.
     fn unroot_unused_nodes(&self, sets: &style::FxHashMap<AnimationSetKey, ElementAnimationSet>) {
-        let pending_events = self.pending_events.borrow();
-        let nodes: style::FxHashSet<OpaqueNode> = sets.keys().map(|key| key.node).collect();
-        let pending_nodes: style::FxHashSet<OpaqueNode> =
-            pending_events.iter().map(|event| event.node).collect();
-        self.rooted_animation_nodes
-            .borrow_mut()
-            .retain(|node, _| nodes.contains(&node.0) || pending_nodes.contains(&node.0));
+        let mut rooted = self.rooted_animation_nodes.borrow_mut();
+        if rooted.is_empty() {
+            return;
+        }
+        let pending = self.pending_events.borrow();
+        if sets.is_empty() && pending.is_empty() {
+            rooted.clear();
+            return;
+        }
+        // Direct lookup covers the usual (non-pseudo) animation without
+        // rebuilding two document-sized hash sets on every frame. Keep
+        // pending events and pseudo-only targets alive for dispatch.
+        let mut extra = style::FxHashSet::default();
+        extra.extend(sets.keys().filter(|k| k.pseudo_element.is_some()).map(|k| k.node));
+        extra.extend(pending.iter().map(|event| event.node));
+        rooted.retain(|node, _| {
+            sets.contains_key(&AnimationSetKey::new_for_non_pseudo(node.0)) || extra.contains(&node.0)
+        });
     }
 
     fn add_transition_event(

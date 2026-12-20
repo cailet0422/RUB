@@ -10,6 +10,8 @@
 
 interface mixin DocumentOrShadowRoot {
   // Selection? getSelection();
+  [Pref="dom_web_animations_enabled"]
+  sequence<Animation> getAnimations();
   Element? elementFromPoint (double x, double y);
   sequence<Element> elementsFromPoint (double x, double y);
   // CaretPosition? caretPositionFromPoint (double x, double y);
