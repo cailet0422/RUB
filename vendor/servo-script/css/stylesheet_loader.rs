@@ -318,7 +318,7 @@ impl StylesheetContext {
                 // https://html.spec.whatwg.org/multipage/#link-type-stylesheet
                 // > When the disabled attribute of a link element with a stylesheet keyword is set,
                 // > disable the associated CSS style sheet.
-                if link.is_effectively_disabled() {
+                if element.has_attribute(&local_name!("disabled")) {
                     stylesheet.set_disabled(true);
                 }
                 // Step 3. If el has an associated CSS style sheet, remove the CSS style sheet.
@@ -427,26 +427,28 @@ impl FetchResponseListener for StylesheetContext {
         let element = self.element.root();
 
         // https://html.spec.whatwg.org/multipage/#link-type-stylesheet:process-the-linked-resource
+        // Imported stylesheets must also be served as CSS. Restrict
+        // quirks-mode MIME fallback to same-origin responses.
+        // Step 1. If the resource's Content-Type metadata is not text/css, then set success to false.
+        let is_css = MimeClassifier::is_css(
+            &metadata.resource_content_type_metadata(LoadContext::Style, &self.data),
+        ) || (
+            // From <https://html.spec.whatwg.org/multipage/#link-type-stylesheet>:
+            // > Quirk: If the document has been set to quirks mode, has the same origin as
+            // > the URL of the external resource, and the Content-Type metadata of the
+            // > external resource is not a supported style sheet type, the user agent must
+            // > instead assume it to be text/css.
+            document.quirks_mode() == QuirksMode::Quirks && self.origin_clean &&
+                document.origin().immutable().clone() == metadata.final_url.origin()
+        );
+
+        if !is_css {
+            let empty_stylesheet = self.empty_stylesheet(&document);
+            self.do_post_parse_tasks(false, empty_stylesheet, cx);
+            return;
+        }
+
         if element.is::<HTMLLinkElement>() {
-            // Step 1. If the resource's Content-Type metadata is not text/css, then set success to false.
-            let is_css = MimeClassifier::is_css(
-                &metadata.resource_content_type_metadata(LoadContext::Style, &self.data),
-            ) || (
-                // From <https://html.spec.whatwg.org/multipage/#link-type-stylesheet>:
-                // > Quirk: If the document has been set to quirks mode, has the same origin as
-                // > the URL of the external resource, and the Content-Type metadata of the
-                // > external resource is not a supported style sheet type, the user agent must
-                // > instead assume it to be text/css.
-                document.quirks_mode() == QuirksMode::Quirks &&
-                    document.origin().immutable().clone() == metadata.final_url.origin()
-            );
-
-            if !is_css {
-                let empty_stylesheet = self.empty_stylesheet(&document);
-                self.do_post_parse_tasks(false, empty_stylesheet, cx);
-                return;
-            }
-
             // Step 2. If el no longer creates an external resource link that contributes to the styling processing model,
             // or if, since the resource in question was fetched, it has become appropriate to fetch it again, then:
             if !self.contributes_to_the_styling_processing_model(&element) {

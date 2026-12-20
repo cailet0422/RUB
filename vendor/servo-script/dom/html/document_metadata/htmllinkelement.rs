@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::default::Default;
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 
 use bytes::BytesMut;
 use dom_struct::dom_struct;
@@ -193,6 +194,9 @@ impl HTMLLinkElement {
             // flag. A retained wrapper must stay with its original sheet.
             self.clean_stylesheet_ownership();
         }
+        let selected = self.is_explicitly_enabled.get() ||
+            self.owner_document().select_stylesheet(self.upcast(), self.is_alternate());
+        new_stylesheet.selected.store(selected, Ordering::Relaxed);
         owner.add_owned_stylesheet(no_gc, self.upcast(), new_stylesheet);
     }
 
@@ -775,10 +779,11 @@ impl HTMLLinkElement {
         if is_removal {
             self.is_explicitly_enabled.set(true);
         }
-        if let Some(stylesheet) = self.get_stylesheet() &&
-            stylesheet.set_disabled(!is_removal)
-        {
-            self.stylesheet_list_owner().invalidate_stylesheets(no_gc);
+        if let Some(stylesheet) = self.get_stylesheet() {
+            let newly_selected = is_removal && !stylesheet.selected.swap(true, Ordering::Relaxed);
+            if stylesheet.set_disabled(!is_removal) || newly_selected {
+                self.stylesheet_list_owner().invalidate_stylesheets(no_gc);
+            }
         }
     }
 

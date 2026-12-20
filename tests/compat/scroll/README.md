@@ -208,6 +208,22 @@ python3 tests/compat/scroll/run.py target/debug/rub --adoption --json /tmp/rub-a
 python3 tests/compat/scroll/run.py target/debug/rub --adoption-cost --json /tmp/rub-adoption-cost.json
 ```
 
+## Preferred stylesheets
+
+`--preferred` checks selection by title across HTML style and link
+elements, including alternate, persistent and explicitly disabled
+sheets. It also checks shadow root isolation and CSS imports from a
+second loopback origin. Quirks mode permits a plain text stylesheet only
+on the same origin, including its redirect chain.
+
+The plain text import event follows the pinned WPT `style-error-01.html`.
+Chrome for Testing 159 fires `load` in that case. Both engines must ignore
+the response as CSS on the standards-mode page.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --preferred --json /tmp/rub-preferred.json
+```
+
 ## Imported stylesheets
 
 `--imports` checks parent and owner links, relative URLs, live media lists

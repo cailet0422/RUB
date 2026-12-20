@@ -1,0 +1,120 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preferred stylesheet sets and content types</title>
+<style id="persistent">p {color:black}</style>
+<style id="first" title="Main">p {color:green}</style>
+<style id="second" title="Other">p {color:red}</style>
+<p>sample</p>
+<script>
+const rows=[];
+function check(id,actual,expected){rows.push({id,actual:actual??null,expected,ok:actual===expected})}
+const get=id=>document.getElementById(id);
+const target=document.querySelector("p");
+const color=()=>getComputedStyle(target).color;
+const green="rgb(0, 128, 0)", red="rgb(255, 0, 0)", blue="rgb(0, 0, 255)", black="rgb(0, 0, 0)";
+function add(title,value,where=document.head) {
+ const el=document.createElement("style");
+ el.title=title;
+ el.textContent="p{color:"+value+"}";
+ where.append(el);
+ return el;
+}
+async function run(){
+ const first=get("first"), second=get("second");
+ check("initial",color(),green);
+ check("active.disabled",first.disabled,false);
+ check("inactive.disabled",second.disabled,false);
+ check("inactive.sheet",second.sheet.disabled,false);
+ second.disabled=false;
+ check("inactive.enabled",color(),green);
+ second.disabled=true; second.disabled=false;
+ check("inactive.toggled",color(),green);
+ second.title="Main";
+ check("inactive.retitle",color(),green);
+ second.title="";
+ check("inactive.persist",color(),green);
+ second.title="Other";
+ check("inactive.restore",color(),green);
+ const wrongCase=add("main","blue");
+ check("name.case",color(),green);
+ wrongCase.remove();
+ const third=add("Main","blue");
+ check("match",color(),blue);
+ third.remove();
+ check("removed",color(),green);
+ first.remove();
+ check("preferred.removed",color(),black);
+ document.head.append(first);
+ check("preferred.readded",color(),green);
+ add("Other","blue");
+ check("later",color(),green);
+ const host=document.createElement("div");
+ document.body.append(host);
+ const shadow=host.attachShadow({mode:"open"});
+ const nested=target.cloneNode(true);
+ shadow.append(nested);
+ const block=add("Other","blue",shadow);
+ check("shadow",getComputedStyle(nested).color,blue);
+ check("shadow.title",block.sheet.title,null);
+ async function link(title,kind){
+   const el=document.createElement("link");
+   el.rel=kind;
+   el.href="/imports/colors.css";
+   el.title=title;
+   const loaded=new Promise(resolve=>el.onload=el.onerror=resolve);
+   document.head.append(el);
+   await loaded;
+   return el;
+ }
+ target.id="target";
+ const primary=await link("Other","stylesheet");
+ check("link.mismatch",color(),green);
+ check("link.mismatch.disabled",primary.sheet.disabled,false);
+ primary.title="Main";
+ check("link.retitle",color(),green);
+ primary.remove();
+ const alternate=await link("Main","alternate stylesheet");
+ check("link.alternate",color(),"rgb(110, 90, 70)");
+ check("link.alternate.disabled",alternate.sheet.disabled,false);
+ alternate.remove();
+ const other=await link("Other","alternate stylesheet");
+ check("alternate.mismatch",color(),green);
+ check("alternate.disabled",other.sheet.disabled,false);
+ other.remove();
+ const bad=document.createElement("style");
+ bad.textContent='@import "/imports/plain.txt";';
+ const result=new Promise(resolve=>{
+   bad.onload=()=>resolve("load");
+   bad.onerror=()=>resolve("error");
+ });
+ document.head.append(bad);
+ // A plain text response is not CSS, even with valid rule syntax.
+ check("wrong-type.event",await result,"error");
+ check("wrong-type.color",color(),green);
+ const frame=document.createElement("iframe");
+ const loaded=new Promise(resolve=>frame.onload=resolve);
+ frame.src="/imports/quirks.html";
+ document.body.append(frame);
+ await loaded;
+ const quirks=frame.contentDocument;
+ check("quirks.mode",quirks.compatMode,"BackCompat");
+ const local=location.origin + "/imports", foreign="FOREIGN_ORIGIN/imports";
+ for (const [id,url,applies] of [
+   ["local",local+"/plain.txt",true],
+   ["remote",foreign+"/plain.txt",false],
+   ["remote-to-local",foreign+"/plain-redirect.css",false],
+   ["remote-css",foreign+"/colors.css",true],
+ ]){
+   const style=quirks.createElement("style");
+   const done=new Promise(resolve=>style.onload=style.onerror=resolve);
+   style.textContent='@import "' + url + '";';
+   quirks.head.append(style);
+   await done;
+   const value=frame.contentWindow.getComputedStyle(quirks.body).color;
+   check("quirks."+id,value,applies?(id==="remote-css"?"rgb(110, 90, 70)":"rgb(128, 0, 128)"):black);
+   style.remove();
+ }
+ frame.remove();
+}
+window.onload=()=>run().catch(e=>check("error",String(e),"done")).finally(()=>fetch("/results",{method:"POST",body:JSON.stringify(rows)}));
+</script>

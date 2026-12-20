@@ -89,7 +89,7 @@ impl SVGStyleElement {
             return Some(String::new());
         };
         let guard = sheet.shared_lock.read();
-        if sheet.disabled()
+        if !sheet.enabled()
             || !sheet.is_effective_for_device(
                 self.owner_window().layout().device(),
                 &Default::default(),

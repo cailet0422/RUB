@@ -142,6 +142,7 @@ impl InlineStyle {
             shared_lock,
             media: mq,
             disabled: AtomicBool::new(false),
+            selected: AtomicBool::new(doc.select_stylesheet(owner, false)),
         });
 
         // From here we differ from the spec. Since we have a cache,
@@ -261,6 +262,9 @@ impl InlineStyle {
             ),
             shared_lock: lock,
             media: stylesheet_with_shared_contents.media.clone(),
+            selected: AtomicBool::new(
+                stylesheet_with_shared_contents.selected.load(Ordering::Relaxed),
+            ),
             disabled: AtomicBool::new(
                 stylesheet_with_shared_contents
                     .disabled

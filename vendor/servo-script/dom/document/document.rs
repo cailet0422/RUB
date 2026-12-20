@@ -90,7 +90,7 @@ use style::properties::{Importance, PropertyDeclaration, PropertyDeclarationBloc
 use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard};
 use style::str::{split_html_space_chars, str_join};
 use style::stylesheet_set::DocumentStylesheetSet;
-use style::stylesheets::{Origin, OriginSet, Stylesheet};
+use style::stylesheets::{Origin, OriginSet, Stylesheet, StylesheetInDocument};
 use style::stylist::Stylist;
 use stylo_atoms::Atom;
 use time::Duration as TimeDuration;
@@ -515,6 +515,8 @@ pub(crate) struct Document {
     #[custom_trace]
     stylesheets: DomRefCell<DocumentStylesheetSet<ServoStylesheetInDocument>>,
     stylesheet_list: MutNullableDom<StyleSheetList>,
+    /// <https://drafts.csswg.org/cssom/#preferred-css-style-sheet-set-name>
+    preferred_stylesheet_set: DomRefCell<Option<TracedDOMString>>,
     ready_state: Cell<DocumentReadyState>,
     /// The script element that is currently executing.
     current_script: MutNullableDom<HTMLScriptElement>,
@@ -3072,7 +3074,7 @@ impl Document {
         }
         let guard = self.style_shared_author_lock().read();
         for (entry, _) in sheets.iter() {
-            if entry.sheet.disabled() {
+            if !entry.sheet.enabled() {
                 continue;
             }
             let mut rules = entry.sheet.contents.read_with(&guard).rules(&guard).iter();
@@ -4681,6 +4683,7 @@ impl Document {
             shared_style_locks,
             stylesheets: DomRefCell::new(DocumentStylesheetSet::new()),
             stylesheet_list: MutNullableDom::new(None),
+            preferred_stylesheet_set: Default::default(),
             // https://html.spec.whatwg.org/multipage/#current-document-readiness
             // > Each Document has a current document readiness, a string, initially "complete".
             ready_state: Cell::new(DocumentReadyState::Complete),
@@ -5417,6 +5420,32 @@ impl Document {
             .get(Origin::Author, index)
             .filter(|s| !s.owner.is_constructed())
             .and_then(|s| s.owner.get_cssom_object(cx))
+    }
+
+    /// <https://drafts.csswg.org/cssom/#add-a-css-style-sheet>
+    /// Untitled sheets are persistent. The first titled, non-alternate
+    /// sheet names the preferred set, even if a later sheet is inserted
+    /// earlier in tree order. Shadow trees have no document set title.
+    pub(crate) fn select_stylesheet(&self, owner: &Element, alternate: bool) -> bool {
+        if !owner.upcast::<Node>().is_in_a_document_tree() {
+            return true;
+        }
+        let Some(title) = owner.get_attribute_string_value(&local_name!("title")) else {
+            return true;
+        };
+        if title.is_empty() {
+            return true;
+        }
+        let title = TracedDOMString::from(title);
+        let mut preferred = self.preferred_stylesheet_set.borrow_mut();
+        if let Some(name) = preferred.as_ref() {
+            return name == &title;
+        }
+        if alternate {
+            return false;
+        }
+        *preferred = Some(title);
+        true
     }
 
     /// Add a stylesheet owned by `owner_node` to the list of document sheets, in the

@@ -229,6 +229,9 @@ pub struct Stylesheet {
     pub media: Arc<Locked<MediaList>>,
     /// Whether this stylesheet should be disabled.
     pub disabled: AtomicBool,
+    /// Participation in the document's preferred stylesheet set. A
+    /// non-selected sheet can still report disabled == false in CSSOM.
+    pub selected: AtomicBool,
 }
 
 /// A trait to represent a given stylesheet in a document.
@@ -270,7 +273,7 @@ impl StylesheetInDocument for Stylesheet {
     }
 
     fn enabled(&self) -> bool {
-        !self.disabled()
+        !self.disabled() && self.selected.load(Ordering::Relaxed)
     }
 
     #[inline]
@@ -526,6 +529,7 @@ impl Stylesheet {
             shared_lock,
             media,
             disabled: AtomicBool::new(false),
+            selected: AtomicBool::new(true),
         }
     }
 
@@ -568,6 +572,7 @@ impl Clone for Stylesheet {
             media,
             shared_lock: lock,
             disabled: AtomicBool::new(self.disabled.load(Ordering::SeqCst)),
+            selected: AtomicBool::new(self.selected.load(Ordering::Relaxed)),
         }
     }
 }

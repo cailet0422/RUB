@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("adoption", "adoption_cost", "imports", "constructed", "svg_style", "svg_root", "inline_style", "svg_scroll", "svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("preferred", "adoption", "adoption_cost", "imports", "constructed", "svg_style", "svg_root", "inline_style", "svg_scroll", "svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -27,9 +27,20 @@ class Site(BaseHTTPRequestHandler):
             return self.send_error(404)
         if self.path == "/":
             page = (HERE / self.server.page).read_bytes()
-            if self.server.page == "imports.html":
+            if self.server.page in ("imports.html", "preferred.html"):
                 page = page.replace(b"FOREIGN_ORIGIN", self.server.foreign_origin.encode("ascii"))
             content_type = "text/html; charset=utf-8"
+        elif self.path == "/imports/quirks.html":
+            page = b'<title>Quirks mode</title><body id="target">sample'
+            content_type = "text/html; charset=utf-8"
+        elif self.path == "/imports/plain-redirect.css":
+            self.send_response(302)
+            self.send_header("Location", self.server.local_origin + "/imports/plain.txt")
+            self.end_headers()
+            return
+        elif self.path == "/imports/plain.txt":
+            page = b"#target { color: purple }"
+            content_type = "text/plain"
         elif self.path == "/imports/entry.css":
             page = b'@import "colors.css";'
             content_type = "text/css"
@@ -220,6 +231,7 @@ def main():
     modes.add_argument("--svg-style", action="store_true", help="check SVG stylesheets, CSSOM, media and CSP")
     modes.add_argument("--adoption", action="store_true", help="check adopted stylesheets across documents")
     modes.add_argument("--adoption-cost", action="store_true", help="time adopted stylesheet append and removal")
+    modes.add_argument("--preferred", action="store_true", help="check stylesheet set selection and import types")
     modes.add_argument("--constructed", action="store_true", help="check constructed CSSStyleSheet replacements and adoption")
     modes.add_argument("--imports", action="store_true", help="check nested imports and origin restrictions across loopback ports")
     modes.add_argument("--inline-style", action="store_true", help="check style element ownership, imports and CSSOM")
@@ -239,7 +251,7 @@ def main():
         args.range = args.extended = True
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, ExitStack() as stack:
-        if args.imports:
+        if args.imports or args.preferred:
             foreign = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Site))
             server.foreign_origin = f"http://127.0.0.1:{foreign.server_port}"
             foreign.local_origin = f"http://127.0.0.1:{server.server_port}"

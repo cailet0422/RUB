@@ -98,13 +98,14 @@ impl DeepCloneWithLock for ImportSheet {
             ImportSheet::Sheet(ref s) => {
                 use servo_arc::Arc;
                 use crate::stylesheets::Stylesheet;
-                use std::sync::atomic::AtomicBool;
+                use std::sync::atomic::{AtomicBool, Ordering};
                 // The whole rule tree must use the destination lock.
                 ImportSheet::Sheet(Arc::new(Stylesheet {
                     contents: _lock.wrap(s.contents(_guard).deep_clone(_lock, None, _guard)),
                     media: Arc::new(_lock.wrap(s.media.read_with(_guard).clone())),
                     shared_lock: _lock.clone(),
                     disabled: AtomicBool::new(s.disabled()),
+                    selected: AtomicBool::new(s.selected.load(Ordering::Relaxed)),
                 }))
             },
             ImportSheet::Pending => ImportSheet::Pending,
