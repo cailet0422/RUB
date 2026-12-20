@@ -602,20 +602,6 @@ pub struct Animation {
 }
 
 impl Animation {
-    /// Whether or not this animation is cancelled by changes from a new style.
-    fn is_cancelled_in_new_style(&self, new_style: &Arc<ComputedValues>) -> bool {
-        let new_ui = new_style.get_ui();
-        let index = new_ui
-            .animation_name_iter()
-            .position(|animation_name| Some(&self.name) == animation_name.as_atom());
-        let index = match index {
-            Some(index) => index,
-            None => return true,
-        };
-
-        new_ui.animation_duration_mod(index).seconds() == 0.
-    }
-
     /// Given the current time, advances this animation to the next iteration,
     /// updates times, and then toggles the direction if appropriate. Otherwise
     /// does nothing. Returns true if this animation has iterated.
@@ -732,7 +718,7 @@ impl Animation {
     ///
     /// There are some bits of state we can't just replace, over all taking in
     /// account times, so here's that logic.
-    pub fn update_from_other(&mut self, other: &Self, now: f64) {
+    fn update_from_other(&mut self, other: Self, now: f64) {
         use self::AnimationState::*;
 
         debug!(
@@ -749,7 +735,7 @@ impl Animation {
         let old_state = self.state.clone();
         let old_iteration_state = self.iteration_state.clone();
 
-        *self = other.clone();
+        *self = other;
         self.current_direction = old_direction;
 
         if self.delay != old_delay {
@@ -1302,16 +1288,6 @@ impl ElementAnimationSet {
     ) where
         E: TElement,
     {
-        self.animations.retain_mut(|animation| {
-            if !animation.is_cancelled_in_new_style(new_style) {
-                return true;
-            }
-            // The previous sample is already in the rule tree. Remove
-            // it in this style pass, even if no animation replaces it.
-            self.dirty = true;
-            Self::cancel_unfinished(animation)
-        });
-
         maybe_start_animations(element, &context, &new_style, self, resolver);
     }
 
@@ -1831,7 +1807,22 @@ pub fn maybe_start_animations<E>(
     E: TElement,
 {
     let style = new_style.get_ui();
-    for (i, name) in style.animation_name_iter().enumerate() {
+    // CSS Animations §3.1: match the last occurrence of a name to the
+    // last available old animation. Each match preserves one clock. Keep
+    // the output vector's capacity, including for a one-animation restyle.
+    let mut previous: smallvec::SmallVec<[Option<Animation>; 1]> =
+        animation_state.animations.drain(..).map(Some).collect();
+    let mut by_name = FxHashMap::<Atom, smallvec::SmallVec<[usize; 1]>>::default();
+    let indexed = previous.len() > 6;
+    if indexed {
+        for (i, old) in previous.iter().enumerate() {
+            if let Some(old) = old.as_ref().filter(|v| v.state != AnimationState::Canceled) {
+                by_name.entry(old.name.clone()).or_default().push(i);
+            }
+        }
+    }
+    for i in (0..style.animation_name_count()).rev() {
+        let name = style.animation_name_at(i);
         let name = match name.as_atom() {
             Some(atom) => atom,
             None => continue,
@@ -1927,19 +1918,28 @@ pub fn maybe_start_animations<E>(
 
         animation_state.dirty = true;
 
-        // If the animation was already present in the list for the node, just update its state.
-        for existing_animation in animation_state.animations.iter_mut() {
-            if existing_animation.state == AnimationState::Canceled {
-                continue;
-            }
-
-            if new_animation.name == existing_animation.name {
-                existing_animation
-                    .update_from_other(&new_animation, context.current_time_for_animations);
-                return;
-            }
+        let index = if indexed {
+            by_name.get_mut(name).and_then(|indices| indices.pop())
+        } else {
+            previous.iter().rposition(|old| {
+                old.as_ref().is_some_and(|v| {
+                    v.state != AnimationState::Canceled && &v.name == name
+                })
+            })
+        };
+        if let Some(mut old) = index.and_then(|index| previous[index].take()) {
+            old.update_from_other(new_animation, context.current_time_for_animations);
+            animation_state.animations.push(old);
+        } else {
+            animation_state.animations.push(new_animation);
         }
-
-        animation_state.animations.push(new_animation);
+    }
+    animation_state.animations.reverse();
+    // Preserve unfinished entries until their cancellation event is queued.
+    for mut unmatched in previous.into_iter().flatten() {
+        animation_state.dirty = true;
+        if ElementAnimationSet::cancel_unfinished(&mut unmatched) {
+            animation_state.animations.push(unmatched);
+        }
     }
 }

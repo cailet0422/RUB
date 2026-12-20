@@ -5,6 +5,9 @@
   body { margin: 56px; background: white; }
   #track { position:relative; width: 320px; height: 48px; border-left: 16px solid rgb(21,37,199); }
   .block { width: 32px; height: 48px; background: rgb(197,41,23); }
+  @keyframes grow { from { width: 0 } to { width: 100px } }
+  @keyframes shrink { from { width: 100px } to { width: 0 } }
+  @keyframes slide { from { left: 0 } to { left: 100px } }
   @keyframes roll { from { transform: translateX(0px) } to { transform: translateX(160px) } }
 </style>
 <div id="track"></div>
@@ -43,7 +46,31 @@ async function frame() {
   await next(); await next();
   return (await fetch("/frame/" + screenSample)).json();
 }
+async function animationLists() {
+  const node = fresh();
+  node.style.position = "relative";
+  node.style.left = "0";
+  const make = (name, delay) => `${name} 1s -${delay}ms linear paused both`;
+  const read = (...items) => {
+    node.style.animation = items.map(item => make(...item)).join(", ");
+    const cs = getComputedStyle(node);
+    return [parseFloat(cs.width), parseFloat(cs.left)];
+  };
+  await test("css/list-initial", [20, 30], () => read(["grow", 200], ["slide", 300]));
+  await test("css/list-update-tail", [20, 70], () => read(["grow", 200], ["slide", 700]));
+  await test("css/list-reorder", [40, 60], () => read(["slide", 600], ["grow", 400]));
+  await test("css/list-duplicate", [80, 0], () => read(["grow", 100], ["grow", 800]));
+  await test("css/list-remove-duplicate", [50, 0], () => read(["grow", 500]));
+  await test("css/list-overlap", [50, 0], () => read(["grow", 800], ["shrink", 500]));
+  await test("css/list-overlap-reversed", [80, 0], () => read(["shrink", 500], ["grow", 800]));
+  const many = Array.from({length: 10}, (_, i) => [i % 2 ? "slide" : "grow", (i + 1) * 80]);
+  await test("css/list-long", [72, 80], () => read(...many));
+  await test("css/list-long-reverse", [8, 16], () => read(...many.reverse()));
+  await test("css/list-long-shorten", [32, 60], () => read(["slide", 600]));
+  await test("css/list-cancel", [32, 0], () => read());
+}
 async function run() {
+  await animationLists();
   element = fresh();
   element.style.animation = "roll 2s -0.5s linear paused both";
   await next(); await next();
