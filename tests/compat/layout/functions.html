@@ -1,0 +1,142 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS custom functions, cascade and CSSOM edits</title>
+<body>
+<div id="target" data-count="3"></div><div id="host"></div>
+<script>
+"use strict";
+const rows = [];
+function check(name, read, expected = true) {
+  try {
+    const actual = read();
+    rows.push([name, actual === expected ? 0 : 1, JSON.stringify({actual, expected})]);
+  } catch (error) {
+    rows.push([name, 1, String(error)]);
+  }
+}
+const sheet = new CSSStyleSheet();
+sheet.replaceSync(String.raw`
+  @function --times(--x <length>, --n <number>: 2) returns <length> {
+    --factor: var(--n);
+    result: calc(var(--x) * var(--factor));
+  }
+  @function --pick(--x type(<length> | auto): auto) { result: var(--x); }
+  @function --late() { result: var(--x); --x: var(--y); --y: 13px; }
+  @function --nested(--x) { result: --times(var(--x), 3); }
+  @function --child() { result: var(--outside); }
+  @function --outer() { --outside: 22px; result: --child(); }
+  @function --box(--a) { result: var(--a); }
+  @function --ordered(--x: 17px, --y: var(--x)) { result: var(--y); }
+  @function --color() {
+    result: red;
+    @supports (width: 1px) {
+      @media (width > 1px) { result: rgb(3, 4, 5); }
+    }
+    @media (width < 1px) { result: red; }
+  }
+  @function --read-count() returns <number> { result: attr(data-count type(<number>), 1); }
+  @function --loop-a() { result: --loop-b(); }
+  @function --loop-b() { result: --loop-a(); }
+  @function --recur(--x) { result: var(--x); }
+  @function --local-cycle() { --a: var(--a); result: var(--a, safe); }
+  @function --recover(--a <length>: 8px) { result: var(--a); }
+  @function --named(--X) { result: var(--X, none); }
+  @function --case() { result: lower; }
+  @function --CASE() { result: upper; }
+  @function --tree() { result: outer; }
+  @function --call-tree() { result: --tree(); }
+  @layer before, after;
+  @layer after { @function --layered() { result: last; } }
+  @layer before { @function --layered() { result: first; } }
+  #target {
+    --outside: 19px;
+    --x: yellow;
+    --test: --pick();
+    --loop: --loop-a();
+    --indirect: var(--loop, safe);
+    --late-value: --late();
+    --order: --ordered();
+    --outer-value: --outer();
+    --pair: --box({5px, 8px});
+    --twice: --recur(--recur(nested));
+    --safe: --local-cycle();
+    --recover: --recover(red);
+    --arg: --named(match);
+    --keyword: --case() --CASE();
+    --layer: --layered();
+    margin-left: --times(7px);
+    margin-top: --nested(9px);
+    padding-left: calc(1px + --times(5px, 3));
+    padding-top: --times(4px, --read-count());
+    color: --color();
+  }
+`);
+document.adoptedStyleSheets = [sheet];
+const target = document.getElementById("target");
+const style = getComputedStyle(target);
+const rule = sheet.cssRules[0];
+check("group interface", () => rule instanceof CSSGroupingRule && rule instanceof CSSFunctionRule);
+check("rule name", () => rule.name, "--times");
+check("rule type", () => rule.type, 0);
+check("return type", () => rule.returnType, "<length>");
+check("parameter name", () => rule.getParameters()[1].name, "--n");
+check("default", () => rule.getParameters()[1].defaultValue, "2");
+check("no default", () => "defaultValue" in rule.getParameters()[0], false);
+check("union type", () => sheet.cssRules[1].getParameters()[0].type, "<length> | auto");
+check("rule text", () => sheet.cssRules[1].cssText,
+      "@function --pick(--x type(<length> | auto): auto) { result: var(--x); }");
+check("declaration group", () => rule.cssRules[0] instanceof CSSFunctionDeclarations);
+check("declaration identity", () => rule.cssRules[0].style === rule.cssRules[0].style);
+check("descriptor interface", () => rule.cssRules[0].style instanceof CSSFunctionDescriptors);
+check("property order", () => Array.from(rule.cssRules[0].style).join(","), "--factor,result");
+check("descriptor owner", () => rule.cssRules[0].style.parentRule === rule.cssRules[0]);
+check("typed default", () => style.marginLeft, "14px");
+check("nested parameter", () => style.marginTop, "27px");
+check("calc substitution", () => style.paddingLeft, "16px");
+check("attribute", () => style.paddingTop, "12px");
+target.dataset.count = "5";
+check("attribute mutation", () => style.paddingTop, "20px");
+check("conditional groups", () => style.color, "rgb(3, 4, 5)");
+for (const [name, value] of Object.entries({
+  test:"auto", indirect:"safe", "late-value":"13px", order:"17px",
+  "outer-value":"22px", outside:"19px", pair:"5px, 8px", twice:"nested",
+  safe:"safe", recover:"8px", arg:"match", keyword:"lower upper", layer:"last"
+})) check("computed --" + name, () => style.getPropertyValue("--" + name).trim(), value);
+check("function shadows property", () => style.getPropertyValue("--x").trim(), "yellow");
+check("mutate local", () => {
+  rule.cssRules[0].style.setProperty("--factor", "4");
+  return style.marginLeft;
+}, "28px");
+check("reject priority", () => {
+  rule.cssRules[0].style.setProperty("--factor", "9", "important");
+  return style.marginLeft;
+}, "28px");
+check("mutate result", () => {
+  rule.cssRules[0].style.result = "41px";
+  return style.marginLeft;
+}, "41px");
+check("remove local", () => rule.cssRules[0].style.removeProperty("--factor"), "4");
+check("replace descriptor block", () => {
+  rule.cssRules[0].style.cssText = "width: 2px; --a: 11px; result: var(--a); result: 5px !important";
+  return rule.cssRules[0].style.cssText;
+}, "--a: 11px; result: var(--a);");
+check("block change", () => style.marginLeft, "11px");
+const root = document.getElementById("host").attachShadow({mode:"open"});
+root.innerHTML = "<style>@function --tree() {result:inner} span {--t: --tree(); --s: --call-tree()}</style><span></span>";
+const inner = getComputedStyle(root.querySelector("span"));
+check("shadow definition", () => inner.getPropertyValue("--t").trim(), "inner");
+check("definition scope", () => inner.getPropertyValue("--s").trim(), "outer");
+check("syntax valid", () => CSS.supports("top", "--fn({1, 2}, --foo())"));
+for (const invalid of ["--fn(,)","--fn(1,)","--fn(1 {})","--fn({}1)","--fn(!)","--fn(;)"]) {
+  check("reject " + invalid, () => CSS.supports("top", invalid), false);
+}
+for (const invalid of ["--bad ()", "--bad(--x *)", "--bad(--x: 1px !important)",
+  "--bad(--a <angle>: 1px)", "--bad() returns <length> | auto"]) {
+  check("invalid signature " + invalid, () => {
+    const invalidSheet = new CSSStyleSheet();
+    invalidSheet.replaceSync("@function " + invalid + " { result: 1px; }");
+    return invalidSheet.cssRules.length;
+  }, 0);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

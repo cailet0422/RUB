@@ -34,6 +34,7 @@ use crate::stylesheets::{
     NestedDeclarationsRule, PageRule, PageSelectors, PositionTryRule, RulesMutateError,
     StartingStyleRule, StyleRule, StylesheetLoader, SupportsRule, ViewTransitionRule,
 };
+use crate::stylesheets::{FunctionDeclarations, FunctionRule, FunctionSignature};
 use crate::values::computed::font::FamilyName;
 use crate::values::{CssUrl, CustomIdent, DashedIdent, KeyframesName};
 use crate::{Atom, Namespace, Prefix};
@@ -114,6 +115,8 @@ pub struct TopLevelRuleParser<'a, 'i> {
     pub first_declaration_block: PropertyDeclarationBlock,
     /// Parser state for declaration blocks in either nested rules or style rules.
     pub declaration_parser_state: DeclarationParserState<'i>,
+    /// Pending run of @function descriptors, flushed before each conditional group.
+    pub(super) function_declarations: Option<Box<FunctionDeclarations>>,
     /// State we keep around only for error reporting purposes. Right now that contains just the
     /// selectors stack for nesting, if any.
     ///
@@ -154,8 +157,14 @@ impl<'a, 'i> TopLevelRuleParser<'a, 'i> {
         // Scope rules can have direct declarations, behaving as if `:where(:scope)`.
         // See https://drafts.csswg.org/css-cascade-6/#scoped-declarations
         self.in_specified_rule(
-            CssRuleType::Style.bit() | CssRuleType::Page.bit() | CssRuleType::Scope.bit(),
+            CssRuleType::Style.bit() | CssRuleType::Page.bit() | CssRuleType::Scope.bit()
+                | CssRuleType::Function.bit(),
         )
+    }
+
+    #[inline]
+    pub(super) fn in_function_rule(&self) -> bool {
+        self.context.nesting_context.rule_types.contains(CssRuleType::Function)
     }
 
     #[inline]
@@ -261,6 +270,7 @@ pub enum AtRuleType {
     Keyframes(Option<VendorPrefix>),
     Page,
     Property,
+    Function,
     Document,
     Import,
     Namespace,
@@ -288,6 +298,7 @@ impl AtRuleType {
             "-webkit-keyframes" => Self::Keyframes(Some(VendorPrefix::WebKit)),
             "-moz-keyframes" if cfg!(feature = "gecko") => Self::Keyframes(Some(VendorPrefix::Moz)),
             "page" if cfg!(feature = "gecko") => Self::Page,
+            "function" => Self::Function,
             "property" if crate::pref!("layout.css.properties-and-values.enabled") => Self::Property,
             "-moz-document" if cfg!(feature = "gecko") => Self::Document,
             "import" => Self::Import,
@@ -345,6 +356,8 @@ pub enum AtRulePrelude {
     Page(PageSelectors),
     /// A @property rule prelude.
     Property(PropertyRuleName),
+    /// A validated function name, parameters and result type.
+    Function(Arc<FunctionSignature>),
     /// A @document rule, with its conditional.
     Document(DocumentCondition),
     /// A @import rule prelude.
@@ -643,6 +656,9 @@ impl<'a, 'i> NestedRuleParser<'a, 'i> {
                     .try_parse(|i| PageSelectors::parse(&self.context, i))
                     .unwrap_or_default(),
             ),
+            AtRuleType::Function => {
+                AtRulePrelude::Function(Arc::new(FunctionSignature::parse(&self.context, input)?))
+            },
             AtRuleType::Property => {
                 let name = input.expect_ident_cloned()?;
                 let name = parse_custom_property_name(&name)
@@ -701,6 +717,11 @@ impl<'a, 'i> NestedRuleParser<'a, 'i> {
     //     of style rules: any at-rule whose body contains style rules can be nested inside of a
     //     style rule as well.
     fn at_rule_allowed(&self, prelude: &AtRulePrelude) -> bool {
+        if self.in_function_rule() {
+            return matches!(prelude,
+                AtRulePrelude::Media(..) | AtRulePrelude::Supports(..) | AtRulePrelude::Container(..)
+            );
+        }
         match prelude {
             AtRulePrelude::Media(..)
             | AtRulePrelude::Supports(..)
@@ -720,6 +741,7 @@ impl<'a, 'i> NestedRuleParser<'a, 'i> {
             | AtRulePrelude::Keyframes(..)
             | AtRulePrelude::Page(..)
             | AtRulePrelude::Property(..)
+            | AtRulePrelude::Function(..)
             | AtRulePrelude::Import(..)
             | AtRulePrelude::PositionTry(..)
             | AtRulePrelude::ViewTransition => !self.in_style_or_page_rule(),
@@ -847,6 +869,11 @@ impl<'a, 'i> NestedRuleParser<'a, 'i> {
     #[inline]
     fn flush_declarations(&mut self) {
         let parser = &mut **self;
+        if let Some(mut block) = parser.function_declarations.take() {
+            block.finish();
+            parser.rules.push(CssRule::FunctionDeclarations(Arc::new(parser.shared_lock.wrap(*block))));
+            return;
+        }
         let wants_first_declaration_block = parser.wants_first_declaration_block;
         parser.wants_first_declaration_block = false;
         parser
@@ -987,6 +1014,11 @@ impl<'a, 'i> AtRuleParser<'i> for NestedRuleParser<'a, 'i> {
                 };
                 CssRule::Page(Arc::new(self.shared_lock.wrap(page_rule)))
             },
+            AtRulePrelude::Function(signature) => CssRule::Function(Arc::new(FunctionRule {
+                signature,
+                rules: self.parse_nested_rules(input, CssRuleType::Function),
+                source_location,
+            })),
             AtRulePrelude::Property(name) => self.nest_for_rule(CssRuleType::Property, |p| {
                 let rule_data = parse_property_block(&p.context, input, name, source_location)?;
                 Ok::<CssRule, ParseError>(CssRule::Property(Arc::new(rule_data)))
@@ -1083,7 +1115,7 @@ impl<'a, 'i> AtRuleParser<'i> for NestedRuleParser<'a, 'i> {
         prelude: AtRulePrelude,
         start: &ParserState,
     ) -> Result<(), ()> {
-        if self.in_style_rule() {
+        if self.in_style_rule() || self.in_function_rule() {
             return Err(());
         }
         let source_location = start.source_location();
@@ -1118,6 +1150,9 @@ impl<'a, 'i> QualifiedRuleParser<'i> for NestedRuleParser<'a, 'i> {
     type Error = StyleParseErrorKind;
 
     fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, ParseError> {
+        if self.in_function_rule() {
+            return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
+        }
         let selector_parser = SelectorParser {
             stylesheet_origin: self.context.stylesheet_origin,
             namespaces: &self.context.namespaces,
@@ -1170,6 +1205,13 @@ impl<'a, 'i> DeclarationParser<'i> for NestedRuleParser<'a, 'i> {
         declaration_start: &ParserState,
     ) -> Result<(), ParseError> {
         let top = &mut **self;
+        if top.in_function_rule() {
+            let descriptor = FunctionDeclarations::parse_descriptor(&top.context, &name, input)?;
+            top.function_declarations
+                .get_or_insert_with(|| Box::new(FunctionDeclarations::new(declaration_start.source_location())))
+                .values.push(descriptor);
+            return Ok(());
+        }
         top.declaration_parser_state
             .parse_value(&mut top.context, name, input, declaration_start)
     }
@@ -1177,7 +1219,7 @@ impl<'a, 'i> DeclarationParser<'i> for NestedRuleParser<'a, 'i> {
 
 impl<'a, 'i> RuleBodyItemParser<'i, (), StyleParseErrorKind> for NestedRuleParser<'a, 'i> {
     fn parse_qualified(&self) -> bool {
-        true
+        !self.in_function_rule()
     }
 
     /// If nesting is disabled, we can't get there for a non-style-rule. If it's enabled, we parse

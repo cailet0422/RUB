@@ -223,3 +223,39 @@ lists on cloned stylesheets, checks unselected and cyclic queries, and
 shares nested dependencies across 37 levels. Stylesheet definitions stay
 scoped to the stylesheet environment. Desktop defaults and the browser
 toolbar differ from an application-mode Chromium test window.
+
+### CSS custom functions
+
+Use the same WPT driver with `wpt-functions.txt` for 30 documents and
+`wpt-if.txt` for 11 more. Keep each result separate. Three function
+documents at revision `985fa51` request `functions/resources/utils.js`
+even though the file lives one directory higher. The primary WPT run
+preserves the original paths and counts those harness errors.
+
+To reproduce the separate diagnostic pass in a POSIX shell, set `WPT`
+to a checkout of that revision and `BINARY` to a RUB executable. Run from
+the RUB repository root. For Chrome use its executable and add `--chromium`.
+Only the path to the shared helper changes. The script and all three
+documents stay byte-identical to the upstream files.
+
+```sh
+set -eu
+root=$(mktemp -d)
+group=css/css-mixins/functions
+mkdir -p "$root/resources" "$root/$group/resources"
+cp "$WPT/resources/testharness.js" "$WPT/resources/testharnessreport.js" "$root/resources/"
+cp "$WPT/css/css-mixins/resources/utils.js" "$root/$group/resources/"
+for page in function-definition-scope function-relative-units function-parameter-scoping
+do
+    cp "$WPT/$group/$page.html" "$root/$group/"
+    printf '%s/%s.html\n' "$group" "$page" >> "$root/pages.txt"
+done
+python3 -B tests/compat/wpt/run.py "$BINARY" --root "$root" \
+    --suite "$root/pages.txt" --json "$root/diagnostic.json" --batch-size 128
+printf '%s\n' "$root/diagnostic.json"
+```
+
+The local `functions.html` fixture also checks descriptor enumeration,
+live CSSOM edits, tree scope, parameter defaults, attribute invalidation,
+conditional groups, recursive calls, invalid declarations and nested
+substitution inside a standard property.

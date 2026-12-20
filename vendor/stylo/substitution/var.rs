@@ -69,6 +69,29 @@ impl VarFunction {
         Ok(substitution)
     }
 
+    pub(super) fn replace_inherited<'a>(
+        &'a self,
+        source: &'a VariableValue,
+        context: &mut SubstitutionReplacementContext<'a, '_, '_, '_>,
+    ) -> Result<Substitution<'a>, ()> {
+        let name = self.replace_name(source, context);
+        let value = name.value.and_then(|name| {
+            let registration = context.stylist.get_custom_property_registration(&name.0);
+            let inherited = match context.parent_scope {
+                Some(parent) => &parent.custom_properties,
+                None => context.computed_context.builder.inherited_custom_properties(),
+            };
+            inherited.get(registration, &name.0)
+                .map(|v| Substitution::from_value(v.to_variable_value(), v.attr_tainted))
+        });
+        let mut result = match value {
+            Some(value) => value,
+            None => context.substitute_declaration_value(self.fallback.as_ref().ok_or(())?, source)?,
+        };
+        result.attr_tainted |= name.attr_tainted;
+        Ok(result)
+    }
+
     fn resolve_custom_property<'a>(
         name: &Name,
         context: &mut SubstitutionReplacementContext<'a, '_, '_, '_>,

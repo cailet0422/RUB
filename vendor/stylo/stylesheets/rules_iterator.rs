@@ -88,6 +88,7 @@ where
             | CssRule::CustomMedia(_)
             | CssRule::Keyframes(_)
             | CssRule::Margin(_)
+            | CssRule::FunctionDeclarations(_)
             | CssRule::Property(_)
             | CssRule::LayerStatement(_)
             | CssRule::FontFeatureValues(_)
@@ -95,6 +96,7 @@ where
             | CssRule::NestedDeclarations(_)
             | CssRule::PositionTry(_)
             | CssRule::ViewTransition(_) => &[],
+            CssRule::Function(ref function) => &function.rules.read_with(guard).0,
             CssRule::Page(ref page_rule) => {
                 let page_rule = page_rule.read_with(guard);
                 let rules = page_rule.rules.read_with(guard);

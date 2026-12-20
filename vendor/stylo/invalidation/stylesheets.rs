@@ -685,6 +685,10 @@ impl StylesheetInvalidationSet {
             ViewTransition(..) => {
                 // @view-transition doesn't affect element styles.
             },
+            Function(..) | FunctionDeclarations(..) => {
+                // A function can have callers anywhere in the cascade.
+                self.invalidate_fully();
+            },
             CustomMedia(..) => {
                 // @custom-media might be referenced by other rules which we can't get a hand on in
                 // here, so we don't know which elements are affected.

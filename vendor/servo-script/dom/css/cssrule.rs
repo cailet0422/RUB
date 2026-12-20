@@ -21,6 +21,8 @@ use super::csslayerblockrule::CSSLayerBlockRule;
 use super::csslayerstatementrule::CSSLayerStatementRule;
 use super::cssmediarule::CSSMediaRule;
 use super::cssnamespacerule::CSSNamespaceRule;
+use super::cssfunctiondeclarations::CSSFunctionDeclarations;
+use super::cssfunctionrule::CSSFunctionRule;
 use super::cssnesteddeclarations::CSSNestedDeclarations;
 use super::csspropertyrule::CSSPropertyRule;
 use super::cssstartingstylerule::CSSStartingStyleRule;
@@ -86,6 +88,10 @@ impl CSSRule {
             rule as &dyn SpecificCSSRule
         } else if let Some(rule) = self.downcast::<CSSLayerBlockRule>() {
             rule as &dyn SpecificCSSRule
+        } else if let Some(rule) = self.downcast::<CSSFunctionRule>() {
+            rule
+        } else if let Some(rule) = self.downcast::<CSSFunctionDeclarations>() {
+            rule
         } else if let Some(rule) = self.downcast::<CSSStartingStyleRule>() {
             rule as &dyn SpecificCSSRule
         } else if let Some(rule) = self.downcast::<CSSLayerStatementRule>() {
@@ -206,6 +212,12 @@ impl CSSRule {
             )),
             StyleCssRule::Margin(_) => unimplemented!(), // TODO
             StyleCssRule::Scope(_) => unimplemented!(),  // TODO
+            StyleCssRule::Function(s) => DomRoot::upcast(CSSFunctionRule::new(
+                cx, window, parent_rule, parent_stylesheet, s,
+            )),
+            StyleCssRule::FunctionDeclarations(s) => DomRoot::upcast(CSSFunctionDeclarations::new(
+                cx, window, parent_rule, parent_stylesheet, s,
+            )),
             StyleCssRule::StartingStyle(s) => DomRoot::upcast(CSSStartingStyleRule::new(
                 cx,
                 window,
@@ -336,6 +348,16 @@ impl CSSRule {
             },
             StyleCssRule::Margin(_) => unimplemented!(), // TODO
             StyleCssRule::Scope(_) => unimplemented!(),  // TODO
+            StyleCssRule::Function(s) => {
+                if let Some(rule) = self.downcast::<CSSFunctionRule>() {
+                    rule.update_rule(s.clone(), guard);
+                }
+            },
+            StyleCssRule::FunctionDeclarations(s) => {
+                if let Some(rule) = self.downcast::<CSSFunctionDeclarations>() {
+                    rule.update_rule(s.clone());
+                }
+            },
             StyleCssRule::StartingStyle(s) => {
                 if let Some(rule) = self.downcast::<CSSStartingStyleRule>() {
                     rule.update_rule(s.clone(), guard);

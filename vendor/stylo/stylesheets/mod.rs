@@ -61,6 +61,7 @@ pub use self::document_rule::DocumentRule;
 pub use self::font_face_rule::FontFaceRule;
 pub use self::font_feature_values_rule::FontFeatureValuesRule;
 pub use self::font_palette_values_rule::FontPaletteValuesRule;
+pub use self::function_rule::{FunctionDeclarations, FunctionRule, FunctionSignature};
 pub use self::import_rule::ImportRule;
 pub use self::keyframes_rule::KeyframesRule;
 pub use self::layer_rule::{LayerBlockRule, LayerStatementRule};
@@ -352,6 +353,10 @@ pub enum CssRule {
     Supports(Arc<SupportsRule>),
     Page(Arc<Locked<PageRule>>),
     Property(Arc<PropertyRule>),
+    /// A @function definition and its conditional body.
+    Function(Arc<FunctionRule>),
+    /// A run of function descriptors.
+    FunctionDeclarations(Arc<Locked<FunctionDeclarations>>),
     Document(Arc<DocumentRule>),
     LayerBlock(Arc<LayerBlockRule>),
     LayerStatement(Arc<LayerStatementRule>),
@@ -403,6 +408,10 @@ impl CssRule {
             CssRule::Page(ref lock) => {
                 lock.unconditional_shallow_size_of(ops) + lock.read_with(guard).size_of(guard, ops)
             },
+            CssRule::Function(ref rule) => {
+                rule.unconditional_shallow_size_of(ops) + rule.rules.read_with(guard).size_of(guard, ops)
+            },
+            CssRule::FunctionDeclarations(ref block) => block.unconditional_shallow_size_of(ops),
             CssRule::Property(ref rule) => {
                 rule.unconditional_shallow_size_of(ops) + rule.size_of(guard, ops)
             },
@@ -452,6 +461,7 @@ impl CssRule {
             | CssRule::CustomMedia(_)
             | CssRule::Keyframes(_)
             | CssRule::Margin(_)
+            | CssRule::FunctionDeclarations(_)
             | CssRule::Property(_)
             | CssRule::LayerStatement(_)
             | CssRule::FontFeatureValues(_)
@@ -459,6 +469,7 @@ impl CssRule {
             | CssRule::NestedDeclarations(_)
             | CssRule::PositionTry(_)
             | CssRule::ViewTransition(_) => &[],
+            CssRule::Function(ref function) => &function.rules.read_with(guard).0,
             CssRule::Page(ref page_rule) => {
                 let page_rule = page_rule.read_with(guard);
                 let rules = page_rule.rules.read_with(guard);
@@ -528,6 +539,8 @@ pub enum CssRuleRef<'a> {
     Supports(&'a SupportsRule),
     Page(&'a LockedPageRule),
     Property(&'a PropertyRule),
+    Function(&'a FunctionRule),
+    FunctionDeclarations(&'a Locked<FunctionDeclarations>),
     Document(&'a DocumentRule),
     LayerBlock(&'a LayerBlockRule),
     LayerStatement(&'a LayerStatementRule),
@@ -556,6 +569,8 @@ impl<'a> From<&'a CssRule> for CssRuleRef<'a> {
             CssRule::Margin(r) => CssRuleRef::Margin(r.as_ref()),
             CssRule::Supports(r) => CssRuleRef::Supports(r.as_ref()),
             CssRule::Page(r) => CssRuleRef::Page(r.as_ref()),
+            CssRule::Function(r) => CssRuleRef::Function(r.as_ref()),
+            CssRule::FunctionDeclarations(r) => CssRuleRef::FunctionDeclarations(r.as_ref()),
             CssRule::Property(r) => CssRuleRef::Property(r.as_ref()),
             CssRule::Document(r) => CssRuleRef::Document(r.as_ref()),
             CssRule::LayerBlock(r) => CssRuleRef::LayerBlock(r.as_ref()),
@@ -616,6 +631,9 @@ pub enum CssRuleType {
     AppearanceBase = 26,
     // https://drafts.csswg.org/css-view-transitions-2/#view-transition-rule
     ViewTransition = 27,
+    // https://drafts.csswg.org/css-mixins-1/#cssom
+    Function = 28,
+    FunctionDeclarations = 29,
 }
 
 impl CssRuleType {
@@ -738,6 +756,8 @@ impl CssRule {
             CssRule::Namespace(_) => CssRuleType::Namespace,
             CssRule::Supports(_) => CssRuleType::Supports,
             CssRule::Page(_) => CssRuleType::Page,
+            CssRule::Function(_) => CssRuleType::Function,
+            CssRule::FunctionDeclarations(_) => CssRuleType::FunctionDeclarations,
             CssRule::Property(_) => CssRuleType::Property,
             CssRule::Document(_) => CssRuleType::Document,
             CssRule::LayerBlock(_) => CssRuleType::LayerBlock,
@@ -803,6 +823,7 @@ impl CssRule {
             insert_rule_context: Some(insert_rule_context),
             allow_import_rules,
             declaration_parser_state: Default::default(),
+            function_declarations: None,
             first_declaration_block: Default::default(),
             wants_first_declaration_block: false,
             error_reporting_state: Default::default(),
@@ -819,6 +840,14 @@ impl CssRule {
         let error = parser.dom_error.take().unwrap_or(RulesMutateError::Syntax);
         // If new rule is a syntax error, and nested is set, perform the following substeps:
         if matches!(error, RulesMutateError::Syntax) && parser.can_parse_declarations() {
+            if parser.in_function_rule() {
+                let block = FunctionDeclarations::parse(&parser.context, &mut input);
+                return if block.values.is_empty() {
+                    Err(error)
+                } else {
+                    Ok(CssRule::FunctionDeclarations(Arc::new(parser.shared_lock.wrap(block))))
+                };
+            }
             let declarations =
                 parse_property_declaration_list(&mut parser.context, &mut input, &[]);
             if !declarations.is_empty() {
@@ -880,6 +909,12 @@ impl DeepCloneWithLock for CssRule {
                 let rule = arc.read_with(guard);
                 CssRule::Page(Arc::new(lock.wrap(rule.deep_clone_with_lock(lock, guard))))
             },
+            CssRule::Function(ref arc) => {
+                CssRule::Function(Arc::new(arc.deep_clone_with_lock(lock, guard)))
+            },
+            CssRule::FunctionDeclarations(ref arc) => {
+                CssRule::FunctionDeclarations(Arc::new(lock.wrap(arc.read_with(guard).clone())))
+            },
             CssRule::Property(ref arc) => {
                 // @property rules are immutable, so we don't need any of the `Locked`
                 // shenanigans, actually, and can just share the rule.
@@ -933,6 +968,8 @@ impl ToCssWithGuard for CssRule {
             CssRule::CustomMedia(ref rule) => rule.to_css(guard, dest),
             CssRule::Supports(ref rule) => rule.to_css(guard, dest),
             CssRule::Page(ref lock) => lock.read_with(guard).to_css(guard, dest),
+            CssRule::Function(ref rule) => rule.to_css(guard, dest),
+            CssRule::FunctionDeclarations(ref block) => block.read_with(guard).to_css(guard, dest),
             CssRule::Property(ref rule) => rule.to_css(guard, dest),
             CssRule::Document(ref rule) => rule.to_css(guard, dest),
             CssRule::LayerBlock(ref rule) => rule.to_css(guard, dest),

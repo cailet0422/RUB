@@ -380,6 +380,8 @@ impl SanitizationKind {
             CssRule::Keyframes(..) |
             CssRule::Page(..) |
             CssRule::Margin(..) |
+            CssRule::Function(..) |
+            CssRule::FunctionDeclarations(..) |
             CssRule::Property(..) |
             CssRule::FontFeatureValues(..) |
             CssRule::FontPaletteValues(..) |
@@ -452,6 +454,7 @@ impl Stylesheet {
             insert_rule_context: None,
             allow_import_rules,
             declaration_parser_state: Default::default(),
+            function_declarations: None,
             first_declaration_block: Default::default(),
             wants_first_declaration_block: false,
             error_reporting_state: Default::default(),

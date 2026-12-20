@@ -881,7 +881,7 @@ pub fn substitute_references_if_needed_and_apply(
                 .substitution_functions
                 .insert_attr(name, value);
         },
-        SubstitutionFunctionKind::Env | SubstitutionFunctionKind::If => {
+        SubstitutionFunctionKind::Env | SubstitutionFunctionKind::If | SubstitutionFunctionKind::Inherit => {
             unreachable!("Only variables and attributes have a substitution map entry")
         },
     }

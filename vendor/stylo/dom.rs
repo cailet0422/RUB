@@ -8,6 +8,11 @@
 #![deny(missing_docs)]
 
 use crate::applicable_declarations::ApplicableDeclarationBlock;
+use crate::computed_value_flags::ComputedValueFlags;
+use crate::rule_tree::CascadeLevel;
+use crate::stylesheets::container_rule::ContainerConditions;
+use crate::stylist::Stylist;
+use crate::substitution::function::FunctionDefinition;
 #[cfg(feature = "gecko")]
 use crate::context::UpdateAnimationsTasks;
 use crate::context::{SharedStyleContext, TreeCountingCaches};
@@ -1009,6 +1014,27 @@ pub trait TElement:
 
 /// Provides element-level context needed during style computation.
 pub trait ElementContext {
+    /// Look up a name in the declaration's shadow tree and then its hosts.
+    /// The number of skipped trees preserves the definition scope for nested calls.
+    fn shadow_function(
+        &self,
+        _name: &crate::Atom,
+        _scope: CascadeLevel,
+        _skip: usize,
+    ) -> Option<(Arc<FunctionDefinition>, usize)> {
+        None
+    }
+
+    /// Test a conditional @function block against this element's containers.
+    fn matches_function_container(
+        &self,
+        _conditions: &ContainerConditions,
+        _stylist: &Stylist,
+        _flags: &mut ComputedValueFlags,
+    ) -> bool {
+        false
+    }
+
     /// Opaque handle to the element.
     fn opaque_element(&self) -> Option<OpaqueElement>;
 
@@ -1029,6 +1055,35 @@ pub trait ElementContext {
 }
 
 impl<T: TElement> ElementContext for T {
+    fn shadow_function(
+        &self,
+        name: &crate::Atom,
+        scope: CascadeLevel,
+        skip: usize,
+    ) -> Option<(Arc<FunctionDefinition>, usize)> {
+        let mut shadow = scope.get_shadow_root_for_scoped(*self);
+        let mut depth = 0;
+        while let Some(root) = shadow {
+            if depth >= skip && let Some(function) = root.style_data().and_then(|d| d.function(name)) {
+                return Some((function, depth));
+            }
+            depth += 1;
+            shadow = root.host().containing_shadow();
+        }
+        None
+    }
+
+    fn matches_function_container(
+        &self,
+        conditions: &ContainerConditions,
+        stylist: &Stylist,
+        flags: &mut ComputedValueFlags,
+    ) -> bool {
+        conditions.0.iter().any(|query| {
+            query.matches(stylist, *self, None, flags) == selectors::kleene_value::KleeneValue::True
+        })
+    }
+
     fn opaque_element(&self) -> Option<OpaqueElement> {
         Some(self.opaque())
     }

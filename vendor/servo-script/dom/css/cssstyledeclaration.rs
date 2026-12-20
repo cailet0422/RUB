@@ -22,6 +22,7 @@ use style::shared_lock::Locked;
 use style::stylesheets::{CssRuleType, Origin, StylesheetInDocument, UrlExtraData};
 use style_traits::ParsingMode;
 
+use super::cssfunctiondescriptors::CSSFunctionDescriptors;
 use super::cssrule::CSSRule;
 use crate::dom::bindings::codegen::Bindings::CSSStyleDeclarationBinding::CSSStyleDeclarationMethods;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
@@ -540,6 +541,9 @@ enum PotentiallyParsedPropertyId {
 impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
     /// <https://dev.w3.org/csswg/cssom/#dom-cssstyledeclaration-length>
     fn Length(&self, no_gc: &NoGC) -> u32 {
+        if let Some(function) = self.downcast::<CSSFunctionDescriptors>() {
+            return function.length();
+        }
         if self.is_empty(no_gc) {
             return 0;
         }
@@ -559,6 +563,9 @@ impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
 
     /// <https://dev.w3.org/csswg/cssom/#dom-cssstyledeclaration-getpropertyvalue>
     fn GetPropertyValue(&self, no_gc: &NoGC, property: DOMString) -> DOMString {
+        if let Some(function) = self.downcast::<CSSFunctionDescriptors>() {
+            return function.get_property_value(&property.str());
+        }
         if let Some(css_font_face_descriptors) = self.downcast::<CSSFontFaceDescriptors>() {
             css_font_face_descriptors.get_property_value(&property.str())
         } else {
@@ -604,6 +611,10 @@ impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
         value: DOMString,
         priority: DOMString,
     ) -> ErrorResult {
+        if let Some(function) = self.downcast::<CSSFunctionDescriptors>() {
+            function.set_property(cx.no_gc(), &property.str(), &value.str(), &priority.str());
+            return Ok(());
+        }
         self.set_property_inner(
             cx,
             PotentiallyParsedPropertyId::NotParsed(property),
@@ -614,6 +625,9 @@ impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
 
     /// <https://dev.w3.org/csswg/cssom/#dom-cssstyledeclaration-removeproperty>
     fn RemoveProperty(&self, cx: &mut JSContext, property: DOMString) -> Fallible<DOMString> {
+        if let Some(function) = self.downcast::<CSSFunctionDescriptors>() {
+            return Ok(function.remove_property(cx.no_gc(), &property.str()));
+        }
         // Step 1
         if self.readonly {
             return Err(Error::NoModificationAllowed(Some(
@@ -638,6 +652,9 @@ impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
 
     /// <https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-parentrule>
     fn GetParentRule(&self, _: &NoGC) -> Option<DomRoot<CSSRule>> {
+        if let Some(function) = self.downcast::<CSSFunctionDescriptors>() {
+            return Some(function.parent());
+        }
         if let CSSStyleOwner::CSSRule(rule, _) = &self.owner {
             Some(rule.as_rooted())
         } else {
@@ -662,6 +679,9 @@ impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
 
     /// <https://dev.w3.org/csswg/cssom/#the-cssstyledeclaration-interface>
     fn IndexedGetter(&self, no_gc: &NoGC, index: u32) -> Option<DOMString> {
+        if let Some(function) = self.downcast::<CSSFunctionDescriptors>() {
+            return function.item(index);
+        }
         if self.is_empty(no_gc) {
             return None;
         }
@@ -679,6 +699,9 @@ impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
 
     /// <https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-csstext>
     fn CssText(&self, _: &NoGC) -> DOMString {
+        if let Some(function) = self.downcast::<CSSFunctionDescriptors>() {
+            return function.text();
+        }
         if self.readonly {
             // Readonly style declarations are used for getComputedStyle.
             return DOMString::new();
@@ -692,6 +715,10 @@ impl CSSStyleDeclarationMethods<crate::DomTypeHolder> for CSSStyleDeclaration {
 
     /// <https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-csstext>
     fn SetCssText(&self, cx: &mut JSContext, value: DOMString) -> ErrorResult {
+        if let Some(function) = self.downcast::<CSSFunctionDescriptors>() {
+            function.set_text(cx.no_gc(), &value.str());
+            return Ok(());
+        }
         // Step 1. If the readonly flag is set, then throw a NoModificationAllowedError exception.
         if self.readonly {
             return Err(Error::NoModificationAllowed(Some(

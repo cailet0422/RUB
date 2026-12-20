@@ -71,6 +71,7 @@ use crate::stylesheets::{
     ViewTransitionRule,
 };
 use crate::stylesheets::{CustomMediaEvaluator, CustomMediaMap};
+use crate::substitution::function::FunctionDefinition;
 use crate::substitution::AttrTaint;
 use crate::values::specified::position::PositionTryFallbacksItem;
 use crate::values::specified::position::PositionTryFallbacksTryTactic;
@@ -934,6 +935,11 @@ impl Stylist {
     /// bound.
     pub fn remove_unique_author_data_cache_entries(&mut self) {
         self.author_data_cache.take_unused();
+    }
+
+    /// Resolve a function in document scope, then lower origins.
+    pub(crate) fn document_function(&self, name: &Atom) -> Option<Arc<FunctionDefinition>> {
+        self.iter_origins().find_map(|(data, _)| data.function(name))
     }
 
     /// Returns the custom property registration for this property's name.
@@ -3454,6 +3460,10 @@ pub struct CascadeData {
     #[ignore_malloc_size_of = "Arc"]
     custom_property_registrations: LayerOrderedMap<Arc<PropertyRegistration>>,
 
+    /// Immutable snapshots of effective CSS function bodies, ordered by layer.
+    #[ignore_malloc_size_of = "Arc"]
+    functions: LayerOrderedMap<Arc<FunctionDefinition>>,
+
     /// Custom media query registrations.
     custom_media: CustomMediaMap,
 
@@ -3546,6 +3556,7 @@ impl CascadeData {
             selectors_for_cache_revalidation: SelectorMap::new(),
             animations: Default::default(),
             custom_property_registrations: Default::default(),
+            functions: Default::default(),
             custom_media: Default::default(),
             layers: CascadeLayers::default(),
             container_conditions: smallvec::smallvec![ContainerConditionReference::none()],
@@ -3858,6 +3869,7 @@ impl CascadeData {
         }
         self.animations.shrink_if_needed();
         self.custom_property_registrations.shrink_if_needed();
+        self.functions.shrink_if_needed();
         self.invalidation_map.shrink_if_needed();
         self.relative_selector_invalidation_map.shrink_if_needed();
         self.additional_relative_selector_invalidation_map
@@ -3883,6 +3895,7 @@ impl CascadeData {
             .sort_with(&self.layers.layer_by_id, compare_keyframes_in_same_layer);
         self.custom_property_registrations
             .sort(&self.layers.layer_by_id);
+        self.functions.sort(&self.layers.layer_by_id);
     }
 
     /// Collects all the applicable media query results into `results`.
@@ -4228,6 +4241,19 @@ impl CascadeData {
                         compare_keyframes_in_same_layer,
                     )?;
                 },
+                CssRule::Function(ref function) => {
+                    let definition = FunctionDefinition::compile(
+                        function, device, quirks_mode, &self.custom_media, guard,
+                    );
+                    self.functions.try_insert(
+                        &function.signature.name.0,
+                        Arc::new(definition),
+                        containing_rule_state.layer_id,
+                    )?;
+                    // Still visit @media and @container to register invalidation dependencies.
+                    handled = false;
+                },
+                CssRule::FunctionDeclarations(..) => {},
                 CssRule::Property(ref registration) => {
                     self.custom_property_registrations.try_insert(
                         &registration.name.0,
@@ -4703,6 +4729,8 @@ impl CascadeData {
                 | CssRule::Keyframes(..)
                 | CssRule::Margin(..)
                 | CssRule::Page(..)
+                | CssRule::Function(..)
+                | CssRule::FunctionDeclarations(..)
                 | CssRule::Property(..)
                 | CssRule::Document(..)
                 | CssRule::LayerBlock(..)
@@ -4780,6 +4808,10 @@ impl CascadeData {
         &self.custom_property_registrations
     }
 
+    pub(crate) fn function(&self, name: &Atom) -> Option<Arc<FunctionDefinition>> {
+        self.functions.get(name).cloned()
+    }
+
     fn revalidate_scopes<E: TElement>(
         &self,
         element: &E,
@@ -4828,6 +4860,7 @@ impl CascadeData {
         }
         self.animations.clear();
         self.custom_property_registrations.clear();
+        self.functions.clear();
         self.layers.clear();
         self.custom_media.clear();
         self.container_conditions.clear();

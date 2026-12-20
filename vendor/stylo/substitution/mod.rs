@@ -8,6 +8,7 @@
 pub mod attr;
 mod conditional;
 pub mod env;
+pub mod function;
 pub mod var;
 
 use crate::custom_properties::{
@@ -51,6 +52,8 @@ pub enum SubstitutionFunctionKind {
     Attr,
     /// Inline conditional value
     If,
+    /// Parent context variable
+    Inherit,
 }
 
 /// Context for parsing an arbitrary substitution function.
@@ -295,12 +298,18 @@ fn parse_tokens<const UNTIL_COLON: bool>(
             },
             Token::Function(ref name) => {
                 let substitution_kind = SubstitutionFunctionKind::from_ident(name).ok();
-                if let Some(substitution_kind) = substitution_kind {
+                let dashed = (name.starts_with("--") && name.len() > 2)
+                    .then(|| Name::from(name.as_ref()));
+                if substitution_kind.is_some() || dashed.is_some() {
                     let start = token_start.byte_index() - context.input_start.byte_index();
                     let mut input_end_position = None;
                     let function = input.parse_nested_block(|input| {
-                        let function =
-                            SubstitutionFunction::parse(substitution_kind, input, context)?;
+                        let function = match dashed {
+                            Some(name) => SubstitutionFunction::Call(Box::new(
+                                function::FunctionCall::parse(name, input, context)?
+                            )),
+                            None => SubstitutionFunction::parse(substitution_kind.unwrap(), input, context)?,
+                        };
                         input.expect_exhausted()?;
                         input_end_position = Some(input.position());
                         Ok(function)
@@ -472,6 +481,10 @@ pub enum SubstitutionFunction {
     Attr(AttrFunction),
     /// A conditional value whose unselected branches are not substituted.
     If(IfFunction),
+    /// A call to a user-defined CSS function.
+    Call(Box<function::FunctionCall>),
+    /// An inherit() reference to the enclosing scope.
+    Inherit(VarFunction),
 }
 
 impl SubstitutionFunction {
@@ -487,6 +500,7 @@ impl SubstitutionFunction {
             SubstitutionFunctionKind::Env => Self::Env(EnvFunction::parse(input, context)?),
             SubstitutionFunctionKind::Attr => Self::Attr(AttrFunction::parse(input, context)?),
             SubstitutionFunctionKind::If => Self::If(IfFunction::parse(input, context)?),
+            SubstitutionFunctionKind::Inherit => Self::Inherit(VarFunction::parse(input, context)?),
         })
     }
 
@@ -494,7 +508,7 @@ impl SubstitutionFunction {
     #[inline]
     pub fn reference_flags(&self) -> ReferenceFlags {
         match self {
-            Self::Var(..) => ReferenceFlags::VAR,
+            Self::Var(..) | Self::Call(..) | Self::Inherit(..) => ReferenceFlags::VAR,
             Self::Env(..) => ReferenceFlags::ENV,
             Self::Attr(..) => ReferenceFlags::ATTR,
             // style(--x) reads a custom property without a literal var().
@@ -512,6 +526,8 @@ impl SubstitutionFunction {
             Self::Env(function) => function.replace(source, context),
             Self::Attr(function) => function.replace(source, context),
             Self::If(function) => function.replace(source, context),
+            Self::Call(function) => function.replace(source, context),
+            Self::Inherit(function) => function.replace_inherited(source, context),
         }
     }
 
@@ -522,7 +538,8 @@ impl SubstitutionFunction {
         F: FnMut(&ArbitraryDeclarationValue),
     {
         match self {
-            Self::Var(function) => function.for_each_unparsed_value(f),
+            Self::Var(function) | Self::Inherit(function) => function.for_each_unparsed_value(f),
+            Self::Call(function) => function.args.iter().for_each(f),
             Self::Env(function) => function.for_each_unparsed_value(f),
             Self::Attr(function) => function.for_each_unparsed_value(f),
             Self::If(function) => function.for_each_unparsed_value(f),
@@ -784,6 +801,9 @@ pub struct SubstitutionReplacementContext<'a, 'b, 'c, 't> {
     pub attribute_tracker: &'b mut AttributeTracker<'t>,
     /// The custom properties currently being resolved, for cycle detection.
     pub seen: SmallVec<[Name; 8]>,
+    /// Lazily allocated only for values containing custom function calls.
+    calls: Option<Box<function::CallStack>>,
+    parent_scope: Option<&'a ComputedSubstitutionFunctions>,
 }
 
 impl<'a, 'b, 'c, 't> SubstitutionReplacementContext<'a, 'b, 'c, 't> {
@@ -802,6 +822,8 @@ impl<'a, 'b, 'c, 't> SubstitutionReplacementContext<'a, 'b, 'c, 't> {
             computed_context,
             attribute_tracker,
             seen: SmallVec::new(),
+            calls: None,
+            parent_scope: None,
         }
     }
 

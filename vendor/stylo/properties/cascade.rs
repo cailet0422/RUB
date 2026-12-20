@@ -2484,6 +2484,21 @@ fn substitute_all(
             *non_custom_references |= refs.flags;
             for next in &refs.refs {
                 let (next_var, fallback) = match next.function {
+                    SubstitutionFunction::Call(ref call) => {
+                        // Arguments resolve in the caller, before any formal
+                        // parameters or local variables shadow element values.
+                        refs_stack.extend(call.args.iter().map(|arg| &arg.references));
+                        continue;
+                    },
+                    SubstitutionFunction::Inherit(ref inherit) => {
+                        if let SubstitutionArgument::Unparsed(arg) = &inherit.name {
+                            refs_stack.push(&arg.references);
+                        }
+                        if let Some(ref fallback) = inherit.fallback {
+                            refs_stack.push(&fallback.references);
+                        }
+                        continue;
+                    },
                     SubstitutionFunction::If(ref conditional) => {
                         // Visit only tests through the first match and exactly
                         // one value. A cycle in an unused branch is harmless.
