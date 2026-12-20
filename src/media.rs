@@ -1276,7 +1276,7 @@ impl App {
         let (source, path) = if item.kind == "hls" {
             ("hls", dir.join(&stem))
         } else {
-            let mut ext = util::ext_of(&item.url);
+            let mut ext = util::url_ext(&item.url);
             if ext.is_empty() || ext.len() > 4 {
                 ext = match item.mime.as_str() {
                     m if m.contains("webm") => "webm".into(),

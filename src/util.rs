@@ -152,18 +152,26 @@ pub fn esc(s: &str) -> String {
     o
 }
 
+/// A local path or an already decoded filename. A literal '#' can occur
+/// in a directory or in the filename itself.
 pub fn ext_of(path: &str) -> String {
-    let p = path.split(['?', '#']).next().unwrap_or(path);
-    let name = p.rsplit(['/', '\\']).next().unwrap_or(p);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     match name.rsplit_once('.') {
         Some((_, e)) if !e.is_empty() && e.len() <= 8 => e.to_ascii_lowercase(),
         _ => String::new(),
     }
 }
 
-pub fn file_name_of(path: &str) -> String {
-    let p = path.split(['?', '#']).next().unwrap_or(path);
-    p.trim_end_matches(['/', '\\'])
+fn strip_query_and_fragment(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
+}
+
+pub fn url_ext(url: &str) -> String {
+    ext_of(strip_query_and_fragment(url))
+}
+
+pub fn file_name_of(url: &str) -> String {
+    strip_query_and_fragment(url).trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or("")
@@ -230,7 +238,36 @@ pub fn sanitize_filename(s: &str) -> String {
 
 #[cfg(test)]
 mod filename_tests {
-    use super::sanitize_filename;
+    use super::{ext_of, file_name_of, file_url, path_from_file_url, sanitize_filename, url_ext};
+
+    #[test]
+    fn local_names_keep_literal_url_delimiters() {
+        assert_eq!(ext_of("한글 테스트 #2/검사 문서 뷁·힣.HTML"), "html");
+        assert_eq!(ext_of(r"C:\자료 #1\보고서 #2.PDF"), "pdf");
+        assert_eq!(ext_of("문서.txt#부록.md"), "md");
+        assert_eq!(ext_of("사진?원본.PNG"), "png");
+        assert_eq!(ext_of("자료.pdf#1/설명"), "");
+    }
+
+    #[test]
+    fn file_url_preserves_the_korean_path_before_classifying_the_file() {
+        let root = std::env::temp_dir();
+        let path = root.join("한글 #2").join("검사 #1 100%.html");
+        let url = file_url(&path);
+        assert!(url.contains("%23") && url.contains("%25"));
+        let decoded = path_from_file_url(&format!("{url}?q=1#section")).unwrap();
+        assert_eq!(decoded, path);
+        assert_eq!(ext_of(&decoded.to_string_lossy()), "html");
+    }
+
+    #[test]
+    fn url_names_ignore_queries_and_fragments() {
+        let url = "https://example.org/clip%231.MP4?q=sample.txt#part.webm";
+        assert_eq!(url_ext(url), "mp4");
+        assert_eq!(file_name_of(url), "clip%231.MP4");
+        assert_eq!(url_ext("https://example.org/movie.webm#t=15"), "webm");
+        assert_eq!(url_ext("https://example.org/video?name=test.mp4"), "");
+    }
 
     #[test]
     fn avoids_device_and_special_names_even_before_extensions() {

@@ -39,6 +39,8 @@ Open the address printed in the terminal (`http://127.0.0.1:<port>/`) in RUB Bet
 
 Open [RUB-Hangul.html](RUB-Hangul.html) in RUB with Ctrl+O. The test works offline. Portable packages include it in `docs/device`. The Debian package installs it under `/usr/share/doc/rub/docs/device`. For standalone installations, [save a copy](https://github.com/cailet0422/RUB/raw/refs/tags/v0.5.0-beta.2/docs/device/RUB-Hangul.html). Compare the English and Korean font name rows. The decomposed row should show the same words. Check the editable text and SVG samples as well.
 
+On the published beta.2 build, use a filename and folder without a literal `#`. On Linux, a path such as `Downloads/Korean #2/RUB-Hangul.html` can open a new tab instead of the file. Moving the page to `Downloads/RUB-Hangul.html` works. Korean characters and spaces are fine. The development branch includes a separate fix for this path issue.
+
 Click **Check all 11,172 syllables** to compare every modern Hangul syllable in Canvas. With full coverage, the page reports 11,172 distinct shapes, zero blanks, and zero repeats. If you see boxes, check **Settings → About** for the installed version and update to v0.5.0-beta.2 or later. If the problem continues, include the sample row, operating system, language settings, and first affected code points in your report. The check does not send any data.
 
 The scan measures the opacity pattern at 32 pixels. A different shape for each code point does not guarantee correct letterforms. Hanja, historical text, and text input composition need separate checks.

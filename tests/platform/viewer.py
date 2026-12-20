@@ -209,6 +209,10 @@ def main():
             browser.settings.update(default_asked=True, show_bookmark_bar=True, theme="light")
             (directory / "settings.json").write_text(json.dumps(browser.settings))
             path = directory / f"RUB.{kind}"
+            if kind == "txt":
+                # File paths can contain literal URL delimiters on Linux.
+                path = directory / "자료 #1" / "한글 #2 100%?.txt"
+                path.parent.mkdir()
             cases[kind](path)
             with browser.running(path):
                 measure(browser, kind)

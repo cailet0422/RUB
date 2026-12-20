@@ -23,4 +23,10 @@ Each check used a temporary profile, the actual released binaries and the public
 
 The update checks compared executable hashes and selected channels and checked a Korean bookmark title, history, download labels, browser preferences and the active tab. Cookies and site data remain separate between engines. Save your work before restarting. Use the package manager for Debian installations.
 
+## Offline check on Linux
+
+We downloaded the [published test file](https://github.com/cailet0422/RUB/raw/refs/tags/v0.5.0-beta.2/docs/device/RUB-Hangul.html), saved it in a folder with a Korean name and ran it from disk in beta.2. All 11,172 syllables produced distinct, nonempty shapes. A Korean phrase pasted into the editable field and the address bar survived copying back character for character. The same page reopened on session restore. This exercises the GTK clipboard on X11. Keyboard composition with an input method was outside this check.
+
+We also found a separate problem when a local path contains a literal `#`. The [device guide](device/README.md#check-korean-text) explains the workaround for the release. A follow-up change on the development branch distinguishes local names from URLs. We repeated the offline check with that build using `#` in the directory name and `#`, `%` and `?` in the filename, with and without Korean fonts installed.
+
 The [standards log](benchmarks/standards/README.md), [memory measurements](memory.md) and [playback results](media.md) describe the workloads and their limitations. The hosted runners use virtual graphics devices. Hardware video acceleration depends on the codec profile and the physical device.
