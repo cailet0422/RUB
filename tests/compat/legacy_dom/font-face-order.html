@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS-connected font order and script additions</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+const fonts = document.fonts;
+const url = "url(data:font/woff;base64,AA==)";
+function sheet(...names) {
+    const style = document.createElement("style");
+    style.textContent = names.map(name => "@font-face {font-family:" + name + ";src:" + url + "}").join("");
+    return style;
+}
+function check(name, ok, detail = "") {
+    rows.push([name, ok ? 0 : 1, String(detail)]);
+}
+function expect(name, order) {
+    const faces = Array.from(fonts);
+    const actual = faces.map(x => x.family.replaceAll('"', '')).join(" ");
+    check(name, actual === order, actual);
+    return faces;
+}
+try {
+    const firstScript = new FontFace("FirstScript", url);
+    const lastScript = new FontFace("LastScript", url);
+    fonts.add(firstScript);
+    const early = sheet("Alpha","Beta");
+    const late = sheet("Gamma","Delta");
+    document.head.append(early, late);
+    const original = expect("CSS precedes script", "Alpha Beta Gamma Delta FirstScript");
+    fonts.add(lastScript);
+    const middle = sheet("Eta");
+    late.before(middle);
+    const faces = expect("insert stylesheet", "Alpha Beta Eta Gamma Delta FirstScript LastScript");
+    check("identities unaffected by insertion", original[0] === faces[0] && original[3] === faces[4]);
+    early.sheet.insertRule("@font-face {font-family:Theta;src:" + url + "}", 1);
+    expect("insert rule", "Alpha Theta Beta Eta Gamma Delta FirstScript LastScript");
+    early.sheet.deleteRule(1);
+    expect("remove rule", "Alpha Beta Eta Gamma Delta FirstScript LastScript");
+    document.head.prepend(late);
+    expect("move stylesheet", "Gamma Delta Alpha Beta Eta FirstScript LastScript");
+    middle.remove();
+    fonts.delete(firstScript);
+    fonts.add(firstScript);
+    expect("script insertion order", "Gamma Delta Alpha Beta LastScript FirstScript");
+    fonts.clear();
+    const final = expect("clear keeps CSS", "Gamma Delta Alpha Beta");
+    check("enumeration leaves unused fonts idle", final.every(face => face.status === "unloaded"));
+} catch (e) {
+    check("setup", false, e);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>

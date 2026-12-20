@@ -7,3 +7,4 @@ font-onload.html
 font-cold.html
 font-cycle.html
 font-table.xht
+font-face-order.html

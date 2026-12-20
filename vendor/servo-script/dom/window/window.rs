@@ -4157,7 +4157,11 @@ impl Window {
         cx: &mut JSContext,
         changed_web_fonts: WebFontSetDifference,
     ) {
-        if changed_web_fonts.is_empty() && !self.layout().font_context().has_pending_font_requests() {
+        let order_changed = changed_web_fonts.cascade_index_of_any_rule_changed ||
+            !changed_web_fonts.added_font_faces.is_empty();
+        if !order_changed && changed_web_fonts.removed_font_faces.is_empty() &&
+            !self.layout().font_context().has_pending_font_requests()
+        {
             return;
         }
 
@@ -4188,6 +4192,9 @@ impl Window {
                     fonts.add(cx, font_face);
                 }
             }
+        }
+        if order_changed {
+            fonts.sync_css_order(cx);
         }
         fonts.start_requested_stylesheet_loads(cx);
     }

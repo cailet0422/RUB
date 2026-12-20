@@ -368,6 +368,21 @@ impl FontFaceSet {
         }
     }
 
+    /// <https://drafts.csswg.org/css-font-loading/#font-face-set-entries>
+    /// CSS-connected faces precede script faces in stylesheet order. The
+    /// cascade numbers rules from highest to lowest precedence, so reverse
+    /// those indices. Stable sorting preserves insertion order for scripts.
+    pub(crate) fn sync_css_order(&self, cx: &mut JSContext) {
+        use std::cmp::Reverse;
+        use std::sync::atomic::Ordering;
+
+        self.set_entries.safe_borrow_mut(cx.no_gc()).sort_by_key(|face| {
+            Reverse(face.css_font_face_rule().as_ref().map(|rule| {
+                rule.cascade_index.load(Ordering::Relaxed)
+            }))
+        });
+    }
+
     /// Marks the entries corresponding to removed `@font-face` rules as not [css-connected].
     ///
     /// [css-connected]: https://drafts.csswg.org/css-font-loading/#css-connected
