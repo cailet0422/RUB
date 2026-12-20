@@ -20,6 +20,13 @@ node tests/youtube-adblock.cjs
 node tests/tools/sleep.cjs
 node --test tests/extensions/*.cjs
 python3 -B tests/tools/test_memory.py
+# Exercise the user's fonts and a private Fontconfig setup without CJK.
+# This changes the test process only. The ambient system font list stays intact.
+for charset in UTF-8 EUC-KR; do
+  python3 -B tests/compat/hangul.py "$binary" --encoding "$charset"
+  FONTCONFIG_FILE="$PWD/tests/compat/hangul-minimal.conf" \
+    python3 -B tests/compat/hangul.py "$binary" --encoding "$charset"
+done
 compat_args=()
 if [[ -n ${RUB_COMPAT_REPORT_DIR:-} ]]; then
   compat_args+=(--full --out "$RUB_COMPAT_REPORT_DIR")
