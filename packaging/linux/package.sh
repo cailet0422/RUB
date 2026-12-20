@@ -34,9 +34,11 @@ install_docs() {
   mkdir -p "$dest/docs"
   install -m 644 docs/*.md "$dest/docs/"
   mkdir -p "$dest/docs/device"
-  install -m 644 docs/device/{README.md,RUB-check.html,serve.py} "$dest/docs/device/"
+  install -m 644 docs/device/{README.md,RUB-check.html,RUB-Hangul.html,serve.py} "$dest/docs/device/"
   mkdir -p "$dest/docs/benchmarks"
   install -m 644 docs/benchmarks/*.json "$dest/docs/benchmarks/"
+  mkdir -p "$dest/docs/benchmarks/standards"
+  install -m 644 docs/benchmarks/standards/{README.md,*.json} "$dest/docs/benchmarks/standards/"
   install -m 644 vendor/servo-paint/LICENSE "$dest/MPL-2.0.txt"
   if [[ -n $revision ]]; then
     printf '%s\n' "$source_url" > "$dest/SOURCE.txt"

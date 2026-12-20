@@ -1,4 +1,8 @@
-# Check graphics and video support on your device
+# Check video, graphics and Korean text on your device
+
+To check for missing Korean letters, go to [Check Korean text](#check-korean-text).
+
+## Run the media and graphics tests
 
 Save the [offline test page](https://github.com/cailet0422/RUB/raw/refs/heads/rust-webview/docs/device/RUB-check.html) and open it in RUB Beta with Ctrl+O. Click **Run tests** and keep the tab open until all five rows finish. Click **Select results** and press Ctrl+C to copy the JSON report. The HTML file contains the videos and test code. Results stay on your device.
 
@@ -33,7 +37,7 @@ Open the address printed in the terminal (`http://127.0.0.1:<port>/`) in RUB Bet
 
 ## Check Korean text
 
-Save the [Hangul test page](https://github.com/cailet0422/RUB/raw/refs/tags/v0.5.0-beta.2/docs/device/RUB-Hangul.html) and open it in RUB with Ctrl+O. It works offline. Compare the English and Korean font name rows. The decomposed row should show the same words. Check the editable text and SVG samples as well.
+Open [RUB-Hangul.html](RUB-Hangul.html) in RUB with Ctrl+O. The test works offline. Portable packages include it in `docs/device`. The Debian package installs it under `/usr/share/doc/rub/docs/device`. For standalone installations, [save a copy](https://github.com/cailet0422/RUB/raw/refs/tags/v0.5.0-beta.2/docs/device/RUB-Hangul.html). Compare the English and Korean font name rows. The decomposed row should show the same words. Check the editable text and SVG samples as well.
 
 Click **Check all 11,172 syllables** to compare every modern Hangul syllable in Canvas. With full coverage, the page reports 11,172 distinct shapes, zero blanks, and zero repeats. If you see boxes, check **Settings → About** for the installed version and update to v0.5.0-beta.2 or later. If the problem continues, include the sample row, operating system, language settings, and first affected code points in your report. The check does not send any data.
 
