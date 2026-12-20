@@ -374,6 +374,33 @@ function gapRules(stage, changed) {
   }
 }
 
+function gapJunctions(changed) {
+  const base = "top:268px;width:64px;height:64px;display:grid;grid:repeat(3,16px)/repeat(3,16px);" +
+    "gap:8px;column-rule:6px solid #1569d4;row-rule:6px solid #c42255;";
+  let isolated = byId("capTest");
+  if (!isolated) {
+    isolated = document.createElement("div");
+    isolated.id = "capTest";
+    isolated.style.cssText = base + "left:770px;rule-visibility-items:between;rule-inset:overlap-join";
+    isolated.innerHTML = "<b></b><b></b><b></b>" +
+      '<b style="grid-row:3"></b><b style="grid-row:3"></b><b style="grid-row:3"></b>';
+    byId("board").appendChild(isolated);
+  }
+  // Isolated endpoints at an empty track remain caps. Only the
+  // interior endpoints have an 8px basis for a percentage inset.
+  isolated.style.ruleInsetCap = changed ? "50%" : "overlap-join";
+  let crossed = byId("joinTest");
+  if (!crossed) {
+    crossed = document.createElement("div");
+    crossed.id = "joinTest";
+    crossed.style.cssText = base + "left:856px;rule-overlap:column-over-row;" +
+      "column-rule-break:intersection;column-rule-inset-junction:6px overlap-join";
+    crossed.innerHTML = "<b></b>".repeat(9);
+    byId("board").appendChild(crossed);
+  }
+  crossed.style.rowRuleWidth = changed ? "10px, 2px" : "2px, 10px";
+}
+
 function gapLists(stage, changed) {
   const blue = "4px solid #1569d4", green = "4px solid #18b875";
   const red = "4px solid #c42255", orange = "4px solid #fc8626";
@@ -1166,6 +1193,7 @@ async function stage(name) {
     if (name !== "done") {
       clipPaths(name, changed);
       gapRules(name, changed);
+      gapJunctions(changed);
       gapLists(name, changed);
       verticalText(name);
       selectionPaint(name);

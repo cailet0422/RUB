@@ -23,30 +23,36 @@ struct Pen {
 #[derive(Clone, Copy)]
 struct End {
     position: Au,
-    // None denotes the outer edge, Some(0) a zero-sized gap.
-    gap: Option<Au>,
+    // Interior caps still have a nonzero percentage basis. A join with a
+    // continuing collinear segment can have zero perpendicular stroke width.
+    gap: Au,
+    join_width: Option<Au>,
 }
 
 impl End {
     fn cap(position: Au) -> Self {
+        Self::crossing(position, Au(0), None)
+    }
+
+    fn crossing(position: Au, gap: Au, join_width: Option<Au>) -> Self {
         Self {
             position,
-            gap: None,
+            gap: gap.max(Au(0)),
+            join_width,
         }
     }
 
-    fn junction(position: Au, gap: Au) -> Self {
-        Self {
-            position,
-            gap: Some(gap.max(Au(0))),
-        }
-    }
-
-    fn inset(self, cap: &GapInset, junction: &GapInset, other: Au) -> Au {
-        let value = if self.gap.is_some() { junction } else { cap };
+    fn inset(self, cap: &GapInset, junction: &GapInset) -> Au {
+        let value = if self.join_width.is_some() {
+            junction
+        } else {
+            cap
+        };
         match value {
-            GapInset::LengthPercentage(v) => v.to_used_value(self.gap.unwrap_or(Au(0))),
-            GapInset::OverlapJoin => self.gap.map_or(Au(0), |gap| -(gap + other) / 2),
+            GapInset::LengthPercentage(v) => v.to_used_value(self.gap),
+            GapInset::OverlapJoin => self
+                .join_width
+                .map_or(Au(0), |width| -(self.gap + width) / 2),
         }
     }
 }
@@ -324,7 +330,27 @@ impl BuilderForBoxFragment<'_> {
                         })
                     })
             };
-            let other = other.for_gaps(1).next().map_or(Au(0), |v| v.0);
+            let (other_kind, other_visibility, other_breaks) = if column {
+                (
+                    &c.row_rule_style,
+                    c.row_rule_visibility_items,
+                    c.row_rule_break,
+                )
+            } else {
+                (
+                    &c.column_rule_style,
+                    c.column_rule_visibility_items,
+                    c.column_rule_break,
+                )
+            };
+            let other_through = matches!(other_breaks, RuleBreak::None);
+            let other_width = other_kind
+                .for_gaps(1)
+                .zip(other.for_gaps(1))
+                .next()
+                .filter(|(style, _)| !style.none_or_hidden())
+                .map_or(Au(0), |(_, width)| width.0);
+            let junction = |position, gap| End::crossing(position, gap, Some(other_width));
             let extent = if column { size.block } else { size.inline };
             let mut stroke = |pen: Option<Pen>, mid: Au, a: End, b: End| {
                 let Some(Pen { side, width }) = pen else {
@@ -334,8 +360,8 @@ impl BuilderForBoxFragment<'_> {
                     return;
                 }
                 remaining -= 1;
-                let begin = a.position + a.inset(cap_start, join_start, other);
-                let end = b.position - b.inset(cap_end, join_end, other);
+                let begin = a.position + a.inset(cap_start, join_start);
+                let end = b.position - b.inset(cap_end, join_end);
                 if end <= begin {
                     return;
                 }
@@ -429,10 +455,10 @@ impl BuilderForBoxFragment<'_> {
                                 let end = if end_slot == row.slots {
                                     End::cap(extent)
                                 } else {
-                                    End::junction(edge - row.gap, row.gap)
+                                    junction(edge - row.gap, row.gap)
                                 };
                                 stroke(pen, mid, start, end);
-                                start = End::junction(edge, row.gap);
+                                start = junction(edge, row.gap);
                                 budget -= 1;
                             }
                             continue;
@@ -444,13 +470,13 @@ impl BuilderForBoxFragment<'_> {
                         };
                         let count = slots.saturating_sub(1);
                         let a = previous.map_or(End::cap(row.start), |prev| {
-                            End::junction(row.start, row.start - prev.end)
+                            junction(row.start, row.start - prev.end)
                         });
                         let b = rows
                             .get(index + 1)
                             .filter(|next| next.wrapped)
                             .map_or(End::cap(row.end), |next| {
-                                End::junction(row.end, next.start - row.end)
+                                junction(row.end, next.start - row.end)
                             });
                         for (slot, pen) in pens(count).take(budget).enumerate() {
                             stroke(
@@ -503,6 +529,29 @@ impl BuilderForBoxFragment<'_> {
                     let continuous = !split
                         && (through || cells.entries.is_empty())
                         && !matches!(visibility, RuleVisibility::Between | RuleVisibility::Around);
+                    // Resolve cyclic and auto-repeating perpendicular pens once.
+                    // Equal ordinary insets do not need junction classification.
+                    let classify = cap_start != join_start
+                        || cap_end != join_end
+                        || matches!(join_start, GapInset::OverlapJoin)
+                        || matches!(join_end, GapInset::OverlapJoin);
+                    let mut crossing_widths = smallvec::SmallVec::<[Au; 8]>::new();
+                    if classify && !continuous && !other_kind.none_or_hidden() {
+                        let count = cross.len().saturating_sub(1);
+                        crossing_widths.extend(
+                            other_kind
+                                .for_gaps(count)
+                                .zip(other.for_gaps(count))
+                                .take(MAX_RULES)
+                                .map(|(style, width)| {
+                                    if style.none_or_hidden() {
+                                        Au(0)
+                                    } else {
+                                        width.0
+                                    }
+                                }),
+                        );
+                    }
                     let mut budget = MAX_CELLS * 2;
                     let count = tracks.len().saturating_sub(1);
                     for (n, pen) in pens(count).take(MAX_RULES).enumerate() {
@@ -518,6 +567,7 @@ impl BuilderForBoxFragment<'_> {
                             break;
                         }
                         budget -= cross.len();
+                        let line = (tracks.index(n), tracks.index(n + 1));
                         let edge = |i: usize, start: bool| {
                             if i == 0 {
                                 return End::cap(first);
@@ -527,10 +577,37 @@ impl BuilderForBoxFragment<'_> {
                             }
                             let a = cross.track(i - 1).1;
                             let b = cross.track(i).0;
-                            End::junction(if start { b } else { a }, b - a)
+                            let position = if start { b } else { a };
+                            if !classify {
+                                return End::crossing(position, b - a, None);
+                            }
+                            // CSS Gaps §3.5: an isolated end at an interior gap
+                            // is a cap. Check the other three incident segments
+                            // before applying an overlap or junction inset.
+                            let adjacent = (cross.index(i - 1), cross.index(i));
+                            let width = crossing_widths.get(i - 1).copied().unwrap_or(Au(0));
+                            let touches = |track| {
+                                cells.visible(
+                                    !column,
+                                    adjacent,
+                                    track,
+                                    other_visibility,
+                                    other_through,
+                                )
+                            };
+                            let opposite = if start { adjacent.0 } else { adjacent.1 };
+                            let join_width = if width > Au(0)
+                                && (touches(line.0) || touches(line.1))
+                            {
+                                Some(width)
+                            } else if cells.visible(column, line, opposite, visibility, through) {
+                                Some(Au(0))
+                            } else {
+                                None
+                            };
+                            End::crossing(position, b - a, join_width)
                         };
                         let mut begin = None;
-                        let line = (tracks.index(n), tracks.index(n + 1));
                         for i in 0..cross.len() {
                             if cells.visible(column, line, cross.index(i), visibility, through) {
                                 begin.get_or_insert(i);
@@ -575,8 +652,8 @@ impl BuilderForBoxFragment<'_> {
                                 let mut begin = End::cap(Au(0));
                                 flex_junctions(&line.gaps, &next.gaps, |a, b| {
                                     if budget > 0 {
-                                        stroke(pen, mid, begin, End::junction(a, b - a));
-                                        begin = End::junction(b, b - a);
+                                        stroke(pen, mid, begin, junction(a, b - a));
+                                        begin = junction(b, b - a);
                                         budget -= 1;
                                     }
                                 });
@@ -592,13 +669,10 @@ impl BuilderForBoxFragment<'_> {
                         let first = if i == 0 {
                             End::cap(Au(0))
                         } else {
-                            End::junction(
-                                line.cross_start,
-                                line.cross_start - lines[i - 1].cross_end,
-                            )
+                            junction(line.cross_start, line.cross_start - lines[i - 1].cross_end)
                         };
                         let last = if let Some(next) = lines.get(i + 1) {
-                            End::junction(line.cross_end, next.cross_start - line.cross_end)
+                            junction(line.cross_end, next.cross_start - line.cross_end)
                         } else {
                             End::cap(extent)
                         };

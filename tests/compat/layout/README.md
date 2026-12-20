@@ -13,7 +13,7 @@ python3 -B tests/compat/layout/run.py target/release/rub --extended --json /tmp/
 ```
 
 The default suite has 130 checks. Pass `--extended` to either browser to
-include 293 more geometry, hit and mutation checks and 127 more screenshot checks.
+include 293 more geometry, hit and mutation checks and 135 more screenshot checks.
 The vertical text fixtures use a deliberately asymmetric face to test both
 rotation directions, mixed orientation, upright text and paragraph overrides.
 They check advance geometry and painted pixels independently. The adapter
@@ -25,8 +25,9 @@ splitting a single in-flow block into several clickable client rectangles.
 They include short content constrained only by a maximum height. Anchor
 checks cover orthogonal auto-size, dynamic offsets and missing anchors.
 Gap decorations cover aligned RTL tracks, spanning items, intersections,
-overlap order, insets, visibility
-around spanning cells, right-to-left placement and wrapped flex lines. List
+overlap order, insets, visibility around spanning cells, right-to-left placement
+and wrapped flex lines. Interior caps next to empty tracks and the widths of
+intersecting rules are sampled before and after a change in pen order. List
 checks compare fixed and automatic repeats, reversed placement and a billion
 logical repetitions painted in four gaps. A trailing comma is rejected under
 the CSS Values comma-separated list grammar.

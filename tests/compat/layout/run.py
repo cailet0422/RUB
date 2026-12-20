@@ -180,6 +180,14 @@ def inspect(browser, steps, report):
                     groups["gap-pattern-" + str(index)] = [
                         (498 + index * 84 + i * 16, 484, color) for i, color in enumerate(colors)]
                 if name != "narrow":
+                    groups["isolated-cap"] = [
+                        (790, 268 + y, color) for y, color in
+                        [(2, BLUE), (9, BLUE), (14, BG if changed else BLUE), (18, BG),
+                         (45, BG), (49, BG if changed else BLUE), (55, BLUE), (62, BLUE)]]
+                    groups["junction-width"] = [
+                        (876, 268 + y, color) for y, color in
+                        [(11, BLUE), (20, BLUE), (23, BLUE if changed else BG),
+                         (35, BLUE), (44, BLUE), (47, BG if changed else BLUE), (59, BLUE)]]
                     colors = {"initial": [GREEN, BG, BG], "wide": [BG, BG, GREEN],
                               "zoom": [GREEN, GREEN, BG], "reset": [GREEN, GREEN, BG]}
                     groups["selection"] = [
