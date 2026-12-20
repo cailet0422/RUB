@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS Fonts 4 ordered matching, slant threshold and inclusive descriptor ranges</title>
+<body>
+<script>
+"use strict";
+// The same pair of original square glyphs with two different advances.
+const sources = ["d09GRgABAAAAAAKIAAoAAAAAAygAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC8AAABgRQEZiGNtYXAAAAGcAAAAMwAAAEQAa9XmZ2x5ZgAAAdgAAAAaAAAAGsWe8aJoZWFkAAAA9AAAADYAAAA2GEf3amhoZWEAAAEsAAAAHwAAACQEsgD8aG10eAAAAZQAAAAIAAAACAGQADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAHD8rRF8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAABXgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwDiBwYjBiDGOASiCAhgBRqMCsgB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZpzAOIGBlYGFgTBgZETi2AMBkFK4GsOs8N+CgYFZgeEEmnoFBgYA7ZEF4wABkAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRgMgDQHEILkFBgirsb8/49g/X/4f5XWMrBaMAAAANoMIAAAAAAAAAAADQABADIAAAFeAooAAwAAMxEhETIBLAKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE","d09GRgABAAAAAAKIAAoAAAAAAygAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC8AAABgRQEbGGNtYXAAAAGcAAAAMwAAAEQAa9XmZ2x5ZgAAAdgAAAAaAAAAGlWe8zNoZWFkAAAA9AAAADYAAAA2Gdf3amhoZWEAAAEsAAAAHQAAACQGQgKMaG10eAAAAZQAAAAIAAAACAMgADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAA8t8h4l8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAAC7gKKAAAAAwACAAAAAAAAeJxjYGRgYFb4bwEiGYwYjJjeMQBFUAAjAEarAtUAAAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZlZgnMDAysDCQBgwMiJx7IEASClcjWFW+G/BwMCswHACTb0CAwMAxZ0FdQADIAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRgMgDQHEILkFBgirsb8/49g/X/4f5XWMrBaMAAAANoMIAAAAAAAAAAADQABADIAAALuAooAAwAAMxEhETICvAKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE"];
+const rows = [];
+const check = (name, ok, detail = "") => rows.push([name, ok ? 0 : 1, String(detail)]);
+const fonts = document.fonts;
+const cases = [
+    ["Forward", "oblique 11deg", {style:"oblique 10deg"}, {style:"oblique 12deg"}],
+    ["Reverse", "oblique -11deg", {style:"oblique -10deg"}, {style:"oblique -12deg"}],
+    ["Below", "oblique 10deg", {style:"oblique 12deg"}, {style:"oblique 9deg"}],
+    ["Italic", "italic", {style:"oblique 14deg"}, {style:"oblique 11deg"}],
+    ["PositiveRange", "oblique 15deg", {style:"oblique 20deg"}, {style:"oblique 0deg 18deg"}],
+    ["NegativeRange", "oblique -15deg", {style:"oblique -25deg"}, {style:"oblique -18deg 0deg"}],
+    ["FineStretch", "italic", {style:"italic",stretch:"99.984375%"}, {}],
+    ["FineSlant", "oblique 12deg", {style:"oblique 12.015625deg"}, {style:"oblique 12deg",weight:"700"}],
+    ["WideFamily", "700", {stretch:"200%"}, {stretch:"200%",weight:"700"}],
+    ["WeightBoundary", "525", {weight:"600"}, {weight:"550"}]
+];
+(async () => {
+    try {
+        for (const [name, request, a, b] of cases) {
+            const family = "Rank" + name;
+            const query = request + " 100px " + family;
+            const faces = [a,b].map((descriptors,i) => new FontFace(family,
+                "url(data:font/woff;base64," + sources[i] + ")", descriptors));
+            faces.forEach(f => fonts.add(f));
+            const span = document.createElement("span");
+            try {
+                const result = await fonts.load(query, "X");
+                check(name + " query", result.length === 1 && result[0] === faces[1],
+                    result.map(f => faces.indexOf(f)));
+                await Promise.all(faces.map(f => f.load()));
+                span.style.font = query;
+                span.style.display = "inline-block";
+                span.textContent = "X";
+                document.body.append(span);
+                const width = span.getBoundingClientRect().width;
+                check(name + " loaded templates", Math.abs(width - 80) < 0.1, width);
+            } catch (e) {
+                check(name + " operation", false, e);
+            } finally {
+                span.remove();
+                faces.forEach(f => fonts.delete(f));
+            }
+        }
+    } catch (e) {
+        check("setup", false, e);
+    }
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+})();
+</script>

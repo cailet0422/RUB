@@ -97,6 +97,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `font-descriptors.html` | 글꼴 서술자의 생성자와 설정자, 스타일시트 직렬화를 비교하고 규칙 삭제 후 보관한 글꼴의 속성과 잘못된 값의 처리를 확인합니다. |
 | `font-variants.html` | 너비, 기울기, 굵기와 유니코드 범위에 맞는 글꼴만 선택하는지 검사합니다. 한글과 영문을 섞은 대체 글꼴, 동적으로 굵기를 바꾼 경우의 너비도 확인합니다. |
 | `font-selection.html` | FontFaceSet.load()와 check()의 스타일 우선순위, 굵기 검색 방향, 가변 범위, 유니코드 부분 집합과 비어 있는 문자열을 검사합니다. |
+| `font-ranked.html` | CSS 글꼴의 11도 기울기 검색 기준, 0도를 포함하는 기울기 범위, 너비와 기울기의 미세한 차이, 500을 경계로 한 굵기 선택을 검사합니다. 명시적인 글꼴 요청과 두 글꼴을 모두 불러온 뒤의 실제 너비를 비교합니다. |
 | `font-table.xht` | XHTML 표 셀을 배치한 후 외부 스타일시트에서 글꼴을 불러옵니다. 셀의 글자 폭이 갱신되고 스타일시트를 지우면 원래 크기로 돌아오는지 확인합니다. |
 | `font-demand.html` | CSS 글꼴을 선택한 문자 범위와 글꼴 이름에 맞춰 불러오는지 확인합니다. 직접 요청, 캔버스, 규칙 삭제와 추가도 검사합니다. |
 | `font-onload.html` | 문서의 load 이벤트가 사용된 CSS 글꼴의 완료나 실패를 기다리고, 삭제된 규칙과 쓰지 않는 글꼴은 기다리지 않는지 확인합니다. |
@@ -158,6 +159,8 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `font-load-wpt.txt`는 [CSS 글꼴 로딩](https://drafts.csswg.org/css-font-loading/)의 완료와 실패 이벤트, 스타일시트 변경을 확인합니다. 오류 처리 검사 두 개가 의도적으로 없는 `/fonts/does-not-exist.ttf`를 요청하므로 실행기는 이를 누락된 파일로 기록합니다.
 
+`font-matching-wpt.txt`는 [CSS 글꼴 선택](https://drafts.csswg.org/css-fonts-4/#font-style-matching)에서 글꼴 너비, 기울기, 굵기 검색 순서와 유니코드 범위에 따른 내려받기 및 대체 글꼴을 확인합니다. 글자 모양을 비교하는 대조 이미지 검사도 포함합니다.
+
 `math-style-wpt.txt`는 MathML 요소에 연결된 인라인 스타일과 Typed OM을 확인합니다.
 
 `pi-wpt.txt`는 [DOM 처리 명령](https://dom.spec.whatwg.org/#interface-processinginstruction)의 속성 읽기와 쓰기, 유효성 검사, 복제 및 범위 변경을 확인합니다. 단독 UTF-16 서로게이트는 엔진의 문자열 변환 단계에서 U+FFFD로 대체되므로 처리 명령에서 이를 거부하는 항목은 실패할 수 있습니다.
@@ -177,7 +180,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt math-operator-wpt math-dictionary-wpt math-fraction-wpt column-edges-wpt column-tiles-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt math-operator-wpt math-dictionary-wpt math-fraction-wpt column-edges-wpt column-tiles-wpt font-load-wpt font-matching-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

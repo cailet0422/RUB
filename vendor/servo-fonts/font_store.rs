@@ -7,7 +7,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use fonts_traits::{
-    FontDescriptor, FontFaceRuleInfo, FontIdentifier, FontTemplate, FontTemplateRef,
+    FontDescriptor, FontFaceRuleInfo, FontIdentifier, FontMatchDistance, FontTemplate, FontTemplateRef,
     FontTemplateRefMethods, IsOblique, LowercaseFontFamilyName,
 };
 use log::warn;
@@ -147,11 +147,12 @@ impl FontTemplates {
         }
 
         let mut best_templates = Vec::new();
-        let mut best_distance = f32::MAX;
+        let mut best_distance = FontMatchDistance::MAX;
         for template in self.templates.iter() {
             let distance = template.descriptor_distance(descriptor_to_match);
             if distance < best_distance {
-                best_templates = vec![template.clone()];
+                best_templates.clear();
+                best_templates.push(template.clone());
                 best_distance = distance
             } else if distance == best_distance {
                 best_templates.push(template.clone());
@@ -250,7 +251,9 @@ impl FontTemplates {
         }
 
         let weight = added_template.descriptor().weight.0;
-        let supports_bold = weight >= FontWeight::BOLD_THRESHOLD;
+        // The two slots represent the two search directions, divided
+        // at 500. The threshold for synthesizing bold is unrelated.
+        let supports_bold = weight > FontWeight::PREFER_BOLD_THRESHOLD;
         let is_italic = style == FontStyle::ITALIC;
         let slot = match (supports_bold, is_italic) {
             (true, true) => &mut simple_family.bold_italic,

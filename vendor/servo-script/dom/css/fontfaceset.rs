@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use cssparser::{Parser, UnicodeRange};
 use dom_struct::dom_struct;
-use fonts::{FontFaceRuleInfo, ScriptFont, stylesheet_face_distance};
+use fonts::{FontFaceRuleInfo, FontMatchDistance, ScriptFont, stylesheet_face_distance};
 use js::context::JSContext;
 use js::rust::HandleObject;
 use layout_api::{QueryMsg, ReflowGoal};
@@ -457,7 +457,7 @@ impl FontFaceSet {
             return matching_fonts;
         }
 
-        let mut best = f32::INFINITY;
+        let mut best = FontMatchDistance::MAX;
         for font in self.set_entries.borrow().iter() {
             // Stylesheet faces already have parsed descriptors. For a script
             // face use the same descriptor parser as FontFace.load().

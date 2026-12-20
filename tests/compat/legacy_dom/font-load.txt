@@ -12,3 +12,4 @@ font-bulk.html
 font-descriptors.html
 font-variants.html
 font-selection.html
+font-ranked.html

@@ -14,7 +14,7 @@ use app_units::Au;
 use content_security_policy::Violation;
 use fonts_traits::{
     CSSFontFaceDescriptors, FontDescriptor, FontFaceRuleInfo, FontIdentifier, FontTemplate,
-    FontTemplateDescriptor, FontTemplateRef, FontTemplateRefMethods,
+    FontMatchDistance, FontTemplateDescriptor, FontTemplateRef, FontTemplateRefMethods,
     StylesheetWebFontLoadFinishedCallback, WebFontLoadEvent, WebFontSetDifference,
 };
 use log::{debug, trace};
@@ -542,7 +542,7 @@ impl FontContext {
         let Some(entries) = rules.contents.get(&name.name.clone().into()) else {
             return Vec::new();
         };
-        let mut best = f32::INFINITY;
+        let mut best = FontMatchDistance::MAX;
         let mut candidates = Vec::new();
         for entry in entries {
             // Rank *all* faces first. Excluding an already requested match
@@ -1869,7 +1869,7 @@ pub fn stylesheet_face_distance(
     width: FontWidth,
     style: FontStyle,
     weight: FontWeight,
-) -> f32 {
+) -> FontMatchDistance {
     let mut candidate = FontTemplateDescriptor::default();
     if let Some(range) = descriptors.font_weight.as_ref().and_then(|value| value.compute()) {
         candidate.weight = range;

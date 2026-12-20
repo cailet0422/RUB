@@ -36,6 +36,26 @@ impl Deref for FontTemplateRef {
     }
 }
 
+/// CSS Fonts compares **ordered** attributes. A weighted scalar loses
+/// small weight differences when the width is far away, and lets a large
+/// weight difference override a small but decisive style difference.
+/// <https://drafts.csswg.org/css-fonts-4/#font-style-matching>
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct FontMatchDistance {
+    width: f32,
+    style: f32,
+    weight: f32,
+}
+
+impl FontMatchDistance {
+    /// Initial bound before any family members have been compared.
+    pub const MAX: Self = Self {
+        width: f32::INFINITY,
+        style: f32::INFINITY,
+        weight: f32::INFINITY,
+    };
+}
+
 /// Describes how to select a font from a given family. This is very basic at the moment and needs
 /// to be expanded or refactored when we support more of the font styling parameters.
 ///
@@ -108,14 +128,9 @@ impl FontTemplateDescriptor {
             self.style.0 != self.style.1
     }
 
-    /// Returns a score indicating how far apart visually the two font descriptors are. This is
-    /// used for implmenting the CSS Font Matching algorithm:
-    /// <https://drafts.csswg.org/css-fonts/#font-matching-algorithm>.
-    ///
-    /// The smaller the score, the better the fonts match. 0 indicates an exact match. This must
-    /// be commutative (distance(A, B) == distance(B, A)).
+    /// Smaller is better. Search direction depends on the requested value.
     #[inline]
-    fn distance_from(&self, target: &FontDescriptor) -> f32 {
+    fn distance_from(&self, target: &FontDescriptor) -> FontMatchDistance {
         self.distance_from_style(target.width, target.style, target.weight)
     }
 
@@ -127,7 +142,7 @@ impl FontTemplateDescriptor {
         width: FontWidth,
         style: FontStyle,
         weight: FontWeight,
-    ) -> f32 {
+    ) -> FontMatchDistance {
         let width_distance = width.match_distance(&self.width);
         let style_distance = style.match_distance(&self.style);
         let weight_distance = weight.match_distance(&self.weight);
@@ -138,21 +153,11 @@ impl FontTemplateDescriptor {
         assert!((0.0..=500.0).contains(&style_distance));
         assert!((0.0..=1600.0).contains(&weight_distance));
 
-        // Factors used to weight the distances between the available and target font
-        // properties during font-matching. These ensure that we respect the CSS-fonts
-        // requirement that font-width >> font-style >> font-weight; and in addition,
-        // a mismatch between the desired and actual glyph presentation (emoji vs text)
-        // will take precedence over any of the style attributes.
-        //
-        // Also relevant for font selection is the emoji presentation preference, but this
-        // is handled later when filtering fonts based on the glyphs they contain.
-        const WIDTH_FACTOR: f32 = 1.0e8;
-        const STYLE_FACTOR: f32 = 1.0e4;
-        const WEIGHT_FACTOR: f32 = 1.0e0;
-
-        width_distance * WIDTH_FACTOR +
-            style_distance * STYLE_FACTOR +
-            weight_distance * WEIGHT_FACTOR
+        FontMatchDistance {
+            width: width_distance,
+            style: style_distance,
+            weight: weight_distance,
+        }
     }
 
     fn matches(&self, descriptor_to_match: &FontDescriptor) -> bool {
@@ -257,7 +262,7 @@ pub trait FontTemplateRefMethods {
     fn matches_font_descriptor(&self, descriptor_to_match: &FontDescriptor) -> bool;
     /// Calculate the distance from this [`FontTemplate`]s descriptor and return it
     /// or None if this is not a valid [`FontTemplate`].
-    fn descriptor_distance(&self, descriptor_to_match: &FontDescriptor) -> f32;
+    fn descriptor_distance(&self, descriptor_to_match: &FontDescriptor) -> FontMatchDistance;
     /// Whether or not this character is in the unicode ranges specified in
     /// this temlates `@font-face` definition, if any.
     fn char_in_unicode_range(&self, character: char) -> bool;
@@ -283,7 +288,7 @@ impl FontTemplateRefMethods for FontTemplateRef {
         self.descriptor().matches(descriptor_to_match)
     }
 
-    fn descriptor_distance(&self, descriptor_to_match: &FontDescriptor) -> f32 {
+    fn descriptor_distance(&self, descriptor_to_match: &FontDescriptor) -> FontMatchDistance {
         self.descriptor().distance_from(descriptor_to_match)
     }
 
@@ -411,9 +416,12 @@ impl FontMatchDistanceMethod<ComputedFontStyleRange> for FontStyle {
     fn match_distance(&self, range: &ComputedFontStyleRange) -> f32 {
         // style distance ==> [0,500]
         let min_style = range.0;
-        if *self == min_style {
-            return 0.0; // styles match exactly ==> 0
+        if *self >= min_style && *self <= range.1 {
+            return 0.0;
         }
+        // Stylo represents normal as a zero angle. A range starting at
+        // zero can still contain positive slopes.
+        let is_oblique = min_style.is_oblique() || range.1.is_oblique();
 
         // bias added to angle difference when searching in the non-preferred
         // direction from a target angle
@@ -424,7 +432,7 @@ impl FontMatchDistanceMethod<ComputedFontStyleRange> for FontStyle {
         const NEGATE: f32 = 200.0;
 
         if *self == FontStyle::NORMAL {
-            if min_style.is_oblique() {
+            if is_oblique {
                 // to distinguish oblique 0deg from normal, we add 1.0 to the angle
                 let min_angle = min_style.oblique_degrees();
                 if min_angle >= 0.0 {
@@ -432,10 +440,6 @@ impl FontMatchDistanceMethod<ComputedFontStyleRange> for FontStyle {
                 }
                 let max_style = range.1;
                 let max_angle = max_style.oblique_degrees();
-                if max_angle >= 0.0 {
-                    // [min,max] range includes 0.0, so just return our minimum
-                    return 1.0;
-                }
                 // negative oblique is even worse than italic
                 return NEGATE - max_angle;
             }
@@ -445,120 +449,64 @@ impl FontMatchDistanceMethod<ComputedFontStyleRange> for FontStyle {
             return REVERSE;
         }
 
-        let default_oblique_angle = FontStyle::OBLIQUE.oblique_degrees();
+        // The matching threshold is 11 degrees. The default angle for
+        // the oblique keyword remains 14 degrees.
+        const THRESHOLD: f32 = 11.0;
         if *self == FontStyle::ITALIC {
-            if min_style.is_oblique() {
+            if is_oblique {
                 let min_angle = min_style.oblique_degrees();
-                if min_angle >= default_oblique_angle {
-                    return 1.0 + (min_angle - default_oblique_angle);
+                if min_angle >= THRESHOLD {
+                    return 1.0 + (min_angle - THRESHOLD);
                 }
                 let max_style = range.1;
                 let max_angle = max_style.oblique_degrees();
-                if max_angle >= default_oblique_angle {
+                if max_angle >= THRESHOLD {
                     return 1.0;
                 }
                 if max_angle > 0.0 {
                     // wrong direction but still > 0, add bias of 100
-                    return REVERSE + (default_oblique_angle - max_angle);
+                    return REVERSE + (THRESHOLD - max_angle);
                 }
                 // negative oblique angle, add bias of 300
-                return REVERSE + NEGATE + (default_oblique_angle - max_angle);
+                return REVERSE + NEGATE + (THRESHOLD - max_angle);
             }
             // normal is worse than oblique > 0, but better than oblique <= 0
             assert!(min_style == FontStyle::NORMAL);
             return NEGATE;
         }
 
-        // target is oblique <angle>: four different cases depending on
-        // the value of the <angle>, which determines the preferred direction
-        // of search
-        let target_angle = self.oblique_degrees();
-        if target_angle >= default_oblique_angle {
-            if min_style.is_oblique() {
-                let min_angle = min_style.oblique_degrees();
-                if min_angle >= target_angle {
-                    return min_angle - target_angle;
-                }
-                let max_style = range.1;
-                let max_angle = max_style.oblique_degrees();
-                if max_angle >= target_angle {
-                    return 0.0;
-                }
-                if max_angle > 0.0 {
-                    return REVERSE + (target_angle - max_angle);
-                }
-                return REVERSE + NEGATE + (target_angle - max_angle);
-            }
-            if min_style == FontStyle::ITALIC {
-                return REVERSE + NEGATE;
-            }
-            return REVERSE + NEGATE + 1.0;
+        // Reflect negative slopes so both directions use the same search.
+        // The target is outside the range, as exact matches returned above.
+        let angle = self.oblique_degrees();
+        let target = angle.abs();
+        let steeper_first = target >= THRESHOLD;
+        if !is_oblique {
+            let italic = if steeper_first {
+                REVERSE + NEGATE
+            } else {
+                REVERSE + NEGATE - 2.0
+            };
+            return if min_style == FontStyle::ITALIC {
+                italic
+            } else {
+                italic + 1.0
+            };
         }
 
-        if target_angle <= -default_oblique_angle {
-            if min_style.is_oblique() {
-                let max_style = range.1;
-                let max_angle = max_style.oblique_degrees();
-                if max_angle <= target_angle {
-                    return target_angle - max_angle;
-                }
-                let min_angle = min_style.oblique_degrees();
-                if min_angle <= target_angle {
-                    return 0.0;
-                }
-                if min_angle < 0.0 {
-                    return REVERSE + (min_angle - target_angle);
-                }
-                return REVERSE + NEGATE + (min_angle - target_angle);
-            }
-            if min_style == FontStyle::ITALIC {
-                return REVERSE + NEGATE;
-            }
-            return REVERSE + NEGATE + 1.0;
+        let (min, max) = if angle < 0.0 {
+            (-range.1.oblique_degrees(), -min_style.oblique_degrees())
+        } else {
+            (min_style.oblique_degrees(), range.1.oblique_degrees())
+        };
+        if min > target {
+            let penalty = if steeper_first { 0.0 } else { REVERSE };
+            return penalty + (min - target);
         }
-
-        if target_angle >= 0.0 {
-            if min_style.is_oblique() {
-                let min_angle = min_style.oblique_degrees();
-                if min_angle > target_angle {
-                    return REVERSE + (min_angle - target_angle);
-                }
-                let max_style = range.1;
-                let max_angle = max_style.oblique_degrees();
-                if max_angle >= target_angle {
-                    return 0.0;
-                }
-                if max_angle > 0.0 {
-                    return target_angle - max_angle;
-                }
-                return REVERSE + NEGATE + (target_angle - max_angle);
-            }
-            if min_style == FontStyle::ITALIC {
-                return REVERSE + NEGATE - 2.0;
-            }
-            return REVERSE + NEGATE - 1.0;
+        if max > 0.0 {
+            let penalty = if steeper_first { REVERSE } else { 0.0 };
+            return penalty + (target - max);
         }
-
-        // last case: (targetAngle < 0.0 && targetAngle > kDefaultAngle)
-        if min_style.is_oblique() {
-            let max_style = range.1;
-            let max_angle = max_style.oblique_degrees();
-            if max_angle < target_angle {
-                return REVERSE + (target_angle - max_angle);
-            }
-            let min_angle = min_style.oblique_degrees();
-            if min_angle <= target_angle {
-                return 0.0;
-            }
-            if min_angle < 0.0 {
-                return min_angle - target_angle;
-            }
-            return REVERSE + NEGATE + (min_angle - target_angle);
-        }
-        if min_style == FontStyle::ITALIC {
-            return REVERSE + NEGATE - 2.0;
-        }
-        REVERSE + NEGATE - 1.0
+        REVERSE + NEGATE + (target - max)
     }
 
     fn to_float(&self) -> f32 {
