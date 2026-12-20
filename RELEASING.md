@@ -1,5 +1,11 @@
 # Publishing RUB
 
+## Documentation
+
+Use English for new and updated READMEs, user guides, packaging instructions, test documentation and benchmark reports. Match English menu and button names to the application. Keep localized product strings and test inputs in their original languages.
+
+## Releases
+
 Write GitHub release titles and release notes in English, starting with v0.5.0-beta.1. Keep the update instructions near the top. Use the labels in `ui/shared/i18n.js` and describe important compatibility limits, profile changes and how to switch back.
 
 | Channel | Tag | GitHub release | Windows updater | Linux updater |
