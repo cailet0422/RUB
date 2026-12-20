@@ -189,6 +189,9 @@ impl HTMLLinkElement {
                 StylesheetSource::Element(Dom::from_ref(self.upcast())),
                 &old_stylesheet,
             );
+            // Each response has its own CSSOM identity and origin-clean
+            // flag. A retained wrapper must stay with its original sheet.
+            self.clean_stylesheet_ownership();
         }
         owner.add_owned_stylesheet(no_gc, self.upcast(), new_stylesheet);
     }

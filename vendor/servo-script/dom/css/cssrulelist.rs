@@ -134,7 +134,7 @@ impl CSSRuleList {
         let parent_stylesheet = self.parent_stylesheet.style_stylesheet();
         let owner = self
             .parent_stylesheet
-            .owner_node()
+            .owner_for_rules()
             .filter(|element| element.as_stylesheet_owner().is_some());
         let loader = owner
             .as_ref()

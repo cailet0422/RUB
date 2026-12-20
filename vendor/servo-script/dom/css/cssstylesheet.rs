@@ -21,6 +21,8 @@ use style::stylesheets::{
     StylesheetInDocument, UrlExtraData,
 };
 
+use super::cssimportrule::CSSImportRule;
+use super::cssrule::CSSRule;
 use super::cssrulelist::{CSSRuleList, RulesSource};
 use super::stylesheet::StyleSheet;
 use super::stylesheetlist::StyleSheetListOwner;
@@ -51,6 +53,8 @@ pub(crate) struct CSSStyleSheet {
 
     /// <https://drafts.csswg.org/cssom/#concept-css-style-sheet-owner-node>
     owner_node: MutNullableDom<Element>,
+    owner_rule: MutNullableDom<CSSImportRule>,
+    media_list: MutNullableDom<MediaList>,
 
     /// <https://drafts.csswg.org/cssom/#ref-for-concept-css-style-sheet-css-rules>
     rule_list: MutNullableDom<CSSRuleList>,
@@ -135,6 +139,8 @@ impl CSSStyleSheet {
         CSSStyleSheet {
             stylesheet: StyleSheet::new_inherited(type_, href),
             owner_node: MutNullableDom::new(owner),
+            owner_rule: Default::default(),
+            media_list: Default::default(),
             rule_list: MutNullableDom::new(None),
             style_shared_lock: stylesheet.shared_lock.clone(),
             style_stylesheet: DomRefCell::new(stylesheet),
@@ -261,13 +267,42 @@ impl CSSStyleSheet {
         self.origin_clean.set(origin_clean);
     }
 
+    pub(super) fn set_import_owner(&self, owner: &CSSImportRule) {
+        self.owner_rule.set(Some(owner));
+    }
+
+    pub(super) fn parent_sheet(&self) -> Option<DomRoot<CSSStyleSheet>> {
+        self.owner_rule.get()?.parent_sheet()
+    }
+
+    // Imported sheets have no ownerNode. Propagate their mutations to
+    // the root sheet's document or shadow tree without recursive calls.
+    pub(super) fn owner_for_rules(&self) -> Option<DomRoot<Element>> {
+        if let Some(node) = self.owner_node() {
+            return Some(node);
+        }
+        let mut current = self.parent_sheet()?;
+        loop {
+            if let Some(node) = current.owner_node() {
+                return Some(node);
+            }
+            current = current.parent_sheet()?;
+        }
+    }
+
+    fn origin_clean(&self) -> bool {
+        self.origin_clean.get() &&
+            self.owner_rule.get().is_none_or(|rule| rule.origin_clean())
+    }
+
     pub(crate) fn medialist(&self, cx: &mut JSContext) -> DomRoot<MediaList> {
-        MediaList::new(
-            cx,
-            self.global().as_window(),
-            self,
-            self.style_stylesheet().media.clone(),
-        )
+        if let Some(rule) = self.owner_rule.get() {
+            return rule.media_list(cx);
+        }
+        self.media_list.or_init(|| {
+            let media = self.style_stylesheet().media.clone();
+            MediaList::new(cx, self.global().as_window(), self, media)
+        })
     }
 
     /// <https://drafts.csswg.org/cssom/#concept-css-style-sheet-constructed-flag>
@@ -322,6 +357,9 @@ impl CSSStyleSheet {
         // stored in the CSSOMs to ensure that modifications are made only
         // on the new copy.
         *self.style_stylesheet.borrow_mut() = style_stylesheet.clone();
+        if let Some(media) = self.media_list.get() {
+            media.update_media_list(style_stylesheet.media.clone());
+        }
         if let Some(rulelist) = self.rule_list.get() {
             let rules = style_stylesheet.contents(guard).rules.clone();
             rulelist.update_rules(RulesSource::Rules(rules), guard);
@@ -330,7 +368,7 @@ impl CSSStyleSheet {
 
     /// Invalidate all stylesheet set this stylesheet is a part on.
     pub(crate) fn notify_invalidations(&self, no_gc: &NoGC) {
-        if let Some(owner) = self.owner_node() {
+        if let Some(owner) = self.owner_for_rules() {
             owner.stylesheet_list_owner().invalidate_stylesheets(no_gc);
             if let Some(style) = owner.downcast::<SVGStyleElement>() {
                 style.invalidate_image(no_gc);
@@ -404,10 +442,15 @@ impl CSSStyleSheetMethods<crate::DomTypeHolder> for CSSStyleSheet {
         Ok(Self::new_constructed(cx, window, proto, options, url))
     }
 
+    /// <https://drafts.csswg.org/cssom/#dom-cssstylesheet-ownerrule>
+    fn GetOwnerRule(&self) -> Option<DomRoot<CSSRule>> {
+        self.owner_rule.get().map(DomRoot::upcast)
+    }
+
     /// <https://drafts.csswg.org/cssom/#dom-cssstylesheet-cssrules>
     fn GetCssRules(&self, cx: &mut JSContext) -> Fallible<DomRoot<CSSRuleList>> {
         // If the origin-clean flag is unset, we throw an error as the API implicitly allows modification of CSS rules.
-        if !self.origin_clean.get() {
+        if !self.origin_clean() {
             return Err(Error::Security(Some(
                 "Not allowed to access cross-origin style sheet".to_string(),
             )));
@@ -418,7 +461,7 @@ impl CSSStyleSheetMethods<crate::DomTypeHolder> for CSSStyleSheet {
     /// <https://drafts.csswg.org/cssom/#dom-cssstylesheet-insertrule>
     fn InsertRule(&self, cx: &mut JSContext, rule: DOMString, index: u32) -> Fallible<u32> {
         // Step 1. If the origin-clean flag is unset, throw a SecurityError exception.
-        if !self.origin_clean.get() {
+        if !self.origin_clean() {
             return Err(Error::Security(Some(
                 "Not allowed to access cross-origin style sheet".to_string(),
             )));
@@ -437,7 +480,7 @@ impl CSSStyleSheetMethods<crate::DomTypeHolder> for CSSStyleSheet {
     /// <https://drafts.csswg.org/cssom/#dom-cssstylesheet-deleterule>
     fn DeleteRule(&self, cx: &mut JSContext, index: u32) -> ErrorResult {
         // Step 1. If the origin-clean flag is unset, throw a SecurityError exception.
-        if !self.origin_clean.get() {
+        if !self.origin_clean() {
             return Err(Error::Security(Some(
                 "Not allowed to access cross-origin style sheet".to_string(),
             )));
@@ -486,7 +529,10 @@ impl CSSStyleSheetMethods<crate::DomTypeHolder> for CSSStyleSheet {
         };
 
         // > 6. Let *index* be *optionalIndex* if provided, or the number of CSS rules in the stylesheet otherwise.
-        let index = optional_index.unwrap_or_else(|| self.rulelist(cx).Length());
+        let index = match optional_index {
+            Some(index) => index,
+            None => self.GetCssRules(cx)?.Length(),
+        };
 
         // > 7. Call `insertRule()`, with *rule* and *index* as arguments.
         self.InsertRule(cx, rule, index)?;

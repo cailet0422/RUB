@@ -97,7 +97,15 @@ impl DeepCloneWithLock for ImportSheet {
             #[cfg(feature = "servo")]
             ImportSheet::Sheet(ref s) => {
                 use servo_arc::Arc;
-                ImportSheet::Sheet(Arc::new((&**s).clone()))
+                use crate::stylesheets::Stylesheet;
+                use std::sync::atomic::AtomicBool;
+                // The whole rule tree must use the destination lock.
+                ImportSheet::Sheet(Arc::new(Stylesheet {
+                    contents: _lock.wrap(s.contents(_guard).deep_clone(_lock, None, _guard)),
+                    media: Arc::new(_lock.wrap(s.media.read_with(_guard).clone())),
+                    shared_lock: _lock.clone(),
+                    disabled: AtomicBool::new(s.disabled()),
+                }))
             },
             ImportSheet::Pending => ImportSheet::Pending,
             ImportSheet::Refused => ImportSheet::Refused,
@@ -157,6 +165,16 @@ pub struct ImportRule {
     /// parsing, we don't actually have a Gecko sheet at first, and so the
     /// ImportSheet just has stub behavior until it appears.
     pub stylesheet: ImportSheet,
+
+    /// Exposed by CSSOM while the response is pending, and shared with
+    /// the loaded stylesheet once the response has been parsed.
+    #[cfg(feature = "servo")]
+    pub media: servo_arc::Arc<crate::shared_lock::Locked<MediaList>>,
+
+    /// Whether this response, independently of its parent, permits CSSOM
+    /// access. False for pending, refused and cross-origin loads.
+    #[cfg(feature = "servo")]
+    pub origin_clean: bool,
 
     /// A <supports-condition> for the rule.
     pub supports: Option<ImportSupportsCondition>,
@@ -221,9 +239,19 @@ impl ToShmem for ImportRule {
 
 impl DeepCloneWithLock for ImportRule {
     fn deep_clone_with_lock(&self, lock: &SharedRwLock, guard: &SharedRwLockReadGuard) -> Self {
+        let stylesheet = self.stylesheet.deep_clone_with_lock(lock, guard);
+        #[cfg(feature = "servo")]
+        let media = stylesheet.as_sheet().map_or_else(
+            || servo_arc::Arc::new(lock.wrap(self.media.read_with(guard).clone())),
+            |sheet| sheet.media.clone(),
+        );
         ImportRule {
             url: self.url.clone(),
-            stylesheet: self.stylesheet.deep_clone_with_lock(lock, guard),
+            stylesheet,
+            #[cfg(feature = "servo")]
+            media,
+            #[cfg(feature = "servo")]
+            origin_clean: self.origin_clean,
             supports: self.supports.clone(),
             layer: self.layer.clone(),
             source_location: self.source_location,
@@ -247,7 +275,12 @@ impl ToCssWithGuard for ImportRule {
             dest.write_char(')')?;
         }
 
-        if let Some(media) = self.stylesheet.media(guard)
+        // A pending or refused response still has an author media list.
+        #[cfg(feature = "servo")]
+        let media = Some(self.media.read_with(guard));
+        #[cfg(feature = "gecko")]
+        let media = self.stylesheet.media(guard);
+        if let Some(media) = media
             && !media.is_empty()
         {
             dest.write_char(' ')?;

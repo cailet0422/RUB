@@ -328,10 +328,24 @@ impl StylesheetContext {
                 // Note that even in the failure case, we should create an empty stylesheet.
                 // That's why `set_stylesheet` also removes the previous stylesheet
                 link.set_stylesheet(cx.no_gc(), stylesheet);
+                owner.set_origin_clean(cx, self.origin_clean);
             },
             StylesheetContextSource::Import(import_rule, _) => {
-                let mut guard = document.style_shared_author_lock().write();
-                import_rule.write_with(&mut guard).stylesheet = ImportSheet::Sheet(stylesheet);
+                // A child response cannot change access to its parent or
+                // siblings. The response taint already accounts for redirects.
+                let lock = document.style_shared_author_lock();
+                let mut guard = lock.write();
+                let rule = import_rule.write_with(&mut guard);
+                rule.origin_clean = success && self.origin_clean;
+                if let Some(existing) = rule.stylesheet.as_sheet().cloned() {
+                    // Keep the wrapper and its live media list for data URLs.
+                    let contents = stylesheet.contents.write_with(&mut guard).clone();
+                    *existing.contents.write_with(&mut guard) = contents;
+                } else if success {
+                    rule.stylesheet = ImportSheet::Sheet(stylesheet);
+                } else {
+                    rule.stylesheet = ImportSheet::new_refused();
+                }
             },
         }
 
@@ -340,8 +354,6 @@ impl StylesheetContext {
         } else {
             document.invalidate_stylesheets(cx.no_gc());
         }
-        owner.set_origin_clean(cx, self.origin_clean);
-
         // Remaining steps are a combination of
         // https://html.spec.whatwg.org/multipage/#link-type-stylesheet%3Aprocess-the-linked-resource
         // and https://html.spec.whatwg.org/multipage/#the-style-element%3Acritical-subresources
@@ -646,6 +658,8 @@ impl StyleStylesheetLoader for ElementStylesheetLoader<'_> {
             return Arc::new(lock.wrap(ImportRule {
                 url,
                 stylesheet: ImportSheet::new_refused(),
+                media,
+                origin_clean: false,
                 supports,
                 layer,
                 source_location,
@@ -658,6 +672,8 @@ impl StyleStylesheetLoader for ElementStylesheetLoader<'_> {
                 return Arc::new(lock.wrap(ImportRule {
                     url,
                     stylesheet: ImportSheet::new_refused(),
+                    media,
+                    origin_clean: false,
                     supports,
                     layer,
                     source_location,
@@ -665,9 +681,29 @@ impl StyleStylesheetLoader for ElementStylesheetLoader<'_> {
             },
         };
 
+        // Data URLs have a synchronously observable sheet identity. The
+        // existing request pipeline still performs all CSP and response
+        // checks before the CSS rules become accessible.
+        let stylesheet = if resolved_url.scheme() == "data" {
+            ImportSheet::new(Arc::new(Stylesheet::from_str(
+                "",
+                UrlExtraData(resolved_url.clone()),
+                Origin::Author,
+                media.clone(),
+                lock.clone(),
+                None,
+                None,
+                QuirksMode::NoQuirks,
+                AllowImportRules::No,
+            )))
+        } else {
+            ImportSheet::new_pending()
+        };
         let import_rule = Arc::new(lock.wrap(ImportRule {
             url,
-            stylesheet: ImportSheet::new_pending(),
+            stylesheet,
+            media: media.clone(),
+            origin_clean: false,
             supports,
             layer,
             source_location,

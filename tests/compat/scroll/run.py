@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check CSS scroll snap geometry, DOM scrolling, wheel input and presented pixels."""
 import argparse
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -10,7 +11,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("constructed", "svg_style", "svg_root", "inline_style", "svg_scroll", "svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("imports", "constructed", "svg_style", "svg_root", "inline_style", "svg_scroll", "svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -26,7 +27,35 @@ class Site(BaseHTTPRequestHandler):
             return self.send_error(404)
         if self.path == "/":
             page = (HERE / self.server.page).read_bytes()
+            if self.server.page == "imports.html":
+                page = page.replace(b"FOREIGN_ORIGIN", self.server.foreign_origin.encode("ascii"))
             content_type = "text/html; charset=utf-8"
+        elif self.path == "/imports/entry.css":
+            page = b'@import "colors.css";'
+            content_type = "text/css"
+        elif self.path == "/imports/colors.css":
+            page = b"#target { color:rgb(110,90,70) }"
+            content_type = "text/css"
+        elif self.path == "/imports/conditional.css":
+            page = b".conditional { padding:5px }"
+            content_type = "text/css"
+        elif self.path == "/imports/remote-root.css":
+            page = f'@import "{self.server.local_origin}/imports/conditional.css";'.encode("ascii")
+            content_type = "text/css"
+        elif self.path == "/imports/local-root.css":
+            page = f'@import "{self.server.foreign_origin}/imports/foreign.css";'.encode("ascii")
+            content_type = "text/css"
+        elif self.path == "/imports/blocked.css":
+            self.server.blocked_request.set()
+            return self.send_error(404)
+        elif self.path == "/imports/foreign.css":
+            page = b".external { padding:7px }"
+            content_type = "text/css"
+        elif self.path == "/imports/redirect.css":
+            self.send_response(302)
+            self.send_header("Location", self.server.foreign_origin + "/imports/foreign.css")
+            self.end_headers()
+            return
         elif self.path == "/style-import.css":
             page = b"#sample { padding-top:18px }"
             content_type = "text/css"
@@ -190,6 +219,7 @@ def main():
     modes.add_argument("--svg-scroll", action="store_true", help="check SVG targets in nested scroll containers")
     modes.add_argument("--svg-style", action="store_true", help="check SVG stylesheets, CSSOM, media and CSP")
     modes.add_argument("--constructed", action="store_true", help="check constructed CSSStyleSheet replacements and adoption")
+    modes.add_argument("--imports", action="store_true", help="check nested imports and origin restrictions across loopback ports")
     modes.add_argument("--inline-style", action="store_true", help="check style element ownership, imports and CSSOM")
     modes.add_argument("--svg-root", action="store_true", help="check physical SVG size and writing mode inheritance")
     modes.add_argument("--svg-box", action="store_true", help="check inline SVG client rectangles and caret placement")
@@ -206,7 +236,16 @@ def main():
     if args.range_extended:
         args.range = args.extended = True
     isolated_display(parser)
-    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, ExitStack() as stack:
+        if args.imports:
+            foreign = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Site))
+            server.foreign_origin = f"http://127.0.0.1:{foreign.server_port}"
+            foreign.local_origin = f"http://127.0.0.1:{server.server_port}"
+            server.blocked_request = threading.Event()
+            thread = threading.Thread(target=foreign.serve_forever, daemon=True)
+            thread.start()
+            stack.callback(thread.join)
+            stack.callback(foreign.shutdown)
         server.origin = f"http://127.0.0.1:{server.server_port}"
         server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain", "history", "maps", "svg_hits", "svg_paint")
                             if getattr(args, name)), "index.html")
@@ -221,6 +260,9 @@ def main():
         finally:
             server.shutdown()
             worker.join()
+    if args.imports:
+        blocked = server.blocked_request.is_set()
+        cases.append(dict(id="supports.network", actual=blocked, expected=False, ok=not blocked))
     if args.svg_paint:
         fetched = server.image_font_requested.is_set()
         cases.append(dict(id="font.network", actual=fetched, expected=False, ok=not fetched))

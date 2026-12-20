@@ -1,0 +1,132 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Imported stylesheet ownership and media</title>
+<style id="root">@import url("imports/entry.css") screen;</style>
+<style id="conditions">
+ @import "imports/conditional.css" supports((display: flex) or (display: block));
+ @import "imports/conditional.css" supports(not (display: block)) print;
+ @import "" supports(not (display: block));
+ @import "http://[invalid" supports(not (display: block));
+ @import "imports/conditional.css" supports(display: flex);
+</style>
+<style id="foreign">@import "FOREIGN_ORIGIN/imports/foreign.css";</style>
+<style id="redirect">@import "/imports/redirect.css";</style>
+<link id="remoteParent" rel="stylesheet" href="FOREIGN_ORIGIN/imports/remote-root.css">
+<link id="localParent" rel="stylesheet" href="/imports/local-root.css">
+<div id="target">sample</div>
+<script>
+const rows=[];
+function check(id,actual,expected){rows.push({id,actual:actual??null,expected,ok:actual===expected})}
+function attempt(action) { try {action();return "allowed"} catch(e) { return e.name } }
+const get=id=>document.getElementById(id);
+const color=()=>getComputedStyle(get("target")).color;
+async function run(){
+ const style=get("root"), sheet=style.sheet;
+ const rule=sheet.cssRules[0], child=rule.styleSheet;
+ check("root.owner",sheet.ownerRule,null);
+ check("root.parent",sheet.parentStyleSheet,null);
+ check("child.identity",rule.styleSheet===child,true);
+ check("child.href",child.href,location.origin+"/imports/entry.css");
+ check("rule.href",rule.href,"imports/entry.css");
+ check("child.owner",child.ownerRule===rule,true);
+ check("child.node",child.ownerNode,null);
+ check("child.parent",child.parentStyleSheet===sheet,true);
+ check("media.identity",rule.media===child.media,true);
+ check("media.value",rule.media.mediaText,"screen");
+ check("supports.none",rule.supportsText,null);
+ const tested=get("conditions").sheet.cssRules;
+ check("supports.condition",tested[0].supportsText,"(display: flex) or (display: block)");
+ check("supports.active",!!tested[0].styleSheet,true);
+ check("supports.disabled",tested[1].styleSheet===null,true);
+ check("supports.media",tested[1].media.mediaText,"print");
+ check("supports.cssText",tested[1].cssText.endsWith(' print;'),true);
+ check("supports.empty",tested[2].href,"");
+ check("supports.invalid",tested[3].href,"http://[invalid");
+ check("supports.declaration",tested[4].supportsText,"display: flex");
+ check("root.media",sheet.media===sheet.media,true);
+ // Dynamically append a refused import so no speculative preload
+ // can mask the stylesheet loader decision.
+ const blocked=document.createElement("style");
+ blocked.textContent='@import "imports/blocked.css" supports(not (display: block));';
+ document.head.append(blocked);
+ check("supports.dynamic",blocked.sheet.cssRules[0].styleSheet,null);
+ const nested=child.cssRules[0], inner=nested.styleSheet;
+ check("nested.parent",inner.parentStyleSheet===child,true);
+ check("nested.href",inner.href,location.origin+"/imports/colors.css");
+ check("nested.owner",inner.ownerRule===nested,true);
+ check("nested.applied",color(),"rgb(110, 90, 70)");
+ inner.insertRule("#target{color:rgb(50,60,70)}",inner.cssRules.length);
+ check("nested.insert",color(),"rgb(50, 60, 70)");
+ inner.deleteRule(inner.cssRules.length-1);
+ check("nested.delete",color(),"rgb(110, 90, 70)");
+ check("child.replace",attempt(()=>child.replaceSync("")),"NotAllowedError");
+ rule.media.mediaText="not all";
+ check("media.child",child.media.mediaText,"not all");
+ check("media.disabled",color(),"rgb(0, 0, 0)");
+ child.media.mediaText="all";
+ check("media.enabled",color(),"rgb(110, 90, 70)");
+ child.disabled=true;
+ check("child.disabled",child.disabled,true);
+ child.disabled=false;
+ check("child.enabled",color(),"rgb(110, 90, 70)");
+ const added=document.createElement("style");
+ document.head.append(added);
+ added.sheet.insertRule('@import "data:text/css,";');
+ const dataRule=added.sheet.cssRules[0], dataSheet=dataRule.styleSheet;
+ check("data.parent",dataSheet.parentStyleSheet===added.sheet,true);
+ check("data.owner",dataSheet.ownerRule===dataRule,true);
+ check("data.identity",dataRule.styleSheet===dataSheet,true);
+ const next=document.createElement("style");
+ const loaded=new Promise(resolve=>next.onload=resolve);
+ next.textContent='@import url("/imports/colors.css");';
+ document.head.append(next);
+ await loaded;
+ const loadedRule=next.sheet.cssRules[0], loadedSheet=loadedRule.styleSheet;
+ check("loaded.identity",loadedRule.styleSheet===loadedSheet,true);
+ check("loaded.rules",loadedSheet.cssRules.length,1);
+ check("data.reused",dataRule.styleSheet===dataSheet,true);
+ const duplicate=document.createElement("style");
+ const secondReady=new Promise(resolve=>duplicate.onload=resolve);
+ duplicate.textContent=next.textContent;
+ document.head.append(duplicate);
+ await secondReady;
+ check("different.identity",duplicate.sheet.cssRules[0].styleSheet!==loadedSheet,true);
+ next.sheet.deleteRule(0);
+ check("removed.parent",loadedSheet.parentStyleSheet===null,true);
+ const remoteParent=get("remoteParent").sheet;
+ check("remoteParent.read",attempt(()=>remoteParent.cssRules.length),"SecurityError");
+ const localParent=get("localParent").sheet;
+ check("localParent.read",attempt(()=>localParent.cssRules.length),"allowed");
+ check("localParent.child",attempt(()=>localParent.cssRules[0].styleSheet.cssRules.length),"SecurityError");
+ const link=get("localParent");
+ const replace=url=>new Promise((resolve,reject)=>{
+   link.onload=resolve;
+   link.onerror=reject;
+   link.href=url;
+ });
+ await replace("FOREIGN_ORIGIN/imports/foreign.css");
+ const replaced=link.sheet;
+ check("link.detached",localParent.ownerNode===null,true);
+ check("link.independent",replaced!==localParent,true);
+ check("link.current",replaced.ownerNode===link,true);
+ check("link.old.local",attempt(()=>localParent.cssRules.length),"allowed");
+ check("link.new.foreign",attempt(()=>replaced.cssRules.length),"SecurityError");
+ await replace("/imports/conditional.css");
+ check("link.detached.foreign",replaced.ownerNode===null,true);
+ check("link.new.independent",link.sheet!==replaced,true);
+ check("link.old.foreign",attempt(()=>replaced.cssRules.length),"SecurityError");
+ check("link.new.local",attempt(()=>link.sheet.cssRules.length),"allowed");
+ for(const id of ["foreign","redirect"]) {
+   const local=get(id).sheet;
+   check(id+".parent",attempt(()=>local.cssRules.length),"allowed");
+   const remote=local.cssRules[0].styleSheet;
+   check(id+".parent.link",remote.parentStyleSheet===local,true);
+   check(id+".href",remote.href,id==="redirect"?location.origin+"/imports/redirect.css":"FOREIGN_ORIGIN/imports/foreign.css");
+   check(id+".read",attempt(()=>remote.cssRules.length),"SecurityError");
+   check(id+".rules",attempt(()=>remote.rules.length),"SecurityError");
+   check(id+".insert",attempt(()=>remote.insertRule("p{}")),"SecurityError");
+   check(id+".delete",attempt(()=>remote.deleteRule(0)),"SecurityError");
+ }
+}
+window.onload=()=>run().catch(e=>check("error",String(e),"done")).finally(()=>fetch("/results",{method:"POST",body:JSON.stringify(rows)}));
+</script>

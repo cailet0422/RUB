@@ -107,6 +107,12 @@ impl CssUrl {
         self.resolved.as_ref()
     }
 
+    /// The author's URL token as used by CSSImportRule.href. Keep empty
+    /// and invalid references distinct from an absent specified value.
+    pub fn specified_url(&self) -> &str {
+        self.original.as_ref().map_or_else(|| self.as_str(), |s| s.as_str())
+    }
+
     /// Return the resolved url as string, or the empty string if it's invalid.
     ///
     /// TODO(emilio): Should we return the original one if needed?

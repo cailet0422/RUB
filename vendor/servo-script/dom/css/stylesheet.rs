@@ -51,6 +51,11 @@ impl StyleSheetMethods<crate::DomTypeHolder> for StyleSheet {
             .and_then(|s| s.owner_node())
     }
 
+    /// <https://drafts.csswg.org/cssom/#dom-stylesheet-parentstylesheet>
+    fn GetParentStyleSheet(&self) -> Option<DomRoot<StyleSheet>> {
+        self.downcast::<CSSStyleSheet>()?.parent_sheet().map(DomRoot::upcast)
+    }
+
     /// <https://drafts.csswg.org/cssom/#dom-stylesheet-media>
     fn Media(&self, cx: &mut JSContext) -> DomRoot<MediaList> {
         self.downcast::<CSSStyleSheet>().unwrap().medialist(cx)

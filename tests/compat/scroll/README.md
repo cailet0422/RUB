@@ -192,6 +192,19 @@ base URLs, invalid URLs, and construction inside an opaque document.
 python3 tests/compat/scroll/run.py target/debug/rub --constructed --json /tmp/rub-constructed.json
 ```
 
+## Imported stylesheets
+
+`--imports` checks parent and owner links, relative URLs, live media lists
+and nested rule mutations. A second temporary server on a different
+loopback port checks that cross-origin sheet contents remain inaccessible
+after direct and redirected requests, and after replacing the link URL.
+The server also records whether a false `supports()` condition triggered
+a request. Chrome for Testing 159 requested that resource in our run.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --imports --json /tmp/rub-imports.json
+```
+
 ## Inline stylesheets
 
 `--inline-style` checks parser and script-created styles, an imported
