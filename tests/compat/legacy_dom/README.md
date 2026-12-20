@@ -92,6 +92,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `window-named.html` | HTML의 이름 속성, SVG와 MathML 등 여러 네임스페이스의 아이디, 삽입과 삭제에 따른 실시간 목록 갱신 |
 | `math-size.html` | 자체 제작한 두 글꼴에서 OpenType MATH 표의 첨자 축소 비율과 기본 비율, 실제 글자 폭 및 CSS 우선순위 |
 | `svg-paint.html` | SVG 선형 및 방사형 그라데이션, 패턴의 길이·단위·반복 속성, 애니메이션 값의 읽기 전용 동작 |
+| `xpath-sorting.html` | 순서가 바뀐 형제 노드와 아이디 목록의 XPath 정렬, 네임스페이스 접두사, 문서에서 분리한 목록 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 

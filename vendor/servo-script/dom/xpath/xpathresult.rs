@@ -68,8 +68,8 @@ enum XPathResultValue {
     Nodeset(Vec<Dom<Node>>),
 }
 
-impl From<Value> for XPathResultValue {
-    fn from(value: Value) -> Self {
+impl From<Value<'_>> for XPathResultValue {
+    fn from(value: Value<'_>) -> Self {
         match value {
             Value::Boolean(b) => XPathResultValue::Boolean(b),
             Value::Number(n) => XPathResultValue::Number(n),
@@ -97,7 +97,11 @@ pub(crate) struct XPathResult {
 }
 
 impl XPathResult {
-    fn new_inherited(window: &Window, result_type: XPathResultType, value: Value) -> XPathResult {
+    fn new_inherited(
+        window: &Window,
+        result_type: XPathResultType,
+        value: Value<'_>,
+    ) -> XPathResult {
         XPathResult {
             reflector_: Reflector::new(),
             window: Dom::from_ref(window),
@@ -129,7 +133,7 @@ impl XPathResult {
         cx: &mut JSContext,
         window: &Window,
         result_type: XPathResultType,
-        value: Value,
+        value: Value<'_>,
     ) -> DomRoot<XPathResult> {
         reflect_dom_object(
             cx,
@@ -142,7 +146,7 @@ impl XPathResult {
         &self,
         no_gc: &NoGC,
         result_type: XPathResultType,
-        value: Value,
+        value: Value<'_>,
     ) {
         self.result_type.set(result_type);
         *self.value.safe_borrow_mut(no_gc) = value.into();

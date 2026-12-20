@@ -16,7 +16,7 @@ use crate::dom::bindings::root::{Dom, DomRoot};
 use crate::dom::node::Node;
 use crate::dom::window::Window;
 use crate::dom::xpathresult::{XPathResult, XPathResultType};
-use crate::xpath::{Value, XPathImplementation};
+use crate::xpath::{Value, XPathContext};
 
 #[dom_struct]
 pub(crate) struct XPathExpression {
@@ -77,18 +77,19 @@ impl XPathExpression {
         let global = self.global();
         let window = global.as_window();
 
-        let result_value = evaluate_parsed_xpath::<XPathImplementation>(
-            cx,
+        let mut context = XPathContext::new(cx);
+        let result_value = evaluate_parsed_xpath::<XPathContext<'_>>(
+            &mut context,
             &self.parsed_expression,
             DomRoot::from_ref(context_node).into(),
         )
         .map_err(|_| Error::Operation(None))?;
 
         // Cast the result to the type we wanted
-        let result_value: Value = match result_type {
+        let result_value: Value<'_> = match result_type {
             XPathResultType::Boolean => result_value.convert_to_boolean().into(),
-            XPathResultType::Number => result_value.convert_to_number(cx).into(),
-            XPathResultType::String => result_value.convert_to_string(cx).into(),
+            XPathResultType::Number => result_value.convert_to_number(&mut context).into(),
+            XPathResultType::String => result_value.convert_to_string(&mut context).into(),
             _ => result_value,
         };
 
@@ -108,11 +109,11 @@ impl XPathExpression {
         if let Some(result) = result {
             // According to https://www.w3.org/TR/DOM-Level-3-XPath/xpath.html#XPathEvaluator-evaluate, reusing
             // the provided result object is optional. We choose to do it here because thats what other browsers do.
-            result.reinitialize_with(cx.no_gc(), inferred_result_type, result_value);
+            result.reinitialize_with(context.cx.no_gc(), inferred_result_type, result_value);
             Ok(DomRoot::from_ref(result))
         } else {
             Ok(XPathResult::new(
-                cx,
+                context.cx,
                 window,
                 inferred_result_type,
                 result_value,

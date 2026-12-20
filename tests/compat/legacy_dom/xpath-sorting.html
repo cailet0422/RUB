@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>XPath order across lists, languages and tree scopes</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(name, fn) {
+  try {
+    const timings = fn();
+    rows.push([name, 0, timings ? JSON.stringify(timings) : ""]);
+  } catch (error) {
+    rows.push([name, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+function snapshot(expr, node, resolver = null) {
+  return node.ownerDocument.evaluate(expr, node, resolver, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+}
+function checkItems(list, nodes) {
+  equal(list.snapshotLength, nodes.length);
+  for (let i = 0; i < nodes.length; i++) equal(list.snapshotItem(i), nodes[i]);
+}
+check("Rotated id list, reversed siblings and parent union", () => {
+  const root = document.createElement("section");
+  const items = Array.from({length: 1400}, (_, i) => {
+    const item = document.createElement("i");
+    item.id = "rubPosition" + i;
+    root.appendChild(item);
+    return item;
+  });
+  document.body.appendChild(root);
+  try {
+    const ids = items.slice(33).concat(items.slice(0, 33)).map(el => el.id).join(" ");
+    const start = performance.now();
+    const rotated = snapshot("id('" + ids + "')", root);
+    const mid = performance.now();
+    const union = snapshot("./* | .", root);
+    const end = performance.now();
+    checkItems(rotated, items);
+    checkItems(union, [root, ...items]);
+    items.slice(0, 97).forEach(item => root.prepend(item));
+    checkItems(snapshot("id('" + ids + "')", root), Array.from(root.children));
+    checkItems(rotated, items);
+    return {rotatedMs: mid - start, unionMs: end - mid};
+  } finally {
+    root.remove();
+  }
+});
+check("Namespace resolution and XML attributes in a detached document", () => {
+  const xml = new DOMParser().parseFromString(
+    '<root xmlns:q="urn:rub:item"><q:item name="first"/><q:item name="second"/></root>',
+    "application/xml"
+  );
+  const parentNode = xml.documentElement;
+  const first = parentNode.firstElementChild;
+  const last = parentNode.lastElementChild;
+  const resolver = p => p === "x" ? "urn:rub:item" : null;
+  const expr = "./x:item/@name | ./x:item";
+  checkItems(snapshot(expr, parentNode, resolver), [
+    first, first.getAttributeNode("name"), last, last.getAttributeNode("name"),
+  ]);
+  parentNode.prepend(last);
+  checkItems(snapshot("./x:item", parentNode, resolver), [last, first]);
+});
+check("Two detached lists retain separate sibling order", () => {
+  const doc = document.implementation.createHTMLDocument();
+  const root = doc.createElement("div");
+  for (let j = 0; j < 2; j++) {
+    const section = root.appendChild(doc.createElement("section"));
+    for (let i = 0; i < 140; i++) section.appendChild(doc.createElement("p"));
+  }
+  const expected = Array.from(root.querySelectorAll("*"));
+  checkItems(snapshot("./*/* | ./*", root), expected);
+  root.lastChild.prepend(root.firstChild.lastChild);
+  checkItems(snapshot("./*/* | ./*", root), Array.from(root.querySelectorAll("*")));
+});
+parent.postMessage({rubWpt: {type:"script", status:0, rows}}, location.origin);
+</script>
