@@ -277,3 +277,8 @@ attribute conversions separately from marker appearance. It also reads
 the width of a following marker and a generated label immediately after
 changing their counters. Inserting unrelated nodes before these reads
 would trigger extra layout and mask stale content.
+
+The alias tests follow CSS Counter Styles Level 3 for canonical East
+Asian names, N'Ko ordinal digits, CJK range fallback and explicitly
+extended Roman ranges. The CSSOM test verifies descriptor serialization
+only. The paired visual test uses literal Unicode text as its reference.

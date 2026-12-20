@@ -14,7 +14,7 @@ use style::counter_style::{
 };
 use stylo_atoms::{Atom, atom};
 
-use super::format::{named, symbol_text, symbols_value};
+use super::format::{named, roman, symbol_text, symbols_value};
 use super::marker_suffix;
 use crate::context::LayoutContext;
 
@@ -24,7 +24,10 @@ const MAX_CHAIN: usize = 32;
 const MAX_REPEATS: usize = 4096;
 const MAX_BYTES: usize = 64 * 1024;
 
-pub(super) fn lookup<'a>(context: &'a LayoutContext<'_>, name: &Atom) -> Option<&'a CounterStyleRule> {
+pub(super) fn lookup<'a>(
+    context: &'a LayoutContext<'_>,
+    name: &Atom,
+) -> Option<&'a CounterStyleRule> {
     match *name {
         // CSS forbids redefining these names. Avoid lookups for ordinary
         // decimal counters and the common default bullet markers.
@@ -83,6 +86,12 @@ impl<'a> Resolved<'a> {
         self.rules.iter().find_map(|rule| get(rule.descriptors()))
     }
 
+    fn fallback(&self) -> Option<&'a Atom> {
+        self.descriptor(|d| d.fallback.as_ref())
+            .map(|fallback| &fallback.0.0)
+            .or_else(|| builtin_fallback(self.builtin?))
+    }
+
     fn marker(&self, text: String) -> String {
         let prefix = self
             .descriptor(|d| d.prefix.as_ref())
@@ -135,12 +144,11 @@ impl<'a> Resolved<'a> {
                     negative = false;
                 }
                 sign = super::regional::negative_sign(name);
-                if negative && default_range {
-                    // A predefined style may reject negative numbers,
-                    // e.g. before a range override extends upper-roman.
-                    let text = named(value, name, rtl)?;
-                    text.strip_prefix(sign).unwrap_or(&text).to_owned()
-                } else if value == i32::MIN {
+                if !default_range && matches!(name, "upper-roman" | "lower-roman") {
+                    roman(i32::try_from(magnitude).ok()?, name == "upper-roman")?
+                } else if (negative && default_range) || value == i32::MIN {
+                    // The default range of an alphabetic/additive style
+                    // may reject negative input before adding its sign.
                     let text = named(value, name, rtl)?;
                     text.strip_prefix(sign).unwrap_or(&text).to_owned()
                 } else {
@@ -257,6 +265,59 @@ fn decorate(text: String, before: &str, after: &str, pad: Option<&Pad>) -> Optio
     Some(output)
 }
 
+fn builtin_fallback(name: &Atom) -> Option<&'static Atom> {
+    // Derived styles inherit the base fallback. Do not convert a value
+    // to decimal during the initial representation, before applying a
+    // possible author override of the fallback descriptor.
+    static CJK_DECIMAL: Atom = atom!("cjk-decimal");
+    matches!(
+        &**name,
+        "cjk-earthly-branch"
+            | "cjk-heavenly-stem"
+            | "japanese"
+            | "japanese-formal"
+            | "korean-hangul"
+            | "korean-hanja"
+            | "korean-hanja-formal"
+            | "simp-chinese"
+            | "simp-chinese-formal"
+            | "trad-chinese"
+            | "trad-chinese-formal"
+    )
+    .then_some(&CJK_DECIMAL)
+}
+
+fn fallback(
+    context: &LayoutContext,
+    original: &Atom,
+    first: &Atom,
+    value: i32,
+    rtl: bool,
+    mut budget: usize,
+) -> Option<String> {
+    let mut seen = SmallVec::<[&Atom; 4]>::new();
+    seen.push(original);
+    let mut name = first;
+    while budget != 0 && !seen.contains(&name) {
+        seen.push(name);
+        if let Some(rule) = lookup(context, name) {
+            let style = Resolved::resolve(context, rule);
+            budget = budget.saturating_sub(style.rules.len());
+            if let Some(text) = style.represent(value, rtl) {
+                return Some(text);
+            }
+            name = style.fallback()?;
+        } else {
+            if let Some(text) = named(value, name, rtl) {
+                return Some(text);
+            }
+            budget -= 1;
+            name = builtin_fallback(name)?;
+        }
+    }
+    None
+}
+
 /// Prefix and suffix always belong to the specified style, including
 /// when a fallback style supplies the actual number.
 pub(super) fn represent(
@@ -265,34 +326,38 @@ pub(super) fn represent(
     value: i32,
     rtl: bool,
     marker: bool,
-) -> Option<String> {
-    let rule = lookup(context, name)?;
-    let original = Resolved::resolve(context, rule);
-    let mut text = original.represent(value, rtl);
-    if text.is_none() {
-        let mut fallback = original.descriptor(|d| d.fallback.as_ref());
-        let mut seen = SmallVec::<[&Atom; 4]>::new();
-        seen.push(name);
-        let mut budget = MAX_CHAIN.saturating_sub(original.rules.len());
-        while let Some(next) = fallback {
-            let name = &next.0.0;
-            if budget == 0 || seen.contains(&name) {
-                break;
-            }
-            seen.push(name);
-            let Some(rule) = lookup(context, name) else {
-                text = named(value, name, rtl);
-                break;
-            };
-            let resolved = Resolved::resolve(context, rule);
-            budget = budget.saturating_sub(resolved.rules.len());
-            text = resolved.represent(value, rtl);
-            if text.is_some() {
-                break;
-            }
-            fallback = resolved.descriptor(|d| d.fallback.as_ref());
+) -> String {
+    let Some(rule) = lookup(context, name) else {
+        let mut text = named(value, name, rtl)
+            .or_else(|| {
+                fallback(
+                    context,
+                    name,
+                    builtin_fallback(name)?,
+                    value,
+                    rtl,
+                    MAX_CHAIN,
+                )
+            })
+            .unwrap_or_else(|| value.to_string());
+        if marker {
+            text.push_str(marker_suffix(name));
         }
-    }
-    let text = text.unwrap_or_else(|| value.to_string());
-    Some(if marker { original.marker(text) } else { text })
+        return text;
+    };
+    let original = Resolved::resolve(context, rule);
+    let text = original
+        .represent(value, rtl)
+        .or_else(|| {
+            fallback(
+                context,
+                name,
+                original.fallback()?,
+                value,
+                rtl,
+                MAX_CHAIN.saturating_sub(original.rules.len()),
+            )
+        })
+        .unwrap_or_else(|| value.to_string());
+    if marker { original.marker(text) } else { text }
 }

@@ -98,8 +98,10 @@ fn decimal(value: i32, zero: char) -> String {
         .collect()
 }
 
-fn roman(value: i32, upper: bool) -> Option<String> {
-    if !(1..=3999).contains(&value) {
+pub(super) fn roman(value: i32, upper: bool) -> Option<String> {
+    // The predefined range stops at 3999, but a derived style can
+    // explicitly extend it. Bound additive expansion in that case.
+    if !(1..=4_096_000).contains(&value) {
         return None;
     }
     let mut current = value;
@@ -154,7 +156,9 @@ pub(super) fn named(value: i32, name: &str, rtl: bool) -> Option<String> {
         "lower-alpha" | "lower-latin" => return alphabet(value, "abcdefghijklmnopqrstuvwxyz"),
         "upper-alpha" | "upper-latin" => return alphabet(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
         "lower-greek" => return alphabet(value, "αβγδεζηθικλμνξοπρστυφχψω"),
-        "lower-roman" | "upper-roman" => return roman(value, name == "upper-roman"),
+        "lower-roman" | "upper-roman" if value <= 3999 => {
+            return roman(value, name == "upper-roman");
+        }
         "hiragana" => {
             return alphabet(
                 value,
@@ -179,8 +183,12 @@ pub(super) fn named(value: i32, name: &str, rtl: bool) -> Option<String> {
                 "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス",
             );
         }
-        "cjk-earthly-branch" if value > 0 => return alphabet(value, "子丑寅卯辰巳午未申酉戌亥"),
-        "cjk-heavenly-stem" if value > 0 => return alphabet(value, "甲乙丙丁戊己庚辛壬癸"),
+        "cjk-earthly-branch" if (1..=12).contains(&value) => {
+            return alphabet(value, "子丑寅卯辰巳午未申酉戌亥");
+        }
+        "cjk-heavenly-stem" if (1..=10).contains(&value) => {
+            return alphabet(value, "甲乙丙丁戊己庚辛壬癸");
+        }
         "cjk-decimal" if value >= 0 => {
             return digits(value as usize, 10, false, |digit, text| {
                 text.push(['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'][digit]);
@@ -203,7 +211,15 @@ pub(super) fn named(value: i32, name: &str, rtl: bool) -> Option<String> {
         "telugu" => '౦',
         "thai" => '๐',
         "tibetan" => '༠',
-        "cjk-earthly-branch" | "cjk-heavenly-stem" if value == 0 => return Some("〇".into()),
+        "nko-ordinal" => {
+            let mut text = decimal(value, '߀');
+            text.push(if value.unsigned_abs() % 10 == 1 {
+                '\u{307}'
+            } else {
+                '\u{323}'
+            });
+            return Some(text);
+        }
         _ => return super::regional::represent(value, name),
     };
     Some(decimal(value, first_digit))
@@ -217,32 +233,24 @@ pub(super) fn represent(
     rtl: bool,
     marker: bool,
 ) -> String {
-    if let CounterStyle::Name(name) = style
-        && let Some(text) = super::custom::represent(context, &name.0, value, rtl, marker)
-    {
-        return text;
+    match style {
+        CounterStyle::Name(name) => super::custom::represent(context, &name.0, value, rtl, marker),
+        CounterStyle::None => String::new(),
+        CounterStyle::String(text) => text.to_string(),
+        CounterStyle::Symbols { ty, symbols } => {
+            let mut text = symbols_value(i64::from(value), *ty, &symbols.0)
+                .unwrap_or_else(|| value.to_string());
+            if marker {
+                text.push(' ');
+            }
+            text
+        }
     }
-    let mut text = match style {
-        CounterStyle::Name(name) => named(value, &name.0, rtl),
-        CounterStyle::Symbols { ty, symbols } => symbols_value(i64::from(value), *ty, &symbols.0),
-        CounterStyle::None => Some(String::new()),
-        CounterStyle::String(text) => Some(text.to_string()),
-    }
-    .unwrap_or_else(|| value.to_string());
-    if marker {
-        let suffix = match style {
-            CounterStyle::Name(name) => super::marker_suffix(&name.0),
-            CounterStyle::Symbols { .. } => " ",
-            CounterStyle::String(_) | CounterStyle::None => "",
-        };
-        text.push_str(suffix);
-    }
-    text
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{digits, named};
+    use super::{digits, named, roman};
 
     #[test]
     fn representations_respect_their_ranges() {
@@ -253,12 +261,24 @@ mod tests {
             Some("mmmcmxcix")
         );
         assert_eq!(named(4000, "upper-roman", false), None);
+        assert_eq!(roman(4000, true).as_deref(), Some("MMMM"));
+        assert_eq!(roman(i32::MAX, false), None);
         assert_eq!(
             named(-1, "decimal-leading-zero", false).as_deref(),
             Some("-1")
         );
         assert_eq!(named(-107, "arabic-indic", false).as_deref(), Some("-١٠٧"));
         assert_eq!(named(10, "cjk-decimal", false).as_deref(), Some("一〇"));
+        assert_eq!(named(13, "cjk-earthly-branch", false).as_deref(), None);
+        assert_eq!(named(11, "cjk-heavenly-stem", false).as_deref(), None);
+        assert_eq!(
+            named(11, "nko-ordinal", false).as_deref(),
+            Some("߁߁\u{307}")
+        );
+        assert_eq!(
+            named(-2, "nko-ordinal", false).as_deref(),
+            Some("-߂\u{323}")
+        );
     }
 
     #[test]

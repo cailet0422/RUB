@@ -7,3 +7,5 @@ lists-custom.html lists-custom-ref.html
 lists-marker-context.html
 lists-boundaries.html
 lists-reflected.html
+lists-aliases.html lists-aliases-ref.html
+lists-alias-cssom.html

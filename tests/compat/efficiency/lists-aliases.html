@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canonical list styles, derived ranges and decimal fallback</title>
+<style>
+body { font: 18px/24px sans-serif }
+div::before { content: counter(item, var(--system)) }
+@counter-style extended { system: extends upper-roman; range: -3 4000; }
+@counter-style limited { system: extends simp-chinese-informal; range: 1 30; }
+@counter-style custom { system: extends limited; fallback: lower-alpha; }
+@counter-style branch { system: extends cjk-earthly-branch; fallback: lower-alpha; }
+</style>
+<body>
+<div style="counter-reset:item 1010;--system:Japanese"></div>
+<div style="counter-reset:item -3210;--system:simp-chinese"></div>
+<div style="counter-reset:item 110;--system:trad-chinese"></div>
+<div style="counter-reset:item -1001;--system:korean-hangul"></div>
+<div style="counter-reset:item 1010;--system:korean-hanja"></div>
+<div style="counter-reset:item 13;--system:cjk-earthly-branch"></div>
+<div style="counter-reset:item 11;--system:cjk-heavenly-stem"></div>
+<div style="counter-reset:item 0;--system:NKO-ORDINAL"></div>
+<div style="counter-reset:item 11;--system:nko-ordinal"></div>
+<div style="counter-reset:item -2;--system:nko-ordinal"></div>
+<div style="counter-reset:item 4000;--system:extended"></div>
+<div style="counter-reset:item -3;--system:extended"></div>
+<div style="counter-reset:item 4000;--system:upper-roman"></div>
+<div style="counter-reset:item 31;--system:limited"></div>
+<div style="counter-reset:item 31;--system:custom"></div>
+<div style="counter-reset:item 13;--system:branch"></div>

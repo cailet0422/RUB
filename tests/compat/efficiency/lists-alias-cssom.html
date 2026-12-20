@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canonical counter styles in CSSOM</title>
+<style id="rules">
+@counter-style labels { system:extends Japanese-Informal; fallback:CJK-IDEOGRAPHIC; speak-as:spell-out; }
+</style>
+<script>
+"use strict";
+const rows = [];
+function check(name, actual, expected) {
+    const ok = actual === expected;
+    rows.push([name, ok ? 0 : 1, ok ? "" : "expected " + expected + ", got " + actual]);
+}
+const rule = document.getElementById("rules").sheet.cssRules[0];
+check("extends", rule?.system, "extends japanese");
+check("fallback", rule?.fallback, "trad-chinese");
+check("speak-as", rule?.speakAs, "spell-out");
+const probe = document.createElement("span");
+for (const [name, canonical] of [
+    ["Japanese-Informal", "japanese"],
+    ["KOREAN-HANGUL-FORMAL", "korean-hangul"],
+    ["KOREAN-HANJA-INFORMAL", "korean-hanja"],
+    ["SIMP-CHINESE-INFORMAL", "simp-chinese"],
+    ["TRAD-CHINESE-INFORMAL", "trad-chinese"],
+    ["CJK-Ideographic", "trad-chinese"],
+    ["NKO-ORDINAL", "nko-ordinal"],
+    ["AuthorName", "AuthorName"]
+]) {
+    probe.style.listStyleType = name;
+    check("marker " + name, probe.style.listStyleType, canonical);
+    probe.style.content = "counter(x, " + name + ")";
+    check("generated " + name, probe.style.content, "counter(x, " + canonical + ")");
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

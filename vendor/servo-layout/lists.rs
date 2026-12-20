@@ -137,6 +137,11 @@ fn marker_suffix(name: &stylo_atoms::Atom) -> &'static str {
         | atom!("korean-hanja-informal")
         | atom!("korean-hanja-formal") => ", ",
         atom!("ethiopic-numeric") => "/ ",
-        _ => ". ",
+        _ => match &**name {
+            "japanese" | "simp-chinese" | "trad-chinese" => "、",
+            "korean-hanja" | "korean-hangul" => ", ",
+            "nko-ordinal" => " - ",
+            _ => ". ",
+        },
     }
 }

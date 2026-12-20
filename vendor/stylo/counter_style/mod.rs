@@ -186,7 +186,10 @@ impl SpecifiedValueInfo for CounterStyle {
         // approach here.
         macro_rules! predefined {
             ($($name:expr,)+) => {
-                f(&["symbols", "none", $($name,)+])
+                f(&[
+                    "symbols", "none", "japanese", "korean-hangul", "korean-hanja",
+                    "simp-chinese", "trad-chinese", "nko-ordinal", $($name,)+
+                ])
             }
         }
         include!("predefined.rs");
@@ -210,13 +213,33 @@ fn counter_style_name_from_ident<'i>(ident: &CowRcStr<'i>) -> Result<CustomIdent
                 }
             }
 
-            // This effectively performs case normalization only on predefined names.
+            // Keep the static-atom path for common styles. East Asian
+            // aliases serialize as their canonical name. The canonical
+            // spellings need dynamic atoms in some embedders.
             if let Some(lower_case) = predefined::get(&ident) {
-                Ok(CustomIdent(lower_case.clone()))
-            } else {
-                // none is always an invalid <counter-style> value.
-                CustomIdent::from_ident(ident, &["none"])
+                return Ok(CustomIdent(match *lower_case {
+                    atom!("japanese-informal") => Atom::from("japanese"),
+                    atom!("korean-hangul-formal") => Atom::from("korean-hangul"),
+                    atom!("korean-hanja-informal") => Atom::from("korean-hanja"),
+                    atom!("simp-chinese-informal") => Atom::from("simp-chinese"),
+                    atom!("trad-chinese-informal") | atom!("cjk-ideographic") => {
+                        Atom::from("trad-chinese")
+                    },
+                    _ => lower_case.clone(),
+                }));
             }
+            let canonical = match_ignore_ascii_case! { &ident,
+                "japanese" => "japanese",
+                "korean-hangul" => "korean-hangul",
+                "korean-hanja" => "korean-hanja",
+                "simp-chinese" => "simp-chinese",
+                "trad-chinese" => "trad-chinese",
+                "nko-ordinal" => "nko-ordinal",
+                // Other names remain case-sensitive. The none keyword
+                // is always an invalid <counter-style> identifier.
+                _ => return CustomIdent::from_ident(ident, &["none"]),
+            };
+            Ok(CustomIdent(Atom::from(canonical)))
         }}
     }
     include!("predefined.rs")
@@ -721,34 +744,22 @@ pub enum SpeakAs {
     Numbers,
     /// words
     Words,
-    // /// spell-out, not supported, see bug 1024178
-    // SpellOut,
+    /// spell-out
+    SpellOut,
     /// <counter-style-name>
     Other(CustomIdent),
 }
 
 impl Parse for SpeakAs {
     fn parse(_context: &ParserContext, input: &mut Parser) -> Result<Self, ParseError> {
-        let mut is_spell_out = false;
-        let result = input.try_parse(|input| {
-            let ident = input.expect_ident().map_err(|_| ())?;
-            match_ignore_ascii_case! { ident,
-                "auto" => Ok(SpeakAs::Auto),
-                "bullets" => Ok(SpeakAs::Bullets),
-                "numbers" => Ok(SpeakAs::Numbers),
-                "words" => Ok(SpeakAs::Words),
-                "spell-out" => {
-                    is_spell_out = true;
-                    Err(())
-                },
-                _ => Err(()),
-            }
-        });
-        if is_spell_out {
-            // spell-out is not supported, but don’t parse it as a <counter-style-name>.
-            // See bug 1024178.
-            return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
+        let ident = input.expect_ident()?;
+        match_ignore_ascii_case! { ident,
+            "auto" => Ok(SpeakAs::Auto),
+            "bullets" => Ok(SpeakAs::Bullets),
+            "numbers" => Ok(SpeakAs::Numbers),
+            "words" => Ok(SpeakAs::Words),
+            "spell-out" => Ok(SpeakAs::SpellOut),
+            _ => Ok(SpeakAs::Other(counter_style_name_from_ident(ident)?)),
         }
-        result.or_else(|_| Ok(SpeakAs::Other(parse_counter_style_name(input)?)))
     }
 }

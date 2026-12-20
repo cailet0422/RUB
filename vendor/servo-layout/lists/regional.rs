@@ -146,7 +146,7 @@ impl EastAsian {
     fn new(name: &str) -> Option<Self> {
         use Script::*;
         let (digits, powers, negative, script, formal) = match name {
-            "japanese-informal" => (
+            "japanese" | "japanese-informal" => (
                 "〇一二三四五六七八九",
                 "十百千万億",
                 "マイナス",
@@ -160,20 +160,22 @@ impl EastAsian {
                 Japanese,
                 true,
             ),
-            "simp-chinese-informal" => ("零一二三四五六七八九", "十百千万亿", "负", Chinese, false),
+            "simp-chinese" | "simp-chinese-informal" => {
+                ("零一二三四五六七八九", "十百千万亿", "负", Chinese, false)
+            }
             "simp-chinese-formal" => ("零壹贰叁肆伍陆柒捌玖", "拾佰仟万亿", "负", Chinese, true),
-            "trad-chinese-informal" | "cjk-ideographic" => {
+            "trad-chinese" | "trad-chinese-informal" | "cjk-ideographic" => {
                 ("零一二三四五六七八九", "十百千萬億", "負", Chinese, false)
             }
             "trad-chinese-formal" => ("零壹貳參肆伍陸柒捌玖", "拾佰仟萬億", "負", Chinese, true),
-            "korean-hangul-formal" => (
+            "korean-hangul" | "korean-hangul-formal" => (
                 "영일이삼사오육칠팔구",
                 "십백천만억",
                 "마이너스 ",
                 Korean,
                 true,
             ),
-            "korean-hanja-informal" => (
+            "korean-hanja" | "korean-hanja-informal" => (
                 "零一二三四五六七八九",
                 "十百千萬億",
                 "마이너스 ",
