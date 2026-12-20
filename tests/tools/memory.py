@@ -273,7 +273,10 @@ def isolated_display(parser):
         parser.error("Linux, xvfb-run, xauth and xdotool are required")
     # Isolate keyboard shortcuts from any real desktop. Do not reuse DISPLAY.
     if os.environ.get("RUB_TEST_XVFB_PID") != str(os.getppid()):
-        os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 1400x900x24",
+        # During batched WPT replays the next engine can open DISPLAY while
+        # the last client's disconnect is resetting Xvfb. Keep one server
+        # for this isolated run. xvfb-run still tears it down at exit.
+        os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-noreset -screen 0 1400x900x24",
                                 "env", f"RUB_TEST_XVFB_PID={os.getpid()}", sys.executable, *sys.argv])
 
 

@@ -169,7 +169,11 @@ fn main() {
     if !after_update && instance::forward(&args) {
         return;
     }
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build().expect("window event loop");
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build().unwrap_or_else(|error| {
+        util::log(|| format!("Could not start the window event loop. {error}"));
+        eprintln!("Could not open a RUB window. {error}");
+        std::process::exit(1);
+    });
     let proxy = event_loop.create_proxy();
     #[cfg(windows)]
     instance::serve(listener, proxy.clone());
