@@ -135,6 +135,31 @@ def run(suites):
             raise RuntimeError("Browser exited unexpectedly (closed test window)") from error
     windows_desktop.Browser.alive = check_alive
 
+    if chrome:
+        import harness
+        chromium_options = harness.chromium_options
+        def hosted_chrome(profile, url):
+            args = chromium_options(profile, url)
+            # The runner is a virtual desktop. Keep rAF ticking when the
+            # Windows desktop compositor marks the app window as occluded.
+            return [a + ",CalculateNativeWinOcclusion" if a.startswith("--disable-features=") else a
+                    for a in args[:-1]] + ["--disable-backgrounding-occluded-windows",
+                                          "--disable-search-engine-choice-screen", args[-1]]
+        harness.chromium_options = hosted_chrome
+        check = windows_desktop.Browser.alive
+        def diagnose(browser):
+            import time
+            if not hasattr(browser, "diagnose_at"):
+                browser.diagnose_at = time.monotonic() + 12
+            if time.monotonic() >= browser.diagnose_at:
+                if not Path("reports/first-frame.png").is_file():
+                    Path("reports").mkdir(exist_ok=True)
+                    windows_desktop.capture_window().save("reports/first-frame.png")
+                    print("First app frame captured", flush=True)
+                browser.diagnose_at = float("inf")
+            return check(browser)
+        windows_desktop.Browser.alive = diagnose
+
     with windows_desktop.fit_hosted_desktop():
         for name in suites:
             report = Path("reports") / (name + ".json")

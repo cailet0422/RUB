@@ -79,5 +79,7 @@ jobs:
           path: |
             reports/*.json
             reports/*.zip
+            reports/first-frame.png
+            pairs/*/stall-*.png
           retention-days: 7
           if-no-files-found: warn
