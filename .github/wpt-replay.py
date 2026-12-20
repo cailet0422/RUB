@@ -38,6 +38,15 @@ SUITES = {
 }
 
 
+FOCUS = {
+    "cases": (511, "56951d70a96b1a287986224f89b34b6f1d3924864c886773a9246e72b85a3da4"),
+    "typed": (23, "e4b0ef5389be10dad7203d92fcebc5be3d90c36acf95db249875baa7d723035f"),
+    "extra-script": (525, "901423a4282cf723bc7b5526a70a99324da9398654edeaf1a6ff48e2fac3e16d"),
+    "extra-ref": (820, "fb251388566d9bc60b54a41383aadf867c1f5ec3171c09cb304c9a1554c7e71b"),
+    "xhtml": (207, "7dbabe659eb77c12cc31e87f558624900f640e6bd3e2f87ed2387f0157ca638c"),
+}
+
+
 def allowed(path, size, plus):
     if plus == "xhtml" and size < 900000 and path.startswith(("css/", "dom/")) and path.endswith(".xht"):
         return True
@@ -119,7 +128,7 @@ def run(suites):
     assert all(n in SUITES for n in suites)
     plus = "xhtml" if suites == ["xhtml"] else "cases" not in suites
     assert plus or suites == ["cases"]
-    store = Path(os.environ["RUNNER_TEMP"]) / "verified.sqlite"
+    store = Path(os.environ["RUNNER_TEMP"]) / f"verified-{suites[0]}.sqlite"
     prepare(store.with_name("wpt.tar.gz"), store, plus)
     chrome = bool(os.environ.get("CFT_BINARY_SHA"))
     exe = Path("beta/rub-beta.exe")
@@ -176,6 +185,10 @@ def run(suites):
             sys.argv = ["run.py", str(exe), "--root", str(store), "--suite",
                         str(root / "wpt" / (name + ".txt")), "--json", str(report),
                         "--batch-size", "128", "--continue-on-error"]
+            expected_suite = SUITES[name]
+            if os.getenv("RUB_WPT_FOCUS") == "fonts":
+                sys.argv.extend(["--match", "font|svg|korean|hangul"])
+                expected_suite = FOCUS[name]
             if chrome:
                 sys.argv.append("--chromium")
             if name in ("cases", "extra-ref", "xhtml"):
@@ -191,7 +204,7 @@ def run(suites):
             assert data["engine"] == ("chromium" if chrome else "rub")
             if chrome and "Chrome/159." not in data["window"]["userAgent"]:
                 raise ValueError("Wrong Chrome milestone")
-            assert (len(data["cases"]), data["suiteSha256"]) == SUITES[name]
+            assert (len(data["cases"]), data["suiteSha256"]) == expected_suite
             assert data["wpt"] == REVISION and data["capture"] == "marked-pair-80ms-v4"
             print(name, data["summary"], flush=True)
             if name in ("cases", "extra-ref", "xhtml"):
