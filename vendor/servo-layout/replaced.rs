@@ -331,9 +331,9 @@ impl ReplacedContents {
     fn from_content_property(node: ServoLayoutNode<'_>, context: &LayoutContext) -> Option<Self> {
         // If the `content` property is a single image URL, non-replaced boxes
         // and images get replaced with the given image.
-        if let Content::Items(GenericContentItems { items, .. }) =
+        if let Content::Items(GenericContentItems { items, alt_start: 1 }) =
             node.style(&context.style_context).get_content() &&
-            let [GenericContentItem::Image(image)] = items.as_slice()
+            let Some(GenericContentItem::Image(image)) = items.first()
         {
             // Invalid images are treated as zero-sized.
             let mut replaced_contents = Self::from_image(node, context, image)

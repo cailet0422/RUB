@@ -429,6 +429,7 @@ pub(crate) fn generate_pseudo_element_content(
             items
                 .items
                 .iter()
+                .take(items.alt_start)
                 .enumerate()
                 .filter_map(|(index, item)| {
                     match item {

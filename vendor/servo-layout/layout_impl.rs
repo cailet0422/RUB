@@ -1105,6 +1105,15 @@ impl LayoutThread {
         }
     }
 
+    /// A CSS generated alternative can survive between layout and a later
+    /// request for accessibility data, including activation of AccessKit.
+    pub(crate) fn generated_alternative(
+        &self,
+        node: OpaqueNode,
+    ) -> Option<Arc<crate::lists::Alternative>> {
+        self.previous_counters.alternative(node)
+    }
+
     fn handle_accessibility_tree_update(
         &self,
         root_element: &ServoLayoutNode,

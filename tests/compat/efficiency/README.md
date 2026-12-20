@@ -288,3 +288,10 @@ generated counters. Without an owning ol, ul or menu, an item can start
 a new group under its parent. A legacy dir does not own an HTML list,
 although the UA stylesheet resets its CSS list-item counter. The fixture
 also exercises consecutive display:contents wrappers.
+
+The generated alternative tests check CSSOM, invalid grammar and painting
+for strings, counters and a single replacement image. The layout unit
+test `alternative_text_is_used_for_name_from_content` checks AccessKit
+labels for links and headings. These are the roles that currently support
+names from descendants. This test does not exercise a platform screen
+reader. An individual generated alternative is limited to 16 KiB of UTF-8.

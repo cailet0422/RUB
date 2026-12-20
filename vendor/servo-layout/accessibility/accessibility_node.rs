@@ -2,9 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::collections::VecDeque;
 use std::fmt::Debug;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use accesskit::{Action, Affine, NodeId, Role};
 use app_units::Au;
@@ -30,6 +29,7 @@ use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate, TreeChan
 use crate::ArcRefCell;
 use crate::accessibility::AccessibilityContext;
 use crate::cell::WeakRefCell;
+use crate::lists::Alternative;
 use crate::query::{BoxAreaInclusion, process_box_area_request};
 
 /// Convert a rectangle as layout reports it into the one [`accesskit`] wants.
@@ -65,6 +65,8 @@ pub(super) struct AccessibilityNode {
     /// An accessibility node may not correspond to a DOM node if it corresponds to a
     /// pseudo-element, or in a test.
     opaque_node: Option<OpaqueNode>,
+    /// Alternative text from CSS generated content, shared with layout.
+    generated: Option<Arc<Alternative>>,
     /// This node's scroll offset, if it is a scroll container which has scrolled. This is used to
     /// translate this node's children.
     scroll_offset: Option<LayoutVector2D>,
@@ -84,6 +86,7 @@ impl AccessibilityNode {
             parent_node: None,
             child_nodes: vec![],
             opaque_node: None,
+            generated: None,
             scroll_offset: None,
             dirty_state: DirtyState::empty(),
         }
@@ -415,6 +418,11 @@ impl AccessibilityNode {
         {
             let data = dom_element.element_data();
             let style = data.styles.primary();
+            let generated = context.layout_thread.generated_alternative(dom_node.opaque());
+            if self.generated != generated {
+                self.generated = generated;
+                local_damage.insert(LocalAccessibilityDamage::SubtreeChanged);
+            }
             if style.get_display().is_none() {
                 self.clear_bounds();
                 local_damage.insert(self.set_hidden());
@@ -510,22 +518,43 @@ impl AccessibilityNode {
         if !NAME_FROM_CONTENTS_ROLES.contains(&self.role()) {
             return None;
         }
-        let mut children = VecDeque::from_iter(self.children().cloned());
-        let mut text = String::new();
-        while let Some(child) = children.pop_front() {
-            let child = child.borrow();
-            if child.is_hidden() {
-                continue;
+        // Visit ::before, descendants and ::after in document order. A
+        // single replacement image supplies its own alternative instead
+        // of any text nodes that the replacement keeps out of layout.
+        enum Part {
+            Node(ArcRefCell<AccessibilityNode>),
+            After(Arc<Alternative>),
+        }
+        fn append(node: &AccessibilityNode, text: &mut String, next: &mut Vec<Part>) {
+            if let Some(generated) = &node.generated {
+                if let Some(replacement) = &generated.replacement {
+                    text.push_str(replacement);
+                    return;
+                }
+                text.push_str(&generated.before);
+                if !generated.after.is_empty() {
+                    next.push(Part::After(Arc::clone(generated)));
+                }
             }
-            match child.role() {
-                Role::TextRun => {
-                    if let Some(child_text) = child.value() {
-                        text.push_str(child_text);
+            next.extend(node.children().rev().cloned().map(Part::Node));
+        }
+        let mut next = Vec::new();
+        let mut text = String::new();
+        append(self, &mut text, &mut next);
+        while let Some(part) = next.pop() {
+            match part {
+                Part::After(generated) => text.push_str(&generated.after),
+                Part::Node(child) => {
+                    let child = child.borrow();
+                    if child.is_hidden() {
+                        continue;
                     }
-                },
-                _ => {
-                    for node in child.children().rev() {
-                        children.push_front(node.clone());
+                    if child.role() == Role::TextRun {
+                        if let Some(child_text) = child.value() {
+                            text.push_str(child_text);
+                        }
+                    } else {
+                        append(&child, &mut text, &mut next);
                     }
                 },
             }
@@ -982,3 +1011,37 @@ static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLo
 /// <https://w3c.github.io/aria/#namefromcontent>
 static NAME_FROM_CONTENTS_ROLES: LazyLock<FxHashSet<Role>> =
     LazyLock::new(|| [(Role::Heading), (Role::Link)].into_iter().collect());
+
+#[cfg(test)]
+#[test]
+fn alternative_text_is_used_for_name_from_content() {
+    let mut link = AccessibilityNode::new_with_role(NodeId(1), Role::Link);
+    link.generated = Some(Arc::new(Alternative {
+        before: "Part 3: ".into(),
+        after: " (new)".into(),
+        ..Alternative::default()
+    }));
+    let mut text = AccessibilityNode::new_with_role(NodeId(2), Role::TextRun);
+    text.set_value("chapter");
+    let mut badge = AccessibilityNode::new_with_role(NodeId(3), Role::GenericContainer);
+    badge.generated = Some(Arc::new(Alternative {
+        replacement: Some(" A".into()),
+        ..Alternative::default()
+    }));
+    let text = ArcRefCell::new(text);
+    let mut replaced = AccessibilityNode::new_with_role(NodeId(4), Role::TextRun);
+    replaced.set_value("replaced child");
+    badge.set_children_for_testing(vec![NodeId(4)], vec![ArcRefCell::new(replaced)]);
+    let badge = ArcRefCell::new(badge);
+    link.set_children_for_testing(vec![NodeId(2), NodeId(3)], vec![text, badge.clone()]);
+    let label = link.label_from_descendants().unwrap();
+    link.set_label(&label);
+    assert_eq!(link.accesskit_node.label(), Some("Part 3: chapter A (new)"));
+    badge.borrow_mut().set_hidden();
+    assert_eq!(link.label_from_descendants().as_deref(), Some("Part 3: chapter (new)"));
+    link.set_role(Role::Heading);
+    link.generated = None;
+    assert_eq!(link.label_from_descendants().as_deref(), Some("chapter"));
+    link.set_role(Role::GenericContainer);
+    assert_eq!(link.label_from_descendants(), None);
+}

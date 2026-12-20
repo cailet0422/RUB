@@ -10,3 +10,5 @@ lists-reflected.html
 lists-aliases.html lists-aliases-ref.html
 lists-alias-cssom.html
 lists-ownership.html lists-ownership-ref.html
+lists-alternative-cssom.html
+lists-alternative.html lists-alternative-ref.html

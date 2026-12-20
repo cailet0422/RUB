@@ -8,7 +8,7 @@ mod index;
 mod regional;
 mod scope;
 
-pub(crate) use index::{CounterIndex, PreviousCounters};
+pub(crate) use index::{Alternative, CounterIndex, PreviousCounters};
 use style::counter_style::CounterStyle;
 use style::properties::longhands::list_style_type::computed_value::T as ListStyleType;
 use style::values::computed::Image;

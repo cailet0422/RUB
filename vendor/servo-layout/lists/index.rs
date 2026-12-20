@@ -14,6 +14,7 @@ use style::computed_values::contain::T as Contain;
 use style::counter_style::CounterStyle;
 use style::data::ElementData;
 use style::dom::{NodeInfo, OpaqueNode, TElement};
+use style::properties::longhands::visibility::computed_value::T as Visibility;
 use style::selector_parser::PseudoElement;
 use style::stylesheets::Origin;
 use style::values::computed::ContentVisibility;
@@ -45,6 +46,28 @@ pub(crate) struct PreviousCounters(RefCell<Option<Arc<Entries>>>);
 
 type Key = (OpaqueNode, PseudoElementChain);
 
+/// Only explicit alternatives are retained. The accessibility tree may
+/// be activated after box construction, when the stylesheet read guards
+/// needed for custom counter styles are no longer available.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Alternative {
+    pub before: String,
+    pub replacement: Option<String>,
+    pub after: String,
+}
+
+impl PreviousCounters {
+    pub fn alternative(&self, node: OpaqueNode) -> Option<Arc<Alternative>> {
+        self.0.borrow().as_ref()?.alternatives.get(&node).cloned()
+    }
+}
+
+fn replacement_alternative<I>(content: &Content<I>) -> bool {
+    matches!(content, Content::Items(items)
+        if items.alt_start == 1 && items.items.len() > 1 &&
+            matches!(items.items.first(), Some(ContentItem::Image(_))))
+}
+
 #[derive(Default, PartialEq)]
 struct Entries {
     // Most markers belong directly to an element. Keep just its final
@@ -53,6 +76,7 @@ struct Entries {
     pseudo_markers: FxHashMap<Key, Snapshot>,
     generated: FxHashMap<(Key, usize), Snapshot>,
     history: Vec<Snapshot>,
+    alternatives: FxHashMap<OpaqueNode, Arc<Alternative>>,
     rules: RuleUse,
 }
 
@@ -132,6 +156,7 @@ impl CounterIndex {
                 || element.shadow_root().is_some()
                 || element.assigned_slot().is_some());
         if list
+            || replacement_alternative(&style.get_counters().content)
             || data
                 .styles
                 .pseudos
@@ -140,7 +165,7 @@ impl CounterIndex {
                     styles.iter().flatten().any(|style| {
                         style.get_box().display.is_list_item()
                             || matches!(&style.get_counters().content, Content::Items(items)
-                        if items.items.iter().any(|item| matches!(item,
+                        if items.alt_start < items.items.len() || items.items.iter().any(|item| matches!(item,
                             ContentItem::Counter(..) | ContentItem::Counters(..))))
                     })
                 })
@@ -187,6 +212,7 @@ impl CounterIndex {
             if entries.markers.is_empty()
                 && entries.pseudo_markers.is_empty()
                 && entries.generated.is_empty()
+                && entries.alternatives.is_empty()
             {
                 *previous = None;
                 return changed;
@@ -222,17 +248,7 @@ impl CounterIndex {
         let Some(entries) = self.entries.get() else {
             return SmallVec::from_buf([0]);
         };
-        let snapshot = entries
-            .generated
-            .get(&(key(info), index))
-            .copied()
-            .unwrap_or_default();
-        if !all {
-            return SmallVec::from_buf([snapshot.value]);
-        }
-        let mut output: SmallVec<[i32; 1]> = snapshot.ancestors(&entries.history).collect();
-        output.reverse();
-        output
+        entries.values(info, index, all)
     }
 }
 
@@ -243,6 +259,20 @@ enum Step<'dom> {
 }
 
 impl Entries {
+    fn values(&self, info: &NodeAndStyleInfo, index: usize, all: bool) -> SmallVec<[i32; 1]> {
+        let snapshot = self
+            .generated
+            .get(&(key(info), index))
+            .copied()
+            .unwrap_or_default();
+        if !all {
+            return SmallVec::from_buf([snapshot.value]);
+        }
+        let mut output: SmallVec<[i32; 1]> = snapshot.ancestors(&self.history).collect();
+        output.reverse();
+        output
+    }
+
     fn changed_nodes(&self, old: Option<&Self>, recheck_rules: bool) -> FxHashSet<OpaqueNode> {
         let mut changed = FxHashSet::default();
         let custom = recheck_rules
@@ -289,6 +319,7 @@ impl Entries {
         // Only an automatic reversed start depends on future increments.
         // Keep these temporary references out of the retained marker map.
         let mut reversed = Vec::new();
+        let mut alternatives = Vec::new();
         let mut steps = vec![Step::Element(root, 0, false)];
         let marker_rules = context.counters.document_marker_rules(context);
         let list_item = Atom::from("list-item");
@@ -344,8 +375,8 @@ impl Entries {
             if !display.is_contents() {
                 apply_changes(&info, depth, &mut counters, &list_item);
             }
-            if pseudo {
-                result.generated_values(context, &info, depth, &mut counters);
+            if pseudo || replacement_alternative(&info.style.get_counters().content) {
+                result.generated_values(context, &info, depth, &mut counters, &mut alternatives);
             }
             let visibility = *box_style.get_content_visibility();
             if visibility == ContentVisibility::Hidden {
@@ -388,7 +419,13 @@ impl Entries {
                     }
                 }
                 if let Some(marker) = marker {
-                    result.generated_values(context, &marker, child_depth, &mut counters);
+                    result.generated_values(
+                        context,
+                        &marker,
+                        child_depth,
+                        &mut counters,
+                        &mut alternatives,
+                    );
                 }
             }
             if let Some(scope) = scope {
@@ -430,19 +467,28 @@ impl Entries {
         if !result.generated.is_empty() {
             result.history = counters.history;
         }
+        for info in alternatives {
+            result.resolve_alternative(context, &info);
+        }
         result
     }
 
-    fn generated_values(
+    fn generated_values<'dom>(
         &mut self,
         context: &LayoutContext,
-        info: &NodeAndStyleInfo,
+        info: &NodeAndStyleInfo<'dom>,
         depth: usize,
         counters: &mut Counters,
+        alternatives: &mut Vec<NodeAndStyleInfo<'dom>>,
     ) {
         let Content::Items(items) = &info.style.get_counters().content else {
             return;
         };
+        if items.alt_start < items.items.len()
+            && info.style.get_inherited_box().visibility == Visibility::Visible
+        {
+            alternatives.push(info.clone());
+        }
         for (index, item) in items.items.iter().enumerate() {
             let values = match item {
                 ContentItem::Counter(name, style) | ContentItem::Counters(name, _, style) => {
@@ -452,6 +498,62 @@ impl Entries {
                 _ => continue,
             };
             self.generated.insert((key(info), index), values);
+        }
+    }
+
+    /// CSS Content § 2.2. Counter values include any deferred reverse
+    /// numbering. Never append these strings to rendered text fragments.
+    fn resolve_alternative(&mut self, context: &LayoutContext, info: &NodeAndStyleInfo) {
+        let Content::Items(items) = &info.style.get_counters().content else {
+            return;
+        };
+        // Bound generated expansion, in particular counters() with a
+        // repeated long separator. Preserve UTF-8 boundaries at the cap.
+        fn append(text: &mut String, value: &str) -> bool {
+            const LIMIT: usize = 16 * 1024;
+            let mut end = value.len().min(LIMIT - text.len());
+            while !value.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.push_str(&value[..end]);
+            end == value.len() && text.len() < LIMIT
+        }
+
+        let mut text = String::new();
+        let rtl = !info.style.writing_mode.is_bidi_ltr();
+        'items: for (index, item) in items.items.iter().enumerate().skip(items.alt_start) {
+            let (style, separator) = match item {
+                ContentItem::String(s) => {
+                    if !append(&mut text, s) {
+                        break;
+                    }
+                    continue;
+                }
+                ContentItem::Counter(_, style) => (style, None),
+                ContentItem::Counters(_, separator, style) => (style, Some(&**separator)),
+                _ => continue,
+            };
+            for (position, value) in self
+                .values(info, index, separator.is_some())
+                .into_iter()
+                .enumerate()
+            {
+                if position != 0 && !append(&mut text, separator.unwrap_or_default()) {
+                    break 'items;
+                }
+                let label = super::format::represent(context, style, value, rtl, false);
+                if !append(&mut text, &label) {
+                    break 'items;
+                }
+            }
+        }
+        let (node, chain) = key(info);
+        let value = Arc::make_mut(self.alternatives.entry(node).or_default());
+        match chain.primary {
+            None => value.replacement = Some(text),
+            Some(PseudoElement::Before | PseudoElement::Marker) => value.before.push_str(&text),
+            Some(PseudoElement::After) => value.after.push_str(&text),
+            _ => {}
         }
     }
 }

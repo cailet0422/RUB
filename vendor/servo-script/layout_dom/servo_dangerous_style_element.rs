@@ -645,22 +645,20 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
                 }
             }
 
-            if new.is_pseudo_style() && old.get_counters().content != new.get_counters().content {
-                return true;
+            // For ordinary elements only a single image can replace the
+            // box. An optional alternative after / does not count as a
+            // second visual item, but may change the accessible name.
+            fn replacement<Image>(content: &Content<Image>) -> bool {
+                matches!(
+                    content,
+                    Content::Items(GenericContentItems { items, alt_start: 1 })
+                        if matches!(items.first(), Some(ContentItem::Image(_)))
+                )
             }
-
-            // If we're not a pseudo, `content` can still cause layout damage if its value is
-            // <content-replacement> (a.k.a. a single <image>).
-            fn replacement<Image>(content: &Content<Image>) -> Option<&Image> {
-                match content {
-                    Content::Items(GenericContentItems { items, .. }) => match items.as_slice() {
-                        [ContentItem::Image(image)] => Some(image),
-                        _ => None,
-                    },
-                    _ => None,
-                }
-            }
-            if replacement(&old.get_counters().content) != replacement(&new.get_counters().content)
+            let old_content = &old.get_counters().content;
+            let new_content = &new.get_counters().content;
+            if (new.is_pseudo_style() || replacement(old_content) || replacement(new_content)) &&
+                old_content != new_content
             {
                 return true;
             }

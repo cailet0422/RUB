@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Alternative text in generated content</title>
+<style>
+a::before { content:"visible " / "spoken " counter(chapter) }
+</style>
+<a href="#target">link</a>
+<script>
+"use strict";
+const rows = [];
+function check(name, actual, expected) {
+    const ok = actual === expected;
+    rows.push([name, ok ? 0 : 1, ok ? "" : "expected " + expected + ", got " + actual]);
+}
+for (const value of ['"x" / "label"', '"" / counter(n)', '"x" / counter(n, upper-roman) " end"',
+                     'counter(n) / counters(n, ".")', 'url("icon.svg") / "image"', '"x" / ""']) {
+    check("supported " + value, CSS.supports("content", value), true);
+}
+for (const value of ['"x" /', '/ "x"', '"x" / "one" / "two"', '"x" / url("icon.svg")',
+                     'none / "x"', 'normal / "x"', '"x" / open-quote', '"x" / counter()']) {
+    check("invalid " + value, CSS.supports("content", value), false);
+}
+const link = document.querySelector("a");
+check("computed alternative retained",
+      getComputedStyle(link, "::before").content, '"visible " / "spoken " counter(chapter)');
+const width = link.offsetWidth;
+const sheet = document.styleSheets[0];
+sheet.insertRule('a::before {content:"visible " / "a much longer label"}', 1);
+check("alternative-only mutation preserves layout", link.offsetWidth, width);
+sheet.insertRule('a::before {content:"longer visible prefix " / "short"}', 2);
+check("visible text mutation changes width", link.offsetWidth > width, true);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Alternative text for generated content is not painted</title>
+<style>
+body { font:18px/24px monospace; counter-reset:step 5 }
+p { margin:0 }
+#before::before { content:"prefix " / "alternative " counter(step) }
+#after::after { content:" suffix" / counters(step,".") }
+#number::before { content:counter(step) " " / "step " counter(step, upper-roman) }
+#empty::before { content:"" / "alternative" }
+#silent::before { content:"visible " / "" }
+#image { content:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='green'/%3E%3C/svg%3E") / "badge " counter(step) }
+</style>
+<p id="before">first</p>
+<p id="after">second</p>
+<p id="number">third</p>
+<p id="empty">fourth</p>
+<p id="silent">fifth</p>
+<p>sixth <span id="image">REPLACED</span></p>
