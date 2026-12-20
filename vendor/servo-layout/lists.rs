@@ -4,6 +4,7 @@
 
 mod format;
 mod index;
+mod regional;
 mod scope;
 
 pub(crate) use index::{CounterIndex, PreviousCounters};

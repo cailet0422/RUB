@@ -203,23 +203,8 @@ fn named(value: i32, name: &str, rtl: bool) -> Option<String> {
         "telugu" => '౦',
         "thai" => '๐',
         "tibetan" => '༠',
-        "japanese-informal" | "cjk-earthly-branch" | "cjk-heavenly-stem" if value == 0 => {
-            return Some("〇".into());
-        }
-        "korean-hangul-formal" if value == 0 => return Some("영".into()),
-        "korean-hanja-informal"
-        | "korean-hanja-formal"
-        | "japanese-formal"
-        | "simp-chinese-informal"
-        | "simp-chinese-formal"
-        | "trad-chinese-informal"
-        | "trad-chinese-formal"
-        | "cjk-ideographic"
-            if value == 0 =>
-        {
-            return Some("零".into());
-        }
-        _ => return None,
+        "cjk-earthly-branch" | "cjk-heavenly-stem" if value == 0 => return Some("〇".into()),
+        _ => return super::regional::represent(value, name),
     };
     Some(decimal(value, first_digit))
 }

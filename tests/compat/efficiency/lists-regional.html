@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Predefined additive and algorithmic counters</title>
+<style>
+body { font: 18px/24px sans-serif }
+div::before { content: counter(item, var(--system)) }
+</style>
+<body>
+<div style="counter-reset:item 9999;--system:armenian"></div>
+<div style="counter-reset:item 11;--system:lower-armenian"></div>
+<div style="counter-reset:item 19999;--system:georgian"></div>
+<div style="counter-reset:item 16;--system:hebrew"></div>
+<div style="counter-reset:item 100010001;--system:ethiopic-numeric"></div>
+<div style="counter-reset:item -1209;--system:japanese-formal"></div>
+<div style="counter-reset:item 1010;--system:japanese-informal"></div>
+<div style="counter-reset:item 1009;--system:trad-chinese-formal"></div>
+<div style="counter-reset:item -3210;--system:simp-chinese-informal"></div>
+<div style="counter-reset:item 110;--system:cjk-ideographic"></div>
+<div style="counter-reset:item -1001;--system:korean-hangul-formal"></div>
+<div style="counter-reset:item 1234;--system:korean-hanja-formal"></div>
+<div style="counter-reset:item 1010;--system:korean-hanja-informal"></div>
+<!-- The CSS hebrew range starts at 1. Zero falls back to decimal. -->
+<div style="counter-reset:item 0;--system:hebrew"></div>
+<div style="counter-reset:item 20000;--system:georgian"></div>
