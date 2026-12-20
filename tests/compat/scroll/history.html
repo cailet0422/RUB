@@ -67,6 +67,18 @@ async function run() {
   check("link.position", snapshot(), ["#target",null,"manual",20,860]);
   check("link.length", history.length, length + 1);
 
+  // Repeating the identical link replaces this entry and dispatches
+  // popstate synchronously. The fragment itself did not change.
+  const go = document.getElementById("go");
+  go.onclick = null;
+  events.length = 0;
+  go.click();
+  check("repeat.sync", events.map(e => e.type), ["popstate"]);
+  await frame();
+  await frame();
+  check("repeat.events", events.map(e => e.type), ["popstate"]);
+  check("repeat.length", history.length, length + 1);
+
   // A fragment navigation and a pushState can share a URL, but not a position or mode.
   history.scrollRestoration = "auto";
   scrollTo(130, 375);

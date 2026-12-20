@@ -437,17 +437,19 @@ pub(crate) fn follow_hyperlink(
     let Some(source) = document.browsing_context() else {
         return;
     };
+    // For an existing target, navigate() compares both URL and origin
+    // before deciding whether this link replaces the current entry.
     let (maybe_chosen, history_handling) = match target_attribute_value {
         Some(name) => {
             let (maybe_chosen, window_open_type) = source.choose_a_navigable(cx, &name, noopener);
             let history_handling = if window_open_type != WindowOpenType::ExistingOrNone {
                 NavigationHistoryBehavior::Replace
             } else {
-                NavigationHistoryBehavior::Push
+                NavigationHistoryBehavior::Auto
             };
             (maybe_chosen, history_handling)
         },
-        None => (Some(source), NavigationHistoryBehavior::Push),
+        None => (Some(source), NavigationHistoryBehavior::Auto),
     };
 
     // Step 8: If targetNavigable is null, then return.
