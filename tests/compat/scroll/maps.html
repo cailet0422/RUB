@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Image map point targeting</title>
+<style>
+  body { margin:0; min-height:100vh }
+  #stage { position:absolute; top:120px; left:80px; width:430px; height:300px }
+  img { display:block; width:200px; height:140px; background:#789; transform-origin:top left }
+</style>
+<div id="stage">
+  <img id="photo" usemap="#flora" alt="plants" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='280'/%3E">
+</div>
+<map name="flora" id="flora">
+  <area id="bad" shape="circ" coords="0,0,-20" href="#wrong">
+  <area id="rose" shape="rect" coords="10,10,50,50" href="#rose">
+  <area id="leaf" shape="circle" coords="80,30,20" href="#leaf">
+  <area id="tulip" shape="poly" coords="110,10, 155,10, 110,55" href="#tulip">
+  <area id="blocked" coords="10,75,40,115">
+  <area id="alias" shape="polygon" coords="60,75,100,75,60,115" href="#alias">
+  <area id="other" shape="default" href="#other">
+</map>
+<script>
+"use strict";
+const rows=[];
+const stage=document.getElementById("stage");
+const img=document.getElementById("photo");
+const map=document.getElementById("flora");
+function check(id,actual,expected){rows.push({id,actual:actual??null,expected,ok:actual===expected});}
+function at(id,x,y,name) {
+  const r=img.getBoundingClientRect();
+  const sx=r.width/img.offsetWidth, sy=r.height/img.offsetHeight;
+  const a=r.left+x*sx,b=r.top+y*sy;
+  check(id+".first",document.elementFromPoint(a,b)?.id,name);
+  check(id+".all",document.elementsFromPoint(a,b).map(el=>el.id||el.localName).join("/"),
+        "photo/stage/body/html");
+}
+function sample(){
+  at("rect",20,20,"rose");
+  at("circle",80,24,"leaf");
+  at("circle.out",97,47,"other");
+  at("poly",120,20,"tulip");
+  at("poly.out",149,39,"other");
+  at("nohref",20,86,"blocked");
+  at("polygon",68,81,"alias");
+  at("polygon.out",91,107,"other");
+  at("default",160,119,"other");
+  const rose=document.getElementById("rose");
+  check("alt.empty",rose.alt,"");
+  rose.alt="Red rose";
+  check("alt.reflected",rose.getAttribute("alt"),"Red rose");
+  check("coords.initial",rose.coords,"10,10,50,50");
+  rose.coords="50,50,10,10";
+  rose.shape="rectangle";
+  check("coords.reflected",rose.getAttribute("coords"),rose.coords);
+  check("shape.reflected",rose.getAttribute("shape"),rose.shape);
+  at("reversed",20,20,"rose");
+  rose.shape="UNKNOWN";
+  at("unknown",20,20,"rose");
+  rose.shape="rect";
+  rose.coords="65,10,90,45";
+  at("overlap",75,25,"rose");
+  rose.coords="10,10,50,50";
+  at("moved",75,25,"leaf");
+  img.style.transform="translate(35px,22px) scale(1.5)";
+  at("scale",80,30,"leaf");
+  img.style.transform="";
+  img.style.border="6px solid red";
+  img.style.padding="8px";
+  at("border",3,5,"other");
+  at("padding",10,9,"other");
+  at("content",56,56,"other");
+  img.style.cssText="";
+  map.name="renamed";
+  at("id.stillMatches",20,20,"rose");
+  map.id="old";
+  at("name.invalidated",20,20,"photo");
+  img.useMap="#renamed";
+  at("name.renamed",20,20,"rose");
+  const copy=map.cloneNode(true);
+  copy.querySelector("#rose").id="copy";
+  map.before(copy);
+  at("duplicate",20,20,"copy");
+  copy.remove();
+  at("removed",20,20,"rose");
+  img.useMap="renamed";
+  at("nohash",20,20,"photo");
+  img.useMap="old.html#renamed";
+  at("prefix",20,20,"rose");
+  img.useMap="#other#renamed";
+  at("firsthash",20,20,"photo");
+  img.useMap="#renamed";
+}
+function send(path, data){fetch("/"+path,{method:"POST",body:JSON.stringify(data)})}
+window.onload=()=>{
+ try { sample(); } catch(e) { check("exception",String(e),"none") }
+ img.style.background="#f62ee0";
+ const seen=[];
+ for(const type of ["mousedown","mouseup","click"]){
+  document.addEventListener(type,e=>{
+   seen.push([e.type,e.target.id,e.isTrusted]);
+   e.preventDefault();
+   if(type==="click"){
+    check("input.targets",JSON.stringify(seen),JSON.stringify(["mousedown","mouseup","click"].map(t=>[t,"rose",true])));
+    send("results",rows);
+   }
+  })
+ }
+ send("ready",{});
+};
+</script>

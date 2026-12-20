@@ -22,7 +22,6 @@ use net_traits::request::{CorsSettings, Destination, Initiator, RequestId};
 use net_traits::{
     FetchMetadata, FetchResponseMsg, NetworkError, ReferrerPolicy, ResourceFetchTiming,
 };
-use num_traits::ToPrimitive;
 use pixels::{CorsStatus, ImageMetadata, Snapshot};
 use script_bindings::cell::DomRefCell;
 use servo_base::cross_process_instant::CrossProcessInstant;
@@ -31,12 +30,8 @@ use servo_url::origin::MutableOrigin;
 use style::Atom;
 use style::attr::{AttrValue, LengthOrPercentageOrAuto, parse_unsigned_integer};
 
-use crate::dom::activation::Activatable;
 use crate::dom::bindings::cell::AtomicSafeBorrowMut;
-use crate::dom::bindings::codegen::Bindings::DOMRectBinding::DOMRect_Binding::DOMRectMethods;
-use crate::dom::bindings::codegen::Bindings::ElementBinding::Element_Binding::ElementMethods;
 use crate::dom::bindings::codegen::Bindings::HTMLImageElementBinding::HTMLImageElementMethods;
-use crate::dom::bindings::codegen::Bindings::MouseEventBinding::MouseEventMethods;
 use crate::dom::bindings::codegen::Bindings::NodeBinding::Node_Binding::NodeMethods;
 use crate::dom::bindings::codegen::Bindings::ShadowRootBinding::ShadowRootMethods;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
@@ -54,16 +49,13 @@ use crate::dom::element::{
     cors_setting_for_element, referrer_policy_for_element, reflect_cross_origin_attribute,
     reflect_referrer_policy_attribute, set_cross_origin_attribute,
 };
-use crate::dom::event::Event;
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
-use crate::dom::html::htmlareaelement::HTMLAreaElement;
 use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::html::htmlformelement::{FormControl, HTMLFormElement};
 use crate::dom::html::htmlmapelement::HTMLMapElement;
 use crate::dom::html::htmlpictureelement::HTMLPictureElement;
 use crate::dom::iterators::ShadowIncluding;
-use crate::dom::mouseevent::MouseEvent;
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{BindContext, MoveContext, Node, NodeDamage, NodeTraits, UnbindContext};
 use crate::dom::performance::performanceresourcetiming::InitiatorType;
@@ -294,7 +286,6 @@ impl ResourceTimingListener for ImageContext {
     }
 }
 
-#[expect(non_snake_case)]
 impl HTMLImageElement {
     /// Update the current image with a valid URL.
     fn fetch_image(&self, cx: &mut JSContext, img_url: &ServoUrl) {
@@ -1337,32 +1328,59 @@ impl HTMLImageElement {
         image_element
     }
 
-    pub(crate) fn areas(&self) -> Option<Vec<DomRoot<HTMLAreaElement>>> {
-        let elem = self.upcast::<Element>();
-        let value = elem.get_attribute_string_value(&local_name!("usemap"))?;
-
-        if value.is_empty() || !value.is_char_boundary(1) {
+    /// <https://html.spec.whatwg.org/multipage/#image-map-processing-model>
+    /// Resolve the first matching map in tree order, including matches by
+    /// either name or id. A document already indexes both attributes.
+    fn image_map(&self, cx: &mut JSContext) -> Option<DomRoot<HTMLMapElement>> {
+        let value = self.upcast::<Element>().get_attribute_string_value(&local_name!("usemap"))?;
+        // Hash-name references ignore everything before the first '#'.
+        // This is always an exact match in this tree, never a URL fetch.
+        let (_, reference) = value.split_once('#')?;
+        if reference.is_empty() {
             return None;
         }
-
-        let (first, last) = value.split_at(1);
-
-        if first != "#" || last.is_empty() {
-            return None;
+        let key = Atom::from(reference);
+        if let Some(root) = self.upcast::<Node>().containing_shadow_root() {
+            return root.upcast::<Node>()
+                .traverse_preorder(ShadowIncluding::No)
+                .filter_map(DomRoot::downcast::<HTMLMapElement>)
+                .find(|map| {
+                    let element = map.upcast::<Element>();
+                    element.get_id().as_ref() == Some(&key) || element.get_name().as_ref() == Some(&key)
+                });
         }
 
-        let useMapElements = self
-            .owner_document()
-            .upcast::<Node>()
-            .traverse_preorder(ShadowIncluding::No)
-            .filter_map(DomRoot::downcast::<HTMLMapElement>)
-            .find(|n| {
-                n.upcast::<Element>()
-                    .get_name()
-                    .is_some_and(|n| *n == *last)
-            });
+        let document = self.owner_document();
+        let first_map = |elements: &[Dom<Element>]| {
+            elements.iter().find(|element| element.is::<HTMLMapElement>())
+                .and_then(|element| DomRoot::downcast::<HTMLMapElement>(element.as_rooted()))
+        };
+        let by_id = first_map(&document.get_elements_with_id(cx, &key));
+        let by_name = first_map(&document.get_elements_with_name(cx, &key));
+        match (by_id, by_name) {
+            (Some(id), Some(name)) if name.upcast::<Node>().is_before(cx.no_gc(), id.upcast()) => Some(name),
+            (id, name) => id.or(name),
+        }
+    }
 
-        useMapElements.map(|mapElem| mapElem.get_area_elements())
+    /// Use the hit test's inverse-transformed point instead of subtracting
+    /// the viewport bounding box after dispatch. Mouse, pointer and script
+    /// queries then agree on the target, and cancellation applies to the
+    /// area's own link activation.
+    pub(crate) fn map_hit_target(
+        cx: &mut JSContext,
+        node: DomRoot<Node>,
+        point: euclid::Point2D<f32, style_traits::CSSPixel>,
+    ) -> DomRoot<Node> {
+        let Some(image) = node.downcast::<Self>() else {
+            return node;
+        };
+        let Some(map) = image.image_map(cx) else {
+            return node;
+        };
+        let zoom = node.owner_window().layout().query_current_css_zoom(node.to_trusted_node_address());
+        let local = Point2D::new(point.x / zoom, point.y / zoom);
+        map.area_at(local).map(DomRoot::upcast::<Node>).unwrap_or(node)
     }
 
     pub(crate) fn same_origin(&self, origin: &MutableOrigin) -> bool {
@@ -1977,44 +1995,6 @@ impl VirtualMethods for HTMLImageElement {
                 .super_type()
                 .unwrap()
                 .parse_plain_attribute(name, value),
-        }
-    }
-
-    fn handle_event(&self, cx: &mut JSContext, event: &Event) {
-        if event.type_() != atom!("click") {
-            return;
-        }
-
-        let Some(area_elements) = self.areas() else {
-            return;
-        };
-
-        // Fetch click coordinates
-        let Some(mouse_event) = event.downcast::<MouseEvent>() else {
-            return;
-        };
-
-        let click_location = Point2D::new(
-            mouse_event.ClientX().to_f32().unwrap(),
-            mouse_event.ClientY().to_f32().unwrap(),
-        );
-        let bounding_rectangle = self.upcast::<Element>().GetBoundingClientRect(cx);
-        let image_extents =
-            Point2D::new(bounding_rectangle.X() as f32, bounding_rectangle.Y() as f32);
-
-        // Walk HTMLAreaElements
-        for area_element in area_elements {
-            if !area_element.is_instance_activatable() {
-                continue;
-            }
-            let activatable_area = match area_element.get_shape_from_coords() {
-                Some(shape) => shape.absolute_coords(image_extents),
-                None => return,
-            };
-            if activatable_area.hit_test(&click_location) {
-                area_element.activation_behavior(cx, event, self.upcast());
-                return;
-            }
         }
     }
 

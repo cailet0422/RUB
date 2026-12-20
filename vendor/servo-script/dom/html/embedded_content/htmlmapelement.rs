@@ -54,11 +54,16 @@ impl HTMLMapElement {
         )
     }
 
-    pub(crate) fn get_area_elements(&self) -> Vec<DomRoot<HTMLAreaElement>> {
+    pub(crate) fn area_at(
+        &self,
+        point: euclid::default::Point2D<f32>,
+    ) -> Option<DomRoot<HTMLAreaElement>> {
+        // First match wins, including areas without a link. Malformed
+        // shapes do not prevent a later area from matching.
         self.upcast::<Node>()
             .traverse_preorder(ShadowIncluding::No)
             .filter_map(DomRoot::downcast::<HTMLAreaElement>)
-            .collect()
+            .find(|area| area.get_shape_from_coords().is_some_and(|shape| shape.hit_test(&point)))
     }
 }
 

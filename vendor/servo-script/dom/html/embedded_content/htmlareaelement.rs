@@ -5,7 +5,6 @@
 use std::cell::Cell;
 use std::default::Default;
 use std::rc::Rc;
-use std::{f32, str};
 
 use cssparser::match_ignore_ascii_case;
 use dom_struct::dom_struct;
@@ -37,6 +36,7 @@ use crate::dom::node::virtualmethods::VirtualMethods;
 
 #[derive(Debug, PartialEq)]
 pub enum Area {
+    Default,
     Circle {
         left: f32,
         top: f32,
@@ -63,135 +63,70 @@ pub enum Shape {
 // https://html.spec.whatwg.org/multipage/#image-map-processing-model
 impl Area {
     pub fn parse(coord: &str, target: Shape) -> Option<Area> {
-        let points_count = match target {
-            Shape::Circle => 3,
-            Shape::Rectangle => 4,
-            Shape::Polygon => 0,
-        };
-
-        let size = coord.len();
-        let num = coord.as_bytes();
-        let mut index = 0;
-
-        // Step 4: Walk till char is not a delimiter
-        while index < size {
-            let val = num[index];
-            match val {
-                b',' | b';' | b' ' | b'\t' | b'\n' | 0x0C | b'\r' => {},
-                _ => break,
-            }
-
-            index += 1;
-        }
-
-        // This vector will hold all parsed coordinates
-        let mut number_list = Vec::new();
-        let mut array = Vec::new();
-
-        // Step 5: walk till end of string
-        while index < size {
-            // Step 5.1: walk till we hit a valid char i.e., 0 to 9, dot or dash, e, E
-            while index < size {
-                let val = num[index];
-                match val {
-                    b'0'..=b'9' | b'.' | b'-' | b'E' | b'e' => break,
-                    _ => {},
+        // A field can contain ignored suffixes such as CSS units. Parse
+        // the leading decimal and its optional exponent once, without
+        // copying each token or repeatedly retrying shorter prefixes.
+        let mut numbers = coord
+            .split(|c| matches!(c, ',' | ';' | ' ' | '\t' | '\n' | '\x0c' | '\r'))
+            .filter_map(|field| {
+                let start = field.find(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | 'e' | 'E'))?;
+                let field = &field[start..];
+                let bytes = field.as_bytes();
+                let mut end = usize::from(bytes.first() == Some(&b'-'));
+                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+                    end += 1;
                 }
-
-                index += 1;
-            }
-
-            // Step 5.2: collect valid symbols till we hit another delimiter
-            while index < size {
-                let val = num[index];
-
-                match val {
-                    b',' | b';' | b' ' | b'\t' | b'\n' | 0x0C | b'\r' => break,
-                    _ => array.push(val),
+                if bytes.get(end) == Some(&b'.') {
+                    end += 1;
+                    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+                        end += 1;
+                    }
                 }
-
-                index += 1;
-            }
-
-            // The input does not consist any valid characters
-            if array.is_empty() {
-                break;
-            }
-
-            // Convert String to float
-            match str::from_utf8(&array)
-                .ok()
-                .and_then(|s| s.parse::<f32>().ok())
-            {
-                Some(v) => number_list.push(v),
-                None => number_list.push(0.0),
-            };
-
-            array.clear();
-
-            // For rectangle and circle, stop parsing once we have three
-            // and four coordinates respectively
-            if points_count > 0 && number_list.len() == points_count {
-                break;
-            }
-        }
-
-        let final_size = number_list.len();
-
+                if matches!(bytes.get(end), Some(b'e' | b'E')) {
+                    let mut pos = end + 1;
+                    if matches!(bytes.get(pos), Some(b'+' | b'-')) {
+                        pos += 1;
+                    }
+                    let digits = pos;
+                    while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
+                        pos += 1;
+                    }
+                    if pos > digits {
+                        end = pos;
+                    }
+                }
+                Some(field[..end].parse::<f32>().ok().filter(|n| n.is_finite()).unwrap_or(0.0))
+            });
         match target {
             Shape::Circle => {
-                if final_size == 3 {
-                    if number_list[2] <= 0.0 {
-                        None
-                    } else {
-                        Some(Area::Circle {
-                            left: number_list[0],
-                            top: number_list[1],
-                            radius: number_list[2],
-                        })
-                    }
-                } else {
-                    None
-                }
+                let left = numbers.next()?;
+                let top = numbers.next()?;
+                let radius = numbers.next()?;
+                (radius > 0.0).then_some(Area::Circle { left, top, radius })
             },
-
             Shape::Rectangle => {
-                if final_size == 4 {
-                    if number_list[0] > number_list[2] {
-                        number_list.swap(0, 2);
-                    }
-
-                    if number_list[1] > number_list[3] {
-                        number_list.swap(1, 3);
-                    }
-
-                    Some(Area::Rectangle {
-                        top_left: (number_list[0], number_list[1]),
-                        bottom_right: (number_list[2], number_list[3]),
-                    })
-                } else {
-                    None
-                }
+                let x1 = numbers.next()?;
+                let y1 = numbers.next()?;
+                let x2 = numbers.next()?;
+                let y2 = numbers.next()?;
+                Some(Area::Rectangle {
+                    top_left: (x1.min(x2), y1.min(y2)),
+                    bottom_right: (x1.max(x2), y1.max(y2)),
+                })
             },
-
             Shape::Polygon => {
-                if final_size >= 6 {
-                    if final_size % 2 != 0 {
-                        // Drop last element if there are odd number of coordinates
-                        number_list.remove(final_size - 1);
-                    }
-                    Some(Area::Polygon {
-                        points: number_list,
-                    })
-                } else {
-                    None
+                let mut points: Vec<_> = numbers.collect();
+                if points.len() % 2 != 0 {
+                    points.pop();
                 }
+                (points.len() >= 6).then_some(Area::Polygon { points })
             },
         }
     }
 
     pub fn hit_test(&self, p: &Point2D<f32>) -> bool {
         match *self {
+            Area::Default => true,
             Area::Circle { left, top, radius } => {
                 (p.x - left) * (p.x - left) + (p.y - top) * (p.y - top) - radius * radius <= 0.0
             },
@@ -227,36 +162,6 @@ impl Area {
                     }
                 }
                 inside
-            },
-        }
-    }
-
-    pub(crate) fn absolute_coords(&self, p: Point2D<f32>) -> Area {
-        match *self {
-            Area::Rectangle {
-                top_left,
-                bottom_right,
-            } => Area::Rectangle {
-                top_left: (top_left.0 + p.x, top_left.1 + p.y),
-                bottom_right: (bottom_right.0 + p.x, bottom_right.1 + p.y),
-            },
-            Area::Circle { left, top, radius } => Area::Circle {
-                left: (left + p.x),
-                top: (top + p.y),
-                radius,
-            },
-            Area::Polygon { ref points } => {
-                //                let new_points = Vec::new();
-                let iter = points
-                    .iter()
-                    .enumerate()
-                    .map(|(index, point)| match index % 2 {
-                        0 => point + p.x,
-                        _ => point + p.y,
-                    });
-                Area::Polygon {
-                    points: iter.collect::<Vec<_>>(),
-                }
             },
         }
     }
@@ -303,22 +208,17 @@ impl HTMLAreaElement {
 
     pub(crate) fn get_shape_from_coords(&self) -> Option<Area> {
         let elem = self.upcast::<Element>();
-        let shape = elem.get_string_attribute(&"shape".into());
+        let shape = elem.get_string_attribute(&local_name!("shape"));
         let shp: Shape = match_ignore_ascii_case! { &*shape.str(),
-           "circle" => Shape::Circle,
-           "circ" => Shape::Circle,
-           "rectangle" => Shape::Rectangle,
-           "rect" => Shape::Rectangle,
-           "polygon" => Shape::Rectangle,
-           "poly" => Shape::Polygon,
-           _ => return None,
+            "default" => return Some(Area::Default),
+            "circle" => Shape::Circle,
+            "circ" => Shape::Circle,
+            "polygon" => Shape::Polygon,
+            "poly" => Shape::Polygon,
+            _ => Shape::Rectangle,
         };
-        if elem.has_attribute(&"coords".into()) {
-            let attribute = elem.get_string_attribute(&"coords".into());
-            Area::parse(&attribute.str(), shp)
-        } else {
-            None
-        }
+        let attribute = elem.get_attribute_string_value(&local_name!("coords"))?;
+        Area::parse(&attribute, shp)
     }
 }
 
@@ -379,6 +279,14 @@ impl VirtualMethods for HTMLAreaElement {
 }
 
 impl HTMLAreaElementMethods<crate::DomTypeHolder> for HTMLAreaElement {
+    // <https://html.spec.whatwg.org/multipage/#the-area-element>
+    make_getter!(Alt, "alt");
+    make_setter!(SetAlt, "alt");
+    make_getter!(Coords, "coords");
+    make_setter!(SetCoords, "coords");
+    make_getter!(Shape, "shape");
+    make_setter!(SetShape, "shape");
+
     // https://html.spec.whatwg.org/multipage/#attr-hyperlink-target
     make_getter!(Target, "target");
 

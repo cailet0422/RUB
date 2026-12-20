@@ -3741,7 +3741,11 @@ impl Window {
             unsafe { from_untrusted_node_address(address) }
         };
         Some(HitTestResult {
-            node: from_opaque_node(item.node),
+            node: crate::dom::html::htmlimageelement::HTMLImageElement::map_hit_target(
+                cx,
+                from_opaque_node(item.node),
+                item.point_in_target,
+            ),
             dom_position_for_selection: result.dom_position_for_selection.map(|(node, offset)| {
                 RootedSelectionBoundary::new_with_utf32_offset(from_opaque_node(node), offset)
             }),

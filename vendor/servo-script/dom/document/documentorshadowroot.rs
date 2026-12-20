@@ -199,6 +199,13 @@ impl DocumentOrShadowRoot {
         let address = UntrustedNodeAddress(result.node.0 as *const c_void);
         let node = unsafe { node::from_untrusted_node_address(address) };
 
+        // The single hit resolves image-map areas. The plural query below
+        // reports the painted image box, since an area has no CSS box.
+        let node = crate::dom::html::htmlimageelement::HTMLImageElement::map_hit_target(
+            cx,
+            node,
+            result.point_in_target,
+        );
         self.retarget_hit_test_result(this, &node)
     }
 

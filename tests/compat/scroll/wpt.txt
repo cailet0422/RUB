@@ -227,3 +227,11 @@ css/cssom/caretRangeFromPoint-textarea-transform.tentative.html
 css/cssom/caretRangeFromPoint.tentative.html
 shadow-dom/Document-caretPositionFromPoint-input-type-change.tentative.html
 shadow-dom/Document-caretPositionFromPoint.tentative.html
+html/semantics/embedded-content/image-maps/image-map-processing-model/hash-name-reference.html
+html/semantics/embedded-content/the-area-element/area-coords.html
+html/semantics/embedded-content/the-area-element/area-offsets.html
+html/semantics/embedded-content/the-area-element/area-processing.html
+html/semantics/embedded-content/the-area-element/area-shape.html
+html/semantics/embedded-content/the-img-element/usemap-casing.html
+html/semantics/embedded-content/the-object-element/usemap-casing.html
+dom/nodes/moveBefore/moveBefore-image-map.html

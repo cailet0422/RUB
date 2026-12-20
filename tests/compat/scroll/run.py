@@ -71,8 +71,9 @@ def inspect(browser, messages, args):
         return data
     if path != "/ready":
         raise RuntimeError(data)
-    x, y = wait_until(marker, "the fragment link" if args.history else "the wheel scroller")
-    if args.history:
+    target = "the image map" if args.maps else "the fragment link" if args.history else "the wheel scroller"
+    x, y = wait_until(marker, target)
+    if args.maps or args.history:
         pointer(browser, x + 20, y + 20)
         path, data = messages.get(timeout=45)
         if path != "/results" or not isinstance(data, list) or not data:
@@ -126,6 +127,7 @@ def main():
     modes.add_argument("--range", action="store_true", help="check DOM range geometry and caret positions")
     modes.add_argument("--hits", action="store_true", help="check point queries and table hit testing")
     modes.add_argument("--caret", action="store_true", help="check document caret queries and shadow boundaries")
+    modes.add_argument("--maps", action="store_true", help="check image map queries and trusted mouse targets")
     modes.add_argument("--anchor", action="store_true", help="check scroll anchoring and its suppression")
     modes.add_argument("--geometry", action="store_true", help="check offset parents and CSSOM geometry")
     modes.add_argument("--measure", action="store_true", help="time anchoring and inline offset queries")
@@ -135,7 +137,7 @@ def main():
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"
-        server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain", "history")
+        server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain", "history", "maps")
                             if getattr(args, name)), "index.html")
         server.messages = queue.Queue()
         worker = threading.Thread(target=server.serve_forever, daemon=True)

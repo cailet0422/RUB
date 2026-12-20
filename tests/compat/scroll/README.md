@@ -141,6 +141,18 @@ python3 tests/compat/scroll/run.py target/debug/rub --caret --json /tmp/rub-care
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --caret --json /tmp/chromium-caret.json
 ```
 
+## Image maps
+
+`--maps` checks the hit area returned by `elementFromPoint`, the image
+box returned by `elementsFromPoint`, and the target of real mouse presses,
+releases and clicks. It covers shape aliases, malformed coordinates,
+overlapping areas, transforms and changes to the map's name and tree order.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --maps --json /tmp/rub-maps.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --maps --json /tmp/chromium-maps.json
+```
+
 ## Same-document history
 
 `--history` checks the initial fragment position at load and whether a
@@ -185,6 +197,6 @@ The second command covers five overscroll parsing and logical-axis pages,
 32 pages for smooth scrolling, snap changes and scroll completion,
 57 scroll anchoring pages, 17 CSSOM View offset geometry pages,
 42 history and navigation pages, 35 range and rectangle pages,
-30 more point query pages and 11 caret pages.
+30 more point query pages, 11 caret pages and 8 image map pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.
