@@ -168,8 +168,8 @@ pub(super) fn resolve_length(element: &Element, key: &str, value: Length) -> Opt
         None => absolute_length(read_length(root, "height")??),
     };
     let reference = match key {
-        "y" | "y1" | "y2" | "cy" | "ry" | "height" => height()?,
-        "r" => width()?.hypot(height()?) / std::f64::consts::SQRT_2,
+        "y" | "y1" | "y2" | "cy" | "ry" | "fy" | "height" => height()?,
+        "r" | "fr" => width()?.hypot(height()?) / std::f64::consts::SQRT_2,
         _ => width()?,
     };
     let units = value.number / 100.0 * reference;

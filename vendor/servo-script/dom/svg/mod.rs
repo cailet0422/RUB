@@ -11,6 +11,7 @@ pub(crate) mod svganimatedlength {
 }
 pub(crate) use self::svglength::{SVGAnimatedLength, SVGLength};
 pub(crate) mod svgaelement;
+pub(crate) mod svganimatedenumeration;
 pub(crate) mod svganimatednumber;
 pub(crate) mod svganimatedstring;
 mod svgfilters;
@@ -39,4 +40,5 @@ pub(crate) mod svgtextcontentelement;
 pub(crate) mod svgtextelement;
 pub(crate) mod svgtextpositioningelement;
 pub(crate) mod svgtspanelement;
+pub(crate) mod svgunittypes;
 pub(crate) mod svguseelement;

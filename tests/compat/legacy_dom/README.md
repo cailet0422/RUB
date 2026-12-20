@@ -52,6 +52,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/window-named.txt \
   --json /tmp/legacy-window-named.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/svg-paint.txt \
+  --json /tmp/legacy-svg-paint.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -88,6 +91,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `order.html` | 연결되지 않은 노드와 속성의 문서 순서, 형제 노드 이동과 XPath 조회. 시간 측정값은 합격 기준에 포함하지 않습니다. |
 | `window-named.html` | HTML의 이름 속성, SVG와 MathML 등 여러 네임스페이스의 아이디, 삽입과 삭제에 따른 실시간 목록 갱신 |
 | `math-size.html` | 자체 제작한 두 글꼴에서 OpenType MATH 표의 첨자 축소 비율과 기본 비율, 실제 글자 폭 및 CSS 우선순위 |
+| `svg-paint.html` | SVG 선형 및 방사형 그라데이션, 패턴의 길이·단위·반복 속성, 애니메이션 값의 읽기 전용 동작 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -119,10 +123,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `window-named-wpt.txt`는 [Window의 이름 접근](https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object)에서 여러 요소의 일치와 이름 변경을 확인합니다.
 
+`svg-paint-wpt.txt`는 [SVG 페인트 서버](https://svgwg.org/svg2-draft/pservers.html)와 길이 속성의 초깃값을 확인합니다. 애니메이션이 없는 상태에서 DOM 속성이 기본값을 반영하는지 검사합니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

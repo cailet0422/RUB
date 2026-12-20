@@ -1,0 +1,125 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Live SVG paint server properties</title>
+<svg viewBox="0 0 240 80" width="480" height="160">
+  <defs>
+    <linearGradient id="linear"/>
+    <radialGradient id="radial"/>
+    <pattern id="tiles"/>
+  </defs>
+</svg>
+<script>
+"use strict";
+const rows = [];
+const linear = document.getElementById("linear");
+const radial = document.getElementById("radial");
+const tiles = document.getElementById("tiles");
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+function near(actual, expected) {
+  if (Math.abs(actual - expected) > .001 || !Number.isFinite(actual)) {
+    throw new Error("expected " + expected + ", got " + actual);
+  }
+}
+function throws(name, fn) {
+  try {
+    fn();
+  } catch (err) {
+    equal(err.name, name);
+    return;
+  }
+  throw new Error("expected " + name);
+}
+check("Linear stops initially span the width without materializing attributes", () => {
+  equal(linear.x1.baseVal.valueAsString, "0%");
+  equal(linear.x2.baseVal.valueAsString, "100%");
+  equal(linear.y1.baseVal.valueAsString, "0%");
+  equal(linear.y2.baseVal.valueAsString, "0%");
+  equal(linear.hasAttribute("x2"), false);
+  near(linear.x2.baseVal.value, 240);
+});
+check("A detached reference to an animated length stays live and read-only", () => {
+  const ref = linear.x2.animVal;
+  equal(linear.x2, linear.x2);
+  equal(linear.x2.animVal, ref);
+  linear.setAttribute("x2", "25%");
+  near(ref.value, 60);
+  linear.x2.baseVal.valueInSpecifiedUnits = 75;
+  equal(linear.getAttribute("x2"), "75%");
+  near(ref.value, 180);
+  throws("NoModificationAllowedError", () => { ref.value = 1; });
+  linear.removeAttribute("x2");
+  near(ref.value, 240);
+});
+check("Radial offsets and radii use vertical and diagonal reference lengths", () => {
+  for (const key of ["cx", "cy", "r", "fx", "fy"]) {
+    equal(radial[key].baseVal.valueAsString, "50%");
+  }
+  equal(radial.fr.baseVal.valueAsString, "0%");
+  radial.setAttribute("fy", "75%");
+  radial.setAttribute("fr", "25%");
+  near(radial.fy.baseVal.value, 60);
+  near(radial.fr.baseVal.value, Math.hypot(240, 80) / Math.SQRT2 / 4);
+  radial.setAttribute("cx", "25%");
+  equal(radial.fx.baseVal.valueAsString, "50%");
+});
+for (const [owner, name, initial] of [
+  [linear, "gradientUnits", 2],
+  [radial, "gradientUnits", 2],
+  [tiles, "patternUnits", 2],
+  [tiles, "patternContentUnits", 1],
+]) {
+  check(owner.localName + " " + name + " follows attributes in both directions", () => {
+    const prop = owner[name];
+    equal(prop instanceof SVGAnimatedEnumeration, true);
+    equal(owner[name], prop);
+    equal(prop.baseVal, initial);
+    equal(prop.animVal, initial);
+    prop.baseVal = SVGUnitTypes.SVG_UNIT_TYPE_USERSPACEONUSE;
+    equal(owner.getAttribute(name), "userSpaceOnUse");
+    equal(prop.animVal, 1);
+    owner.setAttribute(name, "objectBoundingBox");
+    equal(prop.baseVal, SVGUnitTypes.SVG_UNIT_TYPE_OBJECTBOUNDINGBOX);
+    owner.setAttribute(name, "UserSpaceOnUse");
+    equal(prop.baseVal, initial);
+    throws("TypeError", () => { prop.baseVal = 3; });
+    equal(owner.getAttribute(name), "UserSpaceOnUse");
+    owner.removeAttribute(name);
+    equal(prop.baseVal, initial);
+  });
+}
+check("Spread method keywords and invalid values do not leak across gradients", () => {
+  const prop = radial.spreadMethod;
+  equal(prop.baseVal, SVGGradientElement.SVG_SPREADMETHOD_PAD);
+  prop.baseVal = SVGGradientElement.SVG_SPREADMETHOD_REFLECT;
+  equal(radial.getAttribute("spreadMethod"), "reflect");
+  radial.setAttribute("spreadMethod", "repeat");
+  equal(prop.animVal, SVGGradientElement.SVG_SPREADMETHOD_REPEAT);
+  throws("TypeError", () => { prop.baseVal = 0; });
+  throws("TypeError", () => { prop.animVal = 1; });
+  equal(prop.baseVal, 3);
+  equal(linear.spreadMethod.baseVal, 1);
+});
+check("Pattern lengths track direct mutations and removals", () => {
+  for (const key of ["x", "y", "width", "height"]) {
+    const ref = tiles[key].baseVal;
+    equal(ref.value, 0);
+    ref.valueAsString = "12px";
+    equal(tiles.getAttribute(key), "12px");
+    tiles.setAttribute(key, "25%");
+    near(ref.value, key === "x" || key === "width" ? 60 : 20);
+    tiles.removeAttribute(key);
+    equal(ref.value, 0);
+  }
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

@@ -1,0 +1,4 @@
+svg/types/scripted/SVGAnimatedEnumeration-SVGGradientElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGPatternElement.html
+svg/types/scripted/SVGAnimatedLength-initial-values.html
+svg/types/scripted/SVGAnimatedLength.html

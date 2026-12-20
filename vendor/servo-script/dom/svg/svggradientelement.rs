@@ -11,6 +11,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::document::Document;
 use crate::dom::node::virtualmethods::VirtualMethods;
+use crate::dom::svg::svganimatedenumeration::{Enumeration, SVGAnimatedEnumeration};
 use crate::dom::svg::svganimatedstring::SVGAnimatedString;
 use crate::dom::svg::svgelement::SVGElement;
 
@@ -18,6 +19,8 @@ use crate::dom::svg::svgelement::SVGElement;
 pub(crate) struct SVGGradientElement {
     svgelement: SVGElement,
     href: MutNullableDom<SVGAnimatedString>,
+    gradient_units: MutNullableDom<SVGAnimatedEnumeration>,
+    spread_method: MutNullableDom<SVGAnimatedEnumeration>,
 }
 
 impl SVGGradientElement {
@@ -41,6 +44,8 @@ impl SVGGradientElement {
         document: &Document,
     ) -> SVGGradientElement {
         SVGGradientElement {
+            gradient_units: Default::default(),
+            spread_method: Default::default(),
             href: Default::default(),
             svgelement: SVGElement::new_inherited_with_state(state, tag_name, prefix, document),
         }
@@ -57,5 +62,15 @@ impl SVGGradientElementMethods<crate::DomTypeHolder> for SVGGradientElement {
     fn Href(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedString> {
         self.href
             .or_init(|| SVGAnimatedString::href(cx, self.upcast()))
+    }
+
+    fn GradientUnits(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedEnumeration> {
+        self.gradient_units
+            .or_init(|| SVGAnimatedEnumeration::new(cx, self.upcast(), "gradientUnits", Enumeration::BoundingBoxUnits))
+    }
+
+    fn SpreadMethod(&self, cx: &mut js::context::JSContext) -> DomRoot<SVGAnimatedEnumeration> {
+        self.spread_method
+            .or_init(|| SVGAnimatedEnumeration::new(cx, self.upcast(), "spreadMethod", Enumeration::SpreadMethod))
     }
 }

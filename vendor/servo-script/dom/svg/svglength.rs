@@ -126,16 +126,18 @@ impl SVGLength {
         let Some(owner) = self.owner.as_ref() else {
             return self.detached.get();
         };
-        let initial = if &**owner.local_name() == "svg" && matches!(&*self.name, "width" | "height")
-        {
-            Length::new(100., LengthUnit::Percent)
-        } else {
-            Length::zero()
-        };
         read_length(owner, &self.name)
             .flatten()
             .filter(|v| (v.number as f32).is_finite())
-            .unwrap_or(initial)
+            .unwrap_or_else(|| {
+                let percent = |number| Length::new(number, LengthUnit::Percent);
+                match (&**owner.local_name(), &*self.name) {
+                    ("svg", "width" | "height") | ("linearGradient", "x2") => percent(100.),
+                    ("linearGradient", "x1" | "y1" | "y2") | ("radialGradient", "fr") => percent(0.),
+                    ("radialGradient", "cx" | "cy" | "r" | "fx" | "fy") => percent(50.),
+                    _ => Length::zero(),
+                }
+            })
     }
 
     fn resolve(&self, value: Length) -> Fallible<f64> {
