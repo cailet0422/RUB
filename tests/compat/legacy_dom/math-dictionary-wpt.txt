@@ -1,0 +1,19 @@
+mathml/presentation-markup/operators/mo-form-dynamic-002.html mathml/presentation-markup/operators/mo-form-dynamic-002-ref.html
+mathml/presentation-markup/operators/mo-form-dynamic.html mathml/presentation-markup/operators/mo-form-dynamic-ref.html
+mathml/presentation-markup/operators/mo-form-fallback.html mathml/presentation-markup/operators/mo-form-fallback-ref.html
+mathml/presentation-markup/operators/mo-form-minus-plus.html mathml/presentation-markup/operators/mo-form-minus-plus-ref.html
+mathml/presentation-markup/operators/mo-form.html mathml/presentation-markup/operators/mo-form-ref.html
+mathml/presentation-markup/operators/mo-lspace-rspace-2.html mathml/presentation-markup/operators/mo-lspace-rspace-2-ref.html
+mathml/presentation-markup/operators/mo-lspace-rspace-3.html mathml/presentation-markup/operators/mo-lspace-rspace-3-ref.html
+mathml/presentation-markup/operators/mo-lspace-rspace-4.html mathml/presentation-markup/operators/mo-lspace-rspace-4-ref.html
+mathml/presentation-markup/operators/mo-lspace-rspace-5.html
+mathml/presentation-markup/operators/mo-lspace-rspace-dynamic.html mathml/presentation-markup/operators/mo-lspace-rspace-dynamic-ref.html
+mathml/presentation-markup/operators/mo-lspace-rspace-with-positive-scriptlevel.html
+mathml/presentation-markup/operators/mo-lspace-rspace.html mathml/presentation-markup/operators/mo-lspace-rspace-ref.html
+mathml/presentation-markup/operators/mo-not-in-dictionary-lspace-rspace.html mathml/presentation-markup/operators/mo-not-in-dictionary-lspace-rspace-ref.html
+mathml/presentation-markup/operators/mo-paint-lspace-rspace.html mathml/presentation-markup/operators/mo-paint-lspace-rspace-ref.html
+mathml/presentation-markup/operators/op-dict-12.html mathml/presentation-markup/operators/op-dict-12-ref.html
+mathml/presentation-markup/operators/op-dict-2.html mathml/presentation-markup/operators/op-dict-2-ref.html
+mathml/presentation-markup/operators/op-dict-4.html mathml/presentation-markup/operators/op-dict-4-ref.html
+mathml/presentation-markup/operators/op-dict-6.html mathml/presentation-markup/operators/op-dict-6-ref.html
+mathml/presentation-markup/operators/op-dict-8.html mathml/presentation-markup/operators/op-dict-8-ref.html

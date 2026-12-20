@@ -542,6 +542,15 @@ impl<'dom> BlockContainerBuilder<'dom, '_> {
             (_, contents) => {
                 // If this inline element is an atomic, handle it and return.
                 let propagated_data = self.propagated_data;
+                let old_layout_box = old_layout_box.filter(|layout_box| {
+                    if info.style.get_box().display.inside() ==
+                        style::values::specified::box_::DisplayInside::Math &&
+                        let LayoutBox::InlineLevel(super::inline::InlineItem::Atomic(old, ..)) = layout_box
+                    {
+                        return old.borrow().can_reuse_in_math_row(&contents);
+                    }
+                    true
+                });
 
                 let construction_callback = || {
                     ArcRefCell::new(IndependentFormattingContext::construct(

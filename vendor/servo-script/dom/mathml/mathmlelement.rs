@@ -4,6 +4,8 @@
 
 use std::rc::Rc;
 
+use super::operator_dictionary::{self, Form};
+
 use app_units::Au;
 use dom_struct::dom_struct;
 use html5ever::{LocalName, Prefix, local_name, ns};
@@ -109,7 +111,7 @@ impl VirtualMethods for MathMLElement {
         if *attr.namespace() == ns!() && matches!(
             (element.local_name(), attr.local_name()),
             (&local_name!("mspace"), &local_name!("height")) |
-            (&local_name!("mo"), &local_name!("lspace") | &local_name!("rspace")) |
+            (&local_name!("mo"), &local_name!("form") | &local_name!("lspace") | &local_name!("rspace")) |
             (&local_name!("mfrac"), &local_name!("linethickness"))
         ) {
             self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
@@ -318,20 +320,39 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
     }
 
     /// <https://w3c.github.io/mathml-core/#dictionary-based-attributes>
-    /// Resolve explicit operator gaps against the core operator's font,
-    /// independently of the style of an outer embellished operator.
+    /// Resolve percentages against dictionary values. Lengths and default
+    /// spacing both use the core operator's font, even inside a larger box.
     pub(crate) fn operator_gaps(
         self,
         shared: &SharedStyleContext,
         style: &ComputedValues,
-    ) -> [Option<Au>; 2] {
+        content: &[char],
+        implicit_form: Form,
+    ) -> [Au; 2] {
         let element = self.upcast::<Element>();
+        let explicit_form = element.get_attr_val_for_layout(&ns!(), &local_name!("form"))
+            .and_then(Form::parse);
+        let em = Au::from(style.get_font().font_size.computed_size());
+        let defaults = operator_dictionary::spacing(content, explicit_form, implicit_form)
+            .map(|units| em.scale_by(f32::from(units) / 18.0));
         let leading = element.get_attr_val_for_layout(&ns!(), &local_name!("lspace"));
         let trailing = element.get_attr_val_for_layout(&ns!(), &local_name!("rspace"));
         if leading.is_none() && trailing.is_none() {
-            return [None; 2];
+            return defaults;
         }
-        self.resolve_space_lengths(shared, style, [leading, trailing])
+        self.with_length_context(shared, style, |parser, context| {
+            use style::values::specified::LengthPercentage as Specified;
+            let mut gaps = defaults;
+            for (value, gap) in [leading, trailing].into_iter().zip(&mut gaps) {
+                let Some(value) = value else { continue };
+                let Ok(length) = cssparser::Parser::new(value)
+                    .parse_entirely(|input| Specified::parse(parser, input)) else { continue };
+                if !matches!(length, Specified::Calc(_)) {
+                    *gap = length.to_computed_value(context).to_used_value(*gap);
+                }
+            }
+            gaps
+        })
     }
 
     fn resolve_space_lengths<const N: usize>(

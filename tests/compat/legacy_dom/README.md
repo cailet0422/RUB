@@ -100,6 +100,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `math-space.html` | 수식 공백의 너비와 높이, CSS 재정의 및 변화하는 기준선, 백분율 무시, 네임스페이스 |
 | `math-display.html` | 수식과 HTML의 표시 유형, 표 요소의 계산값, 가상 요소 및 수식 행의 공백과 너비 변경 |
 | `math-operator.html` | 연산자의 앞뒤 간격과 여백, 반대 방향의 행, 중첩된 그룹과 첨자, 글꼴 크기와 속성 변경 |
+| `math-dictionary.html` | 연산자 사전의 간격, 문맥에 따른 전위·중위·후위 형태, 백분율과 동적 갱신을 확인합니다. |
 | `math-row.html` | 수식의 중첩된 행과 공백 크기의 동적 변경, 일반 텍스트의 줄 높이 |
 | `math-fraction.html` | 직접 만든 OpenType MATH 글꼴로 확인하는 분수선과 분자 및 분모의 기준선, 속성과 표시 모드 변경, 잘못된 자식 수 |
 | `math-position.html` | 분수 안의 절대 위치 또는 고정 위치 요소가 분자와 분모의 개수와 배치에 영향을 주는지 확인합니다. |
@@ -131,6 +132,8 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `math-operator-wpt.txt`는 [수식 행](https://w3c.github.io/mathml-core/#layout-of-mrow)과 [연산자](https://w3c.github.io/mathml-core/#embellished-operators)의 간격과 동적 변경을 확인합니다. 명시된 `lspace`와 `rspace` 길이를 처리하며, 연산자 사전의 기본 간격과 첨자의 수직 배치는 별도입니다.
 
+`math-dictionary-wpt.txt`는 [MathML Core 연산자 사전](https://w3c.github.io/mathml-core/#operator-dictionary-table)의 형태 선택과 기본 간격을 검사합니다. 일치 비교를 지원하는 시각 검사와 스크립트 검사를 포함합니다.
+
 `math-fraction-wpt.txt`는 [분수 조판](https://w3c.github.io/mathml-core/#fractions-mfrac)의 글꼴 수치와 분수선 두께, 동적 갱신, 배치를 확인합니다. 오프라인 검사기에 없는 `TestRendered` 이벤트와 `reftest-wait.js`가 필요한 문서는 제외합니다. 텍스트의 실제 획 경계에 따른 간격과 늘어나는 연산자는 별도입니다.
 
 `font-load-wpt.txt`는 [CSS 글꼴 로딩](https://drafts.csswg.org/css-font-loading/)의 완료와 실패 이벤트, 스타일시트 변경을 확인합니다. 오류 처리 검사 두 개가 의도적으로 없는 `/fonts/does-not-exist.ttf`를 요청하므로 실행기는 이를 누락된 파일로 기록합니다.
@@ -154,7 +157,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt math-operator-wpt math-fraction-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt math-operator-wpt math-dictionary-wpt math-fraction-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

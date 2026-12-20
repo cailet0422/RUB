@@ -8,3 +8,4 @@ math-operator.html
 math-row.html
 math-fraction.html
 math-position.html
+math-dictionary.html

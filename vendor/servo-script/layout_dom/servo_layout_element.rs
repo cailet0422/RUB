@@ -18,6 +18,7 @@ use style::attr::AttrValue;
 use style::computed_values::direction::T as Direction;
 use style::context::SharedStyleContext;
 use style::data::{ElementDataMut, ElementDataRef};
+use style::dom::NodeInfo;
 use style::properties::ComputedValues;
 use style::selector_parser::{PseudoElement, PseudoElementCascadeType};
 use style::stylist::RuleInclusion;
@@ -26,6 +27,7 @@ use style::values::computed::{LengthPercentage, Margin};
 
 use crate::dom::bindings::root::LayoutDom;
 use crate::dom::element::Element;
+use crate::dom::mathml::operator_dictionary::Form;
 use crate::dom::mathmlelement::MathMLElement;
 use crate::dom::node::{Node, NodeFlags};
 use crate::layout_dom::{
@@ -50,6 +52,38 @@ pub struct ServoLayoutElement<'dom> {
     pub(super) element: LayoutDom<'dom, Element>,
     /// The possibly nested [`PseudoElementChain`] for this element.
     pub(super) pseudo_element_chain: PseudoElementChain,
+}
+
+/// Direction and inferred form, retained when rebuilding the child box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MathOperatorContext {
+    direction: Direction,
+    form: Form,
+}
+
+/// The two eligible endpoints of a math row, computed once per traversal.
+pub struct MathRowSpacing<'dom> {
+    direction: Direction,
+    endpoints: Option<(ServoLayoutElement<'dom>, ServoLayoutElement<'dom>)>,
+}
+
+impl<'dom> MathRowSpacing<'dom> {
+    /// Infer prefix or postfix only when at least two non-space-like
+    /// children contribute to the row.
+    pub fn for_child(&self, child: ServoLayoutElement<'dom>) -> MathOperatorContext {
+        let form = match self.endpoints {
+            Some((first, _)) if child == first => Form::Prefix,
+            Some((_, last)) if child == last => Form::Postfix,
+            _ => Form::Infix,
+        };
+        MathOperatorContext { direction: self.direction, form }
+    }
+}
+
+enum MathContent<'dom> {
+    Ordinary,
+    SpaceLike,
+    Operator(ServoLayoutElement<'dom>),
 }
 
 unsafe impl Send for ServoLayoutElement<'_> {}
@@ -93,15 +127,21 @@ impl<'dom> ServoLayoutElement<'dom> {
     }
 
     /// <https://w3c.github.io/mathml-core/#layout-of-mrow>
-    pub fn math_row_adds_spacing(&self) -> bool {
+    pub fn math_row_spacing(&self, direction: Direction) -> Option<MathRowSpacing<'dom>> {
         let name: &str = self.local_name().as_ref();
         match name {
-            "math" | "msqrt" | "mtd" => true,
+            "math" | "msqrt" | "mtd" => {},
             "mfrac" | "mroot" | "mmultiscripts" | "mover" | "msub" | "msubsup" |
             "msup" | "munder" | "munderover" | "mo" | "mn" | "mi" | "mtext" |
-            "ms" | "mspace" => false,
-            _ => self.core_operator().is_none(),
+            "ms" | "mspace" => return None,
+            _ if matches!(self.math_content(), MathContent::Operator(_)) => return None,
+            _ => {},
         }
+        let mut children = self.in_flow_children().filter(|child| {
+            !matches!(child.math_content(), MathContent::SpaceLike)
+        });
+        let endpoints = children.next().zip(children.last());
+        Some(MathRowSpacing { direction, endpoints })
     }
 
     fn in_flow_children(self) -> impl Iterator<Item = Self> {
@@ -120,24 +160,27 @@ impl<'dom> ServoLayoutElement<'dom> {
     /// <https://w3c.github.io/mathml-core/#embellished-operators>
     /// A script or fraction takes its base's operator. A grouping element
     /// takes its only operator and otherwise permits only space-like children.
-    fn core_operator(&self) -> Option<Self> {
+    fn math_content(&self) -> MathContent<'dom> {
         let mut current = *self;
         // Keep lookahead local to the row. Long chains of wrappers must not
         // recurse on the native stack or make each ancestor scan the document.
         let mut stack = Vec::new();
         'descend: for _ in 0..256 {
             if !current.element.is::<MathMLElement>() {
-                return None;
+                return MathContent::Ordinary;
             }
             let name: &str = current.local_name().as_ref();
             let mut result = match name {
                 "mo" => Some(current),
                 "mtext" | "mspace" => None,
                 "mi" | "mn" | "ms" | "mtable" | "mtd" | "mtr" | "msqrt" | "mroot" |
-                "annotation" | "annotation-xml" => return None,
+                "annotation" | "annotation-xml" => return MathContent::Ordinary,
                 "mfrac" | "mmultiscripts" | "mover" | "msub" | "msubsup" |
                 "msup" | "munder" | "munderover" => {
-                    current = current.in_flow_children().next()?;
+                    let Some(child) = current.in_flow_children().next() else {
+                        return MathContent::Ordinary;
+                    };
+                    current = child;
                     stack.push(None);
                     continue;
                 },
@@ -156,7 +199,7 @@ impl<'dom> ServoLayoutElement<'dom> {
                     if let Some(core) = result &&
                         operator.replace(core).is_some()
                     {
-                        return None;
+                        return MathContent::Ordinary;
                     }
                     if let Some(next) = children.next() {
                         current = next;
@@ -165,13 +208,16 @@ impl<'dom> ServoLayoutElement<'dom> {
                     result = *operator;
                 } else if result.is_none() {
                     // A scripted or fraction box is never space-like.
-                    return None;
+                    return MathContent::Ordinary;
                 }
                 stack.pop();
             }
-            return result;
+            return match result {
+                Some(core) => MathContent::Operator(core),
+                None => MathContent::SpaceLike,
+            };
         }
-        None
+        MathContent::Ordinary
     }
 
     /// Keep operator spacing out of CSSOM. Layout alone combines the gaps
@@ -180,26 +226,47 @@ impl<'dom> ServoLayoutElement<'dom> {
         &self,
         shared: &SharedStyleContext,
         style: &Arc<ComputedValues>,
-        direction: Direction,
+        spacing: MathOperatorContext,
     ) -> Option<Arc<ComputedValues>> {
-        let core = self.core_operator()?;
+        let MathContent::Operator(core) = self.math_content() else { return None };
         let inner = core.style_data()?.element_data.borrow();
         let core_style = inner.styles.primary.as_ref()?;
+
+        // Longer and mixed content use default spacing. Read at most
+        // the first three code points, including across split text nodes.
+        let mut token = ['\0'; 2];
+        let mut len = 0;
+        'content: for node in core.as_node().dom_children() {
+            if node.is_element() {
+                len = 0;
+                break;
+            }
+            if node.is_text_node() {
+                for ch in node.text_content().chars() {
+                    if len == token.len() {
+                        len = 0;
+                        break 'content;
+                    }
+                    token[len] = ch;
+                    len += 1;
+                }
+            }
+        }
         let [leading, trailing] = core.element.downcast::<MathMLElement>()?
-            .operator_gaps(shared, core_style);
-        if leading.is_none() && trailing.is_none() {
+            .operator_gaps(shared, core_style, &token[..len], spacing.form);
+        if leading == Au(0) && trailing == Au(0) {
             return None;
         }
 
         let mut adjusted = style.clone_with_flags(style.flags, None);
         let margin = Arc::get_mut(&mut adjusted)?.mutate_margin();
-        let (left, right) = if direction == Direction::Rtl {
+        let (left, right) = if spacing.direction == Direction::Rtl {
             (trailing, leading)
         } else {
             (leading, trailing)
         };
         for (edge, gap) in [(&mut margin.margin_left, left), (&mut margin.margin_right, right)] {
-            let Some(gap) = gap else { continue };
+            if gap == Au(0) { continue; }
             let added = LengthPercentage::new_length(gap.into());
             match edge {
                 Margin::LengthPercentage(previous) => {

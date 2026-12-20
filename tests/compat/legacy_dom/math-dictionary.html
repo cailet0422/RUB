@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Spacing around MathML operators</title>
+<style>math { font-size: 90px }</style>
+<math></math>
+<script>
+"use strict";
+const rows = [];
+const root = document.querySelector("math");
+const rect = node => node.getBoundingClientRect();
+function near(name, actual, expected) {
+    rows.push([name, Math.abs(actual - expected) < 0.15 ? 0 : 1, expected + " expected, got " + actual]);
+}
+function measure(label, leading, trailing) {
+    const op = root.querySelector("mo");
+    const operand = op.closest("mrow") || op;
+    const before = operand.previousElementSibling;
+    const after = operand.nextElementSibling;
+    const start = before ? rect(before).right : rect(root).left;
+    const end = after ? rect(after).left : rect(root).right;
+    near(label + " leading", rect(operand).left - start, leading);
+    near(label + " trailing", end - rect(operand).right, trailing);
+}
+for (const [name, text, leading, trailing] of [
+    ["addition", "+", 20, 20],
+    ["product", "×", 15, 15],
+    ["relation", "=", 25, 25],
+    ["separator", ",", 0, 15],
+    ["invisible", "⁢", 0, 0],
+    ["unknown", "test", 25, 25],
+    ["prefix fallback", "√", 15, 0],
+    ["postfix fallback", "++", 0, 0],
+    ["infix override", "|", 25, 25],
+    ["double bar", "||", 25, 25],
+    ["overlay", "+\u0338", 20, 20]
+]) {
+    root.innerHTML = "<mn>1</mn><mo></mo><mn>2</mn>";
+    root.querySelector("mo").textContent = text;
+    measure(name, leading, trailing);
+}
+root.innerHTML = "<mo>+</mo><mn>1</mn>";
+const op = root.firstElementChild;
+measure("prefix inferred", 0, 0);
+op.setAttribute("form", "INFIX");
+measure("explicit infix", 20, 20);
+op.setAttribute("form", "postfix");
+measure("explicit form absent in dictionary", 25, 25);
+op.removeAttribute("form");
+measure("removed form", 0, 0);
+root.prepend(root.lastElementChild.cloneNode(true));
+measure("inserted sibling", 20, 20);
+op.setAttribute("lspace", "50%");
+op.setAttribute("rspace", "150%");
+measure("percent of entry", 10, 30);
+op.style.fontSize = "45px";
+measure("relative to core font", 5, 15);
+op.setAttribute("lspace", "-4px");
+op.setAttribute("rspace", "not-a-length");
+measure("negative length and invalid fallback", -4, 10);
+root.innerHTML = '<mspace width="12px"/><mrow><mo>+</mo></mrow><mi>x</mi>';
+measure("space-like ignored and embellished", 0, 0);
+root.innerHTML = '<mn>1</mn><mrow><mo style="font-size:45px">+</mo></mrow><mn>2</mn>';
+measure("operator font through a wrapper", 10, 10);
+root.innerHTML = "<mn>1</mn><mo>!</mo><mtext>text</mtext>";
+measure("postfix before text", 0, 0);
+root.innerHTML = "<mn>1</mn><mo>+</mo><mn>2</mn>";
+root.querySelector("mo").firstChild.data = ",";
+measure("changed text data", 0, 15);
+root.setAttribute("dir", "rtl");
+const [a, comma, b] = root.children;
+near("RTL leading", rect(a).left - rect(comma).right, 0);
+near("RTL trailing", rect(comma).left - rect(b).right, 15);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

@@ -6,9 +6,8 @@ use app_units::Au;
 use atomic_refcell::AtomicRefCell;
 use layout_api::LayoutNode;
 use malloc_size_of_derive::MallocSizeOf;
-use script::layout_dom::{ServoDangerousStyleElement, ServoLayoutNode};
+use script::layout_dom::{MathOperatorContext, ServoDangerousStyleElement, ServoLayoutNode};
 use servo_arc::Arc;
-use style::computed_values::direction::T as Direction;
 use style::context::SharedStyleContext;
 use style::logical_geometry::LogicalAxis;
 use style::properties::ComputedValues;
@@ -81,8 +80,8 @@ pub(crate) enum IndependentFormattingContextContents {
 /// independent of fraction layout so an embellished fraction gets both.
 #[derive(Debug, MallocSizeOf)]
 pub(crate) struct MathLayout {
-    #[ignore_malloc_size_of = "Inline direction enum"]
-    parent_direction: Option<Direction>,
+    #[ignore_malloc_size_of = "Inline direction and form"]
+    operator_spacing: Option<MathOperatorContext>,
     #[ignore_malloc_size_of = "Stylo value uses its own allocator measurement trait"]
     fraction_rule: Option<LengthPercentage>,
 }
@@ -102,7 +101,7 @@ impl IndependentFormattingContextContents {
         style: &Arc<ComputedValues>,
     ) -> Option<Arc<ComputedValues>> {
         let Self::MathFlow(_, math) = self else { return None };
-        node.as_element()?.style_with_operator_gaps(context, style, math.parent_direction?)
+        node.as_element()?.style_with_operator_gaps(context, style, math.operator_spacing?)
     }
 
     fn subtree_size(&self) -> usize {
@@ -154,6 +153,21 @@ impl Baselines {
 }
 
 impl IndependentFormattingContext {
+    /// An undamaged operand can acquire a new form when its siblings
+    /// change. Only reuse the atom when it still has the same context.
+    pub(crate) fn can_reuse_in_math_row(&self, contents: &Contents) -> bool {
+        let previous = match &self.contents {
+            IndependentFormattingContextContents::MathFlow(_, math) => math.operator_spacing,
+            IndependentFormattingContextContents::Flow(_) => None,
+            _ => return true,
+        };
+        let current = match contents {
+            Contents::NonReplaced(NonReplacedContents::MathOperand(spacing)) => Some(*spacing),
+            _ => None,
+        };
+        previous == current
+    }
+
     pub(crate) fn new(
         base: LayoutBoxBase,
         contents: IndependentFormattingContextContents,
@@ -175,10 +189,10 @@ impl IndependentFormattingContext {
     ) {
         let mut contents = Contents::for_element(node_and_style_info.node, layout_context);
         if let IndependentFormattingContextContents::MathFlow(_, math) = &self.contents &&
-            let Some(direction) = math.parent_direction &&
+            let Some(spacing) = math.operator_spacing &&
             matches!(&contents, Contents::NonReplaced(NonReplacedContents::OfElement))
         {
-            contents = Contents::NonReplaced(NonReplacedContents::MathOperand(direction));
+            contents = Contents::NonReplaced(NonReplacedContents::MathOperand(spacing));
         }
         let display = match Display::from(node_and_style_info.style.get_box().display) {
             Display::None | Display::Contents => {
@@ -296,8 +310,8 @@ impl IndependentFormattingContext {
                     }
                     fraction_rule = element.math_fraction_rule(shared, style);
                 }
-                let direction = match &non_replaced_contents {
-                    NonReplacedContents::MathOperand(direction) => Some(*direction),
+                let operator_spacing = match &non_replaced_contents {
+                    NonReplacedContents::MathOperand(spacing) => Some(*spacing),
                     _ => None,
                 };
                 let flow = BlockFormattingContext::construct(
@@ -308,9 +322,9 @@ impl IndependentFormattingContext {
                     is_list_item,
                     is_table_cell,
                 );
-                if direction.is_some() || fraction_rule.is_some() {
+                if operator_spacing.is_some() || fraction_rule.is_some() {
                     IndependentFormattingContextContents::MathFlow(flow, MathLayout {
-                        parent_direction: direction,
+                        operator_spacing,
                         fraction_rule,
                     })
                 } else {
