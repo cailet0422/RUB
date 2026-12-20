@@ -81,11 +81,26 @@ impl SvgFontResolver {
     ) -> Option<fontdb::ID> {
         let font_descriptor = font_to_fontdescriptor(font);
 
-        for family in font.families() {
-            let family_descriptor = FontFamilyDescriptor::new(
-                fontfamily_to_singlefontfamily(family),
-                FontSearchScope::Any,
-            );
+        // usvg only asks for per-character fallback after loading a primary
+        // face. A missing CSS family or an unsupported Fontconfig default
+        // must not suppress the entire text run, including Korean glyphs.
+        let requested = font.families().iter().map(|family| {
+            FontFamilyDescriptor::new(fontfamily_to_singlefontfamily(family), FontSearchScope::Any)
+        });
+        let generic = FontFamilyDescriptor::new(
+            SingleFontFamily::Generic(GenericFontFamily::None),
+            FontSearchScope::Local,
+        );
+        let platform = std::iter::once_with(|| fallback_font_families(Default::default()))
+            .flatten()
+            .map(|name| FontFamilyDescriptor::new(
+                SingleFontFamily::FamilyName(FamilyName {
+                    name: name.into(),
+                    syntax: FontFamilyNameSyntax::Quoted,
+                }),
+                FontSearchScope::Local,
+            ));
+        for family_descriptor in requested.chain([generic]).chain(platform) {
 
             let Some(font_template) = self
                 .context
@@ -94,7 +109,7 @@ impl SvgFontResolver {
                 .next()
             else {
                 log::debug!(
-                    "Cannot find matching font_template from font {font:?}, font-descriptor {font_descriptor:?}, family_descriptor: {family_descriptor:?} for this family {family:?}"
+                    "Cannot find matching font_template from font {font:?}, font-descriptor {font_descriptor:?}, family_descriptor: {family_descriptor:?}"
                 );
                 continue;
             };
@@ -216,7 +231,8 @@ impl FontResolver for SvgFontResolver {
         let fallback_options =
             FallbackFontSelectionOptions::new(character, None, Language::UNKNOWN);
 
-        for family in fallback_font_families(fallback_options) {
+        let descriptor = fallback_descriptor();
+        let installed = fallback_font_families(fallback_options).into_iter().flat_map(|family| {
             let family = FontFamilyDescriptor::new(
                 SingleFontFamily::FamilyName(FamilyName {
                     name: family.into(),
@@ -224,38 +240,34 @@ impl FontResolver for SvgFontResolver {
                 }),
                 FontSearchScope::Any,
             );
-            let fallback_descriptor = fallback_descriptor();
-
-            let font_templates = self
-                .context
-                .resolved_templates(&fallback_descriptor, &family);
-
-            for font_template in font_templates {
-                let Some(font_ref) = self.context.font(font_template, &fallback_descriptor) else {
-                    continue;
-                };
-                if !font_ref.has_glyph_for(character) {
-                    continue;
-                }
-
-                let Some(face) = CachedFace::load(&font_ref, database) else {
-                    continue;
-                };
-                let id = face.id;
-                if excluded.contains(&id) {
-                    continue;
-                }
-                let mut cache = self.fallback_id_cache.lock().unwrap();
-                if cache.len() >= 2048 {
-                    cache.clear();
-                }
-                let faces = cache.entry(character).or_default();
-                faces.retain(|face| face.matches(database));
-                if faces.len() < 16 {
-                    faces.push(face);
-                }
-                return Some(id);
+            self.context.resolved_templates(&descriptor, &family)
+        });
+        let bundled = std::iter::once_with(|| FontContext::bundled_hangul_template(character));
+        for font_template in installed.chain(bundled.flatten()) {
+            let Some(font_ref) = self.context.font(font_template, &descriptor) else {
+                continue;
+            };
+            if !font_ref.has_glyph_for(character) {
+                continue;
             }
+
+            let Some(face) = CachedFace::load(&font_ref, database) else {
+                continue;
+            };
+            let id = face.id;
+            if excluded.contains(&id) {
+                continue;
+            }
+            let mut cache = self.fallback_id_cache.lock().unwrap();
+            if cache.len() >= 2048 {
+                cache.clear();
+            }
+            let faces = cache.entry(character).or_default();
+            faces.retain(|face| face.matches(database));
+            if faces.len() < 16 {
+                faces.push(face);
+            }
+            return Some(id);
         }
         None
     }

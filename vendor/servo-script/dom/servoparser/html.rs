@@ -134,6 +134,7 @@ impl Tokenizer {
 fn start_element<S: Serializer>(
     element: &Element,
     serializer: &mut S,
+    image_snapshot: bool,
     paint: Option<&mut SvgPaint>,
 ) -> io::Result<()> {
     let name = QualName::new(
@@ -155,11 +156,19 @@ fn start_element<S: Serializer>(
     }
 
     // Collect all the "normal" attributes
-    attributes.extend(element.attrs().borrow().iter().map(|attr| {
+    for attr in element.attrs().borrow().iter() {
+        // xml5ever emits the default namespace for the element itself.
+        // A second xmlns invalidates the entire private SVG image. Keep
+        // source attributes intact in outerHTML and other DOM serialization.
+        if image_snapshot && element.namespace() == &ns!(svg) &&
+            attr.local_name() == &local_name!("xmlns") &&
+            (attr.namespace() == &ns!(xmlns) || attr.namespace() == &ns!())
+        {
+            continue;
+        }
         let qname = QualName::new(None, attr.namespace().clone(), attr.local_name().clone());
-        let value = attr.value().clone();
-        (qname, value)
-    }));
+        attributes.push((qname, attr.value().clone()));
+    }
 
     if let Some(paint) = paint {
         paint.open(element, &mut attributes);
@@ -336,10 +345,11 @@ fn serialize_fragment<S: Serializer>(
     serializer: &mut S,
     mut paint: Option<SvgPaint>,
 ) -> io::Result<()> {
+    let image_snapshot = iter.image_snapshot;
     for cmd in iter {
         match cmd {
             SerializationCommand::OpenElement(n) => {
-                start_element(&n, serializer, paint.as_mut())?;
+                start_element(&n, serializer, image_snapshot, paint.as_mut())?;
             },
             SerializationCommand::CloseElement(name) => {
                 if let Some(paint) = &mut paint {
