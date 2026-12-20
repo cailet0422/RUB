@@ -30,6 +30,9 @@ pub(super) enum Enumeration {
     Morphology,
     Turbulence,
     Stitch,
+    LengthAdjust,
+    PathMethod,
+    PathSpacing,
 }
 
 impl Enumeration {
@@ -67,6 +70,9 @@ impl Enumeration {
             Self::Morphology => &["erode", "dilate"],
             Self::Turbulence => &["fractalNoise", "turbulence"],
             Self::Stitch => &["stitch", "noStitch"],
+            Self::LengthAdjust => &["spacing", "spacingAndGlyphs"],
+            Self::PathMethod => &["align", "stretch"],
+            Self::PathSpacing => &["auto", "exact"],
         }
     }
 
@@ -79,8 +85,10 @@ impl Enumeration {
             | Self::ColorMatrix
             | Self::Composite
             | Self::EdgeMode
-            | Self::Morphology => 1,
-            Self::BoundingBoxUnits | Self::Turbulence | Self::Stitch => 2,
+            | Self::Morphology
+            | Self::LengthAdjust
+            | Self::PathMethod => 1,
+            Self::BoundingBoxUnits | Self::Turbulence | Self::Stitch | Self::PathSpacing => 2,
             Self::Channel => 4,
         }
     }

@@ -39,6 +39,7 @@ use crate::dom::iterators::{PrePostIteration, UnrootedFollowingFlatTreeNodesTrav
 use crate::dom::range::Range;
 use crate::dom::selection_range::{RootedSelectionBoundary, SelectionBoundary, SelectionRange};
 use crate::dom::staticrange::StaticRange;
+use crate::dom::svg::svgtextcontentelement::SVGTextContentElement;
 use crate::dom::traversal::FlatTreeForSelectionNoGcTraversal;
 use crate::dom::types::{HTMLInputElement, HTMLTextAreaElement, ShadowRoot};
 use crate::dom::{
@@ -1467,6 +1468,11 @@ impl SelectionMethods<crate::DomTypeHolder> for Selection {
             return DOMString::new();
         };
 
+        let svg_text = SVGTextContentElement::selection_text(
+            cx.no_gc(),
+            (&visible_selection.start.container, visible_selection.start.offset),
+            (&visible_selection.end.container, visible_selection.end.offset),
+        );
         let mut user_select_cache = Default::default();
         let mut string = DOMString::new();
         for node in visible_selection.traversal() {
@@ -1479,10 +1485,11 @@ impl SelectionMethods<crate::DomTypeHolder> for Selection {
             }
 
             let range = visible_selection.range_for_character_data(character_data);
-            let Some(text) = character_data.rendered_text(range) else {
-                continue;
-            };
-            string.push_str(&text);
+            if let Some(text) = character_data.rendered_text(range) {
+                string.push_str(&text);
+            } else if let Some(text) = svg_text.as_ref().and_then(|m| m.get(&node.to_opaque())) {
+                string.push_str(text);
+            }
         }
 
         string

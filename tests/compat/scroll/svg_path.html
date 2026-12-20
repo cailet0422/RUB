@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Text on inline SVG geometry and addressable selections</title>
+<style>
+  html,body { margin:0 }
+  svg {display:block}
+  text {font:20px monospace; font-variant-ligatures:none; font-kerning:none}
+</style>
+<svg width="600" height="420">
+  <defs>
+    <path id="horizontal" d="M20 50H420"/>
+    <path id="calibrated" d="M20 100H420" pathLength="200"/>
+    <path id="vertical" d="M460 20V380"/>
+    <path id="wave" d="M20 300 Q90 270 200 300 T400 300"/>
+  </defs>
+  <text><textPath id="plain" href="#horizontal" startOffset="25%">ABCD</textPath></text>
+  <text><textPath id="units" href="#calibrated" startOffset="50">ABCD</textPath></text>
+  <text><textPath id="upright" href="#vertical">ABC</textPath></text>
+  <text><textPath id="inline" path="M10 200H510" startOffset="10%">XY</textPath></text>
+  <text><textPath id="curve" href="#wave">ABCDEFGH</textPath></text>
+  <text><textPath id="same" path="M20 300 Q90 270 200 300 T400 300">ABCDEFGH</textPath></text>
+  <text id="spaced" x="20" y="400">  AB   C<tspan>  D</tspan>EF </text>
+  <text id="nested" x="40" y="360">AB<tspan>CD</tspan>EF</text>
+</svg>
+<script>
+"use strict";
+const rows=[];
+const el=id=>document.getElementById(id);
+function check(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:expected===actual});
+}
+function near(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:Number.isFinite(actual)&&Math.abs(actual-expected)<0.3});
+}
+function start(id,label,x,y){
+  const p=el(id).getStartPositionOfChar(0);
+  near(label+".x",p.x,x);
+  near(label+".y",p.y,y);
+}
+async function run() {
+  await document.fonts.ready;
+  const t=el("plain"), n=el("nested");
+  check("interface",typeof SVGTextPathElement,"function");
+  check("instance",t instanceof SVGTextPathElement,true);
+  check("content",t instanceof SVGTextContentElement,true);
+  check("same",t.startOffset===t.startOffset,true);
+  check("method",t.method.baseVal,1);
+  check("spacing",t.spacing.baseVal,2);
+  check("lengthAdjust",n.lengthAdjust.baseVal,1);
+  check("href",t.href.baseVal,"#horizontal");
+  check("count",t.getNumberOfChars(),4);
+  start("plain","percent",120,50);
+  start("units","declared",120,100);
+  start("upright","vertical",460,20);
+  start("inline","inline",60,200);
+  near("vertical.angle",el("upright").getRotationOfChar(0),90);
+  near("horizontal.angle",t.getRotationOfChar(0),0);
+  for(let i=0;i<8;i++){
+    const a=el("same").getStartPositionOfChar(i), b=el("curve").getStartPositionOfChar(i);
+    near("wave.x."+i,a.x,b.x);
+    near("wave.y."+i,a.y,b.y);
+    near("wave.angle."+i,el("same").getRotationOfChar(i),el("curve").getRotationOfChar(i));
+  }
+  check("wave.direction",el("curve").getStartPositionOfChar(3).y<300,true);
+  near("measured",t.getComputedTextLength(),n.getSubStringLength(0,4));
+  t.startOffset.baseVal.valueAsString="30";
+  start("plain","offset.mutated",50,50);
+  el("horizontal").setAttribute("d","M70 80H470");
+  start("plain","path.mutated",100,80);
+  t.href.baseVal="#vertical";
+  start("plain","href.mutated",460,50);
+  el("inline").setAttribute("path","M40 210H340");
+  start("inline","inline.mutated",70,210);
+  n.lengthAdjust.baseVal=2;
+  check("lengthAdjust.attr",n.getAttribute("lengthAdjust"),"spacingAndGlyphs");
+  n.selectSubString(1,4);
+  check("selection",getSelection().toString(),"BCDE");
+  check("dom.range",getSelection().getRangeAt(0).toString(),"BCDE");
+  n.selectSubString(2,2);
+  check("selection.span",getSelection().toString(),"CD");
+  n.selectSubString(3,0);
+  check("selection.empty",getSelection().isCollapsed,true);
+  el("spaced").selectSubString(1,5);
+  check("selection.spaces",getSelection().toString(),"B C D");
+  el("upright").selectSubString(1,2);
+  check("selection.path",getSelection().toString(),"BC");
+  n.selectSubString(3,100);
+  check("selection.clamp",getSelection().toString(),"DEF");
+  let error="none";
+  try {n.selectSubString(6,1)} catch(e) {error=e.name}
+  check("selection.bounds",error,"IndexSizeError");
+}
+run().catch(e=>check("exception",String(e),"none")).finally(()=>
+ fetch("/results",{method:"POST",body:JSON.stringify(rows)}));
+</script>

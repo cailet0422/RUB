@@ -249,7 +249,7 @@ impl DocumentOrShadowRoot {
             // cannot run script or reflow, keeping the returned addresses valid.
             let address = UntrustedNodeAddress(item.node.0 as *const c_void);
             let node = unsafe { node::from_untrusted_node_address(address) };
-            self.window.visit_svg_hits(&node, item.point_in_target, |hit| {
+            self.window.visit_svg_hits(cx.no_gc(), &node, item.point_in_target, |hit| {
                 elements.extend(self.retarget_hit_test_result(this, hit));
                 false
             });

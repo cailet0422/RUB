@@ -3,17 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::dom::bindings::codegen::Bindings::DOMPointBinding::DOMPointInit;
+use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::SVGTextContentElementBinding::SVGTextContentElementMethods;
-use crate::dom::bindings::error::{Error, Fallible};
+use crate::dom::bindings::codegen::Bindings::SelectionBinding::SelectionMethods;
+use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::num::Finite;
 use crate::dom::bindings::reflector::DomGlobal;
-use crate::dom::bindings::root::DomRoot;
+use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::dompoint::DOMPoint;
 use crate::dom::domrect::DOMRect;
 use crate::dom::element::Element;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::selection_range::RootedSelectionBoundary;
+use crate::dom::svg::svganimatedenumeration::{Enumeration, SVGAnimatedEnumeration};
 use crate::dom::svg::text_metrics::Metrics;
 use crate::dom::text::Text;
 use crate::dom::window::LayoutValue;
@@ -39,6 +42,7 @@ struct CachedMetrics {
 #[dom_struct]
 pub(crate) struct SVGTextContentElement {
     svggraphicselement: SVGGraphicsElement,
+    length_adjust: MutNullableDom<SVGAnimatedEnumeration>,
     #[no_trace]
     metrics: DomRefCell<Option<Box<CachedMetrics>>>,
 }
@@ -65,6 +69,7 @@ impl SVGTextContentElement {
     ) -> SVGTextContentElement {
         SVGTextContentElement {
             metrics: Default::default(),
+            length_adjust: Default::default(),
             svggraphicselement: SVGGraphicsElement::new_inherited_with_state(
                 state, tag_name, prefix, document,
             ),
@@ -86,7 +91,7 @@ impl SVGTextContentElement {
             .upcast::<SVGGraphicsElement>()
             .rendered_screen_transform(cx)?;
         let local = matrix.inverse() * kurbo::Point::new(x, y);
-        let metrics = self.metrics_after_layout();
+        let metrics = self.metrics_after_layout(cx.no_gc());
         let cell = metrics
             .cells
             .iter()
@@ -114,10 +119,10 @@ impl SVGTextContentElement {
         }
         node.owner_window()
             .layout_reflow(cx, layout_api::QueryMsg::StyleQuery);
-        self.metrics_after_layout()
+        self.metrics_after_layout(cx.no_gc())
     }
 
-    pub(super) fn metrics_after_layout(&self) -> Rc<Metrics> {
+    pub(super) fn metrics_after_layout(&self, no_gc: &js::context::NoGC) -> Rc<Metrics> {
         let node = self.upcast::<Node>();
         let version = node.inclusive_descendants_version();
         if let Some(cache) = self.metrics.borrow().as_ref()
@@ -125,7 +130,7 @@ impl SVGTextContentElement {
         {
             return cache.data.clone();
         }
-        let metrics = Rc::new(Metrics::new(self.upcast::<Element>()));
+        let metrics = Rc::new(Metrics::new(self.upcast::<Element>(), no_gc));
         // Keep tiny labels hot without retaining large path or paragraph data.
         let cached = (metrics.count <= 512).then(|| {
             Box::new(CachedMetrics {
@@ -139,6 +144,41 @@ impl SVGTextContentElement {
 }
 
 impl SVGTextContentElementMethods<crate::DomTypeHolder> for SVGTextContentElement {
+    fn SelectSubString(&self, cx: &mut JSContext, start: u32, count: u32) -> ErrorResult {
+        let metrics = self.text_metrics(cx);
+        let first = metrics.cell(start)?.source_start;
+        let last = if count == 0 {
+            first
+        } else {
+            let end = start.saturating_add(count).min(metrics.count as u32);
+            metrics.cell(end - 1)?.source_end
+        };
+        let node = self.upcast::<Node>();
+        let resolve = |id| {
+            node.traverse_preorder(ShadowIncluding::No)
+                .take(super::text_metrics::MAX_NODES + 1)
+                .find(|candidate| candidate.is::<Text>() && candidate.to_opaque() == id)
+                .ok_or(Error::InvalidState(None))
+        };
+        let from = resolve(first.0)?;
+        let to = resolve(last.0)?;
+        if let Some(selection) = node.owner_doc().GetSelection(cx) {
+            selection.SetBaseAndExtent(cx, &from, first.1, &to, last.1)?;
+        }
+        Ok(())
+    }
+
+    fn LengthAdjust(&self, cx: &mut JSContext) -> DomRoot<SVGAnimatedEnumeration> {
+        self.length_adjust.or_init(|| {
+            SVGAnimatedEnumeration::new(
+                cx,
+                self.upcast(),
+                "lengthAdjust",
+                Enumeration::LengthAdjust,
+            )
+        })
+    }
+
     fn GetNumberOfChars(&self, cx: &mut JSContext) -> i32 {
         self.text_metrics(cx).count as i32
     }

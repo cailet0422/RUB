@@ -6,7 +6,7 @@
 //! event dispatch, resolve the SVG graphics behind that image in reverse
 //! paint order. Never index SVG content loaded through an HTML image URL.
 use euclid::Point2D;
-use js::context::JSContext;
+use js::context::{JSContext, NoGC};
 use kurbo::{Affine, PathEl, Point, Rect, Shape};
 use layout_api::BoxAreaType;
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
@@ -99,7 +99,8 @@ impl Target {
     }
 }
 
-struct Builder {
+struct Builder<'a> {
+    no_gc: &'a NoGC,
     entries: Vec<Hit>,
     nodes: usize,
     bytes: usize,
@@ -133,7 +134,7 @@ impl Policy {
     }
 }
 
-impl Builder {
+impl Builder<'_> {
     fn children(&mut self, node: &Node, parent: Affine, depth: usize) -> Option<Rect> {
         let mut bounds: Option<Rect> = None;
         for child in node.rev_children() {
@@ -215,7 +216,7 @@ impl Builder {
             } else if tag == "text" {
                 let label =
                     element.downcast::<super::svgtextcontentelement::SVGTextContentElement>()?;
-                let metrics = label.metrics_after_layout();
+                let metrics = label.metrics_after_layout(self.no_gc);
                 self.segments = self.segments.saturating_sub(metrics.count);
                 let bounds = metrics.bounds()?;
                 if policy.fill || policy.stroke {
@@ -260,8 +261,9 @@ impl Builder {
 }
 
 impl SVGHitCache {
-    fn build(window: &Window, node: &Node) -> Self {
+    fn build(window: &Window, node: &Node, no_gc: &NoGC) -> Self {
         let mut builder = Builder {
+            no_gc,
             entries: Vec::new(),
             nodes: 2048,
             bytes: 1024 * 1024,
@@ -304,6 +306,7 @@ impl SVGHitCache {
 impl Window {
     pub(crate) fn visit_svg_hits(
         &self,
+        no_gc: &NoGC,
         root: &Node,
         point: Point2D<f32, CSSPixel>,
         mut visit: impl FnMut(&Node) -> bool,
@@ -315,7 +318,7 @@ impl Window {
             &*cache.root != root || cache.version != root.inclusive_descendants_version()
         });
         if stale {
-            let cache = SVGHitCache::build(self, root);
+            let cache = SVGHitCache::build(self, root, no_gc);
             *self.svg_hit_cache().borrow_mut() = Some(Box::new(cache));
         }
         let p = Point::new(f64::from(point.x), f64::from(point.y));
@@ -338,7 +341,7 @@ impl Window {
             return HTMLImageElement::map_hit_target(cx, node, point);
         }
         let mut target = None;
-        self.visit_svg_hits(&node, point, |element| {
+        self.visit_svg_hits(cx.no_gc(), &node, point, |element| {
             target = Some(DomRoot::from_ref(element));
             true
         });

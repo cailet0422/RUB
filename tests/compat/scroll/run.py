@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -138,6 +138,7 @@ def main():
     modes.add_argument("--svg-box", action="store_true", help="check inline SVG client rectangles and caret placement")
     modes.add_argument("--svg-bench", action="store_true", help="check chart hits and report cold and repeated hit costs")
     modes.add_argument("--svg-range", action="store_true", help="check SVG font demand and rendered text ranges")
+    modes.add_argument("--svg-path", action="store_true", help="check text on SVG paths and selection boundaries")
     modes.add_argument("--svg-text", action="store_true", help="check SVG text metrics and character geometry")
     modes.add_argument("--svg", action="store_true", help="check SVG fill and stroke containment")
     modes.add_argument("--wrapping", action="store_true", help="check emergency text wrapping and measure reflow")

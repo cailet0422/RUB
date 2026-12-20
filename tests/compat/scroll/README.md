@@ -228,6 +228,15 @@ python3 tests/compat/scroll/run.py target/debug/rub --svg-text --json /tmp/rub-s
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg-text --json /tmp/chromium-svg-text.json
 ```
 
+`--svg-path` checks SVG text positions and tangent rotations along
+horizontal, vertical and curved paths. It compares inline and referenced
+paths before and after editing the path, offset or target. The page also
+checks `lengthAdjust` reflection and selection across nested spans.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-path --json /tmp/rub-svg-path.json
+```
+
 ## Emergency line breaking
 
 `--wrapping` checks unbroken words, explicit newlines, combining marks,

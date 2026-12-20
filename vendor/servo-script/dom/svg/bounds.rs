@@ -185,9 +185,9 @@ impl BoundsQuery {
                         node.owner_window()
                             .layout_reflow(cx, layout_api::QueryMsg::StyleQuery);
                     }
-                    let metrics = text.metrics_after_layout();
+                    let metrics = text.metrics_after_layout(cx.no_gc());
                     self.segments = self.segments.checked_sub(metrics.count)?;
-                    for cell in &metrics.cells {
+                    for cell in metrics.cells.iter().filter(|cell| cell.rendered) {
                         self.include(transform.transform_rect_bbox(cell.bounds))?;
                     }
                 }

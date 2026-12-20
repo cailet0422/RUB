@@ -128,7 +128,7 @@ impl SVGTextContentElement {
             else {
                 continue;
             };
-            let metrics = text.metrics_after_layout();
+            let metrics = text.metrics_after_layout(cx.no_gc());
             let Some(next) = remaining.checked_sub(metrics.count) else {
                 break;
             };
@@ -140,7 +140,7 @@ impl SVGTextContentElement {
                 continue;
             }
             let mut current: Option<(OpaqueNode, Rect)> = None;
-            for cell in &metrics.cells {
+            for cell in metrics.cells.iter().filter(|cell| cell.rendered) {
                 let (source, from) = cell.source_start;
                 let Some(offsets) = selected.get(&source) else {
                     continue;

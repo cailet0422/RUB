@@ -18,6 +18,7 @@ use svgtypes::{LengthListParser, LengthUnit, NumberListParser};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_script::Script;
 
+use super::text_path::TextPath;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::characterdata::CharacterData;
@@ -40,6 +41,7 @@ pub(super) struct Cell {
     pub start: Point,
     pub end: Point,
     pub bounds: Rect,
+    pub rendered: bool,
     pub angle: f64,
     pub advance: f64,
 }
@@ -151,6 +153,7 @@ enum Baseline {
 }
 
 struct Owner {
+    path: Option<usize>,
     baseline: Baseline,
     space_preserve: bool,
     element: DomRoot<Element>,
@@ -159,6 +162,8 @@ struct Owner {
 }
 
 struct Builder {
+    paths: Vec<Option<TextPath>>,
+    path_segments: usize,
     letters: Vec<Letter>,
     units: usize,
     pending_space: bool,
@@ -169,9 +174,29 @@ struct Builder {
 }
 
 impl Builder {
+    fn from_text(element: &Element, root: &Element, no_gc: &js::context::NoGC) -> Self {
+        let mut builder = Builder {
+            paths: Vec::new(),
+            path_segments: 65536,
+            letters: Vec::new(),
+            owners: Vec::new(),
+            positions: Vec::new(),
+            bytes: 1024 * 1024,
+            nodes: MAX_NODES,
+            pending_space: false,
+            units: 0,
+        };
+        builder.collect(element, no_gc, false, None, root);
+        if builder.pending_space {
+            builder.letters.pop();
+        }
+        builder
+    }
+
     fn collect(
         &mut self,
         target: &Element,
+        no_gc: &js::context::NoGC,
         parent_selected: bool,
         parent: Option<usize>,
         element: &Element,
@@ -190,6 +215,19 @@ impl Builder {
         let size = f64::from(style.get_font().font_size.computed_size().px())
             / f64::from(style.effective_zoom.value());
         let owner = self.owners.len();
+        let path = if &**element.local_name() == "textPath" {
+            let id = self.paths.len();
+            self.paths.push(TextPath::new(
+                no_gc,
+                element,
+                size,
+                &mut self.bytes,
+                &mut self.path_segments,
+            ));
+            Some(id)
+        } else {
+            parent.and_then(|p| self.owners[p].path)
+        };
         self.positions
             .push(PositionList::new(element, size, first, &mut self.bytes));
         let baseline = element
@@ -216,6 +254,7 @@ impl Builder {
                     | WhiteSpaceCollapse::PreserveSpaces
             );
         self.owners.push(Owner {
+            path,
             element: DomRoot::from_ref(element),
             style,
             span: first..first,
@@ -268,7 +307,7 @@ impl Builder {
                 }
             } else if let Some(child) = child.downcast::<Element>() {
                 if matches!(&**child.local_name(), "a" | "textPath" | "tspan") {
-                    self.collect(target, selected, Some(owner), child);
+                    self.collect(target, no_gc, selected, Some(owner), child);
                 }
             }
         }
@@ -488,9 +527,22 @@ impl Builder {
         let mut first = 0;
         while first < clusters.len() {
             let mut end = first + 1;
+            let path_at = |n: usize| self.owners[self.letters[clusters[n].range.start].owner].path;
+            let path_id = path_at(first);
+            if first > 0 && path_at(first - 1) != path_id {
+                pen = if path_id.is_some() {
+                    Point::ZERO
+                } else {
+                    path_at(first - 1)
+                        .and_then(|id| self.paths[id].as_ref())
+                        .and_then(TextPath::exit)
+                        .unwrap_or(pen)
+                };
+            }
             while end < clusters.len() {
                 let next = &self.letters[clusters[end].range.start];
-                if next.position.x.is_some() || next.position.y.is_some() {
+                if next.position.x.is_some() || next.position.y.is_some() || path_at(end) != path_id
+                {
                     break;
                 }
                 end += 1;
@@ -588,7 +640,26 @@ impl Builder {
                         .abs()
                     };
                     let rotation = Affine::rotate_about(pos.angle.to_radians(), start);
-                    let bounds = rotation.transform_rect_bbox(rect);
+                    let placement = if let Some(id) = path_id {
+                        self.paths[id]
+                            .as_ref()
+                            .and_then(|path| path.placement(start.midpoint(end), axis))
+                    } else {
+                        Some((Affine::IDENTITY, 0.))
+                    };
+                    let (start, end, bounds, angle) = if let Some((matrix, delta)) = placement {
+                        let transform = matrix * rotation;
+                        (
+                            matrix * start,
+                            transform * end,
+                            transform.transform_rect_bbox(rect),
+                            angle + delta,
+                        )
+                    } else {
+                        // Addressable characters beyond a path retain their
+                        // indices, but have no rendered cell or hit area.
+                        (Point::ZERO, Point::ZERO, Rect::ZERO, 0.)
+                    };
                     let units = (letter.start - selected.start)
                         ..(last.start + last.scalar.len_utf16() - selected.start);
                     cells.push(Cell {
@@ -599,7 +670,8 @@ impl Builder {
                         ),
                         units,
                         start,
-                        end: rotation * end,
+                        end,
+                        rendered: placement.is_some(),
                         bounds,
                         angle,
                         advance: cluster.advance,
@@ -621,8 +693,78 @@ impl Builder {
     }
 }
 
+impl super::svgtextcontentelement::SVGTextContentElement {
+    /// HTML layout stores rendered text on each text node. Replaced SVG
+    /// has no such fragments. Reuse its whitespace processing and source
+    /// offsets once per selection, still respecting flat-tree traversal.
+    pub(crate) fn selection_text(
+        no_gc: &js::context::NoGC,
+        start: (&Node, u32),
+        end: (&Node, u32),
+    ) -> Option<rustc_hash::FxHashMap<OpaqueNode, String>> {
+        use super::svgelement::SVGElement;
+        use super::svgtextelement::SVGTextElement;
+        use style::computed_values::visibility::T as Visibility;
+        use style::values::computed::UserSelect;
+
+        if !start.0.is::<Text>() || !end.0.is::<Text>() || start == end {
+            return None;
+        }
+        let root = start
+            .0
+            .ancestors()
+            .take(64)
+            .take_while(|node| node.is::<SVGElement>())
+            .find(|node| node.is::<SVGTextElement>())?;
+        if !root.is_ancestor_of(end.0) {
+            return None;
+        }
+        for ancestor in root
+            .ancestors()
+            .take(64)
+            .take_while(|n| n.is::<SVGElement>())
+        {
+            let element = ancestor.downcast::<Element>()?;
+            if super::bounds::non_rendering_container(element)
+                || display_none(element, resolve_style(element)?.as_ref())
+            {
+                return None;
+            }
+        }
+        let element = root.downcast::<Element>()?;
+        let builder = Builder::from_text(element, element, no_gc);
+        let mut visible = vec![true; builder.units];
+        if !builder.paths.is_empty() {
+            let metrics = root.downcast::<Self>()?.metrics_after_layout(no_gc);
+            visible.fill(false);
+            for cell in &metrics.cells {
+                if cell.rendered {
+                    visible.get_mut(cell.units.clone())?.fill(true);
+                }
+            }
+        }
+        let mut text = rustc_hash::FxHashMap::<OpaqueNode, String>::default();
+        let first = start.0.to_opaque();
+        let last = end.0.to_opaque();
+        for letter in builder.letters {
+            let (node, offset) = letter.source;
+            let style = &builder.owners[letter.owner].style;
+            if (node == first && offset < start.1)
+                || (node == last && offset >= end.1)
+                || !visible[letter.start]
+                || style.get_inherited_box().visibility != Visibility::Visible
+                || style.get_ui().user_select == UserSelect::None
+            {
+                continue;
+            }
+            text.entry(node).or_default().push(letter.scalar);
+        }
+        Some(text)
+    }
+}
+
 impl Metrics {
-    pub(super) fn new(element: &Element) -> Self {
+    pub(super) fn new(element: &Element, no_gc: &js::context::NoGC) -> Self {
         let node = element.upcast::<Node>();
         if !node.is_connected() {
             return Metrics::default();
@@ -640,19 +782,7 @@ impl Metrics {
         let Some(root) = root.downcast::<Element>() else {
             return Metrics::default();
         };
-        let mut builder = Builder {
-            letters: Vec::new(),
-            owners: Vec::new(),
-            positions: Vec::new(),
-            bytes: 1024 * 1024,
-            nodes: MAX_NODES,
-            pending_space: false,
-            units: 0,
-        };
-        builder.collect(element, false, None, root);
-        if builder.pending_space {
-            builder.letters.pop();
-        }
+        let builder = Builder::from_text(element, root, no_gc);
         let Some(first) = builder.letters.iter().find(|letter| letter.selected) else {
             return Metrics::default();
         };
@@ -687,6 +817,7 @@ impl Metrics {
     pub(super) fn bounds(&self) -> Option<Rect> {
         self.cells
             .iter()
+            .filter(|c| c.rendered)
             .map(|c| c.bounds)
             .reduce(|a, b| a.union(b))
     }
