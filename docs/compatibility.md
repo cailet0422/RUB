@@ -42,6 +42,26 @@ The first command runs baseline regressions. The second adds shapes, scrolling, 
 
 On Windows, the portable build runs with a separate profile in a Windows Job Object. Keyboard and mouse input are allowed only on disposable GitHub Actions Windows-hosted runners. Install Pillow, psutil, and pywin32 for Python 3.12, put FFmpeg on PATH, and run `python -B tests/compat/check.py rub-beta.exe --full --out reports`. Omit X11 and Chromium-specific options. The [Windows build](../.github/workflows/windows.yml) checks the executable’s checksum from the same run and automatically runs these tests. If the captured screen is smaller than the window, the runner temporarily increases display resolution, restores it on exit, and saves results in `rub-windows-rendering`.
 
+### Korean text
+
+To check a device without developer tools, open the [offline Hangul page](device/RUB-Hangul.html) in RUB. The [device guide](device/README.md#check-korean-text) explains what the Canvas scan measures.
+
+On Windows, the display name of an installed font can change with the user locale. The English name **Malgun Gothic** and the Korean family name refer to the same installed face. On both Windows and Linux, RUB first tries the fonts specified by the page and the system. The [embedded fallback](../vendor/servo-fonts/hangul/README.md) supplies Hangul when those fonts have no matching glyph. Hanja and other scripts may require separate fonts.
+
+The [pixel test](../tests/compat/hangul.py) waits for the expected character set and text before inspecting the screen. It checks different CSS families, both Windows names, bold text, an input field, Jamo, Canvas, two SVGs and decomposed text. The Windows workflow repeats it after switching the user locale to Korean on a disposable runner.
+
+On Linux, run the short checks with your installed fonts and the [full comparison](../tests/compat/hangul_coverage.py) without Korean system fonts. The scripts use temporary profiles and isolated displays. The full comparison requires Python 3.11 or later and the test dependencies listed above.
+
+```sh
+python3 -B tests/compat/hangul.py target/release/rub --out /tmp/rub-utf8.png
+python3 -B tests/compat/hangul.py target/release/rub --encoding EUC-KR --out /tmp/rub-legacy.png
+python3 -B tests/compat/hangul_coverage.py target/release/rub --out /tmp/rub-hangul
+```
+
+The longer run compares all ten [EUC-KR labels](https://encoding.spec.whatwg.org/#names-and-labels) in HTTP headers and HTML declarations. It includes extended CP949 characters, a conflicting declaration, a UTF-8 byte order mark and a legacy `http-equiv` declaration. It compares the rendered RGB pixels with a UTF-8 reference.
+
+The same run renders U+AC00 through U+D7A3 as ordinary HTML text. Each frame pairs the engine fallback with an adjacent copy that uses the same subset as a web font. The script removes the web font between frames and checks that the built-in face stays outside `document.fonts`. It compares 29-pixel glyphs by cropping the dark pixels to their bounds to allow different baselines. The output folder contains screen captures and `coverage.json`. Use `--baseline` with the beta.1 binary to reproduce the failure in the grid. This skips the encoding checks and expects missing shapes.
+
 ### Fonts and writing modes
 
 On Linux, line layout uses fractional glyph widths for scalable fonts. Bitmap and synthetic bold fonts retain the previous calculation. When Arial, Courier New, Times New Roman, or similar fonts are missing, RUB uses metrically similar fonts from `fonts-liberation`. Font selection and antialiasing can still cause pixel differences.
