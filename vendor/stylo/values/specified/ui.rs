@@ -252,7 +252,7 @@ pub enum MozTheme {
 }
 
 fn svg_pointer_events_enabled(_: &ParserContext) -> bool {
-    crate::pref!("layout.css.svg-properties.enabled", gecko = true)
+    cfg!(feature = "servo") || crate::pref!("layout.css.svg-properties.enabled", gecko = true)
 }
 
 /// The pointer-events property
@@ -294,6 +294,8 @@ pub enum PointerEvents {
     Stroke,
     #[parse(condition = "svg_pointer_events_enabled")]
     All,
+    #[cfg(feature = "servo")]
+    BoundingBox,
 }
 
 /// Internal property to represent the inert attribute state:

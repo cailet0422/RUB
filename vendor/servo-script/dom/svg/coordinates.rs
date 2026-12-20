@@ -22,7 +22,7 @@ use crate::dom::svg::svggeometryelement::{length, resolve_length};
 use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
 use crate::dom::svg::svgsvgelement::SVGSVGElement;
 
-fn viewport(element: &Element, width: f64, height: f64) -> Option<Affine> {
+pub(super) fn viewport(element: &Element, width: f64, height: f64) -> Option<Affine> {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }

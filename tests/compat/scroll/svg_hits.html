@@ -1,0 +1,150 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inline SVG hit tests and input dispatch</title>
+<style>
+body { margin:0; min-height:100vh }
+svg#stage { display:block; position:absolute; left:60px; top:84px; transform-origin:top left }
+#stage.off .switch {pointer-events:none}
+#stage.hide .switch {visibility:hidden}
+#stage.omit #floor {display:none}
+</style>
+<svg id="stage" width="440" height="260" viewBox="0 0 220 130">
+  <defs><rect id="unused" width="220" height="130"/></defs>
+  <rect id="floor" x="5" y="5" width="190" height="110" fill="none" pointer-events="all"/>
+  <g id="group" transform="translate(12 6)">
+    <circle id="ball" class="switch" cx="40" cy="36" r="20" fill="#9c5" stroke="#468" stroke-width="6"/>
+    <rect id="tile" x="45" y="38" width="33" height="39" rx="6" fill="transparent"/>
+    <path id="ring" d="M90 10 H130 V55 H90 Z M100 20 H120 V45 H100 Z" fill-rule="evenodd"/>
+  </g>
+  <g id="lines" stroke="black" stroke-width="8" fill="none">
+    <line id="dash" x1="25" x2="180" y1="100" y2="100" stroke-dasharray="20 10"/>
+  </g>
+  <svg x="150" y="18" width="40" height="40" viewBox="0 0 20 20">
+    <polygon id="triangle" points="2,2 18,2 2,18"/>
+  </svg>
+</svg>
+<script>
+"use strict";
+const byId=id=>document.getElementById(id);
+const rows=[];
+const stage=byId("stage");
+const ball=byId("ball");
+function check(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:actual===expected});
+}
+function at(id,x,y,names) {
+  const r=stage.getBoundingClientRect();
+  const scale=(r.width-2*(parseFloat(stage.style.borderWidth)||0))/220;
+  const px=r.left+x*scale+(parseFloat(stage.style.borderWidth)||0);
+  const py=r.top+y*scale+(parseFloat(stage.style.borderWidth)||0);
+  check(id+".top",document.elementFromPoint(px,py)?.id,names.split("/")[0]);
+  check(id+".stack",document.elementsFromPoint(px,py).filter(el=>stage.contains(el))
+     .map(el=>el.id).join("/"),names);
+}
+function sample() {
+  const bg="floor/stage",fg="ball/"+bg;
+  at("outside",2,1,"stage");
+  at("floor",9,8,bg);
+  byId("floor").setAttribute("display","none");
+  at("display.attr",9,8,"stage");
+  byId("floor").removeAttribute("display");
+  stage.setAttribute("class","omit");
+  at("display.author",9,8,"stage");
+  stage.removeAttribute("class");
+  at("display.restore",9,8,bg);
+  at("inside",52,42,fg);
+  at("stroke",74,42,fg);
+  at("overlap",64,51,"tile/"+fg);
+  at("round",57.5,44.5,fg);
+  at("open",115,34,bg);
+  at("ring",107,29,"ring/"+bg);
+  at("nested",158,26,"triangle/"+bg);
+  at("nested.out",181,47,bg);
+  at("dash",30,102,"dash/"+bg);
+  at("dash.gap",51,98,bg);
+  byId("dash").setAttribute("stroke-dashoffset","20");
+  at("dash.moved",30,102,bg);
+  byId("ring").setAttribute("fill-rule","nonzero");
+  at("filled",115,34,"ring/"+bg);
+  for (const [mode,visible,hidden] of [
+      ["auto",true,false],["visiblePainted",true,false],
+      ["visibleFill",true,false],["visibleStroke",false,false],
+      ["visible",true,false],["painted",true,true],["fill",true,true],
+      ["stroke",false,false],["all",true,true],["none",false,false],["bounding-box",true,true]]) {
+    ball.setAttribute("pointer-events",mode);
+    check(mode+".accepted",CSS.supports("pointer-events",mode),true);
+    at(mode+".visible",52,42,visible?fg:bg);
+    ball.setAttribute("visibility","hidden");
+    at(mode+".hidden",52,42,hidden?fg:bg);
+    ball.removeAttribute("visibility");
+  }
+  at("bbox.corner",34,25,fg);
+  ball.removeAttribute("pointer-events");
+  at("auto.corner",34,25,bg);
+  ball.style.fill="none";
+  at("no.fill",52,42,bg);
+  at("no.fill.stroke",74,42,fg);
+  ball.style.pointerEvents="fill";
+  at("forced.fill",52,42,fg);
+  at("forced.fill.stroke",74,42,bg);
+  ball.style.cssText="opacity:0";
+  at("transparent",52,42,fg);
+  ball.style.cssText="";
+  stage.setAttribute("class","off");
+  at("rule.off",52,42,bg);
+  stage.setAttribute("class","hide");
+  at("rule.hide",52,42,bg);
+  stage.removeAttribute("class");
+  byId("group").style.display="none";
+  at("display.off",52,42,bg);
+  byId("group").style.display="";
+  byId("group").setAttribute("transform","translate(40 6)");
+  at("moved.out",52,42,bg);
+  at("moved.in",80,42,fg);
+  byId("group").setAttribute("transform","translate(12 6)");
+  ball.setAttribute("r","4");
+  at("smaller",38,42,bg);
+  ball.setAttribute("r","20");
+  at("larger",38,42,fg);
+  stage.style.transform="translate(20px,7px) scale(1.25)";
+  at("css.transform",38,42,fg);
+  stage.style.cssText="border:5px solid navy";
+  at("border",33,42,fg);
+  stage.style.cssText="zoom:1.25";
+  at("zoom",52,42,fg);
+  stage.style.cssText="";
+  const tile=byId("tile");
+  tile.remove();
+  at("removed",64,51,fg);
+  byId("group").prepend(tile);
+  at("reordered",64,51,"ball/tile/"+bg);
+  const count=500;
+  const before=performance.now();
+  let actual=0;
+  for(let i=0;i<count;i++) actual+=document.elementFromPoint(164+(i%3),168)===ball;
+  rows.push({id:"repeated",iterations:count,ms:performance.now()-before,actual,expected:count,ok:actual===count});
+}
+function send(path,data){fetch("/"+path,{method:"POST",body:JSON.stringify(data)})}
+window.onload=()=>{
+  try {sample()} catch(e) {check("exception",String(e),"none")}
+  stage.style.cssText="";
+  const marker=document.createElementNS(stage.namespaceURI,"rect");
+  marker.id="marker";
+  marker.setAttribute("fill","#f62ee0");
+  marker.setAttribute("width",28);
+  marker.setAttribute("height",28);
+  stage.appendChild(marker);
+  const seen=[];
+  for (const type of ["mousedown","mouseup","click"]) {
+    document.addEventListener(type,e=>{
+      seen.push([type,e.target.id,e.isTrusted]);
+      e.preventDefault();
+      if (type==="click") {
+        check("input.targets",JSON.stringify(seen),JSON.stringify(["mousedown","mouseup","click"].map(t=>[t,"marker",true])));
+        send("results",rows);
+      }
+    });
+  }
+  send("ready",{});
+};
+</script>

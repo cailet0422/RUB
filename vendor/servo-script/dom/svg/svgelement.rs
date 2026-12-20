@@ -156,6 +156,7 @@ impl VirtualMethods for SVGElement {
                 &local_name!("stroke-opacity") |
                 &local_name!("display") |
                 &local_name!("visibility") |
+                &local_name!("pointer-events") |
                 &local_name!("opacity") |
                 &local_name!("cx") |
                 &local_name!("cy") |
@@ -408,6 +409,12 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
             &parser_context,
             "display",
             longhands::display::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "pointer-events",
+            longhands::pointer_events::parse_declared,
             push,
         );
         self.parse_svg_attribute(

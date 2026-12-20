@@ -250,3 +250,14 @@ css/css-text/parsing/overflow-wrap-computed.html
 css/css-text/parsing/overflow-wrap-invalid.html
 css/css-text/parsing/overflow-wrap-valid.html
 css/css-text/word-break/word-break-break-word-crash-001.html
+svg/interact/scripted/ellipse-hittest.html
+svg/interact/scripted/non-scaling-stroke-ancestor-transform-change-hittest.html
+svg/interact/scripted/non-scaling-stroke-transform-change-hittest.html
+svg/interact/scripted/pointer-events-getBoundingClientRect.html
+svg/interact/scripted/rect-hittest-001.html
+svg/interact/scripted/rect-hittest-002.html
+svg/interact/scripted/svg-pointer-events-bbox.html
+svg/interact/scripted/text-hittest-001.html
+svg/interact/scripted/text-hittest-002.html
+svg/interact/scripted/text-hittest-003.html
+svg/interact/scripted/transformed-group-hittest.html

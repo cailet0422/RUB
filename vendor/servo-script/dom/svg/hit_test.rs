@@ -26,7 +26,7 @@ use crate::dom::svg::svgsvgelement::SVGSVGElement;
 const MAX_STROKE_SEGMENTS: usize = 16_384;
 
 pub(super) struct Outline {
-    path: BezPath,
+    pub(super) path: BezPath,
     length: f64,
 }
 
@@ -105,15 +105,12 @@ impl Outline {
         }
     }
 
-    pub(super) fn in_stroke(
+    pub(super) fn stroke_outline(
         &self,
         element: &Element,
         style: Option<&ComputedValues>,
-        point: Point,
-    ) -> bool {
-        let Some(stroke) = stroke_style(element, style, self.length) else {
-            return false;
-        };
+    ) -> Option<StrokeOutline> {
+        let stroke = stroke_style(element, style, self.length)?;
         let transform = if element
             .get_attribute_string_value(&LocalName::from("vector-effect"))
             .as_deref()
@@ -133,7 +130,7 @@ impl Outline {
                     .downcast::<Element>()
                     .and_then(|e| local_transform(e, &mut remaining))
                 else {
-                    return false;
+                    return None;
                 };
                 transform = t * transform;
             }
@@ -148,7 +145,7 @@ impl Outline {
             || e.abs().max(f.abs()) > 1e14
             || self.path.elements().len() > MAX_STROKE_SEGMENTS
         {
-            return false;
+            return None;
         }
 
         // A tiny dash array on an enormous path can otherwise expand
@@ -163,7 +160,7 @@ impl Outline {
                 .count();
             let budget = (moves as f64 + scale * self.length / period) * pattern.len() as f64;
             if !budget.is_finite() || budget > MAX_STROKE_SEGMENTS as f64 {
-                return false;
+                return None;
             }
         }
         let outline = kurbo::stroke(
@@ -172,7 +169,27 @@ impl Outline {
             &Default::default(),
             0.001,
         );
-        let p = transform * point;
+        Some(StrokeOutline {
+            transform,
+            bounds: outline.bounding_box(),
+            path: outline,
+        })
+    }
+}
+
+pub(super) struct StrokeOutline {
+    transform: Affine,
+    bounds: kurbo::Rect,
+    pub(super) path: BezPath,
+}
+
+impl StrokeOutline {
+    pub(super) fn contains(&self, point: Point) -> bool {
+        let p = self.transform * point;
+        if !self.bounds.inflate(1e-7, 1e-7).contains(p) {
+            return false;
+        }
+        let outline = &self.path;
         // Winding tests use a half-open boundary; SVG includes both edges.
         outline.winding(p) != 0
             || outline.segments().any(|segment| {
@@ -253,6 +270,60 @@ fn stroke_style(
     stroke.is_finite().then_some(stroke)
 }
 
+/// After the caller flushes layout, recover the cascade for SVG children
+/// without retained style in the replaced image subtree.
+pub(super) fn resolve_style(element: &Element) -> Option<servo_arc::Arc<ComputedValues>> {
+    element.style_without_reflow().or_else(|| {
+        let node = element.upcast::<Node>();
+        let document = node.owner_document();
+        let window = node.owner_window();
+        let resolved = window.layout().query_unstyled_svg_style(
+            node.to_trusted_node_address(),
+            document.animation_manager().sets(),
+            document.current_animation_timeline_value(),
+        );
+        resolved
+    })
+}
+
+/// The UA sheet keeps the immediate children of an SVG out of HTML box
+/// layout with `svg > * { display: none }`. Only suppress their SVG graphics
+/// when the cascade has a display declaration beyond that UA rule.
+pub(super) fn display_none(element: &Element, style: &ComputedValues) -> bool {
+    use style::properties::{LonghandId, PropertyDeclarationId};
+    use style::rule_tree::CascadeOrigin;
+    use style::shared_lock::StylesheetGuards;
+    if !style.get_box().display.is_none() {
+        return false;
+    }
+    if !element
+        .upcast::<Node>()
+        .ancestors()
+        .next()
+        .is_some_and(|p| p.is::<SVGSVGElement>())
+    {
+        return true;
+    }
+    let Some(rules) = style.rules.as_ref() else {
+        return false;
+    };
+    let document = element.owner_document();
+    let locks = document.shared_style_locks();
+    let guards = StylesheetGuards {
+        author: &locks.author.read(),
+        ua_or_user: &locks.ua_or_user.read(),
+    };
+    rules.self_and_ancestors().any(|rule| {
+        let level = rule.cascade_level();
+        level.origin() != CascadeOrigin::UA
+            && rule.style_source().is_some_and(|source| {
+                source
+                    .read(level.guard(&guards))
+                    .contains(PropertyDeclarationId::Longhand(LonghandId::Display))
+            })
+    })
+}
+
 impl SVGGeometryElement {
     pub(super) fn contains_point(&self, cx: &mut JSContext, point: Point, stroke: bool) -> bool {
         if !point.is_finite() || point.x.abs().max(point.y.abs()) > 1e14 {
@@ -263,25 +334,18 @@ impl SVGGeometryElement {
         let style = node
             .is_connected()
             .then(|| {
-                element.style(cx).or_else(|| {
-                    // Descendants of an inline SVG often have no retained style.
-                    // Resolve their cascade once, as getComputedStyle() does.
-                    let document = node.owner_document();
-                    let window = node.owner_window();
-                    let resolved = window.layout().query_unstyled_svg_style(
-                        node.to_trusted_node_address(),
-                        document.animation_manager().sets(),
-                        document.current_animation_timeline_value(),
-                    );
-                    resolved
-                })
+                node.owner_window()
+                    .layout_reflow(cx, layout_api::QueryMsg::StyleQuery);
+                resolve_style(element)
             })
             .flatten();
         let Some(outline) = Outline::new(self) else {
             return false;
         };
         if stroke {
-            outline.in_stroke(element, style.as_deref(), point)
+            outline
+                .stroke_outline(element, style.as_deref())
+                .is_some_and(|stroke| stroke.contains(point))
         } else {
             let evenodd = style.as_ref().map_or_else(
                 || {

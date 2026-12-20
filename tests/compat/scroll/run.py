@@ -71,9 +71,10 @@ def inspect(browser, messages, args):
         return data
     if path != "/ready":
         raise RuntimeError(data)
-    target = "the image map" if args.maps else "the fragment link" if args.history else "the wheel scroller"
+    target = ("the SVG shape" if args.svg_hits else "the image map" if args.maps else
+              "the fragment link" if args.history else "the wheel scroller")
     x, y = wait_until(marker, target)
-    if args.maps or args.history:
+    if args.maps or args.history or args.svg_hits:
         pointer(browser, x + 20, y + 20)
         path, data = messages.get(timeout=45)
         if path != "/results" or not isinstance(data, list) or not data:
@@ -128,6 +129,7 @@ def main():
     modes.add_argument("--hits", action="store_true", help="check point queries and table hit testing")
     modes.add_argument("--caret", action="store_true", help="check document caret queries and shadow boundaries")
     modes.add_argument("--maps", action="store_true", help="check image map queries and trusted mouse targets")
+    modes.add_argument("--svg-hits", action="store_true", help="check inline SVG queries and trusted mouse targets")
     modes.add_argument("--svg", action="store_true", help="check SVG fill and stroke containment")
     modes.add_argument("--wrapping", action="store_true", help="check emergency text wrapping and measure reflow")
     modes.add_argument("--anchor", action="store_true", help="check scroll anchoring and its suppression")
@@ -139,7 +141,7 @@ def main():
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"
-        server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain", "history", "maps")
+        server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain", "history", "maps", "svg_hits")
                             if getattr(args, name)), "index.html")
         server.messages = queue.Queue()
         worker = threading.Thread(target=server.serve_forever, daemon=True)

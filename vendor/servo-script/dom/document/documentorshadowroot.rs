@@ -201,7 +201,7 @@ impl DocumentOrShadowRoot {
 
         // The single hit resolves image-map areas. The plural query below
         // reports the painted image box, since an area has no CSS box.
-        let node = crate::dom::html::htmlimageelement::HTMLImageElement::map_hit_target(
+        let node = self.window.refine_hit_target(
             cx,
             node,
             result.point_in_target,
@@ -243,17 +243,18 @@ impl DocumentOrShadowRoot {
             .window
             .elements_from_point_query(cx, flags, LayoutPoint::new(x, y));
 
-        let mut elements: Vec<_> = result
-            .items
-            .iter()
-            .flat_map(|result| {
-                // SAFETY: This is safe because `Self::query_elements_from_point` has ensured that
-                // layout has run and any OpaqueNodes that no longer refer to real nodes are gone.
-                let address = UntrustedNodeAddress(result.node.0 as *const c_void);
-                let node = unsafe { node::from_untrusted_node_address(address) };
-                self.retarget_hit_test_result(this, &node)
-            })
-            .collect();
+        let mut elements = Vec::new();
+        for item in result.items {
+            // SAFETY: The query above flushed layout. Refinement and retargeting
+            // cannot run script or reflow, keeping the returned addresses valid.
+            let address = UntrustedNodeAddress(item.node.0 as *const c_void);
+            let node = unsafe { node::from_untrusted_node_address(address) };
+            self.window.visit_svg_hits(&node, item.point_in_target, |hit| {
+                elements.extend(self.retarget_hit_test_result(this, hit));
+                false
+            });
+            elements.extend(self.retarget_hit_test_result(this, &node));
+        }
 
         // Now remove consecutive duplicates. This isn't in the specification, but it
         // follows browser behavior. See https://github.com/w3c/csswg-drafts/issues/556.

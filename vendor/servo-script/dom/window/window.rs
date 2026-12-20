@@ -491,6 +491,9 @@ pub(crate) struct Window {
     #[conditional_malloc_size_of]
     layout_marker: DomRefCell<Rc<Cell<bool>>>,
 
+    /// The last inline SVG queried by a pointer or CSSOM View hit test.
+    svg_hit_cache: DomRefCell<Option<Box<crate::dom::svg::SVGHitCache>>>,
+
     /// <https://dom.spec.whatwg.org/#window-current-event>
     current_event: MutNullableDom<Event>,
 
@@ -2967,6 +2970,7 @@ impl Window {
             debug!("Invalidating layout cache due to reflow condition {restyle_reason:?}",);
             // Invalidate any existing cached layout values.
             self.layout_marker.borrow().set(false);
+            self.svg_hit_cache.borrow_mut().take();
             // Create a new layout caching token.
             *self.layout_marker.borrow_mut() = Rc::new(Cell::new(true));
 
@@ -3740,7 +3744,7 @@ impl Window {
             unsafe { from_untrusted_node_address(address) }
         };
         Some(HitTestResult {
-            node: crate::dom::html::htmlimageelement::HTMLImageElement::map_hit_target(
+            node: self.refine_hit_target(
                 cx,
                 from_opaque_node(item.node),
                 item.point_in_target,
@@ -4526,6 +4530,7 @@ impl Window {
             player_context,
             throttled: Cell::new(false),
             layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
+            svg_hit_cache: Default::default(),
             current_event: MutNullableDom::new(None),
             trusted_types: Default::default(),
             reporting_observer_list: Default::default(),
@@ -4569,6 +4574,10 @@ impl Window {
     #[cfg(feature = "devtools")]
     pub(crate) fn set_devtools_wants_updates(&self, value: bool) {
         self.devtools_wants_updates.set(value);
+    }
+
+    pub(crate) fn svg_hit_cache(&self) -> &DomRefCell<Option<Box<crate::dom::svg::SVGHitCache>>> {
+        &self.svg_hit_cache
     }
 
     /// Create a new cached instance of the given value.

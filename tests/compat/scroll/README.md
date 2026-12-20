@@ -167,6 +167,19 @@ python3 tests/compat/scroll/run.py target/debug/rub --svg --json /tmp/rub-svg.js
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg --json /tmp/chromium-svg.json
 ```
 
+## Inline SVG hit testing
+
+`--svg-hits` checks the first hit, the complete stack of SVG shapes,
+and the target of an actual mouse press, release and click. It includes
+transforms, CSS zoom, nested viewports, stroke dashes, visibility, paint,
+geometry edits and changes to paint order. A timing row records 500
+point queries on the same image after a mutation.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-hits --json /tmp/rub-svg-hits.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg-hits --json /tmp/chromium-svg-hits.json
+```
+
 ## Emergency line breaking
 
 `--wrapping` checks unbroken words, explicit newlines, combining marks,
@@ -228,6 +241,7 @@ The second command covers five overscroll parsing and logical-axis pages,
 57 scroll anchoring pages, 17 CSSOM View offset geometry pages,
 42 history and navigation pages, 35 range and rectangle pages,
 30 more point query pages, 11 caret pages, 8 image map pages,
-2 SVG stroke geometry pages and 13 text wrapping pages.
+2 SVG stroke geometry pages, 13 text wrapping pages and
+11 SVG hit testing pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.

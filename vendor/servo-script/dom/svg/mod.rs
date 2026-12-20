@@ -6,6 +6,8 @@ mod bounds;
 mod coordinates;
 mod geometry;
 mod hit_test;
+mod targets;
+pub(crate) use self::targets::SVGHitCache;
 pub(crate) mod svglength;
 pub(crate) mod svganimatedlength {
     pub(crate) use super::svglength::SVGAnimatedLength;
