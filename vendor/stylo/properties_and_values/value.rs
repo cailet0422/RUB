@@ -230,7 +230,9 @@ impl<Component: Animate> Animate for Value<Component> {
         Ok(Value {
             v,
             url_data: self.url_data.clone(),
-            attr_tainted: self.attr_tainted,
+            // Every result, including additions and accumulations, depends
+            // on both inputs. A URL may not depend on either endpoint.
+            attr_tainted: self.attr_tainted || other.attr_tainted,
         })
     }
 }
@@ -632,13 +634,25 @@ impl<'a> Parser<'a> {
 }
 
 /// An animated value for custom property.
-#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
+#[derive(Clone, Debug, MallocSizeOf)]
 pub struct CustomAnimatedValue {
     /// The name of the custom property.
     pub(crate) name: crate::custom_properties::Name,
     /// The computed value of the custom property.
     /// `None` represents the guaranteed-invalid value.
     pub(crate) value: Option<ComputedValue>,
+}
+
+// A change in provenance must refresh a transition's stored destination,
+// even when the serialized property value is unchanged. Ordinary style()
+// equality intentionally ignores provenance.
+impl PartialEq for CustomAnimatedValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name &&
+            crate::custom_properties_map::can_deduplicate_values(
+                self.value.as_ref(), other.value.as_ref(),
+            )
+    }
 }
 
 impl Animate for CustomAnimatedValue {
@@ -685,7 +699,7 @@ impl CustomAnimatedValue {
                     ComputedValue::universal(Arc::clone(value))
                 } else {
                     let mut input = CSSParser::new(&value.css);
-                    SpecifiedValue::compute(
+                    let mut computed = SpecifiedValue::compute(
                         &mut input,
                         registration,
                         &value.url_data,
@@ -694,7 +708,9 @@ impl CustomAnimatedValue {
                         /* attr_taint */ Default::default(),
                         Some(PropertyIdRef::from(&declaration.name)),
                     )
-                    .unwrap_or_else(|_| ComputedValue::universal(Arc::clone(value)))
+                    .unwrap_or_else(|_| ComputedValue::universal(Arc::clone(value)));
+                    computed.attr_tainted |= value.is_attr_tainted();
+                    computed
                 }
             }),
             properties::CustomDeclarationValue::Parsed(ref v) => Some(v.to_computed_value(context)),

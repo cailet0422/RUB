@@ -73,10 +73,8 @@ impl<'a> Iterator for Iter<'a> {
                 },
             };
             // If the property is overridden by a descendant we've already visited it.
-            for descendant in &self.descendants {
-                if descendant.own_properties.contains_key(name) {
-                    continue;
-                }
+            if self.descendants.iter().any(|map| map.own_properties.contains_key(name)) {
+                continue;
             }
             return Some((name, value));
         }
@@ -84,7 +82,7 @@ impl<'a> Iterator for Iter<'a> {
 }
 
 #[inline]
-fn can_deduplicate_values(
+pub(crate) fn can_deduplicate_values(
     a: Option<&ComputedRegisteredValue>,
     b: Option<&ComputedRegisteredValue>,
 ) -> bool {
@@ -192,7 +190,11 @@ impl CustomPropertiesMap {
         if index >= self.len() {
             return None;
         }
-        // FIXME: This is O(n) which is a bit unfortunate.
+        // The own map precedes all inherited entries in iteration order.
+        // Flat maps can serve every indexed lookup in constant time.
+        if index < self.0.own_properties.len() {
+            return self.0.own_properties.get_index(index);
+        }
         self.0.iter().nth(index)
     }
 
@@ -205,7 +207,7 @@ impl CustomPropertiesMap {
         if let Some(inner) = Arc::get_mut(&mut self.0) {
             return inner.insert(name, value);
         }
-        if self.get(name) == value.as_ref() {
+        if can_deduplicate_values(self.get(name), value.as_ref()) {
             return;
         }
         if !self.0.should_expand_chain() {

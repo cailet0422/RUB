@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Resource selection and CSS attribute dependencies</title>
+<style>
+@property --score { syntax:"<number>"; inherits:true; initial-value:0 }
+#source { --score: 40; }
+#source > div {
+  width: if(style(--score >= 30): 25px; else: 26px);
+  background-image: if(style(--score >= 30): url("data:,A"); else: url("data:,B"));
+}
+#local, #step { --score: attr(data-score type(<number>)) }
+#step { transition: --score 900s steps(1,start) }
+@starting-style { #step { --score: 0 } }
+</style>
+<div id="source">
+  <div id="base"></div>
+  <div id="local" data-score="40"></div>
+  <div id="step" data-score="54"></div>
+  <div id="descriptor" data-scale="1dppx" data-paint="red" data-kind="image/png"></div>
+</div>
+<script>
+"use strict";
+const rows = [];
+function check(name, value, expected) {
+  rows.push([name, value === expected ? 0 : 1, JSON.stringify({value, expected})]);
+}
+const get = id => document.getElementById(id);
+const style = id => getComputedStyle(get(id));
+function checkChoice(name, id, score, blocked) {
+  const value = style(id);
+  check(name + " number", value.getPropertyValue("--score"), String(score));
+  check(name + " geometry", value.width, score >= 30 ? "25px" : "26px");
+  check(name + " image", value.backgroundImage, blocked ? "none" : 'url("data:,A")');
+}
+try {
+  checkChoice("unaffected sibling", "base", 40, false);
+  checkChoice("equal value from attribute", "local", 40, true);
+  checkChoice("transition to attribute", "step", 54, true);
+  get("local").dataset.score = "8";
+  checkChoice("attribute chooses fallback", "local", 8, true);
+  get("local").style.setProperty("--score", "40");
+  checkChoice("back to literal", "local", 40, false);
+  const item = get("descriptor");
+  for (const set of ["image-set", "-webkit-image-set"]) {
+    for (const suffix of ['attr(data-scale type(<resolution>))', '1x type(attr(data-kind))']) {
+      item.style.backgroundImage = set + '(url("data:,A") ' + suffix + ', url("data:,B") 2x)';
+      check(set + " descriptor " + suffix, getComputedStyle(item).backgroundImage, "none");
+    }
+    item.style.backgroundImage = set + '(linear-gradient(attr(data-paint type(<color>)), black) 1x, url("data:,B") 2x)';
+    check(set + " color may vary", getComputedStyle(item).backgroundImage.includes("rgb(255, 0, 0)"), true);
+  }
+} catch (error) {
+  rows.push(["unexpected exception", 1, String(error)]);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

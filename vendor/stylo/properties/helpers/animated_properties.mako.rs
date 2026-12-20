@@ -427,7 +427,9 @@ impl AnimationValue {
                 let before_value = before.inherited.get(name).or_else(|| before.non_inherited.get(name));
                 let after = after.custom_properties();
                 let after_value = after.inherited.get(name).or_else(|| after.non_inherited.get(name));
-                return before_value != after_value
+                return !crate::custom_properties_map::can_deduplicate_values(
+                    before_value, after_value,
+                )
             }
         };
 
