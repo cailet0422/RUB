@@ -128,7 +128,9 @@ impl Area {
         match *self {
             Area::Default => true,
             Area::Circle { left, top, radius } => {
-                (p.x - left) * (p.x - left) + (p.y - top) * (p.y - top) - radius * radius <= 0.0
+                let dx = f64::from(p.x) - f64::from(left);
+                let dy = f64::from(p.y) - f64::from(top);
+                dx * dx + dy * dy <= f64::from(radius).powi(2)
             },
 
             Area::Rectangle {
@@ -148,16 +150,23 @@ impl Area {
 
                 debug_assert!(points.len() % 2 == 0);
                 let vertices = points.len() / 2;
-
+                let (x, y) = (f64::from(p.x), f64::from(p.y));
                 for i in 0..vertices {
                     let next_i = if i + 1 == vertices { 0 } else { i + 1 };
-
-                    let xi = points[2 * i];
-                    let yi = points[2 * i + 1];
-                    let xj = points[2 * next_i];
-                    let yj = points[2 * next_i + 1];
-
-                    if (yi > p.y) != (yj > p.y) && p.x < (xj - xi) * (p.y - yi) / (yj - yi) + xi {
+                    let xi = f64::from(points[2 * i]);
+                    let yi = f64::from(points[2 * i + 1]);
+                    let xj = f64::from(points[2 * next_i]);
+                    let yj = f64::from(points[2 * next_i + 1]);
+                    let cross = (xj - xi) * (y - yi) - (yj - yi) * (x - xi);
+                    // Polygon boundaries belong to the area, including
+                    // horizontal edges which cast no ray crossing.
+                    if cross == 0.0 &&
+                        (xi.min(xj)..=xi.max(xj)).contains(&x) &&
+                        (yi.min(yj)..=yi.max(yj)).contains(&y)
+                    {
+                        return true;
+                    }
+                    if (yi > y) != (yj > y) && (cross > 0.0) == (yj > yi) {
                         inside = !inside;
                     }
                 }
