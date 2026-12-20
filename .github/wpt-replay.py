@@ -119,12 +119,14 @@ def run(suites):
     chrome = bool(os.environ.get("CFT_BINARY_SHA"))
     exe = Path("beta/rub-beta.exe")
     if chrome:
-        # The Actions checkout is on a separate drive. Use a fresh native
-        # per-user install root so Chrome's sandbox can load its services.
+        # The hosted runner's workspace and per-user temporary folders
+        # block sandboxed children from reading Chrome. Install just the
+        # verified application under a unique native application directory.
+        # Inherit its standard ACLs, keeping the Chromium sandbox enabled.
         import shutil
-        import tempfile
-        install = Path(tempfile.mkdtemp(prefix="rub-cft-", dir=os.environ["LOCALAPPDATA"]))
-        exe = shutil.copytree("chrome-win64", install / "Application") / "chrome.exe"
+        import uuid
+        install = Path(os.environ["ProgramFiles"]) / ("RUB-CFT-" + uuid.uuid4().hex)
+        exe = shutil.copytree("chrome-win64", install) / "chrome.exe"
     with exe.open("rb") as stream:
         expected = hashlib.file_digest(stream, "sha256").hexdigest()
     if expected != os.environ["CFT_BINARY_SHA" if chrome else "RUB_BINARY_SHA"]:
@@ -160,8 +162,7 @@ def run(suites):
         driver.Site.do_GET = check_get
         chrome_log = Path(os.environ["RUNNER_TEMP"]) / "cft-session.log"
         def hosted_chrome(profile, url):
-            temp_profile = Path(tempfile.mkdtemp(prefix="profile-", dir=install))
-            args = chromium_options(temp_profile, url)
+            args = chromium_options(profile, url)
             # The runner is a virtual desktop. Keep rAF ticking when the
             # Windows desktop compositor marks the app window as occluded.
             flags = [a + ",CalculateNativeWinOcclusion" if a.startswith("--disable-features=") else a
