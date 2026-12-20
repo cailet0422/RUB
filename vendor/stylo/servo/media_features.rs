@@ -233,6 +233,13 @@ discrete_feature!(Update { None, Slow, Fast }, eval_update, cx,
     if cx.device().media_type() == MediaType::print() { Update::None } else { Update::Fast },
     |v| v != Update::None);
 
+// The desktop UI has no bold text or reduced data setting. Expose
+// no-preference just as we do for an unset motion preference.
+discrete_feature!(PrefersBoldText { NoPreference, Bold }, eval_bold_text, _cx,
+    PrefersBoldText::NoPreference, |v| v != PrefersBoldText::NoPreference);
+discrete_feature!(PrefersReducedData { NoPreference, Reduce }, eval_reduced_data, _cx,
+    PrefersReducedData::NoPreference, |v| v != PrefersReducedData::NoPreference);
+
 fn eval_forced_colors(cx: &Context, query: Option<ForcedColors>) -> bool {
     let forced = cx.device().forced_colors();
     query.map_or(forced != ForcedColors::None, |expected| expected == forced)
@@ -240,7 +247,7 @@ fn eval_forced_colors(cx: &Context, query: Option<ForcedColors>) -> bool {
 
 /// Intern additional names when the first media expression is parsed.
 /// Existing names keep their static atoms and stable feature indices.
-pub static MEDIA_FEATURES: LazyLock<[QueryFeatureDescription; 31]> = LazyLock::new(|| [
+pub static MEDIA_FEATURES: LazyLock<[QueryFeatureDescription; 33]> = LazyLock::new(|| [
     // Servo composites into true-color RGBA8 / BGRA8 surfaces.
     feature!(
         atom!("color"),
@@ -429,6 +436,18 @@ pub static MEDIA_FEATURES: LazyLock<[QueryFeatureDescription; 31]> = LazyLock::n
         crate::Atom::from("update"),
         AllowsRanges::No,
         keyword_evaluator!(eval_update, Update),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("prefers-bold-text"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_bold_text, PrefersBoldText),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("prefers-reduced-data"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_reduced_data, PrefersReducedData),
         FeatureFlags::empty(),
     ),
 ]);

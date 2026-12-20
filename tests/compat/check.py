@@ -14,6 +14,10 @@ HERE = Path(__file__).resolve().parent
 def suites(full):
     yield "render", "render/run.py", []
     yield "layout", "layout/run.py", ["--extended"]
+    root = HERE / "layout"
+    yield "logical", "wpt/run.py", [
+        "--root", root, "--suite", root / "local.txt",
+    ]
     yield "legacy", "legacy/run.py", []
     yield "canvas", "efficiency/canvas.py", [
         "--fonts", "--writes", "--transfer", "--incremental", "--crop", "--limits",
