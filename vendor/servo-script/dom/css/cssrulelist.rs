@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use dom_struct::dom_struct;
 use itertools::izip;
-use js::context::JSContext;
+use js::context::{JSContext, NoGC};
 use script_bindings::cell::DomRefCell;
 use script_bindings::inheritance::Castable;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
@@ -236,6 +236,18 @@ impl CSSRuleList {
                 Ok(())
             },
         }
+    }
+
+    /// Whole-sheet replacement preserves the CSSRuleList object but
+    /// detaches every previously exposed rule. Unlike copy-on-write,
+    /// there is no correspondence between the old and new rules.
+    pub(super) fn replace_rules(&self, no_gc: &NoGC, rules: &Arc<Locked<CssRules>>) {
+        self.deparent_all();
+        let count = rules.read_with(&self.parent_stylesheet.shared_lock().read()).0.len();
+        let mut wrappers = self.dom_rules.safe_borrow_mut(no_gc);
+        wrappers.clear();
+        wrappers.resize_with(count, || MutNullableDom::new(None));
+        *self.rules.borrow_mut() = RulesSource::Rules(rules.clone());
     }
 
     /// Remove parent stylesheets from all children

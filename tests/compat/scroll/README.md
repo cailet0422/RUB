@@ -180,6 +180,18 @@ python3 tests/compat/scroll/run.py target/debug/rub --svg-hits --json /tmp/rub-s
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg-hits --json /tmp/chromium-svg-hits.json
 ```
 
+## Constructed stylesheets
+
+`--constructed` holds a live rule list across synchronous and asynchronous
+replacement. It checks retained grouping rules and lazy children, repeated
+adoption of one sheet, cascade order, and separate document and shadow
+tree stylesheet lists. It also checks relative and absolute CSSStyleSheet
+base URLs, invalid URLs, and construction inside an opaque document.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --constructed --json /tmp/rub-constructed.json
+```
+
 ## Inline stylesheets
 
 `--inline-style` checks parser and script-created styles, an imported

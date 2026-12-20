@@ -76,16 +76,55 @@ pub(crate) struct CSSStyleSheet {
     /// <https://drafts.csswg.org/cssom/#concept-css-style-sheet-origin-clean-flag>
     origin_clean: Cell<bool>,
 
-    /// <https://drafts.csswg.org/cssom/#concept-css-style-sheet-stylesheet-base-url>
-    #[no_trace]
-    stylesheet_base_url: DomRefCell<Option<ServoUrl>>,
-
     /// Documents or shadow DOMs thats adopt this stylesheet, they will be notified whenever
     /// the stylesheet is modified.
     adopters: DomRefCell<Vec<StyleSheetListOwner>>,
 }
 
 impl CSSStyleSheet {
+    pub(crate) fn new_constructed(
+        cx: &mut JSContext,
+        window: &Window,
+        proto: Option<HandleObject>,
+        options: &CSSStyleSheetInit,
+        base_url: ServoUrl,
+    ) -> DomRoot<Self> {
+        let doc = window.Document();
+        let shared_lock = doc.style_shared_author_lock().clone();
+        let media = Arc::new(shared_lock.wrap(match &options.media {
+            MediaListOrString::MediaList(media_list) => media_list.clone_media_list(),
+            MediaListOrString::String(str) => MediaList::parse_media_list(&str.str(), window),
+        }));
+
+        let stylesheet = Arc::new(StyleStyleSheet::from_str(
+            "",
+            UrlExtraData(base_url.get_arc()),
+            Origin::Author,
+            media,
+            shared_lock,
+            None,
+            Some(window.css_error_reporter()),
+            doc.quirks_mode(),
+            AllowImportRules::No,
+        ));
+        if options.disabled {
+            stylesheet.set_disabled(true);
+        }
+
+        // Step 1. Construct a new CSSStyleSheet object sheet.
+        // Note: Subsequent steps are implicitly handled by the arguments passed down.
+        Self::new_with_proto(
+            cx,
+            window,
+            proto,
+            None, // owner
+            DOMString::from_static("text/css"),
+            None, // href
+            stylesheet,
+            Some(&window.Document()), // constructor_document
+        )
+    }
+
     fn new_inherited(
         owner: Option<&Element>,
         type_: DOMString,
@@ -103,7 +142,6 @@ impl CSSStyleSheet {
             constructor_document: constructor_document.map(Dom::from_ref),
             adopters: Default::default(),
             disallow_modification: Cell::new(false),
-            stylesheet_base_url: Default::default(),
         }
     }
 
@@ -318,15 +356,13 @@ impl CSSStyleSheet {
 
         let _span = profile_traits::trace_span!("ParseStylesheet").entered();
         let sheet = self.style_stylesheet();
-        let stylesheet_base_url = self
-            .stylesheet_base_url
-            .borrow()
-            .clone()
-            .unwrap_or(window.get_url());
+        // Preserve the URL captured during construction, even if a
+        // <base> element is subsequently moved or replaced.
+        let url_data = sheet.contents(&sheet.shared_lock.read()).url_data.clone();
 
         let new_contents = StylesheetContents::from_str(
             &text,
-            UrlExtraData(stylesheet_base_url.get_arc()),
+            url_data,
             Origin::Author,
             &self.style_shared_lock,
             None,
@@ -336,15 +372,14 @@ impl CSSStyleSheet {
             /* sanitization_data = */ None,
         );
 
+        // Step 4. Set sheet’s CSS rules to rules. The list is [SameObject].
+        if let Some(list) = self.rule_list.get() {
+            list.replace_rules(no_gc, &new_contents.rules);
+        }
         {
             let mut write_guard = self.style_shared_lock.write();
             *sheet.contents.write_with(&mut write_guard) = new_contents;
         }
-
-        // Step 4. Set sheet’s CSS rules to rules.
-        // We reset our rule list, which will be initialized properly
-        // at the next getter access.
-        self.rule_list.set(None);
 
         // Notify invalidation to update the styles immediately.
         self.notify_invalidations(no_gc);
@@ -358,51 +393,15 @@ impl CSSStyleSheetMethods<crate::DomTypeHolder> for CSSStyleSheet {
         window: &Window,
         proto: Option<HandleObject>,
         options: &CSSStyleSheetInit,
-    ) -> DomRoot<Self> {
-        let doc = window.Document();
-        let shared_lock = doc.style_shared_author_lock().clone();
-        let media = Arc::new(shared_lock.wrap(match &options.media {
-            MediaListOrString::MediaList(media_list) => media_list.clone_media_list(),
-            MediaListOrString::String(str) => MediaList::parse_media_list(&str.str(), window),
-        }));
-
-        let stylesheet = Arc::new(StyleStyleSheet::from_str(
-            "",
-            UrlExtraData(window.get_url().get_arc()),
-            Origin::Author,
-            media,
-            shared_lock,
-            None,
-            Some(window.css_error_reporter()),
-            doc.quirks_mode(),
-            AllowImportRules::No,
-        ));
-        if options.disabled {
-            stylesheet.set_disabled(true);
-        }
-
-        // Step 1. Construct a new CSSStyleSheet object sheet.
-        // Note: Subsequent steps are implicitly handled by the arguments passed down.
-        let sheet = Self::new_with_proto(
-            cx,
-            window,
-            proto,
-            None, // owner
-            DOMString::from_static("text/css"),
-            None, // href
-            stylesheet,
-            Some(&window.Document()), // constructor_document
-        );
-
-        let base_url = options
-            .baseURL
-            .as_ref()
-            .and_then(|url| ServoUrl::parse(&url.str()).ok());
-        // Step 3. Set sheet’s stylesheet base URL to the baseURL attribute value from options.
-        *sheet.stylesheet_base_url.safe_borrow_mut(cx) = base_url;
-
-        // Step 14. Return sheet.
-        sheet
+    ) -> Fallible<DomRoot<Self>> {
+        let base = window.Document().base_url();
+        let url = match &options.baseURL {
+            Some(value) => base.join(&value.str()).map_err(|_| {
+                Error::NotAllowed(Some("Invalid stylesheet base URL".into()))
+            })?,
+            None => base,
+        };
+        Ok(Self::new_constructed(cx, window, proto, options, url))
     }
 
     /// <https://drafts.csswg.org/cssom/#dom-cssstylesheet-cssrules>

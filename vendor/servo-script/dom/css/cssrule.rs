@@ -380,10 +380,18 @@ impl CSSRuleMethods<crate::DomTypeHolder> for CSSRule {
 
     /// <https://drafts.csswg.org/cssom/#dom-cssrule-parentstylesheet>
     fn GetParentStyleSheet(&self) -> Option<DomRoot<CSSStyleSheet>> {
-        if self.parent_stylesheet_removed.get() {
-            None
-        } else {
-            Some(DomRoot::from_ref(&*self.parent_stylesheet))
+        // Group rules and their children can outlive a whole-sheet
+        // replacement. A child may be materialized lazily after its
+        // group has detached, so follow the grouping chain on demand.
+        let mut current = self;
+        loop {
+            if current.parent_stylesheet_removed.get() {
+                return None;
+            }
+            let Some(parent) = current.parent_rule() else {
+                return Some(DomRoot::from_ref(&*current.parent_stylesheet));
+            };
+            current = parent.upcast::<CSSRule>();
         }
     }
 

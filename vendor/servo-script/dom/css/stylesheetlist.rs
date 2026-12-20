@@ -26,6 +26,27 @@ pub(crate) enum StyleSheetListOwner {
 }
 
 impl StyleSheetListOwner {
+    /// Adopted sheets participate in the cascade after all tree-owned
+    /// sheets, but do not appear in document.styleSheets or shadowRoot.styleSheets.
+    /// The cascade stores each adopted sheet once even when the same sheet
+    /// occurs multiple times in adoptedStyleSheets.
+    pub(crate) fn tree_sheet_count(len: usize, constructed: impl Fn(usize) -> bool) -> usize {
+        if len == 0 || !constructed(len - 1) {
+            return len;
+        }
+        let mut start = 0;
+        let mut end = len - 1;
+        while start < end {
+            let mid = start + (end - start) / 2;
+            if constructed(mid) {
+                end = mid;
+            } else {
+                start = mid + 1;
+            }
+        }
+        start
+    }
+
     pub(crate) fn stylesheet_count(&self) -> usize {
         match *self {
             StyleSheetListOwner::Document(ref doc) => doc.stylesheet_count(),

@@ -1,0 +1,122 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Constructed stylesheets, adoption and live rule lists</title>
+<style>#sample { color:rgb(20, 30, 40) }</style>
+<div id="sample">sample</div>
+<div id="host"></div>
+<script>
+const rows=[];
+function check(id,actual,expected){rows.push({id,actual:actual??null,expected,ok:actual===expected})}
+const sample=document.querySelector("#sample");
+function color(element=sample){return getComputedStyle(element).color}
+const initial="rgb(20, 30, 40)", first="rgb(40, 50, 60)", second="rgb(70, 80, 90)";
+async function run() {
+  const sheet=new CSSStyleSheet();
+  const rules=sheet.cssRules;
+  const sheets=document.styleSheets;
+  const original=sheets[0];
+  check("before.length",rules.length,0);
+  sheet.replaceSync("@media all { #sample { color:"+first+" } #other { color:blue } }");
+  check("list.identity",rules===sheet.cssRules,true);
+  check("list.length",rules.length,1);
+  const parent=sheet.cssRules[0], child=parent.cssRules[0];
+  const oldDecl=child.style;
+  check("initial.group.parent",parent.parentStyleSheet===sheet,true);
+  check("initial.child.parent",child.parentStyleSheet===sheet,true);
+  check("initial.child.rule",child.parentRule===parent,true);
+  document.adoptedStyleSheets=[sheet,sheet];
+  check("applied",color(),first);
+  check("doc.list.length",sheets.length,1);
+  check("doc.list.owner",sheets[0]===original,true);
+  check("doc.list.index",sheets.item(1)===null,true);
+  check("doc.list.adopted",document.adoptedStyleSheets.length,2);
+  const another=document.createElement("style");
+  another.textContent="#sample{color:black}";
+  document.head.append(another);
+  check("doc.inserted.length",sheets.length,2);
+  check("doc.inserted.order",sheets[1]===another.sheet,true);
+  check("doc.inserted.cascade",color(),first);
+  another.remove();
+  sheet.replaceSync("#sample{color:"+second+"} p{color:purple}");
+  check("sync.list.identity",sheet.cssRules===rules,true);
+  check("sync.list.length",rules.length,2);
+  check("sync.group.detached",parent.parentStyleSheet===null,true);
+  check("sync.child.detached",child.parentStyleSheet===null,true);
+  check("sync.child.group",child.parentRule===parent,true);
+  check("sync.lazy.detached",parent.cssRules[1].parentStyleSheet===null,true);
+  check("sync.current",color(),second);
+  oldDecl.color="red";
+  check("sync.old.declaration",child.style.color,"red");
+  check("sync.isolation",color(),second);
+  const removed=sheet.cssRules[0];
+  const result=await sheet.replace("#sample { color:"+first+" }");
+  check("async.return",result===sheet,true);
+  check("async.list.identity",rules===sheet.cssRules,true);
+  check("async.list.length",rules.length,1);
+  check("async.detached",removed.parentStyleSheet===null,true);
+  check("async.color",color(),first);
+  const shadow=document.getElementById("host").attachShadow({mode:"open"});
+  const twin=sample.cloneNode(true);
+  shadow.append(twin);
+  shadow.adoptedStyleSheets=[sheet];
+  check("shadow.applied",color(twin),first);
+  check("shadow.list.empty",shadow.styleSheets.length,0);
+  check("shadow.list.item",shadow.styleSheets.item(0)===null,true);
+  const style=document.createElement("style");
+  style.textContent="#sample{color:"+second+"}";
+  shadow.append(style);
+  check("shadow.list.first",shadow.styleSheets[0]===style.sheet,true);
+  check("shadow.list.length",shadow.styleSheets.length,1);
+  check("shadow.cascade",color(twin),first);
+  sheet.replaceSync("");
+  check("empty.length",rules.length,0);
+  check("empty.document",color(),initial);
+  check("empty.shadow",color(twin),second);
+  sheet.insertRule("#sample { color:"+first+" }");
+  check("final.length",rules.length,1);
+  check("final.cascade",color(twin),first);
+
+  // Resolve once at construction. Avoid making network requests for the
+  // image by keeping the target out of the rendered tree.
+  sample.style.display="none";
+  const base=document.createElement("base");
+  base.href="/assets/";
+  document.head.append(base);
+  const relative=new CSSStyleSheet({baseURL:"icons/"});
+  const absolute=new CSSStyleSheet({baseURL:location.origin+"/graphics/"});
+  base.href="/elsewhere/";
+  relative.insertRule("#sample {background-image:url(disk.png)}");
+  document.adoptedStyleSheets=[relative];
+  const path=()=>getComputedStyle(sample).backgroundImage;
+  const expected=file=>'url("'+location.origin+file+'")';
+  check("base.insert",path(),expected("/assets/icons/disk.png"));
+  relative.replaceSync("#sample{background-image:url(other.png)}");
+  check("base.replace",path(),expected("/assets/icons/other.png"));
+  await absolute.replace("#sample{background-image:url(bg.png)}");
+  document.adoptedStyleSheets=[absolute];
+  check("base.absolute",path(),expected("/graphics/bg.png"));
+  base.remove();
+  let error=null;
+  try {new CSSStyleSheet({baseURL:"http://[invalid"})} catch(e) {error=e.name}
+  check("base.invalid",error,"NotAllowedError");
+
+  const frame=document.createElement("iframe");
+  const outcomePromise=new Promise(resolve=>{
+    window.addEventListener("message",function report(e){
+      if(e.source===frame.contentWindow){
+        window.removeEventListener("message",report);
+        resolve(e.data);
+      }
+    });
+  });
+  frame.src="data:text/html,"+encodeURIComponent(`<script>
+    let outcome;
+    try { new CSSStyleSheet({baseURL:"assets/"}); outcome="resolved" }catch(e){outcome=e.name}
+    parent.postMessage(outcome,"*")
+  <\/script>`);
+  document.body.append(frame);
+  check("base.opaque",await outcomePromise,"NotAllowedError");
+  frame.remove();
+}
+run().catch(e=>check("error",String(e),"done")).finally(()=>fetch("/results",{method:"POST",body:JSON.stringify(rows)}))
+</script>

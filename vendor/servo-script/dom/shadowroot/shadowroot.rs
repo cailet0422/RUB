@@ -187,7 +187,10 @@ impl ShadowRoot {
     }
 
     pub(crate) fn stylesheet_count(&self) -> usize {
-        self.author_styles.borrow().stylesheets.len()
+        let sheets = &self.author_styles.borrow().stylesheets;
+        StyleSheetListOwner::tree_sheet_count(sheets.len(), |index| {
+            sheets.get(index).is_some_and(|s| s.owner.is_constructed())
+        })
     }
 
     pub(crate) fn stylesheet_at(
@@ -199,6 +202,7 @@ impl ShadowRoot {
 
         stylesheets
             .get(index)
+            .filter(|s| !s.owner.is_constructed())
             .and_then(|s| s.owner.get_cssom_object(cx))
     }
 

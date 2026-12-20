@@ -325,11 +325,11 @@ impl ModuleTree {
         // Step 5. Let sheet be the result of running the steps to create a constructed
         // CSSStyleSheet with an empty dictionary as the argument.
         let dictionary = CSSStyleSheetInit {
-            baseURL: Some(url.into_string().into()),
+            baseURL: None,
             disabled: false,
             media: MediaListOrString::String(DOMString::new()),
         };
-        let sheet = CSSStyleSheet::Constructor(cx, global.as_window(), None, &dictionary);
+        let sheet = CSSStyleSheet::new_constructed(cx, global.as_window(), None, &dictionary, url);
 
         // Step 6. Run the steps to synchronously replace the rules of a CSSStyleSheet on sheet
         // given source.
