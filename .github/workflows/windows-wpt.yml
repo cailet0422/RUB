@@ -39,6 +39,10 @@ jobs:
         shell: pwsh
         run: |
           if ((git -C source rev-parse HEAD) -ne "6d5acc121015094f55fcef5ff2a0930917df430b") { throw 'Wrong tests' }
+          git -C source apply --check ../staging/.github/cft-job.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected window helper' }
+          git -C source apply ../staging/.github/cft-job.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare window helper' }
           curl.exe --proto '=https' --proto-redir '=https' -fsSL --retry 3 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip' -o chrome.zip
           if ($LASTEXITCODE -ne 0) { throw 'Chrome download failed' }
           if ((Get-FileHash chrome.zip -Algorithm SHA256).Hash -ne '15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31') { throw 'Wrong archive' }
@@ -79,7 +83,6 @@ jobs:
           path: |
             reports/*.json
             reports/*.zip
-            reports/first-frame.png
             pairs/*/stall-*.png
           retention-days: 7
           if-no-files-found: warn

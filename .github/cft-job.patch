@@ -1,0 +1,19 @@
+diff --git a/tests/tools/windows_memory.py b/tests/tools/windows_memory.py
+index 6fd6418..eb5478e 100644
+--- a/tests/tools/windows_memory.py
++++ b/tests/tools/windows_memory.py
+@@ -133,2 +133,6 @@ def close_main_window(job, engine):
+     win32gui.EnumWindows(visit, None)
++    if engine in ("chrome.exe", "chromium.exe"):
++        # Chromium uses the same executable for its browser, network,
++        # GPU and renderer processes. Only the browser owns visible windows.
++        owners = {pid for _, _, pid in candidates}
+     if len(owners) != 1 or not candidates:
+@@ -141,5 +145,5 @@ def close_main_window(job, engine):
+         if win32event.WaitForSingleObject(handle, 30000) != win32event.WAIT_OBJECT_0:
+-            raise TimeoutError("RUB ignored WM_CLOSE")
++            raise TimeoutError(f"{engine} ignored WM_CLOSE")
+         if code := win32process.GetExitCodeProcess(handle):
+-            raise RuntimeError(f"RUB exited with code {code}")
++            raise RuntimeError(f"{engine} exited with code {code}")
+     finally:
