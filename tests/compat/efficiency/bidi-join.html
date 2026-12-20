@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Word and ideograph ranges across soft wrap opportunities</title>
+<style>
+div { position:absolute; left:24px; top:24px; font:18px/28px monospace;
+      inline-size:370px; word-spacing:3px }
+.justify { text-align:justify; inline-size:120px }
+.preserved { white-space:pre-wrap }
+.spacing { letter-spacing:0.5px }
+</style>
+<div id="box"></div><div id="split"></div>
+<script>
+"use strict";
+const [box, split] = document.querySelectorAll("div");
+const rows = [], selection = getSelection();
+function check(label, ok) {
+    rows.push([label, ok ? 0 : 1, ok ? "" : "unexpected geometry or range"]);
+}
+function range(node, start, end) {
+    const result = document.createRange();
+    result.setStart(node, start);
+    result.setEnd(node, end);
+    return result;
+}
+function geometry(r) {
+    return Array.from(r.getClientRects(), rect => [rect.x, rect.y, rect.width, rect.height]).flat();
+}
+function same(a, b) {
+    return a.length && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.05);
+}
+for (const [dir, parts] of [
+    ["ltr", ["alpha ", "beta ", "gamma ", "delta"]],
+    ["rtl", ["אחד ", "שתיים ", "שלוש ", "ארבע"]],
+    ["rtl", ["نص ", "عربي ", "قصير ", "جداً"]],
+    ["ltr", [..."여름에는수박이맛있다"]],
+    ["ltr", [..."今日は晴天です"]],
+    ["ltr", ["e\u0301tude ", "👩‍💻 ", "🧑🏽‍💻 ", "안녕하세요"]],
+    ["ltr", ["alpha  ", "beta   ", "gamma ", "delta"]]
+]) {
+    const text = parts.join("");
+    box.textContent = text;
+    split.textContent = "";
+    for (const part of parts) {
+        const span = document.createElement("span");
+        span.textContent = part;
+        split.appendChild(span);
+    }
+    box.dir = split.dir = dir;
+    for (const mode of ["horizontal-tb", "vertical-rl"]) {
+        box.style.writingMode = split.style.writingMode = mode;
+        for (const kind of ["plain", "spacing", "justify", "preserved"]) {
+            box.className = split.className = kind;
+            const label = [mode, kind, text].join(" ");
+            let offset = 0;
+            for (const [i, part] of parts.entries()) {
+                const length = part.trimEnd().length;
+                const joined = range(box.firstChild, offset, offset + length);
+                const single = range(split.children[i].firstChild, 0, length);
+                check(label + " word " + i, same(geometry(joined), geometry(single)));
+                offset += part.length;
+            }
+            const first = parts[0].length, last = offset - parts[parts.length - 1].length;
+            const selected = range(box.firstChild, first, last);
+            selection.removeAllRanges();
+            selection.addRange(selected);
+            check(label + " selection", selection.anchorOffset === first &&
+                selection.focusOffset === last && selected.toString() === text.slice(first, last));
+        }
+    }
+}
+selection.removeAllRanges();
+split.remove();
+box.dir = "ltr";
+box.className = "";
+box.style.writingMode = "horizontal-tb";
+box.contentEditable = "true";
+for (const text of ["first word last", "이것은한국어문장", "漢字仮名交じり文"]) {
+    box.textContent = text;
+    const node = box.firstChild;
+    for (let i = 0; i < text.length; ++i) {
+        if (text[i] === " ") continue;
+        const rect = range(node, i, i + 1).getBoundingClientRect();
+        const point = document.caretPositionFromPoint(rect.left + 1, rect.top + rect.height / 2);
+        check(text + " caret " + i, point && point.offsetNode === node && point.offset === i);
+    }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>

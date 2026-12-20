@@ -13,3 +13,5 @@ bidi-edges-visual.html bidi-edges-visual-ref.html
 bidi-leading.html
 bidi-leading-visual.html bidi-leading-visual-ref.html
 bidi-fragments.html
+bidi-join.html
+bidi-join-visual.html bidi-join-visual-ref.html

@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Paint a single run of words or ideographs on each line</title>
+<style>
+div { width:345px; font:18px/28px monospace; color:#263049 }
+.latin { word-spacing:3px; letter-spacing:1px }
+.latin::first-letter { color:#1c6232; font-size:24px }
+.vertical { height:220px; width:30px; writing-mode:vertical-rl }
+</style>
+<div class="latin">alpha beta gamma delta</div>
+<div dir="rtl">אחד שתיים שלוש ארבע</div>
+<div dir="rtl">نص عربي قصير جداً</div>
+<div>여름에는수박이맛있다</div>
+<div>今日は晴天です</div>
+<div>One 👩‍💻 Two étude 🧑🏽‍💻</div>
+<div class="vertical">여름에는수박이맛있다</div>

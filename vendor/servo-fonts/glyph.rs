@@ -732,6 +732,39 @@ impl ShapedTextSlice {
         Arc::new(result)
     }
 
+    /// Join adjacent portions of one shaped run in logical order. This is
+    /// only for finalized lines, after breaking, trimming and justification.
+    /// Skip isolated whitespace so its hanging and painting behavior stays
+    /// independent. Cached slices retain their original ranges.
+    pub fn try_append_on_line(self: &mut Arc<Self>, next: &Self) -> bool {
+        if !Arc::ptr_eq(&self.shaped_text, &next.shaped_text) ||
+            self.all_white_space ||
+            next.all_white_space ||
+            self.total_advance <= Au::zero() ||
+            next.total_advance <= Au::zero()
+        {
+            return false;
+        }
+        let range = if self.is_rtl() {
+            if self.glyph_range.start != next.glyph_range.end {
+                return false;
+            }
+            next.glyph_range.start..self.glyph_range.end
+        } else {
+            if self.glyph_range.end != next.glyph_range.start {
+                return false;
+            }
+            self.glyph_range.start..next.glyph_range.end
+        };
+        let combined = Arc::make_mut(self);
+        combined.glyph_range = range;
+        combined.character_count += next.character_count;
+        combined.total_word_separators += next.total_word_separators;
+        combined.total_advance += next.total_advance;
+        combined.trailing_white_space.clone_from(&next.trailing_white_space);
+        true
+    }
+
     /// A collapsible space can share an unbreakable slice with punctuation
     /// (for example, " ."). Keep the cluster intact until line placement.
     fn leading_space(&self) -> Option<GlyphCountAndAdvance> {
@@ -1040,6 +1073,57 @@ mod tests {
                 assert_eq!(original.total_advance(), Au(21 + width));
                 assert!(original.logical_subslice(1..3).leading_space_advance().is_none());
             }
+        }
+    }
+
+    #[test]
+    fn joining_adjacent_slices_preserves_the_cached_breaks() {
+        for rtl in [false, true] {
+            let mut text = ShapedText::new(6, rtl);
+            let chars = ['a', ' ', 'b', ' ', 'c', ' '];
+            for i in 0..chars.len() {
+                let pos = if rtl { chars.len() - 1 - i } else { i };
+                text.add_glyph(
+                    chars[pos],
+                    &ShapedGlyph {
+                        glyph_id: pos as u32,
+                        string_byte_offset: pos,
+                        advance: Au(8),
+                        offset: None,
+                    },
+                );
+            }
+            let mut slicer = ShapedTextSlicer::new(Arc::new(text));
+            let [a, b, c] = [2, 4, 6].map(|end| {
+                slicer
+                    .slice_until_character_offset(
+                        Utf32CodeUnits(end),
+                        TrailingWhiteSpace {
+                            hangable: Utf32CodeUnits(0),
+                            removable: Utf32CodeUnits(1),
+                        },
+                        false,
+                        false,
+                    )
+                    .unwrap()
+            });
+            let mut joined = a.clone();
+            assert!(!joined.try_append_on_line(&c));
+            assert!(Arc::ptr_eq(&joined, &a));
+            assert!(joined.try_append_on_line(&b));
+            assert!(!joined.try_append_on_line(&a));
+            assert!(joined.try_append_on_line(&c));
+            assert_eq!(joined.glyph_count(), 6);
+            assert_eq!(joined.character_count(), Utf32CodeUnits(6));
+            assert_eq!(joined.total_word_separators(), 3);
+            assert_eq!(joined.total_advance(), Au(48));
+            assert_eq!(joined.removable_advance(), Au(8));
+            joined.trim_removable_white_space();
+            assert_eq!(joined.glyph_count(), 5);
+            assert_eq!(joined.total_word_separators(), 2);
+            assert_eq!(a.glyph_count(), 2);
+            assert_eq!(b.glyph_count(), 2);
+            assert_eq!(c.glyph_count(), 2);
         }
     }
 }

@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Paint a single run of words or ideographs on each line</title>
+<style>
+div { width:345px; font:18px/28px monospace; color:#263049 }
+.latin { word-spacing:3px; letter-spacing:1px }
+.latin::first-letter { color:#1c6232; font-size:24px }
+.vertical { height:220px; width:30px; writing-mode:vertical-rl }
+</style>
+<div class="latin"><span>alpha </span><span>beta </span><span>gamma </span><span>delta</span></div>
+<div dir="rtl"><span>אחד </span><span>שתיים </span><span>שלוש </span><span>ארבע</span></div>
+<div dir="rtl"><span>نص </span><span>عربي </span><span>قصير </span><span>جداً</span></div>
+<div><span>여</span><span>름</span><span>에</span><span>는</span><span>수</span><span>박</span><span>이</span><span>맛</span><span>있</span><span>다</span></div>
+<div><span>今</span><span>日</span><span>は</span><span>晴</span><span>天</span><span>で</span><span>す</span></div>
+<div><span>One </span><span>👩‍💻 </span><span>Two </span><span>étude </span><span>🧑🏽‍💻</span></div>
+<div class="vertical"><span>여</span><span>름</span><span>에</span><span>는</span><span>수</span><span>박</span><span>이</span><span>맛</span><span>있</span><span>다</span></div>

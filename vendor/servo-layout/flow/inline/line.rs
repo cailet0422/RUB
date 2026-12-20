@@ -291,7 +291,15 @@ impl LineItemLayout<'_, '_> {
         iterator(line_items, false)
     }
 
-    pub(super) fn layout(&mut self, line_items: Vec<LineItem>) -> Vec<FragmentAndLogicalRect> {
+    pub(super) fn layout(&mut self, mut line_items: Vec<LineItem>) -> Vec<FragmentAndLogicalRect> {
+        // Merge in logical order before bidi reordering. Only adjacent runs
+        // sharing the same level can become one visual item.
+        line_items.dedup_by(|next, previous| match (previous, next) {
+            (LineItem::TextRun(a, first), LineItem::TextRun(b, last)) if a == b => {
+                first.try_append_on_line(last)
+            },
+            _ => false,
+        });
         let line_item_iterator = self.reorder_line_items_for_bidi(line_items);
         for item in line_item_iterator.into_iter().by_ref() {
             // When preparing to lay out a new line item, start and end inline boxes, so that the current
@@ -847,6 +855,32 @@ pub(super) struct TextRunLineItem {
 }
 
 impl TextRunLineItem {
+    /// A soft wrap opportunity inside a line need not create another text
+    /// fragment. Identity checks keep DOM nodes, fonts, transforms, bidi
+    /// levels, inline decorations and selection coordinates separate.
+    fn try_append_on_line(&mut self, next: &Self) -> bool {
+        if !Arc::ptr_eq(&self.text_fragment_run_data, &next.text_fragment_run_data) ||
+            !Arc::ptr_eq(&self.info.font_info, &next.info.font_info) ||
+            self.info.script != next.info.script ||
+            self.info.upright_glyphs != next.info.upright_glyphs ||
+            self.character_range_in_dom_node.end != next.character_range_in_dom_node.start ||
+            self.info.font_info.letter_spacing.is_some_and(|spacing| spacing < Au::zero()) ||
+            self.info.font_info.word_spacing.is_some_and(|spacing| spacing < Au::zero())
+        {
+            return false;
+        }
+        let (Some(first), Some(last)) = (&mut self.text, &next.text) else {
+            return false;
+        };
+        if first.is_rtl() != self.info.font_info.bidi_level.is_rtl() ||
+            !first.try_append_on_line(last)
+        {
+            return false;
+        }
+        self.character_range_in_dom_node.end = next.character_range_in_dom_node.end;
+        true
+    }
+
     /// Trim the removable white space at the end of this line item.
     pub(crate) fn trim_removable_white_space_at_end(&mut self) {
         if let Some(slice) = &mut self.text {

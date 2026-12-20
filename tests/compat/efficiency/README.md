@@ -407,3 +407,10 @@ These readings include renderer and allocator activity. They cannot
 isolate heap allocations or quantify changes in other build profiles.
 The report pools the individual layout timings per group and checks
 all heights for stability across launches.
+
+The soft wrap checks compare ranges in a single text node with
+independent spans per word or ideograph. They include letter and word
+spacing, justified lines, vertical writing, RTL text, accents, emoji
+and editable caret hit testing. The visual pair preserves the original
+scripts across the split. Compare each engine against its own reference
+and keep any subpixel raster differences in the report.
