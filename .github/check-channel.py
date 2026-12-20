@@ -21,7 +21,7 @@ import win32process
 STABLE = "dd44a87e74eb85aa0272a65c3799a8213c3b32a1f6a10fa10eb2731b8273bb4a"
 BETA = "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d"
 BETA_ZIP = "f670c24a88d631952af154f17c3d89504f3a832be418d8ccc6b4e41b147756a1"
-LIVE = False
+LIVE = True
 screens = Path("screens").resolve()
 screens.mkdir(exist_ok=True)
 ctypes.windll.user32.SetProcessDPIAware()
