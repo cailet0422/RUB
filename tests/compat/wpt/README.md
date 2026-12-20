@@ -5,6 +5,7 @@ RUB와 Chromium에서 [Web Platform Tests](https://github.com/web-platform-tests
 * `cases.txt`는 CSS 2 표와 인라인 배치, 글쓰기 방향, 컨테이너 쿼리, 그리드, 스크롤, DOM, 인코딩, 애니메이션 등을 다룹니다. 스크립트 4,775쪽과 참조 화면 1,821쌍을 합한 6,596개 항목입니다.
 * `typed.txt`는 CSS Typed OM 전용 355쪽입니다. 기본 목록과 두 항목이 겹치므로 결과를 별도 집계합니다.
 * `extra-script.txt` 4,891쪽과 `extra-ref.txt` 9,150쌍은 기본·Typed OM 목록에 없는 정적 검사입니다. 표, 그리드, 플렉스, 글꼴과 그림자, 마스크, HTML 폼과 DOM 등을 포함합니다.
+* `xhtml.txt`에는 검사 페이지나 참조 파일이 XHTML인 9,019쌍이 있습니다. 위 네 목록과 겹치는 검사 페이지가 없습니다. `.xht`와 `.xhtml`은 모두 `application/xhtml+xml`로 제공합니다.
 * 첫 번째 경로는 검사할 파일이고 선택적인 두 번째 경로는 같은 브라우저로 열었을 때 화면이 일치해야 할 참조 파일입니다. 1열 항목은 WPT의 `testharness.js`로 실행합니다.
 
 ## 재현
@@ -23,9 +24,9 @@ python3 -B tests/compat/wpt/run.py /usr/bin/chromium --chromium --root /tmp/rub-
 python3 -B tests/compat/wpt/report.py /tmp/rub.json /tmp/chromium.json --json /tmp/paired.json
 ```
 
-브라우저마다 동일한 실행 인수를 사용합니다. `--suite tests/compat/wpt/typed.txt`를 두 실행 명령에 추가하면 Typed OM을 별도로 검사합니다. `--match 'css/css2|css/CSS2'`나 `--limit 10`으로 좁힐 수 있습니다. 결과 JSON은 다른 이름으로 남기세요. 브라우저가 중단되면 `--continue-on-error`는 해당 항목을 기록하고 새 프로필로 이어갑니다. 이때 전체 목록을 마쳐도 종료 코드는 2입니다. 실행기 오류나 연속적인 시작 실패는 중단합니다. `--resume`은 바이너리와 목록 등이 동일한 직전 체크포인트에서 재개합니다. 완료 여부와 세부 실패 수는 JSON에서 확인합니다.
+브라우저마다 동일한 실행 인수를 사용합니다. `--suite tests/compat/wpt/typed.txt`를 두 실행 명령에 추가하면 Typed OM을 별도로 검사합니다. 같은 방식으로 `--suite tests/compat/wpt/xhtml.txt`를 추가해 XHTML 결과를 별도 파일에 저장하세요. `--match 'css/css2|css/CSS2'`나 `--limit 10`으로 좁힐 수 있습니다. 결과 JSON은 다른 이름으로 남기세요. 브라우저가 중단되면 `--continue-on-error`는 해당 항목을 기록하고 새 프로필로 이어갑니다. 이때 전체 목록을 마쳐도 종료 코드는 2입니다. 실행기 오류나 연속적인 시작 실패는 중단합니다. `--resume`은 바이너리와 목록 등이 동일한 직전 체크포인트에서 재개합니다. 완료 여부와 세부 실패 수는 JSON에서 확인합니다.
 
-네 목록의 결과를 한 번에 비교하려면 각 목록을 양쪽에서 별도 JSON에 실행하고 같은 순서로 병합하세요. 도중에 멈춘 목록, 서로 다른 브라우저 버전이나 참조 경로를 섞으면 검사를 중단합니다. 같은 페이지가 여러 목록에 있으면 처음 나온 결과만 집계합니다. 기본 목록부터 아래 순서로 합치면 검사 대상은 중복 2쪽을 제외한 총 20,990쪽입니다.
+처음 네 목록의 결과를 한 번에 비교하려면 각 목록을 양쪽에서 별도 JSON에 실행하고 같은 순서로 병합하세요. 도중에 멈춘 목록, 서로 다른 브라우저 버전이나 참조 경로를 섞으면 검사를 중단합니다. 같은 페이지가 여러 목록에 있으면 처음 나온 결과만 집계합니다. 기본 목록부터 아래 순서로 합치면 검사 대상은 중복 2쪽을 제외한 총 20,990쪽입니다. 두 JSON의 쌍을 가리키는 `--also /tmp/rub-xhtml.json /tmp/chromium-xhtml.json`을 한 번 더 추가하면 총 30,009쪽입니다.
 
 ```bash
 python3 -B tests/compat/wpt/report.py /tmp/rub.json /tmp/chromium.json \

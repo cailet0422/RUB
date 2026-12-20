@@ -23,9 +23,9 @@ from wpt_metrics import summarize
 REVISION = "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d"
 TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".woff": "font/woff",
          ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
-         ".xhtml": "application/xhtml+xml", ".svg": "image/svg+xml", ".ttc": "font/collection",
+         ".xht": "application/xhtml+xml", ".xhtml": "application/xhtml+xml", ".svg": "image/svg+xml", ".ttc": "font/collection",
          ".webm": "video/webm", ".mp4": "video/mp4", ".oga": "audio/ogg"}
-EXT = set("html htm js mjs xhtml xml css json svg svgz woff woff2 otf jpg jpeg gif png webp ttf txt ico avif apng ttc webm mp4 oga".split())
+EXT = set("html htm js mjs xht xhtml xml css json svg svgz woff woff2 otf jpg jpeg gif png webp ttf txt ico avif apng ttc webm mp4 oga".split())
 
 
 class Files:
