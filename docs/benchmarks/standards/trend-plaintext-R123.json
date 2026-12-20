@@ -1,0 +1,121 @@
+{
+  "wpt": "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d",
+  "capture": "marked-pair-80ms-v4",
+  "suiteSha256": "feedd65e97586ef5d6d6f7d16050fcaec875ac08cda9cb4242b30664fe17fefa",
+  "planned": 20,
+  "runs": [
+    {
+      "label": "RUB121",
+      "binarySha256": "aca404228736d080fe90ef93996cedd03cdb4a27fd2e92a0ba0ad8cda0c5437e",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB123",
+      "binarySha256": "6ef4cc32b91716087c7af8024cf66af542513b8ee0dac076d4cf62e84666173f",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "Chrome159",
+      "binarySha256": "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    }
+  ],
+  "total": {
+    "shared": {
+      "pages": 20,
+      "references": 20,
+      "pairedReferences": 20
+    },
+    "results": {
+      "RUB121": {
+        "matched": 11,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB123": {
+        "matched": 20,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "matched": 13,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "withoutRequestOrRunErrors": {
+    "shared": {
+      "pages": 20,
+      "references": 20,
+      "pairedReferences": 20
+    },
+    "results": {
+      "RUB121": {
+        "matched": 11,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB123": {
+        "matched": 20,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "matched": 13,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "areas": {
+    "css/css-text": {
+      "shared": {
+        "pages": 1,
+        "references": 1,
+        "pairedReferences": 1
+      },
+      "results": {
+        "RUB121": {
+          "matched": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB123": {
+          "matched": 1,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "matched": 1,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    },
+    "css/css-writing-modes": {
+      "shared": {
+        "pages": 19,
+        "references": 19,
+        "pairedReferences": 19
+      },
+      "results": {
+        "RUB121": {
+          "matched": 11,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB123": {
+          "matched": 19,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "matched": 12,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    }
+  }
+}
