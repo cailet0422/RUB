@@ -103,6 +103,7 @@ gst-plugin-dav1d = { version = "=0.15.4", features = ["static"] }
 [patch.crates-io]
 html5ever = { path = "vendor/html5ever" }
 servo-fonts = { path = "vendor/servo-fonts" }
+servo-fonts-traits = { path = "vendor/servo-fonts-traits" }
 servo-canvas = { path = "vendor/servo-canvas" }
 servo-constellation = { path = "vendor/servo-constellation" }
 taffy = { path = "vendor/taffy" }

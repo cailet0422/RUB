@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Selective stylesheet font requests and fallback by CSS variant</title>
+<body>
+<script>
+"use strict";
+// Original 400-, 600- and 800-unit test glyphs mapped to both X and 한.
+const sources = {40:"d09GRgABAAAAAAKIAAoAAAAAAygAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC8AAABgRQEZiGNtYXAAAAGcAAAAMwAAAEQAa9XmZ2x5ZgAAAdgAAAAaAAAAGsWe8aJoZWFkAAAA9AAAADYAAAA2GEf3amhoZWEAAAEsAAAAHwAAACQEsgD8aG10eAAAAZQAAAAIAAAACAGQADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAHD8rRF8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAABXgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwDiBwYjBiDGOASiCAhgBRqMCsgB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZpzAOIGBlYGFgTBgZETi2AMBkFK4GsOs8N+CgYFZgeEEmnoFBgYA7ZEF4wABkAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRgMgDQHEILkFBgirsb8/49g/X/4f5XWMrBaMAAAANoMIAAAAAAAAAAADQABADIAAAFeAooAAwAAMxEhETIBLAKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE",60:"d09GRgABAAAAAAKIAAoAAAAAAygAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC8AAABgRQEaUGNtYXAAAAGcAAAAMwAAAEQAa9XmZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAh48mlF8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwMiJx7IEASClcjWFW+G/BwMCswHACTb0CAwMA2ZcFrAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRgMgDQHEILkFBgirsb8/49g/X/4f5XWMrBaMAAAANoMIAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE",80:"d09GRgABAAAAAAKIAAoAAAAAAygAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC8AAABgRQEbGGNtYXAAAAGcAAAAMwAAAEQAa9XmZ2x5ZgAAAdgAAAAaAAAAGlWe8zNoZWFkAAAA9AAAADYAAAA2Gdf3amhoZWEAAAEsAAAAHQAAACQGQgKMaG10eAAAAZQAAAAIAAAACAMgADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAA8t8h4l8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAAC7gKKAAAAAwACAAAAAAAAeJxjYGRgYFb4bwEiGYwYjJjeMQBFUAAjAEarAtUAAAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZlZgnMDAysDCQBgwMiJx7IEASClcjWFW+G/BwMCswHACTb0CAwMAxZ0FdQADIAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRgMgDQHEILkFBgirsb8/49g/X/4f5XWMrBaMAAAANoMIAAAAAAAAAAADQABADIAAALuAooAAwAAMxEhETICvAKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE"};
+const rows = [];
+const check = (name, ok, detail = "") => rows.push([name, ok ? 0 : 1, String(detail)]);
+const fonts = document.fonts;
+const rules = [];
+const targets = [];
+function face(family, declarations, advance, selected) {
+    const src = "url(data:font/woff;base64," + sources[advance] + ")";
+    rules.push({css:"@font-face{font-family:" + family + ";src:" + src + ";" + declarations + "}", selected});
+}
+function sample(family, prefix, text, expected) {
+    const span = document.createElement("span");
+    span.style.font = prefix + " 100px " + family;
+    // Isolate the selected glyph advance from synthetic bold.
+    span.style.fontSynthesisWeight = "none";
+    span.style.display = "inline-block";
+    span.textContent = text;
+    targets.push({span, expected});
+}
+face("Heavy", "font-weight:400", 40, false);
+face("Heavy", "font-weight:700", 60, true);
+face("Heavy", "font-weight:700;font-style:italic", 80, false);
+sample("Heavy", "bold", "X", 60);
+face("CustomItalic", "font-weight:700", 40, false);
+face("CustomItalic", "font-style:italic", 80, true);
+sample("CustomItalic", "italic 700", "한", 80);
+face("Variable", "font-weight:100 400", 60, false);
+face("Variable", "font-weight:500 900", 80, true);
+sample("Variable", "650", "X", 80);
+face("Narrow", "font-style:italic", 40, false);
+face("Narrow", "font-stretch:condensed", 60, true);
+sample("Narrow", "italic condensed", "X", 60);
+face("Subsets", "unicode-range:U+58", 40, true);
+face("Subsets", "unicode-range:U+D55C", 60, true);
+face("Subsets", "font-weight:700", 80, false);
+sample("Subsets", "400", "X한", 100);
+face("Latin", "unicode-range:U+58", 40, true);
+face("Latin", "font-weight:700;unicode-range:U+D55C", 60, false);
+face("Hangul", "unicode-range:U+D55C", 80, true);
+sample("Latin, Hangul", "400", "X한", 120);
+(async () => {
+    try {
+        const style = document.createElement("style");
+        style.textContent = rules.map(r => r.css).join("\n");
+        document.head.append(style);
+        for (const {span} of targets) document.body.append(span);
+        void document.body.offsetWidth;
+        await fonts.ready;
+        const faces = Array.from(fonts);
+        check("rule count", faces.length === rules.length, faces.length);
+        for (const [i,f] of faces.entries()) {
+            check(f.family + " " + i + " status", f.status === (rules[i].selected ? "loaded" : "unloaded"), f.status);
+        }
+        for (const {span,expected} of targets) {
+            const width = span.getBoundingClientRect().width;
+            check(span.style.fontFamily + " width", Math.abs(width - expected) < 0.1, width);
+        }
+        targets[0].span.style.fontWeight = "400";
+        void document.body.offsetWidth;
+        await fonts.ready;
+        check("weight switch", faces[0].status === "loaded" && faces[2].status === "unloaded");
+        check("new weight painted", Math.abs(targets[0].span.getBoundingClientRect().width - 40) < 0.1);
+    } catch (error) {
+        check("setup", false, error);
+    }
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+})();
+</script>

@@ -1234,7 +1234,9 @@ impl FontGroupFamily {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
-            deferred: font_context.stylesheet_candidates(&self.family_descriptor).into_boxed_slice(),
+            deferred: font_context
+                .stylesheet_candidates(&self.family_descriptor, font_descriptor)
+                .into_boxed_slice(),
         });
         for candidate in &members.deferred {
             candidate.demand(font_context, Some(character));

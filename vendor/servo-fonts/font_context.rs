@@ -48,7 +48,9 @@ use style::shared_lock::StylesheetGuards;
 use style::stylesheets::{FontFaceRule, LockedFontFaceRule, Origin};
 use style::stylist::Stylist;
 use style::values::computed::FontVariantAlternates;
-use style::values::computed::font::{FamilyName, FontFamilyNameSyntax, SingleFontFamily};
+use style::values::computed::font::{
+    FamilyName, FontFamilyNameSyntax, FontStyle, FontWeight, FontWidth, SingleFontFamily,
+};
 use style::values::specified::font::VariantAlternates;
 use url::Url;
 use uuid::Uuid;
@@ -528,6 +530,7 @@ impl FontContext {
     pub(crate) fn stylesheet_candidates(
         &self,
         family: &FontFamilyDescriptor,
+        target: &FontDescriptor,
     ) -> Vec<StylesheetCandidate> {
         if family.scope != FontSearchScope::Any {
             return Vec::new();
@@ -539,11 +542,36 @@ impl FontContext {
         let Some(entries) = rules.contents.get(&name.name.clone().into()) else {
             return Vec::new();
         };
-        entries.iter().filter(|entry| !entry.demanded.load(Ordering::Relaxed))
-            .map(|entry| StylesheetCandidate {
-                rule: entry.font_face_rule_entry.clone(),
-                demanded: entry.demanded.clone(),
-            }).collect()
+        let mut best = f32::INFINITY;
+        let mut candidates = Vec::new();
+        for entry in entries {
+            // Rank *all* faces first. Excluding an already requested match
+            // would fetch the next best variant after every reflow.
+            if entries.len() > 1 {
+                let distance = stylesheet_face_distance(
+                    &entry.font_face_rule_entry.descriptors,
+                    target.width,
+                    target.style,
+                    target.weight,
+                );
+                if distance > best {
+                    continue;
+                }
+                if distance < best {
+                    best = distance;
+                    candidates.clear();
+                }
+            }
+            // Equal distances can represent disjoint unicode-range subsets.
+            // Select those when shaping reaches the corresponding characters.
+            if !entry.demanded.load(Ordering::Relaxed) {
+                candidates.push(StylesheetCandidate {
+                    rule: entry.font_face_rule_entry.clone(),
+                    demanded: entry.demanded.clone(),
+                });
+            }
+        }
+        candidates
     }
 
     fn matching_web_font_templates(
@@ -586,7 +614,7 @@ impl FontContext {
     ) -> Vec<FontTemplateRef> {
         // SVG has its own resolver and requests a family without a single
         // codepoint. Ordinary shaping uses the character-aware path instead.
-        for request in self.stylesheet_candidates(family_descriptor) {
+        for request in self.stylesheet_candidates(family_descriptor, descriptor_to_match) {
             request.demand(self, None);
         }
         self.resolved_templates(descriptor_to_match, family_descriptor)
@@ -1830,6 +1858,29 @@ impl Hash for FontGroupCacheKey {
     {
         self.style.hash.hash(hasher)
     }
+}
+
+/// Rank an unloaded CSS font by the same width, style and weight rules
+/// used for loaded templates, before considering character coverage.
+/// Missing descriptors use their CSS defaults. Avoid cloning the family
+/// name and unicode ranges for every comparison.
+pub fn stylesheet_face_distance(
+    descriptors: &FontFaceRuleDescriptors,
+    width: FontWidth,
+    style: FontStyle,
+    weight: FontWeight,
+) -> f32 {
+    let mut candidate = FontTemplateDescriptor::default();
+    if let Some(range) = descriptors.font_weight.as_ref().and_then(|value| value.compute()) {
+        candidate.weight = range;
+    }
+    if let Some(range) = descriptors.font_width.as_ref().and_then(|value| value.compute()) {
+        candidate.width = range;
+    }
+    if let Some(range) = descriptors.font_style.as_ref().and_then(|value| value.compute()) {
+        candidate.style = range;
+    }
+    candidate.distance_from_style(width, style, weight)
 }
 
 /// A family cache can be shared by multiple text runs. A rule is requested
