@@ -18,6 +18,7 @@ use crate::dom::element::Element;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::Node;
 use crate::dom::servoparser::html::HtmlSerialize;
+use crate::dom::svg::font_demand::FontRequests;
 use crate::dom::svg::svgsvgelement::SVGSVGElement;
 use crate::dom::svg::svguseelement::SVGUseElement;
 
@@ -124,14 +125,16 @@ impl SVGSVGElement {
         };
         xml.append(root)?;
         // Do not cross a shadow boundary when resolving same-document IDs.
-        if root.containing_shadow_root().is_some() {
-            return Some(xml.bytes);
-        }
-
+        let in_shadow = root.containing_shadow_root().is_some();
         let mut refs = References::default();
+        let mut requests = FontRequests::new();
         for node in root.traverse_preorder(ShadowIncluding::No) {
-            let _ = refs.collect(&node);
+            if !in_shadow {
+                let _ = refs.collect(&node);
+            }
+            requests.collect(&node, root);
         }
+        requests.dispatch(root, cx);
         if refs.pending.is_empty() {
             return Some(xml.bytes);
         }

@@ -20,6 +20,7 @@ use crate::dom::element::Element;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::selection_range::RootedSelectionBoundary;
+use crate::dom::svg::svgtextcontentelement::SVGTextContentElement;
 use crate::dom::text::Text;
 use crate::dom::types::{HTMLInputElement, HTMLMediaElement, HTMLTextAreaElement, ShadowRoot};
 use crate::dom::window::Window;
@@ -94,7 +95,10 @@ impl CaretPosition {
             Point2D::new(x as f32, y as f32),
         )?;
         let mut point = hit
-            .dom_position_for_selection
+            .node
+            .downcast::<SVGTextContentElement>()
+            .and_then(|text| text.caret_in_text(cx, x, y))
+            .or(hit.dom_position_for_selection)
             .unwrap_or_else(|| RootedSelectionBoundary::start_of(&hit.node));
 
         // Native media controls are represented by the boundary immediately

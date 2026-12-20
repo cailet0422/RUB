@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Font demand, range geometry and caret boundaries in SVG text</title>
+<style>
+  body {margin:0}
+  svg {display:block}
+  @font-face {font-family:InlineChart; src:url(/metrics.ttf); unicode-range:U+0000-00FF}
+  @font-face {font-family:InlineChart; src:url(/water.ttf); unicode-range:U+6C34}
+  @font-face {font-family:HiddenChart; src:url(/hidden.ttf)}
+  .used {font:50px InlineChart}
+  .hidden {display:none}
+</style>
+<svg width="700" height="430">
+  <g transform="translate(20 30) scale(2 1.5)">
+    <text id="label" x="10" y="60" class="used">AH<tspan id="child">x0</tspan></text>
+    <text class="hidden" style="font:50px HiddenChart">AA</text>
+  </g>
+  <text id="other" x="40" y="220" class="used">xA</text>
+  <text id="positions" x="20 130" y="280 320" class="used">HA</text>
+</svg>
+<script>
+"use strict";
+const rows=[];
+function check(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:expected===actual});
+}
+function near(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:Number.isFinite(actual)&&Math.abs(actual-expected)<(id.endsWith(".y")||id.endsWith(".h")||id==="caret.height"?0.75:0.2)});
+}
+function checkBox(id,range,left,top,width,height) {
+  const rect=range.getBoundingClientRect();
+  near(id+".x",rect.left,left);
+  near(id+".y",rect.top,top);
+  near(id+".w",rect.width,width);
+  near(id+".h",rect.height,height);
+}
+function get(startNode,from,endNode,to){
+  const range=new Range();
+  range.setStart(startNode,from);
+  range.setEnd(endNode,to);
+  return range;
+}
+async function run(){
+  await document.fonts.ready;
+  const label=document.getElementById("label"), child=document.getElementById("child");
+  const first=label.firstChild,second=child.firstChild;
+  const faces=Array.from(document.fonts);
+  check("one.face.loaded",faces.filter(face=>face.status==="loaded").length,1);
+  check("hidden.face",faces.find(face=>face.family.includes("HiddenChart"))?.status,"unloaded");
+  check("unused.range",faces.filter(face=>face.family.includes("InlineChart")&&face.status==="unloaded").length,1);
+  // The shared metrics.ttf face has 0.60em, 0.64em, 0.55em and 0.40em
+  // advances. Horizontal and vertical screen scales deliberately differ.
+  near("used.advance",label.getComputedTextLength(),109.5);
+  checkBox("first",get(first,0,first,1),40,60,60,75);
+  checkBox("second",get(first,1,first,2),100,60,64,75);
+  checkBox("pair",get(first,0,first,2),40,60,124,75);
+  checkBox("tspan",get(second,0,second,2),164,60,95,75);
+  checkBox("across",get(first,1,second,1),100,60,119,75);
+  checkBox("collapsed",get(first,1,first,1),100,60,0,75);
+  const selected=new Range();
+  selected.selectNode(child);
+  checkBox("select",selected,164,60,95,75);
+  const positions=document.getElementById("positions").firstChild;
+  checkBox("shifted",get(positions,0,positions,2),20,240,140,90);
+  const p=document.caretPositionFromPoint(105,110);
+  check("caret.node",p?.offsetNode===first,true);
+  check("caret.offset",p?.offset,1);
+  if(p?.getClientRect) {
+    const r=p.getClientRect();
+    near("caret.left",r?.left,100);
+    near("caret.height",r?.height,75);
+  }
+  label.setAttribute("x",20);
+  checkBox("translated",get(first,0,first,1),60,60,60,75);
+  label.parentNode.style.display="none";
+  check("hidden.range",get(first,0,second,1).getBoundingClientRect().width,0);
+}
+run().catch(e=>check("exception",String(e),"none")).finally(()=>
+ fetch("/results",{method:"POST",body:JSON.stringify(rows)}));
+</script>

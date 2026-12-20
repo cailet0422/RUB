@@ -301,3 +301,11 @@ svg/text/scripted/textpath-pathlength-zero-startoffset.html
 svg/text/scripted/tspan-xml-space-preserve-position.html
 svg/text/scripted/typographic-character-position-methods.html
 svg/text/scripted/xml-space-dynamic-text-change.html
+svg/extensibility/foreignObject/getboundingclientrect.html
+svg/geometry/svg-geometry-apis-in-non-rendered-elements.html
+svg/geometry/svg-get-bounding-client-rect-in-non-rendered-elements.html
+svg/text/scripted/text-geometry-in-transformed-group.html
+svg/types/scripted/SVGGraphicsElement.getCTM-empty-viewBox.html
+svg/types/scripted/SVGGraphicsElement.getScreenCTM.html
+css/cssom-view/scrollIntoView-svg-container.html
+css/cssom-view/scrollIntoView-svg-shape.html

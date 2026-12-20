@@ -469,6 +469,11 @@ impl FontContext {
         *self.request_notification.lock() = Some(notify);
     }
 
+    /// Skip font matching for inline SVG when no CSS faces have been declared.
+    pub fn has_stylesheet_font_faces(&self) -> bool {
+        !self.known_font_face_rules.lock().contents.is_empty()
+    }
+
     /// Fast path for reflows with no newly selected stylesheet fonts.
     pub fn has_pending_font_requests(&self) -> bool {
         self.pending_font_requests.load(Ordering::Acquire)

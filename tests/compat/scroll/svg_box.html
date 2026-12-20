@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inline SVG viewport geometry and caret mapping</title>
+<style>
+  body { margin:0; height: 2400px }
+  svg { display:block; margin: 30px 0 0 10px; border:5px solid black }
+  svg svg { margin:0; border:0 }
+  .omit { display:none }
+  text { font: 10px monospace }
+</style>
+<svg id="view" width="400" height="240" viewBox="0 0 200 120">
+  <defs><rect id="definition" x="10" y="10" width="10" height="10"/></defs>
+  <filter><rect id="inFilter" width="11" height="9"/></filter>
+  <g id="group" transform="translate(5 10)">
+    <rect id="shape" x="10" y="5" width="20" height="30" stroke="green" stroke-width="4"/>
+    <circle id="circle" cx="50" cy="25" r="10" fill="none" visibility="hidden"/>
+    <rect id="excluded" width="120" height="80" class="omit"/>
+  </g>
+  <rect id="rotated" transform="translate(80 10) rotate(90)" x="5" y="10" width="12" height="8" opacity="0"/>
+  <text id="chars" x="10 10" y="70 90">AB</text>
+  <text x="60" y="90"><tspan id="part">CD</tspan></text>
+</svg>
+<script>
+"use strict";
+const rows=[];
+const el=id=>document.getElementById(id);
+function check(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:expected===actual});
+}
+function near(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:Number.isFinite(actual)&&Math.abs(actual-expected)<0.1});
+}
+function box(id,x,y,w,h,n=1,label=id) {
+  const element=el(id);
+  const list=element.getClientRects();
+  check(label+".count",list.length,n);
+  const rects=[element.getBoundingClientRect(),...list];
+  rects.forEach((r,i)=>{
+    near(label+"."+i+".x",r.x,x);
+    near(label+"."+i+".y",r.y,y);
+    near(label+"."+i+".w",r.width,w);
+    near(label+"."+i+".h",r.height,h);
+  });
+}
+function caret(id,index,after) {
+  const element=el(id);
+  const r=element.getExtentOfChar(index);
+  const x=15+2*(r.x+r.width*(after?0.8:0.2)), y=35+2*(r.y+r.height/2);
+  const label=[id,index,after].join(".");
+  const p=document.caretPositionFromPoint(x,y);
+  check(label+".node",p?.offsetNode===element.firstChild,true);
+  check(label+".offset",p?.offset,index+Number(after));
+}
+function run() {
+  box("view",10,30,410,250);
+  box("shape",45,65,40,60);
+  box("circle",105,85,40,40);
+  box("rotated",139,65,16,24);
+  box("group",45,65,100,60);
+  box("definition",0,0,0,0,0);
+  box("inFilter",0,0,0,0,0);
+  box("excluded",0,0,0,0,0);
+  const part=el("part"),r=part.getBBox();
+  box("part",15+r.x*2,35+r.y*2,r.width*2,r.height*2);
+  for (const id of ["chars","part"]) {
+    for (let index=0;index<2;index++) for (const after of [false,true]) caret(id,index,after);
+  }
+  el("group").style.display="none";
+  box("shape",0,0,0,0,0,"shape.hidden");
+  el("group").style.display="";
+  el("group").setAttribute("transform","translate(15 5)");
+  box("shape",65,55,40,60,1,"shape.translated");
+  window.scrollTo(0,40);
+  box("shape",65,15,40,60,1,"shape.scrolled");
+}
+window.onload=()=>{
+  try {run()} catch(e) {check("exception",String(e),"none")}
+  fetch("/results",{method:"POST",body:JSON.stringify(rows)});
+};
+</script>

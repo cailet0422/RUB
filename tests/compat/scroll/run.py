@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -21,11 +21,16 @@ class Site(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path != "/":
+        if self.path == "/":
+            page = (HERE / self.server.page).read_bytes()
+            content_type = "text/html; charset=utf-8"
+        elif self.path in ("/metrics.ttf", "/water.ttf", "/hidden.ttf") and self.server.page == "svg_range.html":
+            page = (HERE.parent / "layout" / "metrics.ttf").read_bytes()
+            content_type = "font/ttf"
+        else:
             return self.send_error(404)
-        page = (HERE / self.server.page).read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(page)))
         self.end_headers()
@@ -130,6 +135,9 @@ def main():
     modes.add_argument("--caret", action="store_true", help="check document caret queries and shadow boundaries")
     modes.add_argument("--maps", action="store_true", help="check image map queries and trusted mouse targets")
     modes.add_argument("--svg-hits", action="store_true", help="check inline SVG queries and trusted mouse targets")
+    modes.add_argument("--svg-box", action="store_true", help="check inline SVG client rectangles and caret placement")
+    modes.add_argument("--svg-bench", action="store_true", help="check chart hits and report cold and repeated hit costs")
+    modes.add_argument("--svg-range", action="store_true", help="check SVG font demand and rendered text ranges")
     modes.add_argument("--svg-text", action="store_true", help="check SVG text metrics and character geometry")
     modes.add_argument("--svg", action="store_true", help="check SVG fill and stroke containment")
     modes.add_argument("--wrapping", action="store_true", help="check emergency text wrapping and measure reflow")

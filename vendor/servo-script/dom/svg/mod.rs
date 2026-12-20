@@ -4,10 +4,12 @@
 
 mod bounds;
 mod coordinates;
+mod font_demand;
 mod geometry;
 mod hit_test;
 mod targets;
 mod text_metrics;
+mod text_ranges;
 pub(crate) use self::targets::SVGHitCache;
 pub(crate) mod svglength;
 pub(crate) mod svganimatedlength {

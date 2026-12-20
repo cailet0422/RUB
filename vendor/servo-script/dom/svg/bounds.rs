@@ -18,24 +18,41 @@ use crate::dom::bindings::root::DomRoot;
 use crate::dom::bindings::str::DOMString;
 use crate::dom::dommatrix::DOMMatrix;
 use crate::dom::domrect::DOMRect;
-use crate::dom::svg::coordinates::{local_transform, nested_viewport};
 use crate::dom::element::Element;
+use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::{Node, NodeTraits};
+use crate::dom::svg::coordinates::{local_transform, nested_viewport};
 use crate::dom::svg::geometry::Measurement;
+use crate::dom::svg::hit_test::{display_none, resolve_style};
+use crate::dom::svg::svgelement::SVGElement;
 use crate::dom::svg::svggeometryelement::{SVGGeometryElement, length};
 use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
 
 // A query never retains node or image references. Apply aggregate budgets
 // even if a subtree is referenced by several nested <use> elements.
-struct BoundsQuery<'a> {
-    options: &'a SVGBoundingBoxOptions,
+struct BoundsQuery {
+    fill: bool,
+    stroke: bool,
+    client: bool,
     nodes: usize,
     bytes: usize,
     segments: usize,
     bounds: Option<Rect>,
 }
 
-impl BoundsQuery<'_> {
+impl BoundsQuery {
+    fn new(fill: bool, stroke: bool) -> Self {
+        Self {
+            fill,
+            stroke,
+            client: false,
+            nodes: 8192,
+            bytes: 2 * 1024 * 1024,
+            segments: 65536,
+            bounds: None,
+        }
+    }
+
     fn include(&mut self, rect: Rect) -> Option<()> {
         if !rect.is_finite() {
             return None;
@@ -57,7 +74,12 @@ impl BoundsQuery<'_> {
         self.nodes = self.nodes.checked_sub(1)?;
         let tag: &str = element.local_name();
         if depth > 0 {
-            if hidden(element) {
+            let suppressed = if self.client {
+                display_none(element, resolve_style(element)?.as_ref())
+            } else {
+                hidden(element)
+            };
+            if suppressed {
                 return Some(());
             }
             transform *= local_transform(element, &mut self.bytes)?;
@@ -82,10 +104,10 @@ impl BoundsQuery<'_> {
             shape.trace_geometry(&mut measurement)?;
             self.segments = self.segments.checked_sub(measurement.lines)?;
             if let Some(bounds) = measurement.bounds() {
-                if self.options.fill {
+                if self.fill {
                     self.include(bounds)?;
                 }
-                if self.options.stroke && visible_stroke(element) {
+                if self.stroke && visible_stroke(element) {
                     let radius = length(element, "stroke-width")?.unwrap_or(1.) / 2.;
                     if radius > 0. {
                         if measurement.lines == 1
@@ -156,9 +178,13 @@ impl BoundsQuery<'_> {
                 }
             }
             "text" | "tspan" => {
-                if node.children_count() != 0 && !hidden(element) && self.options.fill {
-                    let text = element.downcast::<super::svgtextcontentelement::SVGTextContentElement>()?;
-                    node.owner_window().layout_reflow(cx, layout_api::QueryMsg::StyleQuery);
+                if node.children_count() != 0 && (self.client || !hidden(element)) && self.fill {
+                    let text = element
+                        .downcast::<super::svgtextcontentelement::SVGTextContentElement>()?;
+                    if !self.client {
+                        node.owner_window()
+                            .layout_reflow(cx, layout_api::QueryMsg::StyleQuery);
+                    }
                     let metrics = text.metrics_after_layout();
                     self.segments = self.segments.checked_sub(metrics.count)?;
                     for cell in &metrics.cells {
@@ -172,6 +198,29 @@ impl BoundsQuery<'_> {
         }
         Some(())
     }
+}
+
+/// Descendants of these containers have no directly rendered CSSOM
+/// geometry. Referenced shapes still participate in the using element.
+pub(super) fn non_rendering_container(element: &Element) -> bool {
+    matches!(
+        &**element.local_name(),
+        "defs"
+            | "symbol"
+            | "pattern"
+            | "marker"
+            | "clipPath"
+            | "mask"
+            | "filter"
+            | "linearGradient"
+            | "radialGradient"
+            | "metadata"
+            | "desc"
+            | "title"
+            | "script"
+            | "style"
+            | "view"
+    )
 }
 
 fn hidden(element: &Element) -> bool {
@@ -246,6 +295,60 @@ fn line_stroke(element: &Element, transform: Affine, a: Point, b: Point, r: f64)
     Some(start.union(end))
 }
 
+impl SVGGraphicsElement {
+    /// <https://drafts.csswg.org/cssom-view/#dom-element-getclientrects>
+    /// The outer SVG has a CSS box of its own. Its rendered descendants
+    /// instead contribute their SVG object bounding box in viewport pixels.
+    pub(crate) fn svg_client_rect(&self, cx: &mut JSContext) -> Option<DomRoot<DOMRect>> {
+        let node = self.upcast::<Node>();
+        if !node
+            .ancestors()
+            .next()
+            .is_some_and(|parent| parent.is::<SVGElement>())
+        {
+            return None;
+        }
+        let matrix = self.rendered_screen_transform(cx)?;
+        let mut query = BoundsQuery::new(true, false);
+        query.client = true;
+        query.visit(cx, self.upcast::<Element>(), Affine::IDENTITY, 0)?;
+        let rect = matrix.transform_rect_bbox(query.bounds?);
+        if !rect.is_finite() {
+            return None;
+        }
+        Some(DOMRect::new(
+            cx,
+            &self.global(),
+            rect.x0,
+            rect.y0,
+            rect.width(),
+            rect.height(),
+        ))
+    }
+
+    pub(super) fn rendered_screen_transform(&self, cx: &mut JSContext) -> Option<Affine> {
+        // The outer SVG query flushes layout. Resolve display only after
+        // that query and account for SVG containers that never render.
+        let matrix = self.current_affine(cx, true)?;
+        for ancestor in self
+            .upcast::<Node>()
+            .inclusive_ancestors(ShadowIncluding::No)
+            .take(128)
+        {
+            let Some(svg) = ancestor.downcast::<SVGElement>() else {
+                break;
+            };
+            let element = svg.upcast::<Element>();
+            if non_rendering_container(element)
+                || display_none(element, resolve_style(element)?.as_ref())
+            {
+                return None;
+            }
+        }
+        Some(matrix)
+    }
+}
+
 impl SVGGraphicsElementMethods<crate::DomTypeHolder> for SVGGraphicsElement {
     fn GetCTM(&self, cx: &mut JSContext) -> Option<DomRoot<DOMMatrix>> {
         self.current_transform(cx, false)
@@ -264,13 +367,7 @@ impl SVGGraphicsElementMethods<crate::DomTypeHolder> for SVGGraphicsElement {
             return Err(Error::NotSupported(None));
         }
         let element = self.upcast::<Element>();
-        let mut query = BoundsQuery {
-            options,
-            nodes: 8192,
-            bytes: 2 * 1024 * 1024,
-            segments: 65536,
-            bounds: None,
-        };
+        let mut query = BoundsQuery::new(options.fill, options.stroke);
         if options.fill || options.stroke {
             query
                 .visit(cx, element, Affine::IDENTITY, 0)

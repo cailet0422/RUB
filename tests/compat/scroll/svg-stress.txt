@@ -1,0 +1,1 @@
+svg/interact/scripted/pointer-events-fill-stroke-hittest.html

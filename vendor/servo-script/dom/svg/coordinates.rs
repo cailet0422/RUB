@@ -98,6 +98,10 @@ impl SVGGraphicsElement {
         cx: &mut JSContext,
         screen: bool,
     ) -> Option<DomRoot<DOMMatrix>> {
+        self.current_affine(cx, screen).and_then(|matrix| self.dom_matrix(cx, matrix))
+    }
+
+    pub(super) fn current_affine(&self, cx: &mut JSContext, screen: bool) -> Option<Affine> {
         let node = self.upcast::<Node>();
         if !node.is_connected() {
             return None;
@@ -128,13 +132,13 @@ impl SVGGraphicsElement {
                             rect.origin.y.to_f64_px(),
                         ));
                         matrix = offset * transform * projection * matrix;
-                        return self.dom_matrix(cx, matrix);
+                        return matrix.is_finite().then_some(matrix);
                     }
                     projection
                 };
                 matrix = transform * view * matrix;
                 if !nested || !screen {
-                    return self.dom_matrix(cx, matrix);
+                    return matrix.is_finite().then_some(matrix);
                 }
             } else {
                 matrix = transform * matrix;

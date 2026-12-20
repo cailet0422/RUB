@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<meta charset="utf-8">
+<title>Shape queries on static SVG charts</title>
+<style>body{margin:0}svg{display:block}</style>
+<svg id="view" width="540" height="300"></svg>
+<script>
+const rows=[];
+const svg=document.querySelector("svg");
+const ns=svg.namespaceURI;
+function measure(tag,count,stroke,round) {
+  svg.textContent="";
+  const shapes=[];
+  for(let i=0;i<count;i++) {
+    const shape=document.createElementNS(ns,tag);
+    const x=i%16*32+18,y=Math.floor(i/16)*32+18;
+    const attrs=tag==="circle"?{cx:x,cy:y,r:11}:tag==="ellipse"?{cx:x,cy:y,rx:12,ry:10}:
+      {x:x-11,y:y-11,width:22,height:22};
+    for(const key in attrs) shape.setAttribute(key,attrs[key]);
+    if(stroke){
+      shape.setAttribute("stroke","red");
+      shape.setAttribute("stroke-width",2);
+    }
+    svg.appendChild(shape);
+    shapes.push(shape);
+  }
+  const n=300;
+  const start=performance.now();
+  document.elementFromPoint(18,18);
+  const mid=performance.now();
+  let actual=0;
+  for(let i=0;i<n;i++) {
+    const index=i%count;
+    const x=index%16*32+18+(i%5),y=Math.floor(index/16)*32+18;
+    actual+=document.elementFromPoint(x,y)===shapes[index];
+  }
+  rows.push({id:[tag,count,stroke?"stroke":"fill",round].join("."),parse:mid-start,ms:performance.now()-mid,iterations:n,
+    actual,expected:n,ok:actual===n});
+}
+window.onload=()=>{
+ const tags=["rect","circle","ellipse"];
+ for(let r=0;r<5;r++) for(let i=0;i<3;i++) for(let s=0;s<2;s++)
+    measure(tags[(i+r)%3],64,!!((s+r)%2),r);
+ fetch("/results",{method:"POST",body:JSON.stringify(rows)});
+}
+</script>

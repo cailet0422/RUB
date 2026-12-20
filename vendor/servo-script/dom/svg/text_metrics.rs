@@ -11,6 +11,7 @@ use icu_locale_core::LanguageIdentifier;
 use kurbo::{Affine, Point, Rect, Vec2};
 use servo_arc::Arc as ServoArc;
 use std::ops::Range;
+use style::dom::OpaqueNode;
 use style::properties::ComputedValues;
 use style::values::computed::{FontVariantLigatures, TextAnchor};
 use svgtypes::{LengthListParser, LengthUnit, NumberListParser};
@@ -26,14 +27,16 @@ use crate::dom::svg::hit_test::{display_none, resolve_style};
 use crate::dom::svg::svggeometryelement::{length, resolve_length};
 use crate::dom::text::Text;
 
-const MAX_UNITS: usize = 65536;
-const MAX_NODES: usize = 2048;
+pub(super) const MAX_UNITS: usize = 65536;
+pub(super) const MAX_NODES: usize = 2048;
 
 /// The SVG DOM indexes UTF-16 code units, while the shaper indexes Unicode
 /// scalar values. One typographic character may cover several of either.
 #[derive(Clone)]
 pub(super) struct Cell {
     pub units: Range<usize>,
+    pub source_start: (OpaqueNode, u32),
+    pub source_end: (OpaqueNode, u32),
     pub start: Point,
     pub end: Point,
     pub bounds: Rect,
@@ -128,6 +131,7 @@ impl PositionList {
 }
 
 struct Letter {
+    source: (OpaqueNode, u32),
     scalar: char,
     position: Position,
     owner: usize,
@@ -230,7 +234,11 @@ impl Builder {
                     break;
                 }
                 self.bytes -= data.len();
+                let source = child.to_opaque();
+                let mut offset = 0;
                 for ch in data.chars() {
+                    let start = offset;
+                    offset += ch.len_utf16() as u32;
                     if self.units >= MAX_UNITS {
                         break;
                     }
@@ -249,6 +257,7 @@ impl Builder {
                         list.apply(self.letters.len(), &mut position);
                     }
                     self.letters.push(Letter {
+                        source: (source, start),
                         scalar,
                         position,
                         owner,
@@ -583,6 +592,11 @@ impl Builder {
                     let units = (letter.start - selected.start)
                         ..(last.start + last.scalar.len_utf16() - selected.start);
                     cells.push(Cell {
+                        source_start: letter.source,
+                        source_end: (
+                            last.source.0,
+                            last.source.1 + last.scalar.len_utf16() as u32,
+                        ),
                         units,
                         start,
                         end: rotation * end,
@@ -666,8 +680,7 @@ impl Metrics {
             .cells
             .iter()
             .filter(|cell| range.contains(&cell.units.start))
-            .map(|cell| cell.advance)
-            .sum();
+            .fold(0., |total, cell| total + cell.advance);
         crate::dom::bindings::num::Finite::new(length as f32).unwrap_or_default()
     }
 

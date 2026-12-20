@@ -11,8 +11,11 @@ use crate::dom::bindings::root::DomRoot;
 use crate::dom::dompoint::DOMPoint;
 use crate::dom::domrect::DOMRect;
 use crate::dom::element::Element;
+use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::{Node, NodeTraits};
+use crate::dom::selection_range::RootedSelectionBoundary;
 use crate::dom::svg::text_metrics::Metrics;
+use crate::dom::text::Text;
 use crate::dom::window::LayoutValue;
 use dom_struct::dom_struct;
 use html5ever::{LocalName, Prefix};
@@ -70,6 +73,40 @@ impl SVGTextContentElement {
 }
 
 impl SVGTextContentElement {
+    /// Map a hit in the replaced image back to a current DOM text boundary.
+    /// Only compare opaque identities against nodes in the live tree. The
+    /// metrics cache retains neither DOM references nor dereferenceable IDs.
+    pub(crate) fn caret_in_text(
+        &self,
+        cx: &mut JSContext,
+        x: f64,
+        y: f64,
+    ) -> Option<RootedSelectionBoundary> {
+        let matrix = self
+            .upcast::<SVGGraphicsElement>()
+            .rendered_screen_transform(cx)?;
+        let local = matrix.inverse() * kurbo::Point::new(x, y);
+        let metrics = self.metrics_after_layout();
+        let cell = metrics
+            .cells
+            .iter()
+            .rev()
+            .find(|cell| cell.bounds.contains(local))?;
+        let boundary = if cell.start.distance_squared(local) <= cell.end.distance_squared(local) {
+            cell.source_start
+        } else {
+            cell.source_end
+        };
+        let node = self
+            .upcast::<Node>()
+            .traverse_preorder(ShadowIncluding::No)
+            .take(super::text_metrics::MAX_NODES + 1)
+            .find(|candidate| candidate.is::<Text>() && candidate.to_opaque() == boundary.0)?;
+        Some(RootedSelectionBoundary::new_with_utf16_offset(
+            node, boundary.1,
+        ))
+    }
+
     fn text_metrics(&self, cx: &mut JSContext) -> Rc<Metrics> {
         let node = self.upcast::<Node>();
         if !node.is_connected() {

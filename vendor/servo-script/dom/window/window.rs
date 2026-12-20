@@ -3431,12 +3431,16 @@ impl Window {
                 end: (&**node == end.0).then_some(end.1),
             })
             .collect();
-        let result = self.layout.borrow().query_range_areas(&areas);
+        let mut result = self.layout.borrow().query_range_areas(&areas);
         if result.is_empty() && nodes.iter().any(|node| {
             document.auto_visibility().materialize_missing_box(node, cx.no_gc())
         }) {
             self.layout_reflow(cx, QueryMsg::BoxAreas);
-            return self.layout.borrow().query_range_areas(&areas);
+            result = self.layout.borrow().query_range_areas(&areas);
+        }
+        if result.is_empty() {
+            use crate::dom::svg::svgtextcontentelement::SVGTextContentElement;
+            return SVGTextContentElement::range_areas(cx, nodes, start, end);
         }
         result
     }

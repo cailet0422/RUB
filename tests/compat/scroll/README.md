@@ -180,6 +180,40 @@ python3 tests/compat/scroll/run.py target/debug/rub --svg-hits --json /tmp/rub-s
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg-hits --json /tmp/chromium-svg-hits.json
 ```
 
+## SVG client rectangles and repeated queries
+
+`--svg-box` checks screen-space geometry for rendered and hidden SVG elements,
+including transformed descendants, group bounds, nonzero borders, scrolling
+and character caret positions under a scaled viewBox. `--svg` also probes
+ellipse fill and stroke edges along their Euclidean normals.
+
+`--svg-bench` checks 300 point queries on each chart of 64 rectangles,
+circles or ellipses, both with and without a stroke. Five rounds rotate
+the order of these six cases. Each JSON row reports the first query on a
+new scene in `parse` and the remaining 300 queries in `ms`. For two builds
+A and B, launch in A, B, B, A order on the same machine and build profile.
+Compare medians of ten rounds per chart, including the rectangle controls.
+Only exact hit targets determine pass or fail.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-box --json /tmp/rub-svg-box.json
+python3 tests/compat/scroll/run.py target/debug/rub --svg-bench --json /tmp/rub-svg-bench.json
+```
+
+## SVG font loading and selections
+
+`--svg-range` uses the small test face from `../layout/metrics.ttf` under
+three independent URLs. Only the face for visible Latin text should load.
+The page checks the resolved font after `document.fonts.ready`, ranges
+across a `tspan`, collapsed carets, changed geometry and hidden ancestors.
+The transformed vertical measurements allow 0.75 CSS pixels for font
+metric rounding. Chrome 159 returned a nonzero range after hiding the
+ancestor, so its run reports that row separately.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-range --json /tmp/rub-svg-range.json
+```
+
 ## SVG text geometry
 
 `--svg-text` compares the character count, advance widths, positions,
@@ -256,6 +290,18 @@ The second command covers five overscroll parsing and logical-axis pages,
 42 history and navigation pages, 35 range and rectangle pages,
 30 more point query pages, 11 caret pages, 8 image map pages,
 2 SVG stroke geometry pages, 13 text wrapping pages,
-11 SVG hit testing pages and 40 SVG text measurement pages.
+11 SVG hit testing pages, 40 SVG text measurement pages and
+8 additional SVG coordinate and client geometry pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.
+
+
+Run the larger SVG pointer-events stress page on its own with an idle
+machine. Its 8,910 checks include the full matrix of visible, hidden and
+transparent fill and stroke combinations over text cells. The page has
+a 65-second harness timeout.
+
+```sh
+python3 tests/compat/wpt/run.py target/debug/rub --root /path/to/wpt \
+  --suite tests/compat/scroll/svg-stress.txt --batch-size 1 --json /tmp/svg-stress.json
+```
