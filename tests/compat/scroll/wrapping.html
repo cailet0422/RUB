@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>CSS Text overflow wrapping</title>
+<style>
+  body { margin:0; font:20px/25px monospace; font-variant-ligatures:none; font-kerning:none }
+  #sample { position:absolute; top:40px; left:56px }
+</style>
+<div id="sample"></div>
+<script>
+"use strict";
+const rows=[];
+const sample=document.getElementById("sample");
+function check(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:actual===expected});
+}
+function near(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:Number.isFinite(actual)&&Math.abs(actual-expected)<1});
+}
+function glyph(node,offset) {
+  const r=document.createRange();
+  r.setStart(node,offset);
+  r.setEnd(node,offset+1);
+  return r.getBoundingClientRect();
+}
+// Width changes exercise layout on a reused shaped run. Time is reported
+// independently of the expected total line height.
+function measure(cell, count, wrap) {
+  const iterations=10;
+  sample.style.cssText="overflow-wrap:"+wrap;
+  sample.textContent="x".repeat(count);
+  sample.style.width=(60*cell+1)+"px";
+  sample.offsetHeight;
+  const before=performance.now();
+  let actual=0, expected=0;
+  for(let i=0;i<iterations;i++){
+    const columns=i%2?64:50;
+    sample.style.width=(columns*cell+1)+"px";
+    actual+=sample.offsetHeight;
+    expected+=25*(wrap==="normal"?1:Math.ceil(count/columns));
+  }
+  const id=wrap+"."+count;
+  rows.push({id,actual,expected,iterations,ms:performance.now()-before,ok:actual===expected});
+}
+function run() {
+  const raw="abcdefghij";
+  sample.textContent=raw;
+  const cell=sample.getBoundingClientRect().width/raw.length;
+  const width=4*cell+1;
+  function word(name,style,lines,text=raw) {
+    sample.style.cssText="width:"+width+"px;"+style;
+    sample.textContent=text;
+    const r=sample.getBoundingClientRect();
+    near(name+".height",r.height,lines*25);
+    const first=glyph(sample.firstChild,0);
+    const last=glyph(sample.firstChild,text.length-1);
+    near(name+".last",last.top-first.top,(lines-1)*25);
+    check(name+".kept",sample.textContent,text);
+    if(lines>1) check(name+".fits",sample.scrollWidth<=sample.clientWidth+1,true);
+  }
+  word("normal","overflow-wrap:normal",1);
+  word("anywhere","overflow-wrap:anywhere",3);
+  word("alias","word-wrap:break-word",3);
+  word("legacy","word-break:break-word",3);
+  word("nowrap","white-space:nowrap;overflow-wrap:anywhere",1);
+  word("pre","white-space:pre;overflow-wrap:break-word",1);
+  word("prewrap","white-space:pre-wrap;overflow-wrap:break-word",3);
+  word("nbsp","overflow-wrap:anywhere",3,"aa\u00a0bb\u00a0cc\u00a0d");
+  word("keep","overflow-wrap:break-word;word-break:keep-all",3);
+  word("hard","overflow-wrap:break-word;white-space:pre-wrap",4,"abcdefg\nhijklmn");
+  word("ordinary","overflow-wrap:anywhere",3,"aa bbb ccc");
+  near("ordinary.start",glyph(sample.firstChild,3).left,sample.getBoundingClientRect().left);
+  word("combining","overflow-wrap:anywhere",3,"a\u0301".repeat(10));
+  near("combining.wrap",glyph(sample.firstChild,8).top-glyph(sample.firstChild,6).top,25);
+  sample.style.cssText="writing-mode:vertical-rl;overflow-wrap:anywhere;height:"+width+"px;text-orientation:sideways";
+  sample.textContent=raw;
+  near("vertical.lines",sample.getBoundingClientRect().width,75);
+  near("vertical.last",glyph(sample.firstChild,0).left-glyph(sample.firstChild,9).left,50);
+  sample.style.cssText="direction:rtl;width:max-content";
+  sample.textContent="א".repeat(10);
+  const rtl=sample.getBoundingClientRect().width/10;
+  sample.style.cssText="direction:rtl;overflow-wrap:break-word;width:"+(4*rtl+1)+"px";
+  near("rtl.lines",sample.getBoundingClientRect().height,75);
+  near("rtl.last",glyph(sample.firstChild,9).top-glyph(sample.firstChild,0).top,50);
+  check("rtl.order",glyph(sample.firstChild,2).right<glyph(sample.firstChild,0).right,true);
+  sample.textContent=raw;
+  for(const [name,css,min] of [["normal","overflow-wrap:normal",10],
+        ["anywhere","overflow-wrap:anywhere",1],["legacy","word-break:break-word",1],
+        ["break-word","overflow-wrap:break-word",10],["nowrap","white-space:nowrap;overflow-wrap:anywhere",10]]) {
+    sample.style.cssText="width:min-content;"+css;
+    near("min."+name,sample.getBoundingClientRect().width,min*cell);
+    sample.style.width="max-content";
+    near("max."+name,sample.getBoundingClientRect().width,10*cell);
+  }
+  sample.style.cssText="width:"+width+"px;overflow-wrap:anywhere";
+  sample.textContent="abcdefgh ";
+  near("trailing.height",sample.getBoundingClientRect().height,50);
+  sample.style.width="0";
+  sample.textContent="abc";
+  near("zerowidth.height",sample.getBoundingClientRect().height,75);
+  sample.style.cssText="width:"+width+"px;overflow-wrap:break-word";
+  sample.textContent=raw;
+  near("resize.small",sample.getBoundingClientRect().height,75);
+  sample.style.width=(12*cell)+"px";
+  near("resize.large",sample.getBoundingClientRect().height,25);
+  sample.style.width=width+"px";
+  near("resize.again",sample.getBoundingClientRect().height,75);
+  for(const count of [512,8192]){
+    measure(cell,count,"normal");
+    measure(cell,count,"anywhere");
+  }
+}
+window.onload=()=>{
+  try{run()}catch(e){check("exception",String(e),"none")}
+  fetch("/results",{method:"POST",body:JSON.stringify(rows)});
+};
+</script>

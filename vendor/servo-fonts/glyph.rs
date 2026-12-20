@@ -679,6 +679,43 @@ impl ShapedTextSlice {
         self.shaped_text.glyph_slice(self.glyph_range.clone())
     }
 
+    /// Logical glyphs that must stay on the line for the slice to fit.
+    /// Emergency line breaking keeps any trailing whitespace on the last piece.
+    pub fn content_glyph_count(&self) -> usize {
+        self.glyph_count()
+            - self.trailing_white_space.removable.count
+            - self.trailing_white_space.hangable.count
+    }
+
+    /// Share the shaped backing store for a line fragment. `range` is in
+    /// logical glyph order and must not divide clusters or trailing spaces.
+    /// Count just the retained glyphs, never the (potentially long) suffix.
+    pub fn logical_subslice(&self, range: Range<usize>) -> Arc<Self> {
+        debug_assert!(range.start < range.end && range.start < self.content_glyph_count());
+        debug_assert!(range.end <= self.content_glyph_count() || range.end == self.glyph_count());
+        let mut result = self.clone();
+        result.glyph_range = if self.is_rtl() {
+            self.glyph_range.end - range.end..self.glyph_range.end - range.start
+        } else {
+            self.glyph_range.start + range.start..self.glyph_range.start + range.end
+        };
+        result.total_advance = Au::zero();
+        result.character_count = Utf32CodeUnits(0);
+        result.total_word_separators = 0;
+        for glyph in self.shaped_text.glyph_slice(result.glyph_range.clone()) {
+            result.total_advance += glyph.advance();
+            result.character_count += glyph.character_count();
+            result.total_word_separators += usize::from(glyph.char_is_word_separator());
+        }
+        if range.end != self.glyph_count() {
+            result.trailing_white_space = TrailingWhiteSpace {
+                hangable: GlyphCountAndAdvance::new(0, Au::zero()),
+                removable: GlyphCountAndAdvance::new(0, Au::zero()),
+            };
+        }
+        Arc::new(result)
+    }
+
     fn split_off_count(&mut self, trimmed_glyph_count: usize) -> Arc<Self> {
         let glyph_range = if self.shaped_text.is_rtl {
             self.glyph_range.start + trimmed_glyph_count..self.glyph_range.end

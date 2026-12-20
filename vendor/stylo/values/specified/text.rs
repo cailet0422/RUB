@@ -827,7 +827,7 @@ impl TextEmphasisPosition {
 }
 
 fn word_break_break_word_enabled(_: &ParserContext) -> bool {
-    crate::pref!("layout.css.word-break.break-word.enabled", gecko = true)
+    cfg!(feature = "servo") || crate::pref!("layout.css.word-break.break-word.enabled", gecko = true)
 }
 
 /// Values for the `word-break` property.

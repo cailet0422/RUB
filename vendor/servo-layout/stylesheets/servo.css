@@ -73,11 +73,15 @@ input::placeholder {
 }
 
 input::-servo-text-control-inner-editor,
-input::placeholder,
+input::placeholder {
+  min-width: stretch;
+  overflow-wrap: normal;
+}
+
 textarea::-servo-text-control-inner-editor,
 textarea::placeholder {
   min-width: stretch;
-  overflow-wrap: normal;
+  overflow-wrap: inherit;
 }
 
 input:not(:placeholder-shown)::placeholder,
@@ -429,6 +433,13 @@ input:is([type=submit i], [type=reset i], [type=button i], [type=checkbox i], [t
 textarea {
   cursor: text;
   overflow: auto;
+  overflow-wrap: break-word;
+}
+
+/* The legacy off state suppresses both soft and emergency breaks. */
+textarea[wrap="off" i] {
+  white-space: pre;
+  overflow-wrap: normal;
 }
 
 /* https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements */

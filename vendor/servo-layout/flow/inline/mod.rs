@@ -74,6 +74,7 @@ pub mod inline_box;
 pub mod line;
 mod line_breaker;
 mod mathml_italics;
+mod overflow_wrap;
 mod shaping_queue;
 mod small_kana;
 pub mod text_run;
@@ -2182,7 +2183,7 @@ impl InlineFormattingContext {
         });
         options.word_option = Some(match word_break {
             WordBreak::Normal | WordBreak::KeepAll => LineBreakWordOption::Normal,
-            // TODO: also apply `overflow-wrap: anywhere` for `break-word` once overflow-wrap is supported
+            // Emergency breaks are considered after normal opportunities.
             WordBreak::BreakWord => LineBreakWordOption::Normal,
             WordBreak::BreakAll => LineBreakWordOption::BreakAll,
         });
@@ -3208,6 +3209,15 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
                     .percentages_relative_to(zero)
                     .auto_is(Au::zero);
 
+                // Inline siblings can break at their shared boundary even when
+                // one box has only one cluster or its own contents cannot wrap.
+                let style_text = inline_box.base.style.get_inherited_text();
+                if self.had_content_yet_for_min_content &&
+                    self.text_wrap_mode() == &TextWrapMode::Wrap &&
+                    overflow_wrap::enabled(style_text, true)
+                {
+                    self.line_break_opportunity();
+                }
                 let pbm = margin + padding + border;
                 self.pending_opening_pbm_for_inline_boxes += pbm.inline_start;
                 self.current_line.max_content += pbm.inline_start;
@@ -3238,7 +3248,7 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
                             *break_at_start,
                         ),
                         TextRunItem::TextSegment(segment) => {
-                            self.process_text_segment(&parent_style, segment)
+                            self.process_text_segment(&parent_style, segment, inline_formatting_context)
                         },
                     }
                 }
@@ -3302,8 +3312,13 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
         &mut self,
         parent_style: &AtomicRef<'_, ServoArc<ComputedValues>>,
         segment: &TextRunSegment,
+        ifc: &InlineFormattingContext,
     ) {
         let style_text = parent_style.get_inherited_text();
+        let mut emergency = (style_text.text_wrap_mode == TextWrapMode::Wrap &&
+            overflow_wrap::enabled(style_text, true))
+            .then(|| overflow_wrap::Breaks::new(segment, ifc));
+        let mut start = segment.character_range.start;
         let can_wrap = style_text.text_wrap_mode == TextWrapMode::Wrap;
 
         // TODO: This should take account whether or not the first and last character prevent
@@ -3340,8 +3355,19 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
             if run.has_non_hangable_non_removable_content() {
                 self.commit_pending_opening_pbm_for_inline_boxes();
                 self.commit_pending_whitespace();
-                self.add_inline_size(advance - removable_advance - hangable_advance);
+                if let Some(breaks) = &mut emergency {
+                    breaks.clusters(run, start, |range, width| {
+                        if range.start != 0 {
+                            self.line_break_opportunity();
+                        }
+                        self.add_inline_size(width);
+                        self.had_content_yet_for_min_content = true;
+                    });
+                } else {
+                    self.add_inline_size(advance - removable_advance - hangable_advance);
+                }
             }
+            start += run.character_count();
 
             self.pending_whitespace.min_content += hangable_advance;
             if hangable_characters_count_for_max_content {

@@ -284,6 +284,7 @@ impl TextRunSegment {
             soft_wrap_policy = SegmentStartSoftWrapPolicy::Force;
         }
 
+        let mut emergency = super::overflow_wrap::start_segment(ifc, self);
         let mut character_range_start = self.character_range.start;
         for (run_index, run) in self.runs.iter().enumerate() {
             let new_character_range_end = character_range_start + run.character_count();
@@ -294,6 +295,12 @@ impl TextRunSegment {
                 ifc.process_soft_wrap_opportunity();
             }
 
+            if emergency.as_mut().is_some_and(|breaks| {
+                breaks.wrap(ifc, text_run, self, run, character_range_start)
+            }) {
+                character_range_start = new_character_range_end;
+                continue;
+            }
             let run_start = text_run.run_data.character_range_in_ifc_text.start;
             ifc.push_shaped_text_slice_to_unbreakable_segment(
                 run.clone(),

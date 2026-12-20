@@ -237,3 +237,16 @@ html/semantics/embedded-content/the-object-element/usemap-casing.html
 dom/nodes/moveBefore/moveBefore-image-map.html
 svg/types/scripted/SVGGeometryElement.isPointInStroke-closed-subpath-join.html
 svg/types/scripted/SVGGeometryElement.isPointInStroke-open-subpath-ends-meet.tentative.html
+css/css-text/overflow-wrap/overflow-wrap-anywhere-nowrap-span-001.html
+css/css-text/overflow-wrap/overflow-wrap-anywhere-span-002.html
+css/css-text/overflow-wrap/overflow-wrap-break-word-keep-all-001.html
+css/css-text/overflow-wrap/overflow-wrap-break-word-long-crash.html
+css/css-text/overflow-wrap/overflow-wrap-break-word-nowrap-span-001.html
+css/css-text/overflow-wrap/overflow-wrap-break-word-span-002.html
+css/css-text/overflow-wrap/overflow-wrap-break-word-white-space-crash-002.html
+css/css-text/overflow-wrap/overflow-wrap-break-word-white-space-crash.html
+css/css-text/overflow-wrap/word-wrap-alias.html
+css/css-text/parsing/overflow-wrap-computed.html
+css/css-text/parsing/overflow-wrap-invalid.html
+css/css-text/parsing/overflow-wrap-valid.html
+css/css-text/word-break/word-break-break-word-crash-001.html
