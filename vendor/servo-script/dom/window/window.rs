@@ -3940,6 +3940,22 @@ impl Window {
         self.dom_static.windowproxy_handler
     }
 
+    /// The parent may already have delivered a more recent size directly
+    /// on this event loop. Ignore only obsolete echoes from the constellation.
+    /// Never reflow here: that would schedule yet another round of resizes.
+    pub(crate) fn is_stale_iframe_resize(&self, event: ViewportDetails) -> bool {
+        if self.parent_info.is_none() || self.viewport_details() == event {
+            return false;
+        }
+        let Some(proxy) = self.window_proxy.get() else {
+            return false;
+        };
+        self.parent_info
+            .and_then(ScriptThread::find_window)
+            .and_then(|parent| parent.Document().iframes().viewport_details(proxy.browsing_context_id()))
+            .is_some_and(|latest| latest != event)
+    }
+
     pub(crate) fn add_resize_event(&self, event: ViewportDetails, event_type: WindowSizeType) {
         if self.viewport_details() == event {
             return;

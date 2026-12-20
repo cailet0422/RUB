@@ -1932,7 +1932,11 @@ impl ScriptThread {
             },
             ScriptThreadMessage::Reload(pipeline_id) => self.handle_reload(cx, pipeline_id),
             ScriptThreadMessage::Resize(id, size, size_type) => {
-                self.handle_resize_message(id, size, size_type);
+                let stale = self.documents.borrow().find_window(id)
+                    .is_some_and(|window| window.is_stale_iframe_resize(size));
+                if !stale {
+                    self.handle_resize_message(id, size, size_type);
+                }
             },
             ScriptThreadMessage::ExitPipeline(
                 webview_id,
