@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -125,6 +125,7 @@ def main():
     modes.add_argument("--range-extended", action="store_true", help="also probe orthogonal inline blocks, bidi overrides and sideways text")
     modes.add_argument("--range", action="store_true", help="check DOM range geometry and caret positions")
     modes.add_argument("--hits", action="store_true", help="check point queries and table hit testing")
+    modes.add_argument("--caret", action="store_true", help="check document caret queries and shadow boundaries")
     modes.add_argument("--anchor", action="store_true", help="check scroll anchoring and its suppression")
     modes.add_argument("--geometry", action="store_true", help="check offset parents and CSSOM geometry")
     modes.add_argument("--measure", action="store_true", help="time anchoring and inline offset queries")

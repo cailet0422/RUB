@@ -1,0 +1,124 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSSOM View insertion positions</title>
+<style>
+  body { margin:0; font:20px/28px monospace; font-kerning:none; font-variant-ligatures:none }
+  #host { position:absolute; top:90px; left:110px; width:620px }
+  #host > div { white-space:pre; text-orientation:sideways }
+  input, textarea { font:inherit; border:none; padding:0; width:180px; height:84px }
+</style>
+<div id="host"></div>
+<script>
+"use strict";
+const host = document.getElementById("host");
+const rows = [];
+function check(id, actual, expected) {
+  rows.push({id, actual:actual ?? null, expected, ok:actual === expected});
+}
+function near(id, actual, expected) {
+  rows.push({id, actual:actual ?? null, expected, ok:Number.isFinite(actual) && Math.abs(actual - expected) < 1});
+}
+function field(text, style = "") {
+  const el = document.createElement("div");
+  el.style.cssText = style;
+  el.textContent = text;
+  host.replaceChildren(el);
+  return el.firstChild;
+}
+function geometry(node, start, end = start) {
+  const range = document.createRange();
+  range.setStart(node,start);
+  range.setEnd(node,end);
+  return range.getBoundingClientRect();
+}
+function point(r) {
+  return [r.left + r.width / 2, r.top + r.height / 2];
+}
+function locate(name, node, offset, vertical = false) {
+  const box = geometry(node, offset);
+  check(name + ".measurable", vertical ? box.width > 0 : box.height > 0, true);
+  const [x,y] = point(box);
+  const position = document.caretPositionFromPoint(x,y);
+  check(name + ".type", position instanceof CaretPosition, true);
+  check(name + ".node", position?.offsetNode === node, true);
+  check(name + ".offset", position?.offset, offset);
+  const caret = position?.getClientRect();
+  check(name + ".rect", caret instanceof DOMRect, true);
+  near(name + ".left", caret?.left, box.left);
+  near(name + ".top", caret?.top, box.top);
+  near(name + ".width", caret?.width, box.width);
+  near(name + ".height", caret?.height, box.height);
+  const range = document.caretRangeFromPoint(x,y);
+  check(name + ".range", range instanceof Range && range.collapsed, true);
+  check(name + ".legacy.node", range?.startContainer === node, true);
+  check(name + ".legacy.offset", range?.startOffset, offset);
+}
+function shadow(mode) {
+  const outer = document.createElement("div");
+  host.replaceChildren("before", outer);
+  const root = outer.attachShadow({mode});
+  const inner = document.createElement("div");
+  root.append("hidden",inner);
+  const nested = inner.attachShadow({mode});
+  const node = document.createTextNode("abcdefgh");
+  nested.append(node);
+  const [x,y] = point(geometry(node, 3));
+  const get = roots => document.caretPositionFromPoint(x,y,{shadowRoots:roots});
+  const hidden = get([]);
+  check(mode + ".retarget", hidden?.offsetNode === host, true);
+  check(mode + ".index", hidden?.offset, 1);
+  const partiallyVisible = get([root]);
+  check(mode + ".outer", partiallyVisible?.offsetNode === root, true);
+  check(mode + ".innerIndex", partiallyVisible?.offset, 1);
+  const exposed = get([nested]);
+  check(mode + ".inner", exposed?.offsetNode === node, true);
+  check(mode + ".exposedOffset", exposed?.offset, 3);
+  const range = document.caretRangeFromPoint(x,y);
+  check(mode + ".legacy", range?.startContainer === host, true);
+}
+function run() {
+  check("position", typeof document.caretPositionFromPoint, "function");
+  check("legacy", typeof document.caretRangeFromPoint, "function");
+  if (!document.caretPositionFromPoint || !document.caretRangeFromPoint) return;
+  for(const [name,x,y] of [["left",-1,0],["right",innerWidth+2,10],["below",15,innerHeight+2],["top",0,-1]]){
+    check(name+".position", document.caretPositionFromPoint(x,y), null);
+    check(name+".legacy", document.caretRangeFromPoint(x,y), null);
+  }
+  const inert = document.implementation.createHTMLDocument();
+  check("detached", inert.caretPositionFromPoint(0,0), null);
+  check("detached.legacy", inert.caretRangeFromPoint(0,0), null);
+  locate("ascii", field("abcdefgh"), 3);
+  locate("rtl", field("אאאאאאאא","direction:rtl"), 3);
+  locate("vertical", field("abcdefgh","writing-mode:vertical-rl;height:150px"), 3, true);
+  locate("vertical.rtl", field("אאאאאאאא","writing-mode:vertical-lr;height:150px;direction:rtl"), 3, true);
+  locate("surrogate", field("a😀bcde"), 4);
+  locate("combining", field("aébcde"), 4);
+  locate("transform", field("abcdefgh","transform-origin:top left;transform:scale(1.4) translate(14px,21px)"), 4);
+  const scroll = field("abcdefghijklmnopqrstuvwxyz","overflow:auto;width:90px;height:55px");
+  scroll.parentNode.scrollLeft = 96;
+  locate("scroll",scroll,10);
+  const entered = field("abcdef");
+  const [x,y] = point(geometry(entered,3));
+  const caret = document.caretPositionFromPoint(x,y);
+  const legacy = document.caretRangeFromPoint(x,y);
+  entered.insertData(0,"abc");
+  check("snapshot.offset",caret?.offset,3);
+  check("live.offset",legacy?.startOffset,6);
+  near("snapshot.moved",caret?.getClientRect()?.left,geometry(entered,3).left);
+  shadow("open");
+  shadow("closed");
+  for(const tag of ["input","textarea"]){
+    const el=document.createElement(tag);
+    el.value="abcdefgh";
+    host.replaceChildren(el);
+    const box=el.getBoundingClientRect();
+    const p=document.caretPositionFromPoint(box.left+1,box.top+(tag==="input"?42:14));
+    check(tag+".node",p?.offsetNode===el,true);
+    check(tag+".offset",p?.offset,0);
+  }
+}
+window.onload = () => {
+  try { run(); } catch (e) { check("exception", String(e), "none"); }
+  fetch("/results", {method:"POST", body:JSON.stringify(rows)});
+};
+</script>

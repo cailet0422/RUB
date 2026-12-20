@@ -10,6 +10,7 @@ use app_units::Au;
 use atomic_refcell::AtomicRef;
 use euclid::{Point2D, Rect, Size2D};
 use fonts::{FontMetrics, ShapedTextSlice};
+use itertools::Either;
 use layout_api::BoxAreaType;
 use malloc_size_of_derive::MallocSizeOf;
 use servo_arc::Arc as ServoArc;
@@ -536,8 +537,8 @@ impl TextFragment {
     ///
     /// Note that the given point may be outside the [`TextFragment`]'s content rect:
     ///
-    ///  - If the point is vertically above the [`TextFragment`] the first offset will be returned.
-    ///  - If the point is vertically below the [`TextFragment`], `None` will be returned.
+    ///  - If the point is before the fragment in block flow, return its first offset.
+    ///  - If the point is after it in block flow, return `None`.
     pub(crate) fn character_offset(
         &self,
         point_in_fragment: Point2D<Au, CSSPixel>,
@@ -549,6 +550,16 @@ impl TextFragment {
             })
     }
 
+    /// Direction of a shaped run relative to the fragment's physical
+    /// origin. In sideways-lr the physical inline axis is reversed again.
+    pub(crate) fn reverses_advance(mode: WritingMode, rtl: bool) -> bool {
+        if mode.is_vertical() {
+            !mode.is_inline_tb() ^ (rtl == mode.is_bidi_ltr())
+        } else {
+            rtl
+        }
+    }
+
     /// Like [`Self::character_offset`], but returning the character offset in layout text (after
     /// applying white space collapse and the `text-transform` property), instead of the original DOM
     /// text.
@@ -556,30 +567,49 @@ impl TextFragment {
         &self,
         point_in_fragment: Point2D<Au, CSSPixel>,
     ) -> Option<Utf32CodeUnits> {
-        // If the click was far enough above the top of the fragment, then pick the first index.
-        let max_vertical_offset = self.base.rect().height().scale_by(0.25);
-        if point_in_fragment.y < -max_vertical_offset {
+        let mode = self.style().writing_mode;
+        let size = self.base.rect().size;
+        let (inline, extent, block, thickness) = if mode.is_vertical() {
+            let block = if mode.is_vertical_rl() {
+                size.width - point_in_fragment.x
+            } else {
+                point_in_fragment.x
+            };
+            (point_in_fragment.y, size.height, block, size.width)
+        } else {
+            (point_in_fragment.x, size.width, point_in_fragment.y, size.height)
+        };
+        let tolerance = thickness.scale_by(0.25);
+        if block < -tolerance {
             return Some(self.character_range_in_dom_node.start);
         }
-
-        // If the click was below the fragment, return `None`, which will cause the
-        // caller to move the cursor to the end.
-        //
-        // TODO: It would be nice to just return the last offset here, but <textarea>
-        // does not currently make a fragment for all selection indices.
-        if point_in_fragment.y > self.base.rect().max_y() + max_vertical_offset {
+        // Text controls can have empty lines without a matching fragment.
+        // Returning None lets the caller handle positions after the last line.
+        if block > thickness + tolerance {
             return None;
         }
 
+        // Walk in DOM order, converting the projected point to the same
+        // logical axis used by partial Range rectangles.
+        let rtl = self.glyphs.first().is_some_and(|slice| slice.is_rtl());
+        let inline = if Self::reverses_advance(mode, rtl) {
+            extent - inline
+        } else {
+            inline
+        };
         let mut current_character = self.character_range_in_dom_node.start;
         let mut current_offset = Au::zero();
-        for glyph_store in &self.glyphs {
-            for glyph in glyph_store.glyphs() {
+        let slices = self.glyphs.iter();
+        let slices = if rtl { Either::Left(slices.rev()) } else { Either::Right(slices) };
+        for glyph_store in slices {
+            let glyphs = glyph_store.glyphs();
+            let glyphs = if rtl { Either::Left(glyphs.rev()) } else { Either::Right(glyphs) };
+            for glyph in glyphs {
                 let mut advance = glyph.advance();
                 if glyph.char_is_word_separator() {
                     advance += self.justification_adjustment;
                 }
-                if current_offset + advance.scale_by(0.5) >= point_in_fragment.x {
+                if current_offset + advance.scale_by(0.5) >= inline {
                     return Some(current_character);
                 }
                 current_offset += advance;

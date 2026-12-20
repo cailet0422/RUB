@@ -144,11 +144,7 @@ fn text_rect(
         let mode = fragment.style().writing_mode;
         let vertical = mode.is_vertical();
         let rtl = fragment.glyphs.first().is_some_and(|slice| slice.is_rtl());
-        let reverse = if vertical {
-            !mode.is_inline_tb() ^ (rtl == mode.is_bidi_ltr())
-        } else {
-            rtl
-        };
+        let reverse = TextFragment::reverses_advance(mode, rtl);
         let extent = if vertical {
             rect.size.height
         } else {

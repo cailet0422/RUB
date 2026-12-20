@@ -216,3 +216,14 @@ css/cssom-view/elementsFromPoint-svg-text.html
 css/cssom-view/elementsFromPoint-svg.html
 css/cssom-view/elementsFromPoint-table.html
 css/cssom-view/elementsFromPoint.html
+css/cssom/caretPositionFromPoint-audioVideo.html
+css/cssom/caretPositionFromPoint-in-flex-container.html
+css/cssom/caretPositionFromPoint-svg-text-scaled.html
+css/cssom/caretPositionFromPoint-textarea.html
+css/cssom/caretPositionFromPoint-with-transformation.html
+css/cssom/caretPositionFromPoint.html
+css/cssom/caretRangeFromPoint-replace-document.tentative.html
+css/cssom/caretRangeFromPoint-textarea-transform.tentative.html
+css/cssom/caretRangeFromPoint.tentative.html
+shadow-dom/Document-caretPositionFromPoint-input-type-change.tentative.html
+shadow-dom/Document-caretPositionFromPoint.tentative.html

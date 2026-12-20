@@ -105,8 +105,8 @@ use crate::dom::bindings::callback::{ExceptionHandling, TracedCallback};
 use crate::dom::bindings::codegen::Bindings::AnimationFrameProviderBinding::FrameRequestCallback;
 use crate::dom::bindings::codegen::Bindings::BeforeUnloadEventBinding::BeforeUnloadEvent_Binding::BeforeUnloadEventMethods;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::{
-    DocumentMethods, DocumentReadyState, DocumentVisibilityState, ElementCreationOptions,
-    NamedPropertyValue,
+    CaretPositionFromPointOptions, DocumentMethods, DocumentReadyState, DocumentVisibilityState,
+    ElementCreationOptions, NamedPropertyValue,
 };
 use crate::dom::bindings::codegen::Bindings::ElementBinding::ScrollLogicalPosition;
 use crate::dom::bindings::codegen::Bindings::EventBinding::Event_Binding::EventMethods;
@@ -212,6 +212,7 @@ use crate::dom::performance::performancecontainertiming::PerformanceContainerTim
 use crate::dom::performance::performanceentry::PerformanceEntry;
 use crate::dom::performance::performancepainttiming::PerformancePaintTiming;
 use crate::dom::processinginstruction::ProcessingInstruction;
+use crate::dom::caretposition::CaretPosition;
 use crate::dom::range::Range;
 use crate::dom::resizeobserver::{ResizeObservationDepth, ResizeObserver};
 use crate::dom::sanitizer::Sanitizer;
@@ -7384,6 +7385,36 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         GetOnreadystatechange,
         SetOnreadystatechange
     );
+
+    /// <https://drafts.csswg.org/cssom-view/#dom-document-caretpositionfrompoint>
+    fn CaretPositionFromPoint(
+        &self,
+        cx: &mut JSContext,
+        x: Finite<f64>,
+        y: Finite<f64>,
+        options: &CaretPositionFromPointOptions,
+    ) -> Option<DomRoot<CaretPosition>> {
+        let point = CaretPosition::at_point(cx, self, *x, *y, &options.shadowRoots, false)?;
+        Some(CaretPosition::new(cx, self.window(), point))
+    }
+
+    /// Legacy API returning a mutable, collapsed DOM Range.
+    fn CaretRangeFromPoint(
+        &self,
+        cx: &mut JSContext,
+        x: i32,
+        y: i32,
+    ) -> Option<DomRoot<Range>> {
+        let point = CaretPosition::at_point(cx, self, f64::from(x), f64::from(y), &[], true)?;
+        Some(Range::new(
+            cx,
+            self,
+            &point.container,
+            point.offset,
+            &point.container,
+            point.offset,
+        ))
+    }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint>
     fn ElementFromPoint(

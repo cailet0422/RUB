@@ -128,6 +128,19 @@ python3 tests/compat/scroll/run.py target/debug/rub --hits --json /tmp/rub-hits.
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --hits --json /tmp/chromium-hits.json
 ```
 
+## Caret queries
+
+`--caret` checks `caretPositionFromPoint` and the legacy `caretRangeFromPoint`
+against measured text boundaries. Cases include Hebrew, vertical writing,
+combining sequences, UTF-16 offsets, nested scrolling, scaled text and
+open and closed shadow roots. Inserting text before a saved caret checks
+that the position keeps its offset while the live range follows its text.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --caret --json /tmp/rub-caret.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --caret --json /tmp/chromium-caret.json
+```
+
 ## Same-document history
 
 `--history` checks the initial fragment position at load and whether a
@@ -171,7 +184,7 @@ python3 tests/compat/wpt/run.py target/debug/rub --root /path/to/wpt \
 The second command covers five overscroll parsing and logical-axis pages,
 32 pages for smooth scrolling, snap changes and scroll completion,
 57 scroll anchoring pages, 17 CSSOM View offset geometry pages,
-42 history and navigation pages, 35 range and rectangle pages and
-30 more point query pages.
+42 history and navigation pages, 35 range and rectangle pages,
+30 more point query pages and 11 caret pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.
