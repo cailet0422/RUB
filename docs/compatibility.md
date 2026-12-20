@@ -7,8 +7,10 @@
 | [반응형 배치](../tests/compat/render/README.md) | 중첩 컨테이너와 크기 단위, 스크롤 상태, 앵커와 위치 대체, 다단 편집, 방향 자동 감지, 화면 밖 콘텐츠 | 크기와 위치가 서로 영향을 주는 문서는 재계산 횟수를 제한합니다. 중첩된 다단 나누기, 여러 앵커의 복잡한 의존 관계, 선택 영역과 배치의 상호작용에서 차이가 남습니다. |
 | [격자와 도형](../tests/compat/layout/README.md) | 서브그리드, 배율, 세로쓰기, 논리 방향, 곡선과 도형을 감싸는 텍스트 | 자동 크기의 직교 쓰기 방향은 일반 흐름의 블록을 중심으로 적용합니다. 복잡한 글자 결합, 이미지의 알파값을 이용한 줄바꿈 및 일부 교차 경로는 제한적입니다. |
 | [스크롤](../tests/compat/scroll/README.md) | 휠, 키보드, 스크립트, 스크롤 여백, 멈춤 위치와 레이아웃 변경 후 재정렬 | 스크롤 스냅 관련 신규 이벤트, 부드러운 이동, 여러 단으로 나뉜 대상에서 차이가 남습니다. |
+| [CSS 함수와 조건부 스타일](../tests/compat/layout/functions.html) | `@function` 선언과 호출, 매개변수 형식과 기본값, 지역 변수, `attr()`, `if()`, 선언 변경과 섀도 트리 | 호출 깊이와 치환 크기를 제한합니다. `calc-size()`와 `interpolate-size` 기반 크기 애니메이션은 지원하지 않습니다. |
+| [스타일시트](../tests/compat/scroll/README.md) | HTML·SVG의 스타일, 가져온 규칙과 미디어 조건, 문서와 섀도 트리 사이의 스타일시트 공유 | `part` 속성을 동적으로 바꾸거나 숨겨진 요소의 계산값을 조회할 때 일부 변경이 늦게 반영될 수 있습니다. |
 | 스타일 API | CSS Typed OM의 단위 변환, 수식, 변수, 2D·3D 변환과 행렬, 계산값·선언값 조회 | 일부 속성은 기본 CSSStyleValue로 반환합니다. 모든 속성과 CSS 색상 API를 지원하지는 않습니다. |
-| [구형 문서](../tests/compat/legacy/README.md)와 [DOM](../tests/compat/legacy_dom/README.md) | 표와 프레임, 한글 레거시 인코딩, 구식 본문 색, `document.all`, 이름 기반 요소·폼 조회와 동적 변경 | MathML의 데이터 속성과 일부 자바스크립트 프로토타입 동작에 차이가 있습니다. ActiveX 같은 브라우저 전용 플러그인은 지원하지 않습니다. |
+| [구형 문서](../tests/compat/legacy/README.md)와 [DOM](../tests/compat/legacy_dom/README.md) | 표와 프레임, 한글 레거시 인코딩, 구식 본문 색, `document.all`, 이름 기반 요소·폼 조회와 동적 변경 | 복잡한 MathML 배치, 데이터 속성과 일부 자바스크립트 프로토타입 동작에 차이가 있습니다. ActiveX 같은 브라우저 전용 플러그인은 지원하지 않습니다. |
 | [그림](../tests/compat/images/README.md) | 8·10·12비트 AVIF, 반응형 이미지 선택, SVG 좌표와 경로, 문서 내 심벌 참조, CSS 마스크, 그림자 | SVG 안의 HTML, 텍스트의 정밀 경계와 외부 스타일 상속, 일부 CSS 변환이 적용된 좌표는 차이가 납니다. |
 | [애니메이션](../tests/compat/animations/README.md) | 키프레임, 재생과 취소, 시작 스타일, 배경 탭 전환 및 미디어 시간 | CSS 애니메이션 객체 조회, 고급 타임라인과 복합 합성 효과는 제한적입니다. |
 | [캔버스와 메모리](../tests/compat/efficiency/README.md) | 작은 영역 읽기·쓰기, 캔버스 전송, 변환된 클리핑, 빈 이미지, 동적 웹폰트와 탭 정리 | Float16 ImageData와 일부 크기 0인 SVG 입력은 미지원입니다. GPU마다 실제 속도와 메모리 사용량이 다릅니다. |

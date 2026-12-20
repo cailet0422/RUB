@@ -4,12 +4,12 @@
 
 Windows와 Linux에서 같은 Rust 웹뷰를 쓰는 RUB 실험판입니다. 탭, 주소창과 팝업을 RUB가 관리하고 웹페이지는 [Servo 0.9](https://servo.org/)가 그립니다. 이 브랜치의 실행 파일은 WebView2와 WebKitGTK를 사용하지 않습니다. Servo의 렌더링·네트워크·미디어·DOM 코드는 RUB에 맞게 수정했습니다. JavaScript에는 SpiderMonkey, 미디어에는 GStreamer 등 네이티브 라이브러리도 사용합니다.
 
-[안정판 다운로드](https://github.com/cailet0422/RUB/releases/latest) · [베타와 변경 기록](https://github.com/cailet0422/RUB/releases) · [메모리 측정](docs/memory.md) · [렌더링 호환성](docs/compatibility.md) · [코덱 검사](docs/media.md) · [페이지 도구](docs/engine-tools.md) · [확장앱 호환성](docs/extensions.md)
+[안정판 다운로드](https://github.com/cailet0422/RUB/releases/latest) · [v0.5.0-beta.1 다운로드](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.1) · [표준 비교](docs/benchmarks/standards/README.md) · [메모리 측정](docs/memory.md) · [렌더링 호환성](docs/compatibility.md) · [코덱 검사](docs/media.md) · [페이지 도구](docs/engine-tools.md) · [확장앱 호환성](docs/extensions.md)
 
 ## 안정판에서 베타로 전환하기
 
 1. RUB v0.4.7 이상에서 **설정 → 시스템 → 업데이트 채널**을 엽니다. 주소창에 `rub://settings#system`을 입력해도 됩니다.
-2. **베타**를 선택한 뒤 표시되는 버전과 변경 사항을 확인합니다. 베타 릴리스가 공개된 후에만 내려받을 수 있습니다.
+2. **베타**를 선택한 뒤 표시되는 버전과 변경 사항을 확인합니다. 채널을 바꾸면 사용 가능한 최신 베타를 확인합니다.
 3. **다운로드**를 누릅니다. 새 실행 파일 검사가 끝나면 **다시 시작**을 누릅니다. 같은 방법으로 **안정판**을 선택하면 v0.4.7 이상으로 복귀합니다.
 
 안정판 사용자는 기본적으로 계속 안정판을 받습니다. 새 베타 실행 파일을 직접 쓰는 새 프로필의 기본값은 베타입니다. 기존 프로필에서 이미 선택한 채널은 유지됩니다. 채널 전환은 다운로드와 재시작을 직접 요청해야 합니다. 같은 채널에서 자동 업데이트를 켜면 시작 후와 이후 6시간마다 새 버전을 확인하고 준비된 업데이트를 종료 시 적용합니다.
@@ -40,7 +40,7 @@ Windows와 Linux에서 같은 Rust 웹뷰를 쓰는 RUB 실험판입니다. 탭,
 | 차단과 확장 | Rust 광고 차단, EasyList·EasyPrivacy 갱신, 선택한 사이트에 제한된 확장앱 권한과 설치 파일 무결성 검사 |
 | 그래픽 | WebRender, Windows ANGLE, WebGL 2, WebGPU와 WGSL 연산, 오프스크린 캔버스, 소프트웨어 렌더링 경로 |
 | 웹 API | WebAssembly SIMD, Web Crypto, IndexedDB, Web Workers, Web Audio, WebSocket, URLPattern, 압축 스트림, 선택적으로 WebRTC 데이터 채널 |
-| 페이지 표시 | 가변 글꼴, AVIF, SVG, CSS `aspect-ratio`와 `backdrop-filter`, 컨테이너 쿼리, 서브그리드, 다단 편집, 스크롤 스냅, CSS Typed OM 등 [엔진별 지원 범위](docs/compatibility.md) |
+| 페이지 표시 | 가변 글꼴, AVIF, SVG, CSS `aspect-ratio`와 `backdrop-filter`, 컨테이너 쿼리, 서브그리드, 다단 편집, 스크롤 스냅, CSS Typed OM, `@function`과 `if()` 등 [엔진별 지원 범위](docs/compatibility.md) |
 | 미디어 | AV1, H.265, H.266, H.264, VP8·VP9 등 HTML 미디어 재생, 제한된 WebCodecs 디코더, MediaCapabilities, MSE와 HLS VOD |
 | 메모리 | 같은 창의 탭이 WebRender와 렌더 타깃을 공유합니다. 뷰포트에 맞춘 텍스처 크기, 백그라운드 탭 절전·해제, 지연 복원과 미디어 버퍼 제한을 사용합니다. |
 
@@ -113,4 +113,4 @@ Windows에서 외부 앱의 링크를 RUB로 열려면 RUB의 설정 → 시스�
 
 ## 소스와 라이선스
 
-`src/engine/`에 웹뷰, 합성, 입력, 페이지 권한, 미디어와 탐색 제어가 있습니다. `vendor/`에는 수정한 Servo 구성 요소와 Stylo 0.25.0([Mozilla Public License 2.0](vendor/servo-paint/LICENSE)), Taffy 0.16.1([MIT](vendor/taffy/LICENSE))이 있습니다. [렌더링 라이브러리 고지](docs/render-licenses.md)에서 AVIF 파서와 관련 의존성도 확인할 수 있습니다. 배포된 버전에 해당하는 태그에서 전체 수정 소스를 받을 수 있습니다. 8비트와 10비트 영상의 픽셀 변환에는 [yuv 0.8.23](docs/yuv-license.md)을 사용합니다. H.266 재생을 위해 배포본에 [VVdeC 3.3.0](docs/vvdec-licenses.md)을 포함합니다. Windows 미디어 라이브러리와 배포 조건은 [NOTICE](packaging/windows/launcher/NOTICE.txt)와 함께 제공하는 라이선스 파일을 확인하세요.
+`src/engine/`에 웹뷰, 합성, 입력, 페이지 권한, 미디어와 탐색 제어가 있습니다. `vendor/`에는 수정한 Servo 구성 요소, [selectors 0.43.0](vendor/selectors/RUB-PATCH.md), Stylo 0.25.0([Mozilla Public License 2.0](vendor/servo-paint/LICENSE)), Taffy 0.16.1([MIT](vendor/taffy/LICENSE))이 있습니다. [렌더링 라이브러리 고지](docs/render-licenses.md)에서 AVIF 파서와 관련 의존성도 확인할 수 있습니다. 배포된 버전에 해당하는 태그에서 전체 수정 소스를 받을 수 있습니다. 8비트와 10비트 영상의 픽셀 변환에는 [yuv 0.8.23](docs/yuv-license.md)을 사용합니다. H.266 재생을 위해 배포본에 [VVdeC 3.3.0](docs/vvdec-licenses.md)을 포함합니다. Windows 미디어 라이브러리와 배포 조건은 [NOTICE](packaging/windows/launcher/NOTICE.txt)와 함께 제공하는 라이선스 파일을 확인하세요.
