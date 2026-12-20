@@ -73,7 +73,7 @@ use style::properties::{ComputedValues, LonghandId, NonCustomPropertyId, Propert
 use style::queries::values::{
     PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
 };
-use style::selector_parser::{PseudoElement, RestyleDamage, SnapshotMap};
+use style::selector_parser::{PseudoElement, SnapshotMap};
 use style::servo::media_features::PointerCapabilities;
 use style::shared_lock::{SharedRwLock, StylesheetGuards};
 use style::stylesheets::{DocumentStyleSheet, Origin, Stylesheet};
@@ -1689,7 +1689,6 @@ impl LayoutThread {
             stylist_update.changed_web_fonts.cascade_index_of_any_rule_changed;
         if fonts_changed && let Some(mut data) = dangerous_root_element.mutate_data() {
             data.hint.insert(RestyleHint::recascade_subtree());
-            data.damage.insert(RestyleDamage::reconstruct());
         }
 
         if self.previously_highlighted_dom_node.get() != reflow_request.highlighted_dom_node {
@@ -1755,7 +1754,7 @@ impl LayoutThread {
                 }
             };
 
-            recalc_style_traversal = RecalcStyle::new(&layout_context);
+            recalc_style_traversal = RecalcStyle::new(&layout_context, fonts_changed);
             let token = {
                 let shared = DomTraversal::<ServoDangerousStyleElement>::shared_context(
                     &recalc_style_traversal,

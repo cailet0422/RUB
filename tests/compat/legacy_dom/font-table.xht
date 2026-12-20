@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<title>Web fonts and previously laid out table cells</title>
+<style>
+table { border-spacing: 0; }
+td { padding: 0; }
+span { display: inline-block; font: 100px LateTableFace, serif; }
+</style>
+</head>
+<body>
+<table><tbody><tr><td><span id="sample">XXXX</span></td></tr></tbody></table>
+<script><![CDATA[
+"use strict";
+const rows = [];
+const check = (name, ok, detail = "") => rows.push([name, ok ? 0 : 1, String(detail)]);
+window.addEventListener("load", async () => {
+    try {
+        const sample = document.getElementById("sample");
+        const width = () => sample.getBoundingClientRect().width;
+        const fallback = width();
+        check("serif fallback is distinct", Math.abs(fallback - 240) > 1, fallback);
+        const link = document.createElementNS("http://www.w3.org/1999/xhtml", "link");
+        link.rel = "stylesheet";
+        link.href = "font-table.css";
+        const linked = new Promise((resolve, reject) => {
+            link.onload = resolve;
+            link.onerror = () => reject(new Error("stylesheet failed"));
+        });
+        document.head.append(link);
+        await linked;
+        width();
+        await document.fonts.ready;
+        const faces = Array.from(document.fonts);
+        const used = faces.find(face => face.family.replaceAll('"', '') === "LateTableFace");
+        const unused = faces.find(face => face.family.replaceAll('"', '') === "UnusedTableFace");
+        check("new face selected inside cell", used?.status === "loaded", used?.status);
+        check("unused font stays idle", unused?.status === "unloaded", unused?.status);
+        check("table cell uses newly loaded advance", Math.abs(width() - 240) < .25, width());
+        link.remove();
+        check("removed face releases cell", Math.abs(width() - fallback) < .25, width());
+    } catch (e) {
+        rows.push(["setup", 1, String(e)]);
+    }
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+});
+]]></script>
+</body>
+</html>

@@ -697,7 +697,7 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
         if let Some(rule) = rule {
             let global = self.global();
             if let Some(window) = global.downcast::<Window>() {
-                window.Document().Fonts(cx).begin_stylesheet_load(cx);
+                window.Document().Fonts(cx).switch_to_loading(cx);
             }
             self.status.set(FontFaceLoadStatus::Loading);
             if !global.font_context().request_stylesheet_font(&rule, &global.web_font_context(cx.no_gc())) {

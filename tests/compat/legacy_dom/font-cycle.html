@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>FontFaceSet events and actual load cycles</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(name, ok, detail) {
+    rows.push([name, ok ? 0 : 1, String(detail)]);
+}
+const fonts = document.fonts;
+const events = [];
+for (const type of ["loading", "loadingdone", "loadingerror"]) {
+    fonts.addEventListener(type, event => {
+        events.push([type, event.fontfaces.length].join("-"));
+    });
+}
+const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+const url = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBETGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhyR+Bl8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQC/+wTSAAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+async function run() {
+    check("idle during parsing", fonts.status === "loaded", fonts.status);
+    await fonts.ready;
+    await settle();
+    check("initial readiness is not a load cycle", events.length === 0, events);
+    events.length = 0;
+    const added = new FontFace("Script", url);
+    fonts.add(added);
+    const style = document.createElement("style");
+    style.textContent = "@font-face { font-family: Cycle; src: " + url + " }";
+    document.head.append(style);
+    const face = Array.from(fonts).find(f => f !== added);
+    const loading = Promise.all([face.load(), added.load()]);
+    check("set loading", fonts.status === "loading", fonts.status);
+    await loading;
+    await fonts.ready;
+    await settle();
+    check("one mixed load cycle", events.join("/") === "loading-0/loadingdone-2", events);
+    check("idle after completion", fonts.status === "loaded", fonts.status);
+    events.length = 0;
+    style.remove();
+    fonts.delete(added);
+    await fonts.ready;
+    await settle();
+    check("no events on completed face removal", events.length === 0, events);
+}
+run().catch(e => check("setup", false, e)).finally(() => {
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+});
+</script>

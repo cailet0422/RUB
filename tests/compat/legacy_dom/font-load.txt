@@ -5,3 +5,5 @@ font-registry.html
 font-demand.html
 font-onload.html
 font-cold.html
+font-cycle.html
+font-table.xht

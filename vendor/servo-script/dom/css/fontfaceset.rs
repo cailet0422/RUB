@@ -76,10 +76,9 @@ impl FontFaceSet {
             target: EventTarget::new_inherited(),
             promise: DomRefCell::new(promise.to_traced()),
             set_entries: Default::default(),
-            // The specification does not define an initial value. The [[ReadyPromise]] starts
-            // out pending, so start out as "loading" so that `status` is "loaded" exactly
-            // when the ready promise is fulfilled.
-            status: Cell::new(FontFaceSetLoadStatus::Loading),
+            // The environment may keep ready pending without a font
+            // request. Only an actual load starts an event cycle.
+            status: Cell::new(FontFaceSetLoadStatus::Loaded),
             loading_fonts: Default::default(),
             loaded_fonts: Default::default(),
             failed_fonts: Default::default(),
@@ -103,11 +102,7 @@ impl FontFaceSet {
     pub(super) fn handle_font_face_status_changed(&self, cx: &mut JSContext, font_face: &FontFace) {
         match font_face.Status() {
             FontFaceLoadStatus::Loading => {
-                // If the FontFaceSet’s [[LoadingFonts]] list is empty, switch the FontFaceSet to loading.
-                let was_empty = self.loading_fonts.borrow().is_empty();
-                if was_empty {
-                    self.switch_to_loading(cx);
-                }
+                self.switch_to_loading(cx);
                 // Append font face to the FontFaceSet’s [[LoadingFonts]] list.
                 self.loading_fonts
                     .safe_borrow_mut(cx.no_gc())
@@ -181,14 +176,6 @@ impl FontFaceSet {
         }
     }
 
-    /// Both explicit FontFace.load() and shaping can initiate a CSS load.
-    /// Only the first face in a batch starts the set's loading cycle.
-    pub(super) fn begin_stylesheet_load(&self, cx: &mut JSContext) {
-        if !self.set_entries.borrow().iter().any(|face| face.Status() == FontFaceLoadStatus::Loading) {
-            self.switch_to_loading(cx);
-        }
-    }
-
     pub(crate) fn start_requested_stylesheet_loads(&self, cx: &mut JSContext) {
         let requests = self.global().font_context().take_stylesheet_font_requests();
         if requests.is_empty() {
@@ -238,17 +225,19 @@ impl FontFaceSet {
     pub(crate) fn fulfill_ready_promise_if_needed(&self, cx: &mut JSContext) -> bool {
         // A synchronous failure can unblock ready before its notification arrives.
         self.complete_stylesheet_loads(cx);
-        let promise = self.promise.borrow();
+        let promise = self.promise.borrow().root(cx);
         if promise.is_fulfilled() {
             return false;
         }
 
-        // From <https://drafts.csswg.org/css-font-loading/#switch-the-fontfaceset-to-loaded>:
-        // Step 3. Set font face set’s status attribute to "loaded".
-        self.status.set(FontFaceSetLoadStatus::Loaded);
-
-        // Step 4. Fulfill font face set’s [[ReadyPromise]] attribute’s value with font face set.
+        // <https://drafts.csswg.org/css-font-loading/#switch-the-fontfaceset-to-loaded>
+        // Steps 3 and 4. Initial environment readiness is independent
+        // of font downloads. Do not synthesize an empty loadingdone.
+        let previous = self.status.replace(FontFaceSetLoadStatus::Loaded);
         promise.resolve_native(cx, self);
+        if previous == FontFaceSetLoadStatus::Loaded {
+            return true;
+        }
 
         // Step 5. Queue a task to perform the following steps synchronously:
         let trusted_this = Trusted::new(self);
@@ -320,12 +309,12 @@ impl FontFaceSet {
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#switch-the-fontfaceset-to-loading>
-    pub(crate) fn switch_to_loading(&self, cx: &mut JSContext) {
-        // Step 1. Let font face set be the given FontFaceSet.
-        // Note: This is self.
-
-        // Step 2. Set the status attribute of font face set to "loading".
-        self.status.set(FontFaceSetLoadStatus::Loading);
+    pub(super) fn switch_to_loading(&self, cx: &mut JSContext) {
+        // CSS and script requests can overlap. Both sources contribute
+        // to a single cycle, independent of which one started first.
+        if self.status.replace(FontFaceSetLoadStatus::Loading) == FontFaceSetLoadStatus::Loading {
+            return;
+        }
 
         // Step 3. If font face set’s [[ReadyPromise]] slot currently holds a fulfilled
         // promise, replace it with a fresh pending promise.

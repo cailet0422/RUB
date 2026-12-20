@@ -88,6 +88,8 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `system-fonts.html` | CSS 시스템 글꼴 키워드 6종을 Canvas와 OffscreenCanvas, FontFaceSet으로 검사합니다. RUB는 플랫폼의 system-ui 글꼴과 설정한 기본 글자 크기를 사용합니다. 기본 크기에 대해 small-caption은 x-small, 그 외 키워드는 small을 적용합니다. OS 테마의 세부 크기와 차이가 날 수 있습니다. |
 | `column-edges.html` | 다단 레이아웃에서 블록, 플렉스, 그리드의 테두리와 안쪽 여백, 쓰기 방향, 분할 회피, 장식 복제에 따른 각 조각의 위치와 크기를 확인합니다. |
 | `font-load.html` | 내장 시험 글꼴과 손상된 데이터로 확인하는 CSS 글꼴의 로드 결과와 이벤트, 삭제와 재삽입 |
+| `font-cycle.html` | 빈 문서의 초기 준비와 글꼴 로딩을 구분하고 CSS와 스크립트가 글꼴을 동시에 요청했을 때 발생하는 이벤트를 확인합니다. |
+| `font-table.xht` | XHTML 표 셀을 배치한 후 외부 스타일시트에서 글꼴을 불러옵니다. 셀의 글자 폭이 갱신되고 스타일시트를 지우면 원래 크기로 돌아오는지 확인합니다. |
 | `font-demand.html` | CSS 글꼴을 선택한 문자 범위와 글꼴 이름에 맞춰 불러오는지 확인합니다. 직접 요청, 캔버스, 규칙 삭제와 추가도 검사합니다. |
 | `font-onload.html` | 문서의 load 이벤트가 사용된 CSS 글꼴의 완료나 실패를 기다리고, 삭제된 규칙과 쓰지 않는 글꼴은 기다리지 않는지 확인합니다. |
 | `font-cold.html` | 중첩된 조건부 스타일시트의 글꼴을 미리 조회하지 않아도 첫 load 이벤트에서 실제 글꼴 너비가 적용되는지 확인합니다. |

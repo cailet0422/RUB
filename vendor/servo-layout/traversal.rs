@@ -21,12 +21,17 @@ use crate::layout_root::LayoutRoot;
 
 pub struct RecalcStyle<'a> {
     pub(crate) saw_svg_path: AtomicBool,
+    fonts_changed: bool,
     context: &'a LayoutContext<'a>,
 }
 
 impl<'a> RecalcStyle<'a> {
-    pub(crate) fn new(context: &'a LayoutContext<'a>) -> Self {
-        RecalcStyle { context, saw_svg_path: AtomicBool::new(false) }
+    pub(crate) fn new(context: &'a LayoutContext<'a>, fonts_changed: bool) -> Self {
+        RecalcStyle {
+            context,
+            fonts_changed,
+            saw_svg_path: AtomicBool::new(false),
+        }
     }
 
     pub(crate) fn context(&self) -> &LayoutContext<'a> {
@@ -57,7 +62,10 @@ where
         layout_element.ensure_presentational_hints();
 
         let mut element_data = dangerous_style_element.mutate_data().unwrap();
-        if !had_style_data {
+        // New font matches can change shaping without changing any computed
+        // style. Damage on the document element alone stops at independent
+        // formatting contexts, leaving e.g. table cells with stale text.
+        if !had_style_data || self.fonts_changed {
             element_data.damage = RestyleDamage::reconstruct();
         }
 
