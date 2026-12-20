@@ -3,7 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
+use std::cmp::Reverse;
+use std::ptr;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 
 use cssparser::{Parser, UnicodeRange};
 use dom_struct::dom_struct;
@@ -11,6 +14,7 @@ use fonts::{FontFaceRuleInfo, ScriptFont};
 use js::context::JSContext;
 use js::rust::HandleObject;
 use layout_api::{QueryMsg, ReflowGoal};
+use rustc_hash::FxHashSet;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::FontFaceBinding::{
     FontFaceLoadStatus, FontFaceMethods,
@@ -176,16 +180,39 @@ impl FontFaceSet {
         }
     }
 
+    fn css_order(face: &Dom<FontFace>) -> Reverse<Option<usize>> {
+        Reverse(face.css_font_face_rule().as_ref().map(|rule| {
+            rule.cascade_index.load(Ordering::Relaxed)
+        }))
+    }
+
+    /// Cascade indices can be reassigned by a stylesheet update. Always
+    /// verify the rule identity before notifying a DOM face.
+    fn connected_face(
+        entries: &[Dom<FontFace>],
+        rule: &ServoArc<FontFaceRuleInfo>,
+    ) -> Option<DomRoot<FontFace>> {
+        let key = Reverse(Some(rule.cascade_index.load(Ordering::Relaxed)));
+        let candidate = entries.binary_search_by_key(&key, Self::css_order)
+            .ok()
+            .and_then(|index| entries.get(index))
+            .filter(|face| face.is_connected_to_font_face_rule(rule));
+        // A script re-entering during a sheet update may observe a set
+        // before its order is synchronized.
+        candidate.or_else(|| entries.iter().find(|face| {
+            face.is_connected_to_font_face_rule(rule)
+        })).map(|face| face.as_rooted())
+    }
+
     pub(crate) fn start_requested_stylesheet_loads(&self, cx: &mut JSContext) {
         let requests = self.global().font_context().take_stylesheet_font_requests();
         if requests.is_empty() {
             return;
         }
         let entries = self.set_entries.borrow();
-        let targets: Vec<_> = requests.into_iter().filter_map(|rule| {
-            entries.iter().find(|face| face.is_connected_to_font_face_rule(&rule))
-                .map(|face| face.as_rooted())
-        }).collect();
+        let targets: Vec<_> = requests.into_iter()
+            .filter_map(|rule| Self::connected_face(&entries, &rule))
+            .collect();
         drop(entries);
         for face in targets {
             let _ = face.Load(cx);
@@ -203,10 +230,7 @@ impl FontFaceSet {
         let targets: Vec<_> = results
             .into_iter()
             .filter_map(|(rule, result)| {
-                let face = entries
-                    .iter()
-                    .find(|face| face.is_connected_to_font_face_rule(&rule))?;
-                Some((face.as_rooted(), result))
+                Self::connected_face(&entries, &rule).map(|face| (face, result))
             })
             .collect();
         drop(entries);
@@ -373,14 +397,7 @@ impl FontFaceSet {
     /// cascade numbers rules from highest to lowest precedence, so reverse
     /// those indices. Stable sorting preserves insertion order for scripts.
     pub(crate) fn sync_css_order(&self, cx: &mut JSContext) {
-        use std::cmp::Reverse;
-        use std::sync::atomic::Ordering;
-
-        self.set_entries.safe_borrow_mut(cx.no_gc()).sort_by_key(|face| {
-            Reverse(face.css_font_face_rule().as_ref().map(|rule| {
-                rule.cascade_index.load(Ordering::Relaxed)
-            }))
-        });
+        self.set_entries.safe_borrow_mut(cx.no_gc()).sort_by_key(Self::css_order);
     }
 
     /// Marks the entries corresponding to removed `@font-face` rules as not [css-connected].
@@ -391,13 +408,26 @@ impl FontFaceSet {
         cx: &mut JSContext,
         removed_font_face_rules: &[ServoArc<FontFaceRuleInfo>],
     ) {
+        // Compare pointer identity just as ServoArc::ptr_eq does. The
+        // removed rules stay alive for this pass. Index only larger batches
+        // to keep single-rule changes allocation-free.
+        let rule_ids = (removed_font_face_rules.len() > 8).then(|| {
+            removed_font_face_rules.iter()
+                .map(|rule| ptr::from_ref(&**rule))
+                .collect::<FxHashSet<_>>()
+        });
         let removed: Vec<_> = self
             .set_entries
             .safe_borrow_mut(cx.no_gc())
             .extract_if(.., |face| {
-                removed_font_face_rules
-                    .iter()
-                    .any(|rule| face.is_connected_to_font_face_rule(rule))
+                if let Some(ids) = &rule_ids {
+                    return face.css_font_face_rule().as_deref().is_some_and(|rule| {
+                        ids.contains(&ptr::from_ref(rule))
+                    });
+                }
+                removed_font_face_rules.iter().any(|rule| {
+                    face.is_connected_to_font_face_rule(rule)
+                })
             })
             .map(|face| face.as_rooted())
             .collect();

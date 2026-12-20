@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>CSS font membership and loading after a bulk stylesheet change</title>
+<body>
+<script>
+"use strict";
+const fonts = document.fonts;
+const rows = [];
+function check(name, ok, detail = "") {
+    rows.push([name, ok ? 0 : 1, String(detail)]);
+}
+const validURL = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBETGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhyR+Bl8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQC/+wTSAAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const brokenURL = "url(data:font/woff;base64,AA==)";
+function sheet(base, count) {
+    const style = document.createElement("style");
+    style.textContent = Array.from({length: count}, (_, i) =>
+        "@font-face { font-family: Face" + (base+i) + "; src:" +
+            (i % 11 ? validURL : brokenURL) + " }").join("");
+    return style;
+}
+async function run() {
+    const first = sheet(0, 48);
+    const last = sheet(48, 48);
+    const script = new FontFace("Face96", validURL);
+    fonts.add(script);
+    document.head.append(first, last);
+    const original = Array.from(fonts);
+    check("two sheets and a script face", original.length === 97, original.length);
+    const result = await Promise.allSettled(original.map(face => face.load()));
+    await fonts.ready;
+    const failures = result.flatMap((outcome,i) => outcome.status === "rejected" ? [i] : []);
+    check("errors belong to their source rule", failures.join(",") === "0,11,22,33,44,48,59,70,81,92", failures);
+    check("resolved face identities", result.every((r,i) =>
+        r.status === "rejected" ? original[i].status === "error" : r.value === original[i]));
+    first.remove();
+    const remaining = Array.from(fonts);
+    check("all and only first sheet faces removed", remaining.length === 49 &&
+        remaining.every((face,i) => face === original[i+48]), remaining.length);
+    const replacement = sheet(0, 48);
+    last.before(replacement);
+    const fresh = Array.from(fonts);
+    check("new rule identities", fresh.length === 97 && fresh.slice(0,48).every((face, i) =>
+        face !== original[i] && face.status === "unloaded"));
+    const [reloaded] = await fonts.load("100px Face32", "X");
+    check("new match receives its own result", reloaded === fresh[32]);
+    check("neighboring rule remains idle", fresh[31].status === "unloaded");
+    last.remove();
+    replacement.remove();
+    check("script face preserved", fonts.size === 1 && fonts.has(script) && script.status === "loaded");
+}
+run().catch(error => check("setup", false, error)).finally(() => {
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+});
+</script>
