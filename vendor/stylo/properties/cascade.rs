@@ -895,9 +895,9 @@ struct RevertedSet {
 
 #[derive(Default)]
 struct SeenSubstitutionFunctions<'a> {
-    /// The boolean means whether the value may have references. If false, we don't need to bother
-    /// performing lookups for cycle detection.
-    var: PrecomputedHashMap<&'a Name, bool>,
+    /// Keep the declaration's tree scope only until its references are resolved.
+    /// None marks a property with no dependencies.
+    var: PrecomputedHashMap<&'a Name, Option<CascadeLevel>>,
     /// The non-custom declarations with `attr()` references.
     attr: Vec<(LonghandId, Arc<UnparsedValue>)>,
 }
@@ -1296,8 +1296,13 @@ impl<'a> Cascade<'a> {
             return;
         }
 
+        // Dashed function names are tree-scoped at substitution time, before
+        // converting the resolved property value to its computed form.
+        let old_scope = context.scope;
+        context.scope = priority.cascade_level();
         let mut declaration =
             self.substitute_variables_if_needed(context, cache, declaration, attribute_tracker);
+        context.scope = old_scope;
 
         // When document colors are disabled, do special handling of
         // properties that are marked as ignored in that mode.
@@ -1956,7 +1961,7 @@ impl<'a> Cascade<'a> {
         let registration = self.stylist.get_custom_property_registration(name);
         let initial_values = self.stylist.get_custom_property_initial_values();
         if !Self::value_may_affect_style(context, name, registration, initial_values, value) {
-            entry.insert(false);
+            entry.insert(None);
             return;
         }
 
@@ -1985,7 +1990,7 @@ impl<'a> Cascade<'a> {
             CustomDeclarationValue::CSSWideKeyword(..) => false,
         };
         self.may_have_custom_property_cycles |= has_references;
-        entry.insert(has_references);
+        entry.insert(has_references.then(|| priority.cascade_level()));
 
         match value {
             CustomDeclarationValue::Unparsed(unparsed_value) => {
@@ -2341,6 +2346,8 @@ fn substitute_all(
         non_custom_index_map: NonCustomReferenceMap<usize>,
         /// Information of each variable indexed by the order index.
         var_info: SmallVec<[VarInfo; 5]>,
+        /// The original scope is needed even when reached via a variable dependency.
+        scopes: &'a PrecomputedHashMap<&'a Name, Option<CascadeLevel>>,
         /// The stack of order index of visited variables. It contains
         /// all unfinished strong connected components.
         stack: SmallVec<[usize; 5]>,
@@ -2488,6 +2495,14 @@ fn substitute_all(
                         // Arguments resolve in the caller, before any formal
                         // parameters or local variables shadow element values.
                         refs_stack.extend(call.args.iter().map(|arg| &arg.references));
+                        let inputs = call.dependencies(&context.replacement_context(property_id));
+                        *non_custom_references |= inputs.flags;
+                        for name in inputs.external {
+                            visit_link(
+                                VarType::Custom(name), index, references_from_non_custom_properties,
+                                context, lowlink, self_ref,
+                            );
+                        }
                         continue;
                     },
                     SubstitutionFunction::Inherit(ref inherit) => {
@@ -2819,7 +2834,12 @@ fn substitute_all(
         let mut self_ref = false;
         let mut lowlink = index;
         if let Some((name, v)) = value.as_ref() {
-            // Visit the references in this value...
+            let old_scope = context.computed_context.scope;
+            if matches!(var, VarType::Custom(_))
+                && let Some(Some(scope)) = context.scopes.get(name)
+            {
+                context.computed_context.scope = *scope;
+            }
             visit_value_references(
                 Some(&var),
                 &v.references,
@@ -2832,6 +2852,8 @@ fn substitute_all(
                 &mut self_ref,
                 &mut value_non_custom_refs,
             );
+
+            context.computed_context.scope = old_scope;
 
             // ... Then the non-custom properties this value depends on (font-size, line-height,
             // color-scheme), as computed by `find_non_custom_references` above.
@@ -2950,8 +2972,12 @@ fn substitute_all(
                     } else {
                         SubstitutionFunctionKind::Attr
                     };
-                    // We know we're not in a loop now, perform substitution.
-                    // TODO(emilio): Merge with the cycle detection loop instead?
+                    let old_scope = context.computed_context.scope;
+                    if kind == SubstitutionFunctionKind::Var
+                        && let Some(Some(scope)) = context.scopes.get(name)
+                    {
+                        context.computed_context.scope = *scope;
+                    }
                     substitute_references_if_needed_and_apply(
                         name,
                         kind,
@@ -2960,6 +2986,7 @@ fn substitute_all(
                         context.computed_context,
                         context.attribute_tracker,
                     );
+                    context.computed_context.scope = old_scope;
                 }
             },
             VarType::NonCustom(non_custom) => {
@@ -2976,6 +3003,7 @@ fn substitute_all(
         non_custom_index_map: NonCustomReferenceMap::default(),
         stack: SmallVec::new(),
         var_info: SmallVec::new(),
+        scopes: &seen.var,
         stylist,
         computed_context: &mut *computed_context,
         cascade: &mut *cascade,
@@ -2993,8 +3021,8 @@ fn substitute_all(
     // Note that `seen` doesn't contain names inherited from our parent, but
     // those can't have variable references (since we inherit the computed
     // variables) so we don't want to spend cycles traversing them anyway.
-    for (var, has_refs) in &seen.var {
-        if !has_refs {
+    for (var, scope) in &seen.var {
+        if scope.is_none() {
             continue;
         }
         reset(&mut context);

@@ -243,7 +243,9 @@ impl AttrFunction {
                         // TODO: This means chained attr() references will not work reliably in
                         // container style queries:
                         // https://bugzilla.mozilla.org/show_bug.cgi?id=2028861
-                        if context.computed_context.in_container_query {
+                        if context.in_function() {
+                            context.local_attribute(&arg.name.name, &attr, &source.url_data)?
+                        } else if context.computed_context.in_container_query {
                             attr
                         } else {
                             context

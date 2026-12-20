@@ -57,16 +57,7 @@ impl VarFunction {
         source: &'a VariableValue,
         context: &mut SubstitutionReplacementContext<'a, '_, '_, '_>,
     ) -> Result<Substitution<'a>, ()> {
-        let name = self.replace_name(source, context);
-        let mut substitution = name
-            .value
-            .and_then(|name| Self::resolve_custom_property(&name.0, context))
-            .ok_or(())
-            .or_else(|_| {
-                context.substitute_declaration_value(self.fallback.as_ref().ok_or(())?, source)
-            })?;
-        substitution.attr_tainted |= name.attr_tainted;
-        Ok(substitution)
+        self.replace_scoped(source, context, false)
     }
 
     pub(super) fn replace_inherited<'a>(
@@ -74,21 +65,33 @@ impl VarFunction {
         source: &'a VariableValue,
         context: &mut SubstitutionReplacementContext<'a, '_, '_, '_>,
     ) -> Result<Substitution<'a>, ()> {
+        self.replace_scoped(source, context, true)
+    }
+
+    fn replace_scoped<'a>(
+        &'a self,
+        source: &'a VariableValue,
+        context: &mut SubstitutionReplacementContext<'a, '_, '_, '_>,
+        inherited: bool,
+    ) -> Result<Substitution<'a>, ()> {
         let name = self.replace_name(source, context);
+        let mut tainted = name.attr_tainted;
         let value = name.value.and_then(|name| {
-            let registration = context.stylist.get_custom_property_registration(&name.0);
-            let inherited = match context.parent_scope {
-                Some(parent) => &parent.custom_properties,
-                None => context.computed_context.builder.inherited_custom_properties(),
+            let resolved = if inherited {
+                context.enclosing_value(&name.0)
+            } else if let Some(local) = context.local_value(&name.0, false) {
+                local
+            } else {
+                return Self::resolve_custom_property(&name.0, context);
             };
-            inherited.get(registration, &name.0)
-                .map(|v| Substitution::from_value(v.to_variable_value(), v.attr_tainted))
+            tainted |= resolved.tainted;
+            resolved.substitution()
         });
         let mut result = match value {
             Some(value) => value,
             None => context.substitute_declaration_value(self.fallback.as_ref().ok_or(())?, source)?,
         };
-        result.attr_tainted |= name.attr_tainted;
+        result.attr_tainted |= tainted;
         Ok(result)
     }
 

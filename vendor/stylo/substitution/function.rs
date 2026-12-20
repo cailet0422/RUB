@@ -13,7 +13,7 @@ use super::{
 use crate::Atom;
 use crate::computed_value_flags::ComputedValueFlags;
 use crate::context::QuirksMode;
-use crate::custom_properties::{ComputedSubstitutionFunctions, VariableValue, parse_name};
+use crate::custom_properties::{VariableValue, parse_name};
 use crate::derives::*;
 use crate::device::Device;
 use crate::properties_and_values::rule::{Descriptors, SyntaxDescriptor};
@@ -157,11 +157,15 @@ impl<'a> Bindings<'a> {
                 Step::Declare(None, value) => self.result = Some(value),
                 Step::Container(conditions, nested) => {
                     let mut flags = ComputedValueFlags::empty();
-                    if cx
-                        .attribute_tracker
-                        .context
-                        .matches_function_container(conditions, cx.stylist, &mut flags)
-                    {
+                    if cx.attribute_tracker.context.matches_function_container(
+                        conditions,
+                        cx.stylist,
+                        cx.computed_context
+                            .builder
+                            .is_pseudo_element()
+                            .then_some(cx.computed_context.builder.inherited_style),
+                        &mut flags,
+                    ) {
                         self.apply(nested, cx);
                     }
                     cx.computed_context.builder.add_flags(flags);
@@ -171,10 +175,54 @@ impl<'a> Bindings<'a> {
     }
 }
 
+/// An invalid value can still carry attr() taint into a fallback.
+#[derive(Clone, Default)]
+pub(crate) struct Resolved {
+    pub value: Option<ComputedValue>,
+    pub tainted: bool,
+}
+
+impl Resolved {
+    fn typed(
+        value: Substitution,
+        url: &UrlExtraData,
+        syntax: &SyntaxDescriptor,
+        cx: &Context,
+    ) -> Self {
+        let tainted = value.attr_tainted;
+        Self {
+            value: typed(value, url, syntax, cx).ok(),
+            tainted,
+        }
+    }
+
+    pub(super) fn substitution<'a>(self) -> Option<Substitution<'a>> {
+        let value = self.value?;
+        Some(Substitution::from_value(
+            value.to_variable_value(),
+            self.tainted || value.attr_tainted,
+        ))
+    }
+}
+
+/// Formal parameters act as local registrations. A winning declaration
+/// overrides the argument but can still retrieve it with 'initial'.
+#[derive(Default)]
+struct Slot {
+    parameter: Option<usize>,
+    initial: Option<Resolved>,
+    pending: Option<Arc<VariableValue>>,
+    cached: Option<Resolved>,
+    evaluating: Option<usize>,
+    cyclic: bool,
+}
+
 struct Invocation {
     definition: Arc<FunctionDefinition>,
+    parent: Option<usize>,
     scope: usize,
     cyclic: bool,
+    slots: PrecomputedHashMap<Atom, Slot>,
 }
 
 /// Budgets apply to the whole substitution, including sibling branches.
@@ -182,12 +230,65 @@ struct Invocation {
 #[derive(Default)]
 pub(super) struct CallStack {
     active: Vec<Invocation>,
+    current: Option<usize>,
+    resolving: Vec<(usize, Atom)>,
+    attributes: Vec<(usize, Atom)>,
     depth: u32,
     calls: u32,
     bytes: usize,
 }
 
+impl CallStack {
+    fn binding(&self, name: &Atom, parent: bool) -> Option<usize> {
+        let mut index = self.current?;
+        if parent {
+            index = self.active[index].parent?;
+        }
+        loop {
+            let scope = &self.active[index];
+            if scope.slots.contains_key(name) {
+                return Some(index);
+            }
+            index = scope.parent?;
+        }
+    }
+}
+
 type Context<'a, 'b, 'c, 'd> = SubstitutionReplacementContext<'a, 'b, 'c, 'd>;
+
+#[derive(Default)]
+pub(crate) struct FunctionInputs {
+    pub flags: super::ReferenceFlags,
+    pub external: smallvec::SmallVec<[Atom; 2]>,
+}
+
+impl FunctionInputs {
+    fn collect(&mut self, value: &VariableValue, masked: &impl Fn(&Atom) -> bool) {
+        use super::{SubstitutionArgument, SubstitutionFunction};
+        self.flags |= value.references.flags;
+        let mut add = |name: &Atom| {
+            if !masked(name) {
+                self.external.push(name.clone());
+            }
+        };
+        for reference in &value.references.refs {
+            match &reference.function {
+                SubstitutionFunction::Var(var) => {
+                    if let SubstitutionArgument::Parsed(name) = &var.name {
+                        add(&name.0);
+                    }
+                }
+                SubstitutionFunction::If(condition) => {
+                    // Later tests are conditional and may not be visited.
+                    if let Some(first) = condition.0.first() {
+                        first.for_each_test_property(&mut add);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
 
 impl FunctionCall {
     pub(super) fn parse(
@@ -244,34 +345,59 @@ impl FunctionCall {
         result
     }
 
+    fn resolve(&self, cx: &Context) -> Option<(Arc<FunctionDefinition>, usize)> {
+        let skip = cx
+            .calls
+            .as_deref()
+            .and_then(|stack| stack.current.map(|i| stack.active[i].scope))
+            .unwrap_or(0);
+        if skip != usize::MAX
+            && let Some(found) = cx.attribute_tracker.context.shadow_function(
+                &self.name,
+                cx.computed_context.scope,
+                skip,
+            )
+        {
+            return Some(found);
+        }
+        cx.stylist
+            .document_function(&self.name)
+            .map(|f| (f, usize::MAX))
+    }
+
+    /// Feed the cascade resolver the dependencies of the winning declarations.
+    /// Formal parameters mask the caller during default evaluation. Locals only
+    /// come into scope when the function body is executed.
+    pub(crate) fn dependencies(&self, cx: &Context) -> FunctionInputs {
+        let mut inputs = FunctionInputs::default();
+        let Some((definition, _)) = self.resolve(cx) else {
+            return inputs;
+        };
+        let parameters = &definition.signature.parameters;
+        let formal = |key: &Atom| parameters.iter().any(|p| &p.name == key);
+        for parameter in parameters.iter().skip(self.args.len()) {
+            if let Some(value) = &parameter.default_value {
+                inputs.collect(value, &formal);
+            }
+        }
+        let mut bindings = Bindings::default();
+        bindings.apply(&definition.steps, cx);
+        let masked = |key: &Atom| bindings.locals.contains_key(key) || formal(key);
+        for value in bindings.locals.values() {
+            inputs.collect(value, &masked);
+        }
+        if let Some(result) = bindings.result {
+            inputs.collect(result, &masked);
+        }
+        inputs
+    }
+
     fn invoke<'a>(
         &'a self,
         source: &'a VariableValue,
         cx: &mut Context<'a, '_, '_, '_>,
     ) -> Result<Substitution<'a>, ()> {
-        let skip = cx
-            .calls
-            .as_ref()
-            .unwrap()
-            .active
-            .last()
-            .map_or(0, |f| f.scope);
-        let resolved = if skip == usize::MAX {
-            None
-        } else {
-            cx.attribute_tracker.context.shadow_function(
-                &self.name,
-                cx.computed_context.scope,
-                skip,
-            )
-        };
-        let (definition, scope) = resolved
-            .or_else(|| {
-                cx.stylist
-                    .document_function(&self.name)
-                    .map(|f| (f, usize::MAX))
-            })
-            .ok_or(())?;
+        let (definition, scope) = self.resolve(cx).ok_or(())?;
         let parameters = &definition.signature.parameters;
         if self.args.len() > parameters.len()
             || parameters[self.args.len()..]
@@ -287,7 +413,8 @@ impl FunctionCall {
             let value = cx
                 .substitute_declaration_value(argument, source)
                 .ok()
-                .and_then(|v| typed(v, &source.url_data, &parameter.syntax, cx).ok());
+                .map(|v| Resolved::typed(v, &source.url_data, &parameter.syntax, cx))
+                .unwrap_or_default();
             arguments.push(value);
         }
 
@@ -302,13 +429,17 @@ impl FunctionCall {
             }
             return Err(());
         }
+        let parent = stack.current.replace(stack.active.len());
         stack.active.push(Invocation {
             definition: definition.clone(),
+            parent,
+            slots: Default::default(),
             scope,
             cyclic: false,
         });
         let result = definition.evaluate(arguments, cx);
         let entry = cx.calls.as_mut().unwrap().active.pop().unwrap();
+        cx.calls.as_mut().unwrap().current = entry.parent;
         if entry.cyclic {
             return Err(());
         }
@@ -341,22 +472,17 @@ fn typed(
     value.into_value(url, &registration, cx.computed_context, cx.property_id)
 }
 
-fn substitute(
-    value: &VariableValue,
-    vars: &ComputedSubstitutionFunctions,
-    cx: &mut Context,
-) -> Result<Substitution<'static>, ()> {
-    // The child scope borrows a fresh copy-on-write map for this invocation.
-    // Restore the caller's budgets and cycle state even if substitution fails.
+fn substitute(value: &VariableValue, cx: &mut Context) -> Result<Substitution<'static>, ()> {
+    // The parser offsets are relative to a new source string. Reborrow the
+    // immutable element environment and reuse the lexical stack and budgets.
     let mut child = Context::new(
         cx.property_id,
-        vars,
+        cx.substitution_functions,
         cx.stylist,
         cx.computed_context,
         cx.attribute_tracker,
     );
     child.calls = cx.calls.take();
-    child.parent_scope = Some(cx.substitution_functions);
     child.seen = std::mem::take(&mut cx.seen);
     let result = child.substitute_variable_value(value, None).map(|v| {
         Substitution::new(
@@ -371,101 +497,202 @@ fn substitute(
     result
 }
 
-fn set(
-    vars: &mut ComputedSubstitutionFunctions,
-    name: &Atom,
-    value: Option<ComputedValue>,
-    cx: &Context,
-) {
-    // Select the ordinary map by inheritance, but use the function's own
-    // parameter type, independent of an element registration of the same name.
-    let registration = cx.stylist.get_custom_property_registration(name);
-    if let Some(value) = value {
-        vars.insert_var(registration, name, value);
-    } else {
-        vars.remove_var(registration, name);
-    }
-}
-
 fn local(
-    value: Substitution,
     source: &VariableValue,
     name: &Atom,
     syntax: &SyntaxDescriptor,
-    initial: Option<&ComputedValue>,
-    cx: &Context,
-) -> Option<ComputedValue> {
+    initial: Option<Resolved>,
+    cx: &mut Context,
+) -> Resolved {
+    let Ok(value) = substitute(source, cx) else {
+        return Resolved::default();
+    };
     let css = value.css.trim_ascii();
-    if css.eq_ignore_ascii_case("initial") {
-        return initial.cloned();
-    }
-    if css.eq_ignore_ascii_case("inherit") {
-        let registration = cx.stylist.get_custom_property_registration(name);
-        return cx
-            .substitution_functions
-            .get_var(registration, name)
-            .cloned();
-    }
-    if ["unset", "revert", "revert-layer", "revert-rule"]
+    let mut resolved = if css.eq_ignore_ascii_case("initial") {
+        initial.unwrap_or_default()
+    } else if css.eq_ignore_ascii_case("inherit") {
+        cx.enclosing_value(name)
+    } else if ["unset", "revert", "revert-layer", "revert-rule"]
         .iter()
         .any(|k| css.eq_ignore_ascii_case(k))
     {
-        return None;
+        Resolved::default()
+    } else {
+        return Resolved::typed(value, &source.url_data, syntax, cx);
+    };
+    resolved.tainted |= value.attr_tainted;
+    resolved
+}
+
+impl Context<'_, '_, '_, '_> {
+    pub(crate) fn in_function(&self) -> bool {
+        self.calls.as_ref().is_some_and(|s| s.current.is_some())
     }
-    typed(value, &source.url_data, syntax, cx).ok()
+
+    /// Return None only when the name is not bound. A local that computed
+    /// to guaranteed-invalid must still shadow every outer declaration.
+    pub(crate) fn local_value(&mut self, name: &Atom, parent: bool) -> Option<Resolved> {
+        let stack = self.calls.as_mut()?;
+        let frame = stack.binding(name, parent)?;
+        let slot = &stack.active[frame].slots[name];
+        if let Some(start) = slot.evaluating {
+            // Invalidate just the cycle. A caller outside the cycle may
+            // still recover using the fallback of a var() reference.
+            for (i, key) in &stack.resolving[start..] {
+                stack.active[*i].slots.get_mut(key).unwrap().cyclic = true;
+            }
+            return Some(Resolved::default());
+        }
+        if let Some(value) = &slot.cached {
+            return Some(value.clone());
+        }
+        let Some(pending) = slot.pending.clone() else {
+            // Parameter value during default evaluation, or a parameter
+            // with no overriding local.
+            return Some(slot.initial.clone().unwrap_or_default());
+        };
+        if stack.resolving.len() >= 48 {
+            return Some(Resolved::default());
+        }
+        let initial = slot.initial.clone();
+        let definition = stack.active[frame].definition.clone();
+        let universal = SyntaxDescriptor::universal();
+        let syntax = slot
+            .parameter
+            .map_or(&universal, |i| &definition.signature.parameters[i].syntax);
+        stack.active[frame].slots.get_mut(name).unwrap().evaluating = Some(stack.resolving.len());
+        stack.resolving.push((frame, name.clone()));
+        let previous = stack.current.replace(frame);
+        let mut value = local(&pending, name, syntax, initial, self);
+        let stack = self.calls.as_mut().unwrap();
+        stack.current = previous;
+        stack.resolving.pop();
+        let slot = stack.active[frame].slots.get_mut(name).unwrap();
+        slot.evaluating = None;
+        if slot.cyclic {
+            value.value = None;
+        }
+        slot.pending = None;
+        slot.cached = Some(value.clone());
+        Some(value)
+    }
+
+    pub(crate) fn local_registration(
+        &self,
+        name: &Atom,
+    ) -> Option<(Descriptors, Option<ComputedValue>)> {
+        let stack = self.calls.as_ref()?;
+        let frame = &stack.active[stack.binding(name, false)?];
+        let slot = &frame.slots[name];
+        let syntax = slot
+            .parameter
+            .map(|i| frame.definition.signature.parameters[i].syntax.clone());
+        let initial = slot.initial.as_ref().and_then(|arg| arg.value.clone());
+        Some((
+            Descriptors {
+                syntax,
+                ..Default::default()
+            },
+            initial,
+        ))
+    }
+
+    pub(crate) fn enclosing_value(&mut self, name: &Atom) -> Resolved {
+        if let Some(local) = self.local_value(name, true) {
+            return local;
+        }
+        let registration = self.stylist.get_custom_property_registration(name);
+        let map = if self.in_function() {
+            &self.substitution_functions.custom_properties
+        } else {
+            self.computed_context.builder.inherited_custom_properties()
+        };
+        let value = map.get(registration, name).cloned();
+        Resolved {
+            tainted: value.as_ref().is_some_and(|v| v.attr_tainted),
+            value,
+        }
+    }
+
+    /// Typed attribute contents can reference local parameters. The
+    /// element-wide attribute map is in the wrong scope for these calls.
+    pub(super) fn local_attribute(
+        &mut self,
+        name: &Atom,
+        text: &str,
+        url: &UrlExtraData,
+    ) -> Option<String> {
+        let stack = self.calls.as_mut()?;
+        let frame = stack.current?;
+        if stack.attributes.len() >= 24
+            || stack
+                .attributes
+                .iter()
+                .any(|(i, key)| *i == frame && key == name)
+        {
+            return None;
+        }
+        let context = self.parser_context(url);
+        let mut input = Parser::new(text);
+        input.skip_whitespace();
+        let value = VariableValue::parse(&context, &mut input).ok()?;
+        input.expect_exhausted().ok()?;
+        if !value.has_references() {
+            return Some(value.css);
+        }
+        self.calls.as_mut()?.attributes.push((frame, name.clone()));
+        let result = substitute(&value, self);
+        self.calls.as_mut()?.attributes.pop();
+        result.ok().map(|v| v.css.into_owned())
+    }
 }
 
 impl FunctionDefinition {
-    fn evaluate(
-        &self,
-        mut arguments: Vec<Option<ComputedValue>>,
-        cx: &mut Context,
-    ) -> Result<ComputedValue, ()> {
-        let mut vars = cx.substitution_functions.clone();
+    fn evaluate(&self, arguments: Vec<Resolved>, cx: &mut Context) -> Result<ComputedValue, ()> {
         let params = &self.signature.parameters;
-        arguments.resize_with(params.len(), || None);
+        let stack = cx.calls.as_mut().unwrap();
+        let frame = stack.current.unwrap();
+        let slots = &mut stack.active[frame].slots;
         // Even a not-yet-evaluated parameter shadows the element's value.
-        for parameter in params {
-            set(&mut vars, &parameter.name, None, cx);
+        for (i, parameter) in params.iter().enumerate() {
+            slots.insert(
+                parameter.name.clone(),
+                Slot {
+                    parameter: Some(i),
+                    ..Slot::default()
+                },
+            );
         }
-        for (parameter, argument) in params.iter().zip(&mut arguments) {
-            if argument.is_none()
+        let mut passed = arguments.into_iter();
+        for parameter in params {
+            let mut argument = passed.next().unwrap_or_default();
+            if argument.value.is_none()
                 && let Some(default) = &parameter.default_value
             {
-                *argument = substitute(default, &vars, cx)
-                    .ok()
-                    .and_then(|v| local(v, default, &parameter.name, &parameter.syntax, None, cx));
+                let mut fallback = local(default, &parameter.name, &parameter.syntax, None, cx);
+                fallback.tainted |= argument.tainted;
+                argument = fallback;
             }
-            set(&mut vars, &parameter.name, argument.clone(), cx);
+            cx.calls.as_mut().unwrap().active[frame]
+                .slots
+                .get_mut(&parameter.name)
+                .unwrap()
+                .initial = Some(argument);
         }
 
         let mut bindings = Bindings::default();
         bindings.apply(&self.steps, cx);
         let result = bindings.result.ok_or(())?;
-        // First make every winning declaration visible. var() can now
-        // resolve forward references as well as earlier declarations.
+        let slots = &mut cx.calls.as_mut().unwrap().active[frame].slots;
         for (name, value) in &bindings.locals {
-            set(
-                &mut vars,
-                name,
-                Some(ComputedValue::universal(Arc::clone(value))),
-                cx,
-            );
+            slots.entry(name.clone()).or_default().pending = Some(Arc::clone(value));
         }
-        let universal = SyntaxDescriptor::universal();
-        for (name, value) in &bindings.locals {
-            let parameter = params.iter().position(|p| &p.name == name);
-            let syntax = parameter.map_or(&universal, |i| &params[i].syntax);
-            let initial = parameter.and_then(|i| arguments[i].as_ref());
-            cx.seen.push(name.clone());
-            let substituted = substitute(value, &vars, cx);
-            cx.seen.pop();
-            let value = substituted
-                .ok()
-                .and_then(|v| local(v, value, name, syntax, initial, cx));
-            set(&mut vars, name, value, cx);
+        // A recursive function call poisons the whole invocation, even if
+        // it originates in a local that is not mentioned in the result.
+        for name in bindings.locals.keys() {
+            cx.local_value(name, false);
         }
-        let value = substitute(result, &vars, cx)?;
+        let value = substitute(result, cx)?;
         typed(value, &result.url_data, &self.signature.return_type, cx)
     }
 }

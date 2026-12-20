@@ -803,7 +803,6 @@ pub struct SubstitutionReplacementContext<'a, 'b, 'c, 't> {
     pub seen: SmallVec<[Name; 8]>,
     /// Lazily allocated only for values containing custom function calls.
     calls: Option<Box<function::CallStack>>,
-    parent_scope: Option<&'a ComputedSubstitutionFunctions>,
 }
 
 impl<'a, 'b, 'c, 't> SubstitutionReplacementContext<'a, 'b, 'c, 't> {
@@ -823,7 +822,6 @@ impl<'a, 'b, 'c, 't> SubstitutionReplacementContext<'a, 'b, 'c, 't> {
             attribute_tracker,
             seen: SmallVec::new(),
             calls: None,
-            parent_scope: None,
         }
     }
 
@@ -937,7 +935,9 @@ impl<'a, 'b, 'c, 't> SubstitutionReplacementContext<'a, 'b, 'c, 't> {
     }
 
     /// Build the context to use when parsing values during substitution.
-    pub fn parser_context(&self, url_data: &'b UrlExtraData) -> ParserContext<'b> {
+    pub fn parser_context<'s>(&self, url_data: &'s UrlExtraData) -> ParserContext<'s>
+    where 'b: 's
+    {
         ParserContext::new_with_property_id(
             Origin::Author,
             url_data,

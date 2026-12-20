@@ -1030,6 +1030,7 @@ pub trait ElementContext {
         &self,
         _conditions: &ContainerConditions,
         _stylist: &Stylist,
+        _originating_style: Option<&ComputedValues>,
         _flags: &mut ComputedValueFlags,
     ) -> bool {
         false
@@ -1077,10 +1078,11 @@ impl<T: TElement> ElementContext for T {
         &self,
         conditions: &ContainerConditions,
         stylist: &Stylist,
+        originating_style: Option<&ComputedValues>,
         flags: &mut ComputedValueFlags,
     ) -> bool {
         conditions.0.iter().any(|query| {
-            query.matches(stylist, *self, None, flags) == selectors::kleene_value::KleeneValue::True
+            query.matches(stylist, *self, originating_style, flags) == selectors::kleene_value::KleeneValue::True
         })
     }
 

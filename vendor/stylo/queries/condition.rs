@@ -432,26 +432,29 @@ impl ToCss for StyleFeaturePlain {
 }
 
 impl StyleFeaturePlain {
-    fn matches_inline(&self, cx: &substitution::SubstitutionReplacementContext) -> bool {
+    fn matches_inline(&self, cx: &mut substitution::SubstitutionReplacementContext) -> bool {
+        if let Some(local) = cx.local_value(&self.name, false) {
+            let (registration, initial) = cx.local_registration(&self.name).unwrap();
+            let current = local.value.as_ref();
+            return match &self.value {
+                StyleFeatureValue::Keyword(CSSWideKeyword::Initial) => current == initial.as_ref(),
+                StyleFeatureValue::Keyword(CSSWideKeyword::Inherit) => {
+                    current == cx.enclosing_value(&self.name).value.as_ref()
+                },
+                StyleFeatureValue::Keyword(_) => false,
+                StyleFeatureValue::Value(None) => current.is_some(),
+                StyleFeatureValue::Value(Some(value)) => self.equals_inline(
+                    value, current, &registration, cx,
+                ),
+            };
+        }
         let registration = cx.stylist.get_custom_property_registration(&self.name);
         let current = cx.substitution_functions.get_var(registration, &self.name);
         let initial = || cx.stylist.get_custom_property_initial_values().get(registration, &self.name);
         match &self.value {
-            StyleFeatureValue::Value(Some(value)) => {
-                // References in a test have already been substituted. The
-                // registration defines equality (e.g. 1in and 96px).
-                if value.has_references() {
-                    return false;
-                }
-                if registration.is_universal() {
-                    return current
-                        .and_then(ComputedRegisteredValue::as_universal)
-                        .is_some_and(|v| v.css.trim() == value.css.trim());
-                }
-                custom_properties::compute_variable_value(
-                    value, registration, cx.computed_context, None,
-                ).is_some_and(|v| current == Some(&v))
-            },
+            StyleFeatureValue::Value(Some(value)) => self.equals_inline(
+                value, current, registration, cx,
+            ),
             StyleFeatureValue::Value(None) => current.is_some() && current != initial(),
             StyleFeatureValue::Keyword(keyword) => match keyword {
                 CSSWideKeyword::Initial => current == initial(),
@@ -462,6 +465,27 @@ impl StyleFeaturePlain {
                 CSSWideKeyword::Revert | CSSWideKeyword::RevertLayer | CSSWideKeyword::RevertRule => false,
             },
         }
+    }
+
+    fn equals_inline(
+        &self,
+        value: &Arc<custom_properties::SpecifiedValue>,
+        current: Option<&ComputedRegisteredValue>,
+        registration: &PropertyDescriptors,
+        cx: &substitution::SubstitutionReplacementContext,
+    ) -> bool {
+        // References in a test have already been substituted. Compare typed
+        // values using the registration at the binding site, including locals.
+        if value.has_references() {
+            return false;
+        }
+        if registration.is_universal() {
+            return current.and_then(ComputedRegisteredValue::as_universal)
+                .is_some_and(|v| v.css.trim() == value.css.trim());
+        }
+        custom_properties::compute_variable_value(
+            value, registration, cx.computed_context, None,
+        ).is_some_and(|v| current == Some(&v))
     }
 
     fn parse(context: &ParserContext, input: &mut Parser) -> Result<Self, ParseError> {

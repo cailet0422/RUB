@@ -175,6 +175,12 @@ impl Condition {
 }
 
 impl Branch {
+    pub(super) fn for_each_test_property(&self, visit: &mut impl FnMut(&Name)) {
+        if let Test::Parsed(condition) = &self.test {
+            condition.for_each_custom_property(visit);
+        }
+    }
+
     pub(crate) fn deferred(&self) -> Option<&ArbitraryDeclarationValue> {
         match &self.test {
             Test::Parsed(_) => None,
@@ -280,6 +286,10 @@ impl IfFunction {
             // even if it chose the fallback. Ignore tests after the match.
             tainted |= taint;
             query.for_each_custom_property(&mut |name| {
+                if let Some(local) = cx.local_value(name, false) {
+                    tainted |= local.tainted;
+                    return;
+                }
                 let registration = cx.stylist.get_custom_property_registration(name);
                 tainted |= cx
                     .substitution_functions
