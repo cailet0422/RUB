@@ -4,6 +4,7 @@
 <style>
 div { position:absolute; left:24px; top:24px; font:18px/28px monospace;
       inline-size:370px; word-spacing:3px }
+.initial::first-letter { color:green; font-size:24px }
 .justify { text-align:justify; inline-size:120px }
 .preserved { white-space:pre-wrap }
 .spacing { letter-spacing:0.5px }
@@ -48,7 +49,7 @@ for (const [dir, parts] of [
     box.dir = split.dir = dir;
     for (const mode of ["horizontal-tb", "vertical-rl"]) {
         box.style.writingMode = split.style.writingMode = mode;
-        for (const kind of ["plain", "spacing", "justify", "preserved"]) {
+        for (const kind of ["plain", "spacing", "initial", "justify", "preserved"]) {
             box.className = split.className = kind;
             const label = [mode, kind, text].join(" ");
             let offset = 0;

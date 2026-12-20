@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DOM ranges and caret positions inside and after a first letter</title>
+<style>
+div { font:18px/46px monospace; width:480px; white-space:normal }
+.initial::first-letter, span { font-size:30px; color:green }
+</style>
+<div id="control"><span></span></div>
+<div id="box" class="initial" contenteditable="true"></div>
+<script>
+"use strict";
+const control = document.getElementById("control"), box = document.getElementById("box");
+const rows = [], selection = getSelection();
+function check(label, ok, detail = "") {
+    rows.push([label, ok ? 0 : 1, ok ? "" : JSON.stringify(detail)]);
+}
+function range(node, start, end) {
+    const r = document.createRange();
+    r.setStart(node, start);
+    r.setEnd(node, end);
+    return r;
+}
+function same(a, b) {
+    return Math.abs(a.left - b.left) < 0.05 && Math.abs(a.width - b.width) < 0.05 &&
+        Math.abs(a.height - b.height) < 0.05;
+}
+for (const [prefix, initial, tail] of [
+    ["", "A", "BCDE"], ["   ", "A", "BCDE"], ["", "가", "나다라"],
+    ["", "漢", "字仮名"], ["", "e\u0301", "abc"], ["", "𐐀", "abc"],
+    ["", "“A”", "BCDE"], ["", "😀", "ABCD"], ["", "字", ""]
+]) {
+    const text = prefix + initial + tail;
+    box.textContent = text;
+    const node = box.firstChild;
+    const first = control.firstChild;
+    first.textContent = initial;
+    if (first.nextSibling) first.nextSibling.remove();
+    control.appendChild(document.createTextNode(tail));
+    const start = prefix.length, end = start + initial.length;
+    const letter = range(node, start, end).getBoundingClientRect();
+    const reference = range(first.firstChild, 0, initial.length).getBoundingClientRect();
+    check(text + " initial", same(letter, reference), [letter.left, letter.width, reference.left, reference.width]);
+    const caret = document.caretPositionFromPoint(letter.left + 1, letter.top + letter.height / 2);
+    check(text + " initial caret", caret && caret.offsetNode === node && caret.offset === start, caret?.offset);
+    for (let i = 0; i < tail.length; ++i) {
+        const r = range(node, end + i, end + i + 1).getBoundingClientRect();
+        const expected = range(control.lastChild, i, i + 1).getBoundingClientRect();
+        check(text + " tail " + i, same(r, expected), [r.left,r.width,expected.left,expected.width]);
+        const hit = document.caretPositionFromPoint(r.left + 1, r.top + r.height / 2);
+        check(text + " caret " + i, hit && hit.offsetNode === node && hit.offset === end + i, hit?.offset);
+    }
+    selection.removeAllRanges();
+    selection.addRange(range(node, start, text.length));
+    check(text + " selection", String(selection) === initial + tail, String(selection));
+    selection.removeAllRanges();
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>

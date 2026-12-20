@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Word and ideograph break opportunities across font changes</title>
+<style>
+div { width:300px; font:16px/24px monospace; overflow-wrap:normal }
+</style>
+<div></div>
+<script>
+"use strict";
+const box = document.querySelector("div"), rows = [];
+function check(name, result, detail) {
+    rows.push([name, result ? 0 : 1, result ? "" : JSON.stringify(detail)]);
+}
+function geometry() {
+    const range = document.createRange();
+    range.selectNodeContents(box.firstChild);
+    return [box.offsetHeight, ...Array.from(range.getClientRects(),
+        r => [r.left,r.top,r.width,r.height]).flat()];
+}
+for (let n = 1; n <= 6; ++n) {
+    for (const [text, spacing] of [
+        ["test", " "], ["가", ""], ["字", ""],
+        ["user", "   "], ["한글👩‍💻", " "], ["e\u0301", "\u00a0"]
+    ]) {
+        box.textContent = Array(n).fill(text).join(spacing);
+        for (const ws of ["normal", "pre-wrap", "break-spaces"]) {
+            box.style.whiteSpace = ws;
+            for (const breakMode of ["normal", "keep-all"]) {
+                box.style.wordBreak = breakMode;
+                const label = [text, spacing.length, n, ws, breakMode].join("/");
+                const wide = geometry();
+                if (spacing) {
+                    box.style.width = "37px";
+                } else {
+                    const first = document.createRange();
+                    first.setStart(box.firstChild, 0);
+                    first.setEnd(box.firstChild, text.length);
+                    box.style.width = first.getBoundingClientRect().width * 2.25 + "px";
+                }
+                const narrow = geometry();
+                check(label + "/narrow", narrow[0] >= wide[0] &&
+                    narrow.every(Number.isFinite), narrow);
+                if (!spacing && n >= 4) {
+                    check(label + "/words",
+                        breakMode === "keep-all" ? narrow[0] === wide[0] : narrow[0] > wide[0], narrow[0]);
+                }
+                box.style.width = "300px";
+                check(label + "/restore", JSON.stringify(wide) === JSON.stringify(geometry()), wide);
+            }
+        }
+    }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>

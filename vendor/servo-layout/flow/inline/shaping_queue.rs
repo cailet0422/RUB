@@ -5,10 +5,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use fonts::{ShapedText, ShapedTextSlice, ShapedTextSlicer, ShapingOptions, TrailingWhiteSpace};
+use fonts::{ShapedText, ShapedTextSlicer, ShapingOptions, TrailingWhiteSpace};
 use icu_properties::props::{EnumeratedProperty, GeneralCategory, LineBreak};
 use icu_segmenter::options::LineBreakOptions;
 use servo_base::text::{AssumeUnder4GB, Utf8CodeUnits, Utf32CodeUnits};
+use smallvec::SmallVec;
 use style::computed_values::text_wrap_mode::T as TextWrapMode;
 use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
 use style::computed_values::word_break::T as WordBreak;
@@ -18,7 +19,9 @@ use unicode_script::Script;
 
 use crate::ArcRefCell;
 use crate::flow::inline::line_breaker::LineBreaker;
-use crate::flow::inline::text_run::{FontAndScriptInfo, TextRun, TextRunItem, script_is_specific};
+use crate::flow::inline::text_run::{
+    FontAndScriptInfo, LineBreakSlices, TextRun, TextRunItem, script_is_specific,
+};
 
 /// An entry on the shaping queue that represents text that needs to be shaped.
 /// This contains a lot of duplicated data from `TextRunSegment` so that
@@ -85,7 +88,7 @@ impl BatchSlicer<'_> {
         &mut self,
         segment: &ShapingQueueText,
         parent_style: &ComputedValues,
-    ) -> (Vec<Arc<ShapedTextSlice>>, bool) {
+    ) -> (LineBreakSlices, bool) {
         // Gather the linebreaks that apply to this segment from the inline formatting context's collection
         // of line breaks. Also add a simulated break at the end of the segment in order to ensure the final
         // piece of text is processed.
@@ -101,7 +104,11 @@ impl BatchSlicer<'_> {
         let mut current_character_offset =
             segment.character_range.start - self.character_offset_origin;
 
-        let mut slices = Vec::with_capacity(linebreaks.len());
+        // The artificial end break can emit a slice. A break at the
+        // segment start cannot. Delay reserving until an actual third
+        // slice since keep-all may suppress every CJK break in the run.
+        let expected = linebreaks.len() + usize::from(linebreaks.first() != Some(&range.start));
+        let mut slices = SmallVec::new();
         let mut maybe_push_slice_and_update_character_offset = |slice_text: &str| {
             current_character_offset += Utf32CodeUnits::length_of(AssumeUnder4GB, slice_text);
             let (trailing_white_space, all_white_space) =
@@ -120,16 +127,17 @@ impl BatchSlicer<'_> {
                 all_white_space,
                 starts_with_collapsible_space,
             ) {
+                if slices.len() == 2 && expected > 2 {
+                    slices.reserve_exact(expected - 2);
+                }
                 slices.push(slice);
             }
         };
 
         let mut last_slice_end = segment.byte_range.start;
         for break_index in linebreak_iter {
-            if *break_index == segment.byte_range.start &&
-                !line_break_ignored_for_keep_all(self.text, text_style, *break_index)
-            {
-                break_at_start = true;
+            if *break_index == range.start {
+                break_at_start |= !line_break_ignored_for_keep_all(self.text, text_style, *break_index);
                 continue;
             }
 
@@ -169,7 +177,7 @@ impl BatchSlicer<'_> {
                 .set_additional_break_at_start(segment.byte_range.end);
         }
 
-        (slices, break_at_start)
+        (LineBreakSlices(slices), break_at_start)
     }
 }
 
@@ -315,7 +323,7 @@ fn trailing_white_space_of(
 /// - Atomic content in the inline formatting context
 ///
 /// Upon flushing, the [`ShapingQueue`] will shape any pending text and assign the
-/// resulting [`ShapedTextSlice`]s to the originating [`TextRun`]s.
+/// resulting [`fonts::ShapedTextSlice`]s to the originating [`TextRun`]s.
 pub(crate) struct ShapingQueue<'a> {
     /// The queue of items in the current batch that will be shaped together.
     queue: Vec<ShapingQueueText>,
@@ -387,7 +395,7 @@ impl<'a> ShapingQueue<'a> {
     }
 
     /// Flush this [`ShapingQueue`]. If any content had been collected up to this point,
-    /// it will be shaped and the resulting [`ShapedTextSlice`]s will be assigned to their
+    /// it will be shaped and the resulting [`fonts::ShapedTextSlice`]s will be assigned to their
     /// originating [`TextRun`]s.
     pub(crate) fn flush(&mut self) {
         let Some(shaped_text) = self.shape_batch() else {

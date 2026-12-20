@@ -1595,14 +1595,17 @@ impl Fragment {
         line_box_rect: &PhysicalRect<Au>,
     ) {
         let run_data = &fragment.run_data;
-        let Some(selection) = *run_data.selection.borrow() else {
+        let (Some(selection), paints_caret) = run_data.selection.borrow().get() else {
             return;
         };
 
         // The selection character range is in pre-transformed character offsets, so use the
         // OffsetMap contained within `run_data` to convert it to post-transformed character
         // offsets. This allows updating this selection directly from the DOM (skipping layout).
-        let selection_character_range = run_data.map_dom_range_to_transformed_range(selection);
+        let Some(selection_character_range) = run_data.map_dom_range_to_transformed_range(selection)
+        else {
+            return;
+        };
 
         if fragment.character_range_in_dom_node.start > selection_character_range.end ||
             fragment.character_range_in_dom_node.end < selection_character_range.start
@@ -1623,9 +1626,7 @@ impl Fragment {
         }
 
         let collapsed = selection_character_range.is_empty();
-        if collapsed && (!builder.frame_focused ||
-            !fragment.run_data.paints_caret.load(Ordering::Relaxed))
-        {
+        if collapsed && (!builder.frame_focused || !paints_caret) {
             return;
         }
         let parent_style = fragment.style();

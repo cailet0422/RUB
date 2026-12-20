@@ -414,3 +414,14 @@ spacing, justified lines, vertical writing, RTL text, accents, emoji
 and editable caret hit testing. The visual pair preserves the original
 scripts across the split. Compare each engine against its own reference
 and keep any subpixel raster differences in the report.
+
+The first-letter checks compare a text node styled with
+`::first-letter` against a control with an explicit span. They check
+selection, caret hit testing and partial ranges before and after
+punctuation, supplementary characters, accents and collapsed spaces.
+The same word and ideograph geometry checks also run with a styled
+initial in both writing modes.
+
+Break opportunity tests span one to six words or ideographs. The
+checks cover CJK keep-all suppression, repeated and nonbreaking spaces,
+combining marks, emoji and fallback fonts across width changes.

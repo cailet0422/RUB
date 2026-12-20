@@ -4,7 +4,6 @@
 
 use std::mem;
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use app_units::Au;
@@ -15,6 +14,9 @@ use fonts::{FontContext, FontRef, ShapedText, ShapedTextSlice, ShapingFlags, Sha
 use icu_locale_core::LanguageIdentifier;
 use icu_properties::props::{EnumeratedProperty, LineBreak};
 use log::warn;
+use malloc_size_of::{
+    MallocConditionalSizeOf, MallocShallowSizeOf, MallocSizeOf, MallocSizeOfOps,
+};
 use malloc_size_of_derive::MallocSizeOf;
 use servo_arc::Arc as ServoArc;
 use servo_base::text::{RangeAny, Utf8CodeUnits, Utf32CodeUnits, is_bidi_control};
@@ -189,6 +191,27 @@ impl From<&FontAndScriptInfo> for ShapingOptions {
     }
 }
 
+/// Most fallback font segments only need one or two slices. With smallvec's
+/// union representation those two pointers fit in the space of a Vec.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LineBreakSlices(pub(super) SmallVec<[Arc<ShapedTextSlice>; 2]>);
+
+impl std::ops::Deref for LineBreakSlices {
+    type Target = [Arc<ShapedTextSlice>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl MallocSizeOf for LineBreakSlices {
+    fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
+        // Inline pointers still own out-of-line slices. Count shared
+        // allocations exactly once whether the pointer array spilled or not.
+        self.0.shallow_size_of(ops) + self.0.as_slice().conditional_size_of(ops)
+    }
+}
+
 #[derive(Clone, Debug, MallocSizeOf)]
 pub(crate) struct TextRunSegment {
     /// Information about the font and language used in this text run. This is produced by
@@ -206,8 +229,7 @@ pub(crate) struct TextRunSegment {
     pub break_at_start: bool,
 
     /// The shaped runs within this segment.
-    #[conditional_malloc_size_of]
-    pub runs: Vec<Arc<ShapedTextSlice>>,
+    pub runs: LineBreakSlices,
 
     /// The shaped text that was used to produce this segment. [`Self::runs`] are slices
     /// of this shaped text.
@@ -225,7 +247,7 @@ impl TextRunSegment {
             info,
             byte_range,
             character_range,
-            runs: Vec::new(),
+            runs: LineBreakSlices::default(),
             break_at_start: false,
             shaped_text: None,
         }
@@ -345,6 +367,34 @@ pub(crate) enum TextRunItem {
     TextSegment(Box<TextRunSegment>),
 }
 
+/// Selection remains in DOM offsets, including when one text node supplies
+/// the leading whitespace, first letter and remaining text. Ordinary nodes
+/// store it inline. Split nodes share one update through their DOM box slot.
+#[derive(Clone, Debug, MallocSizeOf)]
+pub(crate) enum TextRunSelection {
+    Local(Option<RangeAny<Utf32CodeUnits>>, bool),
+    Split(ArcRefCell<(Option<RangeAny<Utf32CodeUnits>>, bool)>),
+}
+
+impl TextRunSelection {
+    pub(crate) fn get(&self) -> (Option<RangeAny<Utf32CodeUnits>>, bool) {
+        match self {
+            Self::Local(range, caret) => (*range, *caret),
+            Self::Split(shared) => *shared.borrow(),
+        }
+    }
+
+    pub(crate) fn set(&mut self, range: Option<RangeAny<Utf32CodeUnits>>, paints_caret: bool) {
+        match self {
+            Self::Local(current, caret) => {
+                *current = range;
+                *caret = paints_caret;
+            },
+            Self::Split(shared) => *shared.borrow_mut() = (range, paints_caret),
+        }
+    }
+}
+
 /// A data structure that holds per-`TextRun` data used on `TextFragment`s.
 /// This ensures that the data is not duplicated between fragments.
 #[derive(Debug, MallocSizeOf)]
@@ -360,15 +410,10 @@ pub(crate) struct SharedTextRunData {
     /// of the `InlineFormattingContext` that owns this `TextRun`. These are counting
     /// `char`s, *not* UTF-8 offsets.
     pub character_range_in_ifc_text: Range<Utf32CodeUnits>,
-    /// The original offset of this `TextRun` in the `InlineFormattingContext`'s input
-    /// text (untransformed by white space collapse and `text-transform`).
+    /// The original DOM node's offset in the untransformed input text.
+    /// First-letter fragments share the node's origin.
     pub original_offset: Utf32CodeUnits,
-    /// The selected text in this `TextRun`. This may either be document selection or form control
-    /// selection.
-    // TODO: make this more compact with a pair of `AtomicUsize`?
-    pub selection: AtomicRefCell<Option<RangeAny<Utf32CodeUnits>>>,
-    /// Whether a caret should be painted when the selection is an empty range (start == end)
-    pub paints_caret: AtomicBool,
+    pub selection: AtomicRefCell<TextRunSelection>,
     /// Whether a caret placeholder should be added for empty text runs or for empty
     /// lines after a forced line break.
     pub needs_caret_placeholder: bool,
@@ -378,26 +423,37 @@ pub(crate) struct SharedTextRunData {
 }
 
 impl SharedTextRunData {
-    /// Map a range in the originating `TextRun`'s DOM node text into the range in the
-    /// `TextRun`'s layout transformed (by white space collapse and `text-transform`)
-    /// text.
-    pub(crate) fn map_dom_range_to_transformed_range(
+    /// Convert DOM offsets to transformed offsets in the whole inline formatting
+    /// context. The node's last run owns the box slot used for rendered text.
+    pub(crate) fn transformed_node_range(
         &self,
         dom_range: RangeAny<Utf32CodeUnits>,
     ) -> Range<Utf32CodeUnits> {
-        let offset_map = self.offset_map.borrow();
-        let offset_in_ifc_text = self.character_range_in_ifc_text.start;
-        let start = if let Some(dom_start) = dom_range.start() {
-            offset_map.map(dom_start + self.original_offset) - offset_in_ifc_text
-        } else {
-            Utf32CodeUnits(0)
-        };
-        let end = if let Some(dom_end) = dom_range.end() {
-            offset_map.map(dom_end + self.original_offset) - offset_in_ifc_text
-        } else {
-            self.character_range_in_ifc_text.end - self.character_range_in_ifc_text.start
-        };
+        let map = self.offset_map.borrow();
+        let start = map.map(self.original_offset + dom_range.start().unwrap_or(Utf32CodeUnits(0)));
+        let end = dom_range.end().map_or(self.character_range_in_ifc_text.end, |end| {
+            map.map(self.original_offset + end)
+        });
         start..end
+    }
+
+    /// Return only this run's part of the DOM range, in run-relative units.
+    /// Do not turn a range in an adjacent first-letter run into a caret.
+    pub(crate) fn map_dom_range_to_transformed_range(
+        &self,
+        dom_range: RangeAny<Utf32CodeUnits>,
+    ) -> Option<Range<Utf32CodeUnits>> {
+        let run = &self.character_range_in_ifc_text;
+        if dom_range.start().is_none() && dom_range.end().is_none() {
+            return Some(Utf32CodeUnits(0)..run.end - run.start);
+        }
+        let mapped = self.transformed_node_range(dom_range);
+        let start = mapped.start.max(run.start);
+        let end = mapped.end.min(run.end);
+        if start > end || (start == end && mapped.start != mapped.end) {
+            return None;
+        }
+        Some(start - run.start..end - run.start)
     }
 
     /// Map an offset in the originating `TextRun`s DOM node's transformed text (by white
@@ -420,7 +476,10 @@ impl SharedTextRunData {
     ) -> Utf32CodeUnits {
         let run_range = &self.character_range_in_ifc_text;
         let offset = offset.clamp(run_range.start, run_range.end);
-        self.offset_map.borrow().reverse_map(offset) - self.original_offset
+        // Several collapsed input positions may share one output boundary.
+        // At the start of a node that boundary can belong to an earlier run.
+        let original = self.offset_map.borrow().reverse_map(offset);
+        original.max(self.original_offset) - self.original_offset
     }
 
     /// Map an offset in the `TextRun`'s DOM node into a UTF-32 offset in the transformed

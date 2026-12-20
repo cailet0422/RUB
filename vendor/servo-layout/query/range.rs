@@ -18,6 +18,7 @@ use servo_base::text::{RangeAny, Utf32CodeUnits};
 use servo_geometry::FastLayoutTransform;
 use smallvec::SmallVec;
 use style::dom::{NodeInfo, OpaqueNode};
+use style::selector_parser::PseudoElement;
 use style_traits::CSSPixel;
 
 use super::{LayoutThread, StackingContextTree, transform_au_rectangle};
@@ -176,15 +177,24 @@ fn collect_text(
             let Some(selection) = text.base.tag.and_then(|tag| selected.get(&tag.node)) else {
                 continue;
             };
-            let range = text
+            let Some(range) = text
                 .run_data
-                .map_dom_range_to_transformed_range(selection.range);
+                .map_dom_range_to_transformed_range(selection.range)
+            else {
+                continue;
+            };
             if let Some(rect) = text_rect(text, &range, current.origin, current.transform) {
                 append_piece(&mut result[selection.slot], rect, text, current.transform);
             }
-        } else if (matches!(child, Fragment::Positioning(_))
-            || matches!(child, Fragment::Box(_)) && child.tag().is_none())
-            && let Some(descendant) = frame(child, layout, tree)
+            continue;
+        }
+
+        // A first-letter box styles a piece of its parent's DOM text.
+        // Other tagged boxes own their text and are queried separately.
+        if (matches!(child, Fragment::Positioning(_))
+            || matches!(child, Fragment::Box(_)) && child.tag().is_none_or(|tag| {
+                tag.pseudo_element_chain.primary == Some(PseudoElement::FirstLetter)
+            })) && let Some(descendant) = frame(child, layout, tree)
         {
             stack.push(descendant);
         }

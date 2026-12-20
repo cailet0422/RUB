@@ -4,7 +4,6 @@
 
 use std::cell::OnceCell;
 use std::marker::PhantomData;
-use std::sync::atomic::Ordering;
 
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use layout_api::{
@@ -415,22 +414,13 @@ impl GenericLayoutDataTrait for DOMLayoutData {
         new_paints_caret: bool,
     ) -> bool {
         let inner = self.0.borrow();
-        // When `::first-letter` is used, one DOM text node can generate multiple text runs
-        // so there isn’t a single place to set the new range
-        if inner
-            .pseudo_boxes
-            .iter()
-            .any(|pseudo_box| matches!(pseudo_box.pseudo, PseudoElement::FirstLetter))
-        {
-            return false;
-        }
         if let Some(LayoutBox::Text(text_run)) = &*inner.self_box.borrow() {
-            *text_run.borrow().run_data.selection.borrow_mut() = new_range;
             text_run
                 .borrow()
                 .run_data
-                .paints_caret
-                .store(new_paints_caret, Ordering::Relaxed);
+                .selection
+                .borrow_mut()
+                .set(new_range, new_paints_caret);
             true
         } else {
             false
@@ -459,14 +449,10 @@ impl GenericLayoutDataTrait for DOMLayoutData {
         };
 
         let text_run = text_run.borrow();
-        let range_in_text_run = text_run.run_data.map_dom_range_to_transformed_range(range);
-        let start_in_ifc = text_run.run_data.character_range_in_ifc_text.start;
-
+        let range = text_run.run_data.transformed_node_range(range);
         let string = text_run.run_data.text_content.get()?;
-        let start =
-            (range_in_text_run.start + start_in_ifc).to_utf8_code_units_in(AssumeUnder4GB, string);
-        let end =
-            (range_in_text_run.end + start_in_ifc).to_utf8_code_units_in(AssumeUnder4GB, string);
+        let start = range.start.to_utf8_code_units_in(AssumeUnder4GB, string);
+        let end = range.end.to_utf8_code_units_in(AssumeUnder4GB, string);
         Some(string[start.0 as usize..end.0 as usize].to_owned())
     }
 }

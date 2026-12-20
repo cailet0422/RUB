@@ -3,13 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::borrow::Cow;
-use std::cell::LazyCell;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use atomic_refcell::AtomicRefCell;
 use icu_properties::CodePointMapData;
 use icu_properties::props::BidiClass;
+use icu_segmenter::GraphemeClusterSegmenter;
 use layout_api::LayoutNode;
 use servo_base::text::{AssumeUnder4GB, RangeAny, Utf8CodeUnits, Utf32CodeUnits};
 use style::computed_values::direction::T as Direction;
@@ -20,7 +20,7 @@ use style::selector_parser::PseudoElement;
 use unicode_bidi::Level;
 use unicode_categories::UnicodeCategories;
 
-use super::text_run::TextRun;
+use super::text_run::{TextRun, TextRunSelection};
 use super::{
     InlineBox, InlineBoxIdentifier, InlineBoxes, InlineFormattingContext, InlineItem,
     SharedInlineStyles, StaticPosition,
@@ -387,28 +387,22 @@ impl InlineFormattingContextBuilder {
             return false;
         }
 
-        // Push any leading white space first.
-        let first_letter_range_u32 = LazyCell::new(|| {
-            // TODO: ensure layout doesn’t handle more than 4 GiB at a time?
-            Utf32CodeUnits::length_of(AssumeUnder4GB, &text[..first_letter_range.start])..
-                Utf32CodeUnits::length_of(AssumeUnder4GB, &text[..first_letter_range.end])
-        });
+        let original_offset = Some(self.offset_map.borrow().total_original_size());
+        let selection = TextRunSelection::Split(ArcRefCell::new((
+            selection,
+            info.node.text_node_paints_caret(),
+        )));
         if first_letter_range.start != 0 {
-            let leading_whitespace_range = 0..first_letter_range.start;
-            let leading_whitespace_selection_range = selection.and_then(|range| {
-                let leading_whitespace_range_u32 =
-                    RangeAny::from_start_to(first_letter_range_u32.start);
-                range.intersect(leading_whitespace_range_u32)
-            });
-
-            self.push_text(
-                Cow::Borrowed(&text[leading_whitespace_range]).into(),
+            self.push_text_run(
+                Cow::Borrowed(&text[..first_letter_range.start]).into(),
                 info,
-                leading_whitespace_selection_range,
+                original_offset,
+                selection.clone(),
             );
         }
 
-        // Push the first-letter text into an anonymous box with the `::first-letter` style.
+        // The anonymous inline box has the pseudo's style, but the text
+        // fragment belongs to the DOM text node for ranges and hit testing.
         let box_slot = first_letter_info.node.box_slot();
         let inline_item = self.start_inline_box(
             || ArcRefCell::new(InlineBox::new(&first_letter_info, layout_context)),
@@ -416,32 +410,23 @@ impl InlineFormattingContextBuilder {
         );
         box_slot.set(LayoutBox::InlineLevel(inline_item));
 
-        let first_letter_text = Cow::Borrowed(&text[first_letter_range.clone()]);
-        let first_letter_selection_range = selection.and_then(|range| {
-            range
-                .intersect((*first_letter_range_u32).clone().into())
-                .map(|range| range.map(|offset| offset - first_letter_range_u32.start))
-        });
-        self.push_text(
-            first_letter_text.into(),
-            &first_letter_info,
-            first_letter_selection_range,
+        self.push_text_run(
+            Cow::Borrowed(&text[first_letter_range.clone()]).into(),
+            &NodeAndStyleInfo {
+                node: info.node,
+                style: first_letter_info.style,
+            },
+            original_offset,
+            selection.clone(),
         );
         self.end_inline_box();
         self.should_process_first_letter = false;
 
-        // Now push the non-first-letter text.
-        let remaining_selection_range = selection.and_then(|range| {
-            let remaining_text_range_u32 =
-                RangeAny::new(Some(first_letter_range_u32.end), range.end());
-            range
-                .intersect(remaining_text_range_u32)
-                .map(|range| range.map(|offset| offset - first_letter_range_u32.end))
-        });
-        self.push_text(
+        self.push_text_run(
             Cow::Borrowed(&text[first_letter_range.end..]).into(),
             info,
-            remaining_selection_range,
+            original_offset,
+            selection,
         );
 
         true
@@ -453,8 +438,23 @@ impl InlineFormattingContextBuilder {
         info: &NodeAndStyleInfo<'dom>,
         selection: Option<RangeAny<Utf32CodeUnits>>,
     ) {
+        self.push_text_run(
+            text,
+            info,
+            None,
+            TextRunSelection::Local(selection, info.node.text_node_paints_caret()),
+        );
+    }
+
+    fn push_text_run<'dom>(
+        &mut self,
+        text: BoxTreeString<'dom>,
+        info: &NodeAndStyleInfo<'dom>,
+        node_origin: Option<Utf32CodeUnits>,
+        selection: TextRunSelection,
+    ) {
         let mut offset_map = self.offset_map.borrow_mut();
-        let original_size_before = offset_map.total_original_size();
+        let original_offset = node_origin.unwrap_or_else(|| offset_map.total_original_size());
 
         let bidi_class_map = CodePointMapData::<BidiClass>::new();
         let white_space_collapse = info.style.get_white_space_collapse();
@@ -530,10 +530,9 @@ impl InlineFormattingContextBuilder {
                 text_content: self.text_content_slot.clone(),
                 inline_styles: current_inline_styles,
                 character_range_in_ifc_text: new_character_range,
-                original_offset: original_size_before,
+                original_offset,
                 selection: AtomicRefCell::new(selection),
                 needs_caret_placeholder,
-                paints_caret: info.node.text_node_paints_caret().into(),
                 offset_map: self.offset_map.clone(),
             }
             .into(),
@@ -616,7 +615,12 @@ fn first_letter_range(text: &str) -> Range<usize> {
 
     let mut start = 0;
     let mut state = State::Start;
-    for (index, character) in text.char_indices() {
+    // A typographic character unit includes its combining marks and emoji
+    // sequences. Classify by the leading scalar without splitting the unit.
+    for index in GraphemeClusterSegmenter::new().segment_str(text) {
+        let Some(character) = text[index..].chars().next() else {
+            break;
+        };
         match &mut state {
             State::Start => {
                 if character.is_letter() || character.is_number() || character.is_symbol() {
@@ -696,6 +700,11 @@ mod tests {
         assert_first_letter_eq(" A", "A");
         assert_first_letter_eq("A ", "A");
         assert_first_letter_eq(" A ", "A");
+
+        // A first letter is a whole grapheme cluster.
+        assert_first_letter_eq("e\u{301}tude", "e\u{301}");
+        assert_first_letter_eq("🇰🇷x", "🇰🇷");
+        assert_first_letter_eq("👩\u{200d}💻x", "👩\u{200d}💻");
 
         // Word
         assert_first_letter_eq("App", "A");

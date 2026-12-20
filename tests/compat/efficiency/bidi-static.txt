@@ -15,3 +15,5 @@ bidi-leading-visual.html bidi-leading-visual-ref.html
 bidi-fragments.html
 bidi-join.html
 bidi-join-visual.html bidi-join-visual-ref.html
+bidi-letter.html
+bidi-slices.html
