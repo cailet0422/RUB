@@ -4,6 +4,43 @@ December 19–20, 2026 UTC · Linux x64 and Windows x64 · [Web Platform Tests 9
 
 These runs use identical inputs and methods. We selected cases to measure the impact of changes to RUB. They cannot establish overall web standards coverage. Numbers identify development builds. Build 94 was optimized. Individual feature experiments from build 98 onward used debug builds. Check the Chrome version and denominator for each table.
 
+## v0.5.0-beta.1 release comparison
+
+We ran the [released executables](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.1) and Chrome for Testing 159 on the same 30,009 selected pages per operating system. The [test guide](../../../tests/compat/wpt/README.md) describes the five lists, matching rules and source revision. Each script assertion counts once when both browsers report it under the same name on the same page. Reference pairs count when both browsers captured the test and its reference. A match requires identical pixels within a browser. Fonts, scrollbars and antialiasing affect the results.
+
+See the paired results for [Linux](../compatibility-0.5.0-beta.1-linux.json) and [Windows](../compatibility-0.5.0-beta.1-windows.json), the [comparison between RUB builds](../compatibility-0.5.0-beta.1-platforms.json) and the [Windows replay](https://github.com/cailet0422/RUB/actions/runs/50584661499). The files identify the binaries by SHA-256. The smaller denominators below exclude any page affected by a missing resource, an execution error or a blank capture in either browser.
+
+### All paired results
+
+| Platform | Pages | Type | Pairs | RUB | Chrome 159 |
+|---|---:|---|---:|---:|---:|
+| Linux | 30,009 | Script assertions | 180,565 | 159,640 (88.41%) | 170,013 (94.16%) |
+| Linux | 30,009 | Reference pairs | 19,825 | 13,689 (69.05%) | 16,475 (83.10%) |
+| Windows | 30,009 | Script assertions | 180,158 | 159,222 (88.38%) | 169,589 (94.13%) |
+| Windows | 30,009 | Reference pairs | 19,827 | 12,372 (62.40%) | 14,930 (75.30%) |
+
+### Pairs from pages without missing resources, execution errors or blank captures
+
+| Platform | Pages | Type | Pairs | RUB | Chrome 159 |
+|---|---:|---|---:|---:|---:|
+| Linux | 28,633 | Script assertions | 177,910 | 157,690 (88.63%) | 167,548 (94.18%) |
+| Linux | 28,633 | Reference pairs | 19,789 | 13,665 (69.05%) | 16,446 (83.11%) |
+| Windows | 28,603 | Script assertions | 177,435 | 157,211 (88.60%) | 167,047 (94.15%) |
+| Windows | 28,603 | Reference pairs | 19,762 | 12,321 (62.35%) | 14,874 (75.27%) |
+
+Linux had 340 assertions reported only by RUB and 1,307 reported only by Chrome. The harness or driver recorded errors on 98 RUB pages and 40 Chrome pages. Requests for missing resources affected 789 RUB pages and 1,093 Chrome pages. The categories can overlap.
+
+Windows had 746 assertions reported only by RUB and 1,308 reported only by Chrome. The harness or driver recorded errors on 99 RUB pages and 40 Chrome pages. Requests for missing resources affected 642 RUB pages and 1,123 Chrome pages. The categories can overlap.
+
+### Additional script tests shared across all four runs
+
+For the [5,246 pages in the two additional script lists](trend-release-extension-scripts.json), 98,340 assertions appeared in all four runs. Another 1,307 did not. These pages are already included in the release totals above.
+
+| Platform | RUB | Chrome 159 |
+|---|---:|---:|
+| Linux | 86,925 (88.39%) | 91,991 (93.54%) |
+| Windows | 86,924 (88.39%) | 91,985 (93.54%) |
+
 ## Recent comparisons
 
 | Area | Common sample | RUB | Chrome 159 | Results |

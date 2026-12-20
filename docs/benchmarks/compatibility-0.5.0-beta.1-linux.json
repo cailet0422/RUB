@@ -1,0 +1,3524 @@
+{
+  "byArea": {
+    "css/CSS2": {
+      "first": {
+        "allAssertionsPassed": 59,
+        "blankPair": 1,
+        "failed": 24,
+        "pages": 5788,
+        "pagesWith404": 2,
+        "passed": 1843,
+        "pixelMatch": 5414,
+        "pixelMismatch": 301,
+        "someAssertionsFailed": 13
+      },
+      "paired": {
+        "bothMatch": 5299,
+        "bothPass": 1842,
+        "firstMatches": 115,
+        "firstPasses": 1,
+        "neitherMatches": 90,
+        "neitherPasses": 2,
+        "secondMatches": 211,
+        "secondPasses": 22
+      },
+      "second": {
+        "allAssertionsPassed": 69,
+        "failed": 3,
+        "pages": 5788,
+        "pagesWith404": 2,
+        "passed": 1864,
+        "pixelMatch": 5511,
+        "pixelMismatch": 205,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 3
+      }
+    },
+    "css/compositing": {
+      "first": {
+        "allAssertionsPassed": 13,
+        "failed": 8,
+        "pages": 39,
+        "passed": 159,
+        "pixelMatch": 19,
+        "pixelMismatch": 5,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothMatch": 16,
+        "bothPass": 159,
+        "firstMatches": 3,
+        "neitherMatches": 1,
+        "neitherPasses": 5,
+        "secondMatches": 4,
+        "secondPasses": 3
+      },
+      "second": {
+        "allAssertionsPassed": 13,
+        "failed": 5,
+        "pages": 39,
+        "passed": 162,
+        "pixelMatch": 20,
+        "pixelMismatch": 4,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 2
+      }
+    },
+    "css/css-align": {
+      "first": {
+        "allAssertionsPassed": 200,
+        "failed": 466,
+        "pages": 327,
+        "passed": 5013,
+        "pixelMatch": 41,
+        "pixelMismatch": 23,
+        "someAssertionsFailed": 63
+      },
+      "paired": {
+        "bothMatch": 37,
+        "bothPass": 4973,
+        "firstMatches": 4,
+        "firstPasses": 40,
+        "neitherMatches": 8,
+        "neitherPasses": 125,
+        "secondMatches": 15,
+        "secondPasses": 341
+      },
+      "second": {
+        "allAssertionsPassed": 225,
+        "failed": 165,
+        "pages": 327,
+        "passed": 5314,
+        "pixelMatch": 52,
+        "pixelMismatch": 12,
+        "someAssertionsFailed": 38
+      }
+    },
+    "css/css-anchor-position": {
+      "first": {
+        "allAssertionsPassed": 93,
+        "failed": 293,
+        "harnessError": 2,
+        "pages": 324,
+        "passed": 12922,
+        "pixelMatch": 49,
+        "pixelMismatch": 71,
+        "someAssertionsFailed": 109,
+        "timeout": 2
+      },
+      "paired": {
+        "bothMatch": 47,
+        "bothPass": 12918,
+        "firstMatches": 2,
+        "firstPasses": 4,
+        "neitherMatches": 10,
+        "neitherPasses": 13,
+        "secondMatches": 60,
+        "secondPasses": 282
+      },
+      "second": {
+        "allAssertionsPassed": 199,
+        "blankPair": 1,
+        "failed": 17,
+        "pages": 324,
+        "passed": 13200,
+        "pixelMatch": 107,
+        "pixelMismatch": 12,
+        "someAssertionsFailed": 5
+      }
+    },
+    "css/css-animations": {
+      "first": {
+        "allAssertionsPassed": 68,
+        "failed": 403,
+        "harnessError": 4,
+        "notRun": 4,
+        "pages": 114,
+        "pagesWith404": 1,
+        "passed": 656,
+        "pixelMatch": 10,
+        "pixelMismatch": 6,
+        "someAssertionsFailed": 26,
+        "timeout": 4
+      },
+      "paired": {
+        "bothMatch": 10,
+        "bothPass": 653,
+        "firstPasses": 3,
+        "neitherMatches": 1,
+        "neitherPasses": 27,
+        "onlyFirstReported": 28,
+        "onlySecondReported": 28,
+        "secondMatches": 5,
+        "secondPasses": 356
+      },
+      "second": {
+        "allAssertionsPassed": 88,
+        "failed": 29,
+        "harnessError": 1,
+        "pages": 114,
+        "pagesWith404": 1,
+        "passed": 1037,
+        "pixelMatch": 15,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 9,
+        "timeout": 1
+      }
+    },
+    "css/css-backgrounds": {
+      "first": {
+        "allAssertionsPassed": 41,
+        "blankPair": 6,
+        "failed": 189,
+        "pages": 454,
+        "pagesWith404": 1,
+        "passed": 2692,
+        "pixelMatch": 232,
+        "pixelMismatch": 159,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 16
+      },
+      "paired": {
+        "bothMatch": 158,
+        "bothPass": 2578,
+        "firstMatches": 74,
+        "firstPasses": 114,
+        "neitherMatches": 40,
+        "neitherPasses": 54,
+        "secondMatches": 119,
+        "secondPasses": 135
+      },
+      "second": {
+        "allAssertionsPassed": 52,
+        "blankPair": 6,
+        "failed": 168,
+        "pages": 454,
+        "pagesWith404": 1,
+        "passed": 2713,
+        "pixelMatch": 277,
+        "pixelMismatch": 114,
+        "pixelMismatchMaxDelta2": 4,
+        "someAssertionsFailed": 5
+      }
+    },
+    "css/css-borders": {
+      "first": {
+        "allAssertionsPassed": 80,
+        "failed": 346,
+        "pages": 215,
+        "passed": 4122,
+        "pixelMatch": 77,
+        "pixelMismatch": 34,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 24
+      },
+      "paired": {
+        "bothMatch": 68,
+        "bothPass": 4030,
+        "firstMatches": 9,
+        "firstPasses": 92,
+        "neitherMatches": 14,
+        "neitherPasses": 239,
+        "secondMatches": 20,
+        "secondPasses": 107
+      },
+      "second": {
+        "allAssertionsPassed": 80,
+        "failed": 331,
+        "pages": 215,
+        "passed": 4137,
+        "pixelMatch": 88,
+        "pixelMismatch": 23,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 24
+      }
+    },
+    "css/css-box": {
+      "first": {
+        "allAssertionsPassed": 36,
+        "failed": 55,
+        "pages": 92,
+        "passed": 926,
+        "pixelMatch": 2,
+        "pixelMismatch": 38,
+        "someAssertionsFailed": 16
+      },
+      "paired": {
+        "bothMatch": 2,
+        "bothPass": 926,
+        "neitherPasses": 12,
+        "secondMatches": 38,
+        "secondPasses": 43
+      },
+      "second": {
+        "allAssertionsPassed": 50,
+        "failed": 12,
+        "pages": 92,
+        "passed": 969,
+        "pixelMatch": 40,
+        "someAssertionsFailed": 2
+      }
+    },
+    "css/css-break": {
+      "first": {
+        "allAssertionsPassed": 19,
+        "failed": 423,
+        "pages": 1171,
+        "passed": 288,
+        "pixelMatch": 212,
+        "pixelMismatch": 914,
+        "someAssertionsFailed": 26
+      },
+      "paired": {
+        "bothMatch": 205,
+        "bothPass": 288,
+        "firstMatches": 7,
+        "neitherMatches": 182,
+        "neitherPasses": 12,
+        "secondMatches": 732,
+        "secondPasses": 411
+      },
+      "second": {
+        "allAssertionsPassed": 38,
+        "failed": 12,
+        "pages": 1171,
+        "passed": 699,
+        "pixelMatch": 937,
+        "pixelMismatch": 189,
+        "someAssertionsFailed": 7
+      }
+    },
+    "css/css-cascade": {
+      "first": {
+        "allAssertionsPassed": 45,
+        "failed": 269,
+        "pages": 126,
+        "pagesWith404": 4,
+        "passed": 1001,
+        "pixelMatch": 29,
+        "pixelMismatch": 8,
+        "someAssertionsFailed": 44
+      },
+      "paired": {
+        "bothMatch": 29,
+        "bothPass": 988,
+        "firstPasses": 1,
+        "neitherPasses": 22,
+        "onlyFirstReported": 12,
+        "onlySecondReported": 208,
+        "secondMatches": 8,
+        "secondPasses": 247
+      },
+      "second": {
+        "allAssertionsPassed": 78,
+        "failed": 23,
+        "pages": 126,
+        "pagesWith404": 4,
+        "passed": 1443,
+        "pixelMatch": 37,
+        "someAssertionsFailed": 11
+      }
+    },
+    "css/css-color": {
+      "first": {
+        "allAssertionsPassed": 48,
+        "failed": 329,
+        "pages": 349,
+        "passed": 3243,
+        "pixelMatch": 267,
+        "pixelMismatch": 24,
+        "someAssertionsFailed": 10
+      },
+      "paired": {
+        "bothMatch": 264,
+        "bothPass": 3219,
+        "firstMatches": 3,
+        "firstPasses": 24,
+        "neitherMatches": 15,
+        "neitherPasses": 207,
+        "secondMatches": 9,
+        "secondPasses": 122
+      },
+      "second": {
+        "allAssertionsPassed": 49,
+        "failed": 231,
+        "pages": 349,
+        "pagesWith404": 1,
+        "passed": 3341,
+        "pixelMatch": 273,
+        "pixelMismatch": 18,
+        "pixelMismatchMaxDelta2": 4,
+        "someAssertionsFailed": 9
+      }
+    },
+    "css/css-color-adjust": {
+      "first": {
+        "allAssertionsPassed": 8,
+        "failed": 51,
+        "pages": 15,
+        "passed": 102,
+        "pixelMatch": 2,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothMatch": 2,
+        "bothPass": 98,
+        "firstPasses": 4,
+        "neitherPasses": 2,
+        "secondMatches": 1,
+        "secondPasses": 49
+      },
+      "second": {
+        "allAssertionsPassed": 9,
+        "failed": 5,
+        "harnessError": 1,
+        "pages": 15,
+        "passed": 147,
+        "pixelMatch": 3,
+        "someAssertionsFailed": 2,
+        "timeout": 1
+      }
+    },
+    "css/css-color-hdr": {
+      "first": {
+        "allAssertionsPassed": 1,
+        "failed": 345,
+        "pages": 22,
+        "passed": 61,
+        "pixelMismatch": 15,
+        "someAssertionsFailed": 6
+      },
+      "paired": {
+        "bothPass": 60,
+        "firstPasses": 1,
+        "neitherMatches": 15,
+        "neitherPasses": 246,
+        "secondPasses": 99
+      },
+      "second": {
+        "allAssertionsPassed": 4,
+        "failed": 247,
+        "pages": 22,
+        "passed": 159,
+        "pixelMismatch": 15,
+        "someAssertionsFailed": 3
+      }
+    },
+    "css/css-conditional": {
+      "first": {
+        "allAssertionsPassed": 6,
+        "failed": 4,
+        "pages": 124,
+        "passed": 54,
+        "pixelMatch": 111,
+        "pixelMismatch": 5,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothMatch": 111,
+        "bothPass": 49,
+        "firstPasses": 3,
+        "neitherMatches": 1,
+        "neitherPasses": 4,
+        "onlyFirstReported": 2,
+        "onlySecondReported": 2,
+        "secondMatches": 4
+      },
+      "second": {
+        "allAssertionsPassed": 5,
+        "failed": 7,
+        "pages": 124,
+        "passed": 51,
+        "pixelMatch": 115,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 3
+      }
+    },
+    "css/css-conditional/container-queries": {
+      "first": {
+        "allAssertionsPassed": 154,
+        "failed": 134,
+        "pages": 217,
+        "passed": 1307,
+        "pixelMatch": 20,
+        "pixelMismatch": 2,
+        "someAssertionsFailed": 41
+      },
+      "paired": {
+        "bothMatch": 19,
+        "bothPass": 1288,
+        "firstMatches": 1,
+        "firstPasses": 19,
+        "neitherMatches": 1,
+        "neitherPasses": 26,
+        "secondMatches": 1,
+        "secondPasses": 108
+      },
+      "second": {
+        "allAssertionsPassed": 177,
+        "failed": 45,
+        "pages": 217,
+        "passed": 1396,
+        "pixelMatch": 20,
+        "pixelMismatch": 2,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 18
+      }
+    },
+    "css/css-conditional/js": {
+      "first": {
+        "allAssertionsPassed": 6,
+        "failed": 10,
+        "pages": 10,
+        "passed": 1622,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothPass": 1602,
+        "firstPasses": 20,
+        "secondPasses": 10
+      },
+      "second": {
+        "allAssertionsPassed": 9,
+        "failed": 20,
+        "pages": 10,
+        "passed": 1612,
+        "someAssertionsFailed": 1
+      }
+    },
+    "css/css-contain": {
+      "first": {
+        "allAssertionsPassed": 49,
+        "blankPair": 2,
+        "failed": 106,
+        "harnessError": 1,
+        "notRun": 3,
+        "pages": 386,
+        "passed": 328,
+        "pixelMatch": 206,
+        "pixelMismatch": 84,
+        "pixelMismatchMaxDelta2": 1,
+        "precondition": 3,
+        "someAssertionsFailed": 44,
+        "timeout": 1
+      },
+      "paired": {
+        "bothMatch": 198,
+        "bothPass": 322,
+        "firstMatches": 8,
+        "firstPasses": 6,
+        "neitherMatches": 1,
+        "neitherPasses": 13,
+        "secondMatches": 83,
+        "secondPasses": 100
+      },
+      "second": {
+        "allAssertionsPassed": 83,
+        "blankPair": 1,
+        "failed": 19,
+        "pages": 386,
+        "passed": 422,
+        "pixelMatch": 282,
+        "pixelMismatch": 9,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 11
+      }
+    },
+    "css/css-content": {
+      "first": {
+        "allAssertionsPassed": 5,
+        "blankPair": 4,
+        "failed": 9,
+        "pages": 59,
+        "pagesWith404": 1,
+        "passed": 131,
+        "pixelMatch": 15,
+        "pixelMismatch": 31,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothMatch": 13,
+        "bothPass": 131,
+        "firstMatches": 2,
+        "neitherMatches": 18,
+        "neitherPasses": 8,
+        "secondMatches": 13,
+        "secondPasses": 1
+      },
+      "second": {
+        "allAssertionsPassed": 6,
+        "blankPair": 3,
+        "failed": 8,
+        "pages": 59,
+        "pagesWith404": 1,
+        "passed": 132,
+        "pixelMatch": 27,
+        "pixelMismatch": 20,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 3
+      }
+    },
+    "css/css-counter-styles": {
+      "first": {
+        "allAssertionsPassed": 13,
+        "failed": 1,
+        "pages": 390,
+        "passed": 362,
+        "pixelMatch": 239,
+        "pixelMismatch": 137,
+        "someAssertionsFailed": 1
+      },
+      "paired": {
+        "bothMatch": 213,
+        "bothPass": 324,
+        "firstMatches": 26,
+        "firstPasses": 38,
+        "neitherMatches": 129,
+        "neitherPasses": 1,
+        "secondMatches": 8
+      },
+      "second": {
+        "allAssertionsPassed": 10,
+        "failed": 39,
+        "pages": 390,
+        "passed": 324,
+        "pixelMatch": 221,
+        "pixelMismatch": 155,
+        "someAssertionsFailed": 4
+      }
+    },
+    "css/css-display": {
+      "first": {
+        "allAssertionsPassed": 25,
+        "blankPair": 2,
+        "failed": 111,
+        "pages": 157,
+        "passed": 327,
+        "pixelMatch": 75,
+        "pixelMismatch": 45,
+        "someAssertionsFailed": 10
+      },
+      "paired": {
+        "bothMatch": 67,
+        "bothPass": 321,
+        "firstMatches": 8,
+        "firstPasses": 6,
+        "neitherMatches": 37,
+        "neitherPasses": 57,
+        "secondMatches": 8,
+        "secondPasses": 54
+      },
+      "second": {
+        "allAssertionsPassed": 29,
+        "failed": 63,
+        "pages": 157,
+        "passed": 375,
+        "pixelMatch": 76,
+        "pixelMismatch": 46,
+        "someAssertionsFailed": 6
+      }
+    },
+    "css/css-easing": {
+      "first": {
+        "allAssertionsPassed": 9,
+        "failed": 20,
+        "pages": 12,
+        "passed": 142,
+        "someAssertionsFailed": 3
+      },
+      "paired": {
+        "bothPass": 140,
+        "firstPasses": 2,
+        "neitherPasses": 17,
+        "secondPasses": 3
+      },
+      "second": {
+        "allAssertionsPassed": 8,
+        "failed": 19,
+        "pages": 12,
+        "passed": 143,
+        "someAssertionsFailed": 4
+      }
+    },
+    "css/css-env": {
+      "first": {
+        "allAssertionsPassed": 4,
+        "pages": 4,
+        "passed": 33
+      },
+      "paired": {
+        "bothPass": 22,
+        "firstPasses": 11
+      },
+      "second": {
+        "allAssertionsPassed": 2,
+        "failed": 11,
+        "pages": 4,
+        "passed": 22,
+        "someAssertionsFailed": 2
+      }
+    },
+    "css/css-exclusions": {
+      "first": {
+        "failed": 4,
+        "harnessError": 7,
+        "pages": 12,
+        "pixelMismatch": 4,
+        "someAssertionsFailed": 1
+      },
+      "paired": {
+        "neitherMatches": 4,
+        "neitherPasses": 4
+      },
+      "second": {
+        "failed": 4,
+        "harnessError": 7,
+        "pages": 12,
+        "pixelMismatch": 4,
+        "someAssertionsFailed": 1
+      }
+    },
+    "css/css-flexbox": {
+      "first": {
+        "allAssertionsPassed": 286,
+        "blankPair": 15,
+        "driverError": 1,
+        "failed": 565,
+        "pages": 1294,
+        "pagesWith404": 2,
+        "passed": 4155,
+        "pixelMatch": 759,
+        "pixelMismatch": 135,
+        "someAssertionsFailed": 98
+      },
+      "paired": {
+        "bothMatch": 744,
+        "bothPass": 4127,
+        "firstMatches": 15,
+        "firstPasses": 28,
+        "neitherMatches": 15,
+        "neitherPasses": 22,
+        "secondMatches": 120,
+        "secondPasses": 543
+      },
+      "second": {
+        "allAssertionsPassed": 377,
+        "blankPair": 15,
+        "driverError": 1,
+        "failed": 50,
+        "pages": 1294,
+        "pagesWith404": 2,
+        "passed": 4670,
+        "pixelMatch": 864,
+        "pixelMismatch": 30,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 7
+      }
+    },
+    "css/css-font-loading": {
+      "first": {
+        "allAssertionsPassed": 21,
+        "failed": 2,
+        "harnessError": 2,
+        "pages": 24,
+        "pagesWith404": 2,
+        "passed": 40,
+        "someAssertionsFailed": 1,
+        "timeout": 1
+      },
+      "paired": {
+        "bothPass": 40,
+        "neitherPasses": 1,
+        "secondPasses": 2
+      },
+      "second": {
+        "allAssertionsPassed": 23,
+        "failed": 1,
+        "pages": 24,
+        "pagesWith404": 2,
+        "passed": 42,
+        "someAssertionsFailed": 1
+      }
+    },
+    "css/css-fonts": {
+      "first": {
+        "allAssertionsPassed": 116,
+        "blankPair": 27,
+        "failed": 583,
+        "pages": 444,
+        "passed": 7329,
+        "pixelMatch": 185,
+        "pixelMismatch": 69,
+        "someAssertionsFailed": 47
+      },
+      "paired": {
+        "bothMatch": 174,
+        "bothPass": 7071,
+        "firstMatches": 11,
+        "firstPasses": 162,
+        "neitherMatches": 32,
+        "neitherPasses": 102,
+        "onlyFirstReported": 102,
+        "onlySecondReported": 122,
+        "secondMatches": 37,
+        "secondPasses": 475
+      },
+      "second": {
+        "allAssertionsPassed": 136,
+        "failed": 270,
+        "pages": 444,
+        "passed": 7662,
+        "pixelMatch": 238,
+        "pixelMismatch": 43,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 27
+      }
+    },
+    "css/css-forced-color-adjust": {
+      "first": {
+        "allAssertionsPassed": 1,
+        "failed": 8,
+        "pages": 4,
+        "passed": 6,
+        "someAssertionsFailed": 3
+      },
+      "paired": {
+        "bothPass": 6,
+        "secondPasses": 8
+      },
+      "second": {
+        "allAssertionsPassed": 4,
+        "pages": 4,
+        "passed": 14
+      }
+    },
+    "css/css-forms": {
+      "first": {
+        "failed": 62,
+        "pages": 12,
+        "passed": 12,
+        "pixelMatch": 2,
+        "pixelMismatch": 4,
+        "someAssertionsFailed": 6
+      },
+      "paired": {
+        "bothMatch": 2,
+        "bothPass": 12,
+        "neitherMatches": 4,
+        "neitherPasses": 54,
+        "secondPasses": 8
+      },
+      "second": {
+        "allAssertionsPassed": 1,
+        "failed": 54,
+        "pages": 12,
+        "passed": 20,
+        "pixelMatch": 2,
+        "pixelMismatch": 4,
+        "someAssertionsFailed": 5
+      }
+    },
+    "css/css-gaps": {
+      "first": {
+        "allAssertionsPassed": 71,
+        "blankPair": 4,
+        "failed": 4,
+        "pages": 610,
+        "passed": 4134,
+        "pixelMatch": 208,
+        "pixelMismatch": 323,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothMatch": 190,
+        "bothPass": 4134,
+        "firstMatches": 18,
+        "neitherMatches": 195,
+        "secondMatches": 128,
+        "secondPasses": 4
+      },
+      "second": {
+        "allAssertionsPassed": 75,
+        "blankPair": 4,
+        "pages": 610,
+        "passed": 4138,
+        "pixelMatch": 318,
+        "pixelMismatch": 213
+      }
+    },
+    "css/css-grid": {
+      "first": {
+        "allAssertionsPassed": 436,
+        "blankPair": 4,
+        "failed": 1676,
+        "pages": 2156,
+        "pagesWith404": 4,
+        "passed": 9313,
+        "pixelMatch": 708,
+        "pixelMismatch": 812,
+        "someAssertionsFailed": 196
+      },
+      "paired": {
+        "bothMatch": 687,
+        "bothPass": 9310,
+        "firstMatches": 20,
+        "firstPasses": 2,
+        "neitherMatches": 696,
+        "neitherPasses": 951,
+        "onlyFirstReported": 1,
+        "secondMatches": 116,
+        "secondPasses": 725
+      },
+      "second": {
+        "allAssertionsPassed": 548,
+        "blankPair": 4,
+        "failed": 953,
+        "interrupted": 2,
+        "pages": 2156,
+        "pagesWith404": 4,
+        "passed": 10035,
+        "pixelMatch": 803,
+        "pixelMismatch": 716,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 83
+      }
+    },
+    "css/css-highlight-api": {
+      "first": {
+        "failed": 94,
+        "harnessError": 3,
+        "pages": 18,
+        "passed": 23,
+        "someAssertionsFailed": 15
+      },
+      "paired": {
+        "bothPass": 23,
+        "neitherPasses": 1,
+        "onlySecondReported": 26,
+        "secondPasses": 93
+      },
+      "second": {
+        "allAssertionsPassed": 17,
+        "failed": 1,
+        "pages": 18,
+        "passed": 142,
+        "someAssertionsFailed": 1
+      }
+    },
+    "css/css-image-animation": {
+      "first": {
+        "failed": 5,
+        "pages": 2,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 1
+      },
+      "paired": {
+        "neitherMatches": 1,
+        "neitherPasses": 5
+      },
+      "second": {
+        "failed": 5,
+        "pages": 2,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 1
+      }
+    },
+    "css/css-images": {
+      "first": {
+        "allAssertionsPassed": 24,
+        "blankPair": 5,
+        "failed": 140,
+        "harnessError": 1,
+        "pages": 350,
+        "pagesWith404": 1,
+        "passed": 3444,
+        "pixelMatch": 154,
+        "pixelMismatch": 149,
+        "pixelMismatchMaxDelta2": 5,
+        "someAssertionsFailed": 17
+      },
+      "paired": {
+        "bothMatch": 127,
+        "bothPass": 3436,
+        "firstMatches": 27,
+        "firstPasses": 8,
+        "neitherMatches": 105,
+        "neitherPasses": 29,
+        "secondMatches": 44,
+        "secondPasses": 111
+      },
+      "second": {
+        "allAssertionsPassed": 32,
+        "blankPair": 5,
+        "failed": 37,
+        "harnessError": 1,
+        "pages": 350,
+        "pagesWith404": 1,
+        "passed": 3547,
+        "pixelMatch": 171,
+        "pixelMismatch": 132,
+        "pixelMismatchMaxDelta2": 24,
+        "someAssertionsFailed": 9
+      }
+    },
+    "css/css-inline": {
+      "first": {
+        "allAssertionsPassed": 21,
+        "failed": 392,
+        "pages": 230,
+        "passed": 404,
+        "pixelMatch": 33,
+        "pixelMismatch": 144,
+        "someAssertionsFailed": 32
+      },
+      "paired": {
+        "bothMatch": 24,
+        "bothPass": 363,
+        "firstMatches": 9,
+        "firstPasses": 41,
+        "neitherMatches": 26,
+        "neitherPasses": 111,
+        "secondMatches": 118,
+        "secondPasses": 281
+      },
+      "second": {
+        "allAssertionsPassed": 34,
+        "failed": 152,
+        "pages": 230,
+        "passed": 644,
+        "pixelMatch": 142,
+        "pixelMismatch": 35,
+        "someAssertionsFailed": 19
+      }
+    },
+    "css/css-link-params": {
+      "first": {
+        "allAssertionsPassed": 1,
+        "failed": 177,
+        "harnessError": 1,
+        "pages": 9,
+        "passed": 19,
+        "someAssertionsFailed": 7
+      },
+      "paired": {
+        "bothPass": 19,
+        "neitherPasses": 177
+      },
+      "second": {
+        "allAssertionsPassed": 1,
+        "failed": 177,
+        "harnessError": 1,
+        "pages": 9,
+        "passed": 19,
+        "someAssertionsFailed": 7
+      }
+    },
+    "css/css-lists": {
+      "first": {
+        "allAssertionsPassed": 27,
+        "failed": 49,
+        "pages": 182,
+        "passed": 864,
+        "pixelMatch": 135,
+        "pixelMismatch": 18,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothMatch": 62,
+        "bothPass": 601,
+        "firstMatches": 73,
+        "firstPasses": 263,
+        "neitherMatches": 12,
+        "neitherPasses": 24,
+        "secondMatches": 6,
+        "secondPasses": 25
+      },
+      "second": {
+        "allAssertionsPassed": 25,
+        "failed": 287,
+        "pages": 182,
+        "passed": 626,
+        "pixelMatch": 68,
+        "pixelMismatch": 85,
+        "someAssertionsFailed": 4
+      }
+    },
+    "css/css-logical": {
+      "first": {
+        "allAssertionsPassed": 68,
+        "failed": 25,
+        "pages": 78,
+        "passed": 891,
+        "pixelMatch": 5,
+        "someAssertionsFailed": 5
+      },
+      "paired": {
+        "bothMatch": 5,
+        "bothPass": 891,
+        "secondPasses": 25
+      },
+      "second": {
+        "allAssertionsPassed": 73,
+        "pages": 78,
+        "passed": 916,
+        "pixelMatch": 5
+      }
+    },
+    "css/css-masking": {
+      "first": {
+        "allAssertionsPassed": 42,
+        "blankPair": 1,
+        "failed": 1924,
+        "pages": 270,
+        "pagesWith404": 1,
+        "passed": 4212,
+        "pixelMatch": 134,
+        "pixelMismatch": 70,
+        "someAssertionsFailed": 23
+      },
+      "paired": {
+        "bothMatch": 127,
+        "bothPass": 4184,
+        "firstMatches": 7,
+        "firstPasses": 4,
+        "neitherMatches": 15,
+        "neitherPasses": 1796,
+        "onlyFirstReported": 24,
+        "onlySecondReported": 25,
+        "secondMatches": 53,
+        "secondPasses": 128
+      },
+      "second": {
+        "allAssertionsPassed": 54,
+        "blankPair": 3,
+        "failed": 1800,
+        "pages": 270,
+        "pagesWith404": 5,
+        "passed": 4337,
+        "pixelMatch": 180,
+        "pixelMismatch": 22,
+        "someAssertionsFailed": 11
+      }
+    },
+    "css/css-mixins": {
+      "first": {
+        "allAssertionsPassed": 24,
+        "failed": 98,
+        "pages": 43,
+        "passed": 452,
+        "someAssertionsFailed": 19
+      },
+      "paired": {
+        "bothPass": 434,
+        "firstPasses": 18,
+        "neitherPasses": 98
+      },
+      "second": {
+        "allAssertionsPassed": 18,
+        "failed": 116,
+        "pages": 43,
+        "pagesWith404": 1,
+        "passed": 434,
+        "someAssertionsFailed": 25
+      }
+    },
+    "css/css-multicol": {
+      "first": {
+        "allAssertionsPassed": 63,
+        "failed": 95,
+        "pages": 498,
+        "passed": 1524,
+        "pixelMatch": 214,
+        "pixelMismatch": 188,
+        "someAssertionsFailed": 33
+      },
+      "paired": {
+        "bothMatch": 206,
+        "bothPass": 1524,
+        "firstMatches": 8,
+        "neitherMatches": 13,
+        "neitherPasses": 12,
+        "secondMatches": 175,
+        "secondPasses": 83
+      },
+      "second": {
+        "allAssertionsPassed": 89,
+        "failed": 12,
+        "pages": 498,
+        "passed": 1607,
+        "pixelMatch": 381,
+        "pixelMismatch": 21,
+        "someAssertionsFailed": 7
+      }
+    },
+    "css/css-nesting": {
+      "first": {
+        "allAssertionsPassed": 21,
+        "failed": 4,
+        "pages": 37,
+        "passed": 129,
+        "pixelMatch": 12,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothMatch": 12,
+        "bothPass": 128,
+        "firstPasses": 1,
+        "secondPasses": 4
+      },
+      "second": {
+        "allAssertionsPassed": 24,
+        "failed": 1,
+        "pages": 37,
+        "passed": 132,
+        "pixelMatch": 12,
+        "someAssertionsFailed": 1
+      }
+    },
+    "css/css-overflow": {
+      "first": {
+        "allAssertionsPassed": 74,
+        "blankPair": 9,
+        "failed": 388,
+        "pages": 682,
+        "pagesWith404": 1,
+        "passed": 523,
+        "pixelMatch": 128,
+        "pixelMismatch": 402,
+        "someAssertionsFailed": 69
+      },
+      "paired": {
+        "bothMatch": 121,
+        "bothPass": 512,
+        "firstMatches": 7,
+        "firstPasses": 11,
+        "neitherMatches": 272,
+        "neitherPasses": 47,
+        "secondMatches": 130,
+        "secondPasses": 341
+      },
+      "second": {
+        "allAssertionsPassed": 131,
+        "blankPair": 6,
+        "failed": 58,
+        "pages": 682,
+        "pagesWith404": 1,
+        "passed": 853,
+        "pixelMatch": 253,
+        "pixelMismatch": 280,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 12
+      }
+    },
+    "css/css-overscroll-behavior": {
+      "first": {
+        "allAssertionsPassed": 5,
+        "pages": 5,
+        "passed": 82
+      },
+      "paired": {
+        "bothPass": 82
+      },
+      "second": {
+        "allAssertionsPassed": 5,
+        "pages": 5,
+        "passed": 82
+      }
+    },
+    "css/css-position": {
+      "first": {
+        "allAssertionsPassed": 82,
+        "blankPair": 1,
+        "failed": 155,
+        "pages": 225,
+        "passed": 1374,
+        "pixelMatch": 66,
+        "pixelMismatch": 51,
+        "someAssertionsFailed": 25
+      },
+      "paired": {
+        "bothMatch": 66,
+        "bothPass": 1372,
+        "firstPasses": 2,
+        "neitherMatches": 1,
+        "neitherPasses": 10,
+        "secondMatches": 50,
+        "secondPasses": 145
+      },
+      "second": {
+        "allAssertionsPassed": 102,
+        "blankPair": 1,
+        "failed": 12,
+        "pages": 225,
+        "passed": 1517,
+        "pixelMatch": 116,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 5
+      }
+    },
+    "css/css-properties-values-api": {
+      "first": {
+        "allAssertionsPassed": 27,
+        "failed": 121,
+        "pages": 55,
+        "pagesWith404": 1,
+        "passed": 521,
+        "pixelMatch": 6,
+        "someAssertionsFailed": 22
+      },
+      "paired": {
+        "bothMatch": 6,
+        "bothPass": 510,
+        "firstPasses": 11,
+        "neitherPasses": 71,
+        "secondPasses": 50
+      },
+      "second": {
+        "allAssertionsPassed": 38,
+        "failed": 82,
+        "pages": 55,
+        "pagesWith404": 1,
+        "passed": 560,
+        "pixelMatch": 6,
+        "someAssertionsFailed": 11
+      }
+    },
+    "css/css-pseudo": {
+      "first": {
+        "allAssertionsPassed": 12,
+        "failed": 403,
+        "harnessError": 2,
+        "pages": 127,
+        "passed": 359,
+        "pixelMatch": 51,
+        "pixelMismatch": 34,
+        "someAssertionsFailed": 28
+      },
+      "paired": {
+        "bothMatch": 49,
+        "bothPass": 351,
+        "firstMatches": 2,
+        "firstPasses": 7,
+        "neitherMatches": 7,
+        "neitherPasses": 76,
+        "onlyFirstReported": 11,
+        "onlySecondReported": 17,
+        "secondMatches": 27,
+        "secondPasses": 317
+      },
+      "second": {
+        "allAssertionsPassed": 28,
+        "failed": 97,
+        "pages": 127,
+        "passed": 671,
+        "pixelMatch": 76,
+        "pixelMismatch": 9,
+        "someAssertionsFailed": 14
+      }
+    },
+    "css/css-rhythm": {
+      "first": {
+        "allAssertionsPassed": 5,
+        "failed": 100,
+        "pages": 31,
+        "passed": 55,
+        "pixelMatch": 3,
+        "pixelMismatch": 13,
+        "someAssertionsFailed": 10
+      },
+      "paired": {
+        "bothMatch": 3,
+        "bothPass": 55,
+        "neitherMatches": 13,
+        "neitherPasses": 100
+      },
+      "second": {
+        "allAssertionsPassed": 5,
+        "failed": 100,
+        "pages": 31,
+        "passed": 55,
+        "pixelMatch": 3,
+        "pixelMismatch": 13,
+        "someAssertionsFailed": 10
+      }
+    },
+    "css/css-ruby": {
+      "first": {
+        "allAssertionsPassed": 8,
+        "failed": 46,
+        "pages": 138,
+        "passed": 64,
+        "pixelMatch": 28,
+        "pixelMismatch": 87,
+        "someAssertionsFailed": 15
+      },
+      "paired": {
+        "bothMatch": 22,
+        "bothPass": 58,
+        "firstMatches": 6,
+        "firstPasses": 6,
+        "neitherMatches": 38,
+        "neitherPasses": 16,
+        "secondMatches": 49,
+        "secondPasses": 30
+      },
+      "second": {
+        "allAssertionsPassed": 18,
+        "failed": 22,
+        "pages": 138,
+        "passed": 88,
+        "pixelMatch": 71,
+        "pixelMismatch": 44,
+        "someAssertionsFailed": 5
+      }
+    },
+    "css/css-scroll-anchoring": {
+      "first": {
+        "allAssertionsPassed": 55,
+        "failed": 1,
+        "harnessError": 1,
+        "pages": 57,
+        "passed": 64,
+        "someAssertionsFailed": 1,
+        "timeout": 1
+      },
+      "paired": {
+        "bothPass": 64,
+        "neitherPasses": 1,
+        "secondPasses": 1
+      },
+      "second": {
+        "allAssertionsPassed": 56,
+        "failed": 1,
+        "pages": 57,
+        "passed": 65,
+        "someAssertionsFailed": 1
+      }
+    },
+    "css/css-scroll-snap": {
+      "first": {
+        "allAssertionsPassed": 91,
+        "failed": 56,
+        "harnessError": 2,
+        "pages": 135,
+        "pagesWith404": 1,
+        "passed": 652,
+        "pixelMatch": 8,
+        "someAssertionsFailed": 34,
+        "timeout": 2
+      },
+      "paired": {
+        "bothMatch": 4,
+        "bothPass": 651,
+        "firstMatches": 4,
+        "firstPasses": 1,
+        "neitherPasses": 23,
+        "secondPasses": 35
+      },
+      "second": {
+        "allAssertionsPassed": 111,
+        "failed": 23,
+        "harnessError": 1,
+        "pages": 135,
+        "pagesWith404": 1,
+        "passed": 686,
+        "pixelMatch": 4,
+        "pixelMismatch": 4,
+        "someAssertionsFailed": 15,
+        "timeout": 1
+      }
+    },
+    "css/css-scrollbars": {
+      "first": {
+        "allAssertionsPassed": 6,
+        "failed": 43,
+        "pages": 28,
+        "passed": 40,
+        "pixelMatch": 3,
+        "someAssertionsFailed": 19
+      },
+      "paired": {
+        "bothMatch": 2,
+        "bothPass": 40,
+        "firstMatches": 1,
+        "secondPasses": 43
+      },
+      "second": {
+        "allAssertionsPassed": 25,
+        "pages": 28,
+        "passed": 83,
+        "pixelMatch": 2,
+        "pixelMismatch": 1
+      }
+    },
+    "css/css-shadow": {
+      "first": {
+        "allAssertionsPassed": 60,
+        "failed": 91,
+        "pages": 111,
+        "passed": 289,
+        "pixelMatch": 11,
+        "pixelMismatch": 10,
+        "someAssertionsFailed": 30
+      },
+      "paired": {
+        "bothMatch": 7,
+        "bothPass": 278,
+        "firstMatches": 4,
+        "firstPasses": 11,
+        "neitherMatches": 6,
+        "neitherPasses": 23,
+        "secondMatches": 4,
+        "secondPasses": 68
+      },
+      "second": {
+        "allAssertionsPassed": 73,
+        "failed": 34,
+        "pages": 111,
+        "passed": 346,
+        "pixelMatch": 11,
+        "pixelMismatch": 10,
+        "someAssertionsFailed": 17
+      }
+    },
+    "css/css-shapes": {
+      "first": {
+        "allAssertionsPassed": 68,
+        "failed": 137,
+        "pages": 261,
+        "passed": 2630,
+        "pixelMatch": 120,
+        "pixelMismatch": 59,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 14
+      },
+      "paired": {
+        "bothMatch": 110,
+        "bothPass": 2616,
+        "firstMatches": 10,
+        "firstPasses": 14,
+        "neitherMatches": 4,
+        "neitherPasses": 8,
+        "secondMatches": 55,
+        "secondPasses": 129
+      },
+      "second": {
+        "allAssertionsPassed": 75,
+        "failed": 22,
+        "pages": 261,
+        "passed": 2745,
+        "pixelMatch": 165,
+        "pixelMismatch": 14,
+        "someAssertionsFailed": 7
+      }
+    },
+    "css/css-size-adjust": {
+      "first": {
+        "allAssertionsPassed": 1,
+        "failed": 211,
+        "pages": 5,
+        "passed": 4,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothPass": 4,
+        "secondPasses": 211
+      },
+      "second": {
+        "allAssertionsPassed": 5,
+        "pages": 5,
+        "passed": 215
+      }
+    },
+    "css/css-sizing": {
+      "first": {
+        "allAssertionsPassed": 150,
+        "failed": 381,
+        "harnessError": 1,
+        "notRun": 12,
+        "pages": 708,
+        "pagesWith404": 2,
+        "passed": 5739,
+        "pixelMatch": 363,
+        "pixelMismatch": 149,
+        "someAssertionsFailed": 45,
+        "timeout": 1
+      },
+      "paired": {
+        "bothMatch": 342,
+        "bothPass": 5613,
+        "firstMatches": 21,
+        "firstPasses": 126,
+        "neitherMatches": 50,
+        "neitherPasses": 261,
+        "secondMatches": 99,
+        "secondPasses": 133
+      },
+      "second": {
+        "allAssertionsPassed": 173,
+        "failed": 387,
+        "pages": 708,
+        "pagesWith404": 2,
+        "passed": 5746,
+        "pixelMatch": 441,
+        "pixelMismatch": 71,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 23
+      }
+    },
+    "css/css-style-attr": {
+      "first": {
+        "pages": 12,
+        "pixelMatch": 12
+      },
+      "paired": {
+        "bothMatch": 12
+      },
+      "second": {
+        "pages": 12,
+        "pixelMatch": 12
+      }
+    },
+    "css/css-syntax": {
+      "first": {
+        "allAssertionsPassed": 37,
+        "failed": 9,
+        "harnessError": 1,
+        "pages": 43,
+        "pagesWith404": 2,
+        "passed": 376,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothMatch": 1,
+        "bothPass": 376,
+        "neitherPasses": 1,
+        "secondPasses": 8
+      },
+      "second": {
+        "allAssertionsPassed": 40,
+        "failed": 1,
+        "harnessError": 1,
+        "pages": 43,
+        "pagesWith404": 2,
+        "passed": 384,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 1
+      }
+    },
+    "css/css-tables": {
+      "first": {
+        "allAssertionsPassed": 79,
+        "failed": 29,
+        "pages": 219,
+        "passed": 462,
+        "pixelMatch": 100,
+        "pixelMismatch": 28,
+        "someAssertionsFailed": 12
+      },
+      "paired": {
+        "bothMatch": 98,
+        "bothPass": 446,
+        "firstMatches": 2,
+        "firstPasses": 15,
+        "neitherMatches": 11,
+        "onlyFirstReported": 1,
+        "onlySecondReported": 11,
+        "secondMatches": 17,
+        "secondPasses": 29
+      },
+      "second": {
+        "allAssertionsPassed": 87,
+        "failed": 17,
+        "pages": 219,
+        "passed": 484,
+        "pixelMatch": 115,
+        "pixelMismatch": 13,
+        "someAssertionsFailed": 4
+      }
+    },
+    "css/css-text": {
+      "first": {
+        "allAssertionsPassed": 287,
+        "blankPair": 3,
+        "failed": 1010,
+        "pages": 1609,
+        "pagesWith404": 20,
+        "passed": 3486,
+        "pixelMatch": 952,
+        "pixelMismatch": 302,
+        "someAssertionsFailed": 65
+      },
+      "paired": {
+        "bothMatch": 873,
+        "bothPass": 3437,
+        "firstMatches": 79,
+        "firstPasses": 49,
+        "neitherMatches": 165,
+        "neitherPasses": 586,
+        "secondMatches": 137,
+        "secondPasses": 424
+      },
+      "second": {
+        "allAssertionsPassed": 298,
+        "blankPair": 2,
+        "failed": 635,
+        "pages": 1609,
+        "pagesWith404": 20,
+        "passed": 3861,
+        "pixelMatch": 1010,
+        "pixelMismatch": 245,
+        "someAssertionsFailed": 54
+      }
+    },
+    "css/css-text-decor": {
+      "first": {
+        "allAssertionsPassed": 31,
+        "blankPair": 1,
+        "failed": 123,
+        "pages": 302,
+        "passed": 917,
+        "pixelMatch": 78,
+        "pixelMismatch": 176,
+        "someAssertionsFailed": 16
+      },
+      "paired": {
+        "bothMatch": 67,
+        "bothPass": 917,
+        "firstMatches": 11,
+        "neitherMatches": 71,
+        "neitherPasses": 17,
+        "secondMatches": 105,
+        "secondPasses": 106
+      },
+      "second": {
+        "allAssertionsPassed": 41,
+        "blankPair": 1,
+        "failed": 17,
+        "pages": 302,
+        "passed": 1023,
+        "pixelMatch": 172,
+        "pixelMismatch": 82,
+        "someAssertionsFailed": 6
+      }
+    },
+    "css/css-transforms": {
+      "first": {
+        "allAssertionsPassed": 74,
+        "blankPair": 2,
+        "failed": 356,
+        "pages": 574,
+        "passed": 3422,
+        "pixelMatch": 343,
+        "pixelMismatch": 129,
+        "pixelMismatchMaxDelta2": 7,
+        "someAssertionsFailed": 26
+      },
+      "paired": {
+        "bothMatch": 319,
+        "bothPass": 3418,
+        "firstMatches": 24,
+        "firstPasses": 1,
+        "neitherMatches": 23,
+        "neitherPasses": 12,
+        "onlyFirstReported": 3,
+        "secondMatches": 106,
+        "secondPasses": 344
+      },
+      "second": {
+        "allAssertionsPassed": 97,
+        "blankPair": 2,
+        "failed": 13,
+        "pages": 574,
+        "passed": 3762,
+        "pixelMatch": 425,
+        "pixelMismatch": 47,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 3
+      }
+    },
+    "css/css-transitions": {
+      "first": {
+        "allAssertionsPassed": 78,
+        "failed": 30,
+        "harnessError": 3,
+        "pages": 96,
+        "passed": 1189,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 14,
+        "timeout": 82
+      },
+      "paired": {
+        "bothMatch": 1,
+        "bothPass": 1143,
+        "firstPasses": 46,
+        "neitherPasses": 2,
+        "secondPasses": 110
+      },
+      "second": {
+        "allAssertionsPassed": 91,
+        "failed": 48,
+        "pages": 96,
+        "passed": 1253,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 4
+      }
+    },
+    "css/css-typed-om": {
+      "first": {
+        "allAssertionsPassed": 231,
+        "failed": 900,
+        "harnessError": 6,
+        "pages": 353,
+        "pagesWith404": 3,
+        "passed": 11444,
+        "someAssertionsFailed": 116
+      },
+      "paired": {
+        "bothPass": 11237,
+        "firstPasses": 207,
+        "neitherPasses": 421,
+        "secondPasses": 479
+      },
+      "second": {
+        "allAssertionsPassed": 274,
+        "failed": 628,
+        "harnessError": 6,
+        "pages": 353,
+        "pagesWith404": 3,
+        "passed": 11716,
+        "someAssertionsFailed": 73
+      }
+    },
+    "css/css-ui": {
+      "first": {
+        "allAssertionsPassed": 52,
+        "blankPair": 1,
+        "failed": 181,
+        "harnessError": 4,
+        "pages": 174,
+        "passed": 1747,
+        "pixelMatch": 47,
+        "pixelMismatch": 33,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 37
+      },
+      "paired": {
+        "bothMatch": 46,
+        "bothPass": 1736,
+        "firstMatches": 1,
+        "firstPasses": 11,
+        "neitherMatches": 10,
+        "neitherPasses": 38,
+        "secondMatches": 23,
+        "secondPasses": 143
+      },
+      "second": {
+        "allAssertionsPassed": 72,
+        "failed": 49,
+        "harnessError": 4,
+        "pages": 174,
+        "passed": 1879,
+        "pixelMatch": 70,
+        "pixelMismatch": 11,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 17
+      }
+    },
+    "css/css-values": {
+      "first": {
+        "allAssertionsPassed": 152,
+        "failed": 1421,
+        "pages": 395,
+        "pagesWith404": 1,
+        "passed": 6055,
+        "pixelMatch": 118,
+        "pixelMismatch": 37,
+        "someAssertionsFailed": 88
+      },
+      "paired": {
+        "bothMatch": 111,
+        "bothPass": 5904,
+        "firstMatches": 7,
+        "firstPasses": 108,
+        "neitherMatches": 1,
+        "neitherPasses": 190,
+        "onlyFirstReported": 46,
+        "onlySecondReported": 78,
+        "secondMatches": 36,
+        "secondPasses": 1228
+      },
+      "second": {
+        "allAssertionsPassed": 197,
+        "failed": 298,
+        "pages": 395,
+        "pagesWith404": 1,
+        "passed": 7210,
+        "pixelMatch": 147,
+        "pixelMismatch": 8,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 43
+      }
+    },
+    "css/css-variables": {
+      "first": {
+        "allAssertionsPassed": 51,
+        "failed": 68,
+        "pages": 241,
+        "pagesWith404": 3,
+        "passed": 503,
+        "pixelMatch": 180,
+        "someAssertionsFailed": 10
+      },
+      "paired": {
+        "bothMatch": 176,
+        "bothPass": 460,
+        "firstMatches": 4,
+        "firstPasses": 43,
+        "neitherPasses": 35,
+        "secondPasses": 33
+      },
+      "second": {
+        "allAssertionsPassed": 53,
+        "failed": 78,
+        "pages": 241,
+        "pagesWith404": 3,
+        "passed": 493,
+        "pixelMatch": 176,
+        "pixelMismatch": 4,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 8
+      }
+    },
+    "css/css-viewport": {
+      "first": {
+        "allAssertionsPassed": 23,
+        "blankPair": 4,
+        "failed": 78,
+        "pages": 131,
+        "passed": 492,
+        "pixelMatch": 65,
+        "pixelMismatch": 30,
+        "someAssertionsFailed": 9
+      },
+      "paired": {
+        "bothMatch": 64,
+        "bothPass": 482,
+        "firstMatches": 1,
+        "firstPasses": 4,
+        "neitherMatches": 6,
+        "neitherPasses": 1,
+        "onlyFirstReported": 57,
+        "onlySecondReported": 90,
+        "secondMatches": 24,
+        "secondPasses": 26
+      },
+      "second": {
+        "allAssertionsPassed": 30,
+        "failed": 5,
+        "pages": 131,
+        "passed": 598,
+        "pixelMatch": 92,
+        "pixelMismatch": 7,
+        "pixelMismatchMaxDelta2": 1,
+        "someAssertionsFailed": 2
+      }
+    },
+    "css/css-will-change": {
+      "first": {
+        "allAssertionsPassed": 5,
+        "pages": 46,
+        "passed": 173,
+        "pixelMatch": 39,
+        "pixelMismatch": 2
+      },
+      "paired": {
+        "bothMatch": 38,
+        "bothPass": 173,
+        "firstMatches": 1,
+        "secondMatches": 2
+      },
+      "second": {
+        "allAssertionsPassed": 5,
+        "pages": 46,
+        "passed": 173,
+        "pixelMatch": 40,
+        "pixelMismatch": 1
+      }
+    },
+    "css/css-writing-modes": {
+      "first": {
+        "allAssertionsPassed": 46,
+        "failed": 196,
+        "harnessError": 1,
+        "pages": 1090,
+        "pagesWith404": 3,
+        "passed": 201,
+        "pixelMatch": 628,
+        "pixelMismatch": 376,
+        "someAssertionsFailed": 39
+      },
+      "paired": {
+        "bothMatch": 578,
+        "bothPass": 200,
+        "firstMatches": 50,
+        "firstPasses": 1,
+        "neitherMatches": 118,
+        "neitherPasses": 22,
+        "secondMatches": 258,
+        "secondPasses": 174
+      },
+      "second": {
+        "allAssertionsPassed": 82,
+        "failed": 23,
+        "harnessError": 1,
+        "pages": 1090,
+        "pagesWith404": 3,
+        "passed": 374,
+        "pixelMatch": 836,
+        "pixelMismatch": 168,
+        "someAssertionsFailed": 3
+      }
+    },
+    "css/cssom": {
+      "first": {
+        "allAssertionsPassed": 189,
+        "failed": 132,
+        "pages": 226,
+        "pagesWith404": 7,
+        "passed": 1113,
+        "precondition": 8,
+        "someAssertionsFailed": 37
+      },
+      "paired": {
+        "bothPass": 1080,
+        "firstPasses": 33,
+        "neitherPasses": 25,
+        "secondPasses": 115
+      },
+      "second": {
+        "allAssertionsPassed": 205,
+        "failed": 58,
+        "pages": 226,
+        "pagesWith404": 8,
+        "passed": 1195,
+        "someAssertionsFailed": 21
+      }
+    },
+    "css/cssom-view": {
+      "first": {
+        "allAssertionsPassed": 131,
+        "failed": 192,
+        "pages": 166,
+        "passed": 630,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 34
+      },
+      "paired": {
+        "bothMatch": 1,
+        "bothPass": 615,
+        "firstPasses": 15,
+        "neitherPasses": 151,
+        "secondPasses": 41
+      },
+      "second": {
+        "allAssertionsPassed": 143,
+        "failed": 166,
+        "pages": 166,
+        "passed": 656,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 22
+      }
+    },
+    "css/fill-stroke": {
+      "first": {
+        "failed": 251,
+        "pages": 4,
+        "passed": 120,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothPass": 120,
+        "neitherPasses": 176,
+        "secondPasses": 75
+      },
+      "second": {
+        "allAssertionsPassed": 2,
+        "failed": 176,
+        "pages": 4,
+        "passed": 195,
+        "someAssertionsFailed": 2
+      }
+    },
+    "css/filter-effects": {
+      "first": {
+        "allAssertionsPassed": 16,
+        "blankPair": 19,
+        "failed": 321,
+        "pages": 281,
+        "passed": 2085,
+        "pixelMatch": 120,
+        "pixelMismatch": 111,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 15
+      },
+      "paired": {
+        "bothMatch": 117,
+        "bothPass": 2085,
+        "firstMatches": 3,
+        "neitherMatches": 22,
+        "neitherPasses": 55,
+        "secondMatches": 89,
+        "secondPasses": 266
+      },
+      "second": {
+        "allAssertionsPassed": 29,
+        "failed": 55,
+        "pages": 281,
+        "passed": 2351,
+        "pixelMatch": 223,
+        "pixelMismatch": 27,
+        "pixelMismatchMaxDelta2": 3,
+        "someAssertionsFailed": 2
+      }
+    },
+    "css/geometry": {
+      "first": {
+        "allAssertionsPassed": 26,
+        "failed": 1,
+        "pages": 27,
+        "passed": 800,
+        "someAssertionsFailed": 1
+      },
+      "paired": {
+        "bothPass": 800,
+        "secondPasses": 1
+      },
+      "second": {
+        "allAssertionsPassed": 27,
+        "pages": 27,
+        "passed": 801
+      }
+    },
+    "css/mediaqueries": {
+      "first": {
+        "allAssertionsPassed": 26,
+        "pages": 72,
+        "passed": 350,
+        "pixelMatch": 45,
+        "pixelMismatch": 1
+      },
+      "paired": {
+        "bothMatch": 44,
+        "bothPass": 306,
+        "firstMatches": 1,
+        "firstPasses": 44,
+        "secondMatches": 1
+      },
+      "second": {
+        "allAssertionsPassed": 18,
+        "failed": 44,
+        "pages": 72,
+        "passed": 306,
+        "pixelMatch": 45,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 8
+      }
+    },
+    "css/motion": {
+      "first": {
+        "allAssertionsPassed": 43,
+        "blankPair": 7,
+        "failed": 7,
+        "pages": 109,
+        "passed": 4882,
+        "pixelMatch": 49,
+        "pixelMismatch": 8,
+        "pixelMismatchMaxDelta2": 4,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothMatch": 43,
+        "bothPass": 4846,
+        "firstMatches": 6,
+        "firstPasses": 24,
+        "neitherMatches": 2,
+        "onlyFirstReported": 12,
+        "onlySecondReported": 12,
+        "secondMatches": 6,
+        "secondPasses": 7
+      },
+      "second": {
+        "allAssertionsPassed": 43,
+        "failed": 24,
+        "pages": 109,
+        "passed": 4865,
+        "pixelMatch": 50,
+        "pixelMismatch": 14,
+        "someAssertionsFailed": 2
+      }
+    },
+    "css/selectors": {
+      "first": {
+        "allAssertionsPassed": 177,
+        "blankPair": 2,
+        "failed": 406,
+        "pages": 318,
+        "passed": 3769,
+        "pixelMatch": 105,
+        "pixelMismatch": 7,
+        "someAssertionsFailed": 27
+      },
+      "paired": {
+        "bothMatch": 89,
+        "bothPass": 3687,
+        "firstMatches": 16,
+        "firstPasses": 82,
+        "neitherMatches": 2,
+        "neitherPasses": 254,
+        "secondMatches": 5,
+        "secondPasses": 152
+      },
+      "second": {
+        "allAssertionsPassed": 184,
+        "blankPair": 2,
+        "failed": 336,
+        "pages": 318,
+        "passed": 3839,
+        "pixelMatch": 94,
+        "pixelMismatch": 18,
+        "someAssertionsFailed": 20
+      }
+    },
+    "custom-elements": {
+      "first": {
+        "allAssertionsPassed": 82,
+        "failed": 289,
+        "harnessError": 3,
+        "interrupted": 1,
+        "pages": 126,
+        "passed": 1255,
+        "someAssertionsFailed": 40
+      },
+      "paired": {
+        "bothPass": 1232,
+        "firstPasses": 23,
+        "neitherPasses": 67,
+        "onlySecondReported": 1,
+        "secondPasses": 222
+      },
+      "second": {
+        "allAssertionsPassed": 106,
+        "failed": 90,
+        "harnessError": 1,
+        "pages": 126,
+        "passed": 1455,
+        "someAssertionsFailed": 19
+      }
+    },
+    "dom": {
+      "first": {
+        "allAssertionsPassed": 8,
+        "pages": 8,
+        "passed": 141
+      },
+      "paired": {
+        "bothPass": 137,
+        "firstPasses": 4
+      },
+      "second": {
+        "allAssertionsPassed": 7,
+        "failed": 4,
+        "pages": 8,
+        "passed": 137,
+        "someAssertionsFailed": 1
+      }
+    },
+    "dom/collections": {
+      "first": {
+        "allAssertionsPassed": 10,
+        "pages": 10,
+        "passed": 50
+      },
+      "paired": {
+        "bothPass": 49,
+        "firstPasses": 1
+      },
+      "second": {
+        "allAssertionsPassed": 9,
+        "failed": 1,
+        "pages": 10,
+        "passed": 49,
+        "someAssertionsFailed": 1
+      }
+    },
+    "dom/events": {
+      "first": {
+        "allAssertionsPassed": 65,
+        "failed": 38,
+        "harnessError": 1,
+        "pages": 75,
+        "passed": 531,
+        "someAssertionsFailed": 9,
+        "timeout": 3
+      },
+      "paired": {
+        "bothPass": 495,
+        "firstPasses": 16,
+        "neitherPasses": 10,
+        "onlyFirstReported": 20,
+        "onlySecondReported": 20,
+        "secondPasses": 31
+      },
+      "second": {
+        "allAssertionsPassed": 67,
+        "failed": 26,
+        "pages": 75,
+        "passed": 546,
+        "someAssertionsFailed": 8
+      }
+    },
+    "dom/lists": {
+      "first": {
+        "allAssertionsPassed": 4,
+        "pages": 4,
+        "passed": 14
+      },
+      "paired": {
+        "bothPass": 14
+      },
+      "second": {
+        "allAssertionsPassed": 4,
+        "pages": 4,
+        "passed": 14
+      }
+    },
+    "dom/nodes": {
+      "first": {
+        "allAssertionsPassed": 231,
+        "failed": 102,
+        "harnessError": 2,
+        "pages": 257,
+        "pagesWith404": 2,
+        "passed": 7560,
+        "someAssertionsFailed": 24,
+        "timeout": 2
+      },
+      "paired": {
+        "bothPass": 7254,
+        "firstPasses": 299,
+        "neitherPasses": 24,
+        "onlyFirstReported": 8,
+        "secondPasses": 79
+      },
+      "second": {
+        "allAssertionsPassed": 244,
+        "failed": 323,
+        "interrupted": 2,
+        "pages": 257,
+        "pagesWith404": 2,
+        "passed": 7333,
+        "someAssertionsFailed": 11
+      }
+    },
+    "dom/ranges": {
+      "first": {
+        "allAssertionsPassed": 14,
+        "failed": 1,
+        "pages": 15,
+        "passed": 174,
+        "someAssertionsFailed": 1
+      },
+      "paired": {
+        "bothPass": 174,
+        "secondPasses": 1
+      },
+      "second": {
+        "allAssertionsPassed": 15,
+        "pages": 15,
+        "passed": 175
+      }
+    },
+    "dom/traversal": {
+      "first": {
+        "allAssertionsPassed": 9,
+        "failed": 5,
+        "pages": 12,
+        "passed": 43,
+        "someAssertionsFailed": 3
+      },
+      "paired": {
+        "bothPass": 43,
+        "secondPasses": 5
+      },
+      "second": {
+        "allAssertionsPassed": 12,
+        "pages": 12,
+        "passed": 48
+      }
+    },
+    "encoding": {
+      "first": {
+        "allAssertionsPassed": 4,
+        "failed": 6,
+        "pages": 10,
+        "passed": 18,
+        "pixelMatch": 4,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothMatch": 4,
+        "bothPass": 17,
+        "firstPasses": 1,
+        "neitherPasses": 2,
+        "secondPasses": 4
+      },
+      "second": {
+        "allAssertionsPassed": 3,
+        "failed": 2,
+        "harnessError": 1,
+        "pages": 10,
+        "passed": 21,
+        "pixelMatch": 4,
+        "someAssertionsFailed": 2,
+        "timeout": 1
+      }
+    },
+    "html/canvas": {
+      "first": {
+        "allAssertionsPassed": 916,
+        "failed": 190,
+        "pages": 1021,
+        "pagesWith404": 681,
+        "passed": 991,
+        "someAssertionsFailed": 105
+      },
+      "paired": {
+        "bothPass": 971,
+        "firstPasses": 20,
+        "neitherPasses": 48,
+        "secondPasses": 142
+      },
+      "second": {
+        "allAssertionsPassed": 972,
+        "failed": 68,
+        "pages": 1021,
+        "pagesWith404": 970,
+        "passed": 1113,
+        "someAssertionsFailed": 49
+      }
+    },
+    "html/dom": {
+      "first": {
+        "allAssertionsPassed": 102,
+        "failed": 35,
+        "pages": 182,
+        "pagesWith404": 1,
+        "passed": 1005,
+        "pixelMatch": 58,
+        "pixelMismatch": 9,
+        "someAssertionsFailed": 13
+      },
+      "paired": {
+        "bothMatch": 54,
+        "bothPass": 990,
+        "firstMatches": 4,
+        "firstPasses": 15,
+        "neitherPasses": 9,
+        "secondMatches": 9,
+        "secondPasses": 26
+      },
+      "second": {
+        "allAssertionsPassed": 104,
+        "failed": 24,
+        "pages": 182,
+        "passed": 1016,
+        "pixelMatch": 63,
+        "pixelMismatch": 4,
+        "someAssertionsFailed": 11
+      }
+    },
+    "html/editing": {
+      "first": {
+        "allAssertionsPassed": 17,
+        "failed": 24,
+        "pages": 34,
+        "passed": 478,
+        "pixelMatch": 7,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 9
+      },
+      "paired": {
+        "bothMatch": 7,
+        "bothPass": 471,
+        "firstPasses": 7,
+        "neitherPasses": 6,
+        "secondMatches": 1,
+        "secondPasses": 18
+      },
+      "second": {
+        "allAssertionsPassed": 19,
+        "failed": 13,
+        "pages": 34,
+        "passed": 489,
+        "pixelMatch": 8,
+        "someAssertionsFailed": 7
+      }
+    },
+    "html/obsolete": {
+      "first": {
+        "allAssertionsPassed": 7,
+        "failed": 24,
+        "pages": 16,
+        "passed": 31,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 8
+      },
+      "paired": {
+        "bothPass": 30,
+        "firstPasses": 1,
+        "secondMatches": 1,
+        "secondPasses": 24
+      },
+      "second": {
+        "allAssertionsPassed": 14,
+        "failed": 1,
+        "pages": 16,
+        "passed": 54,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 1
+      }
+    },
+    "html/rendering": {
+      "first": {
+        "allAssertionsPassed": 67,
+        "blankPair": 5,
+        "failed": 368,
+        "pages": 319,
+        "pagesWith404": 5,
+        "passed": 908,
+        "pixelMatch": 148,
+        "pixelMismatch": 47,
+        "someAssertionsFailed": 52
+      },
+      "paired": {
+        "bothMatch": 142,
+        "bothPass": 719,
+        "firstMatches": 6,
+        "firstPasses": 189,
+        "neitherMatches": 8,
+        "neitherPasses": 135,
+        "onlySecondReported": 4,
+        "secondMatches": 38,
+        "secondPasses": 233
+      },
+      "second": {
+        "allAssertionsPassed": 94,
+        "blankPair": 2,
+        "failed": 324,
+        "pages": 319,
+        "pagesWith404": 5,
+        "passed": 956,
+        "pixelMatch": 184,
+        "pixelMismatch": 14,
+        "someAssertionsFailed": 25
+      }
+    },
+    "html/semantics": {
+      "first": {
+        "failed": 16,
+        "pages": 2,
+        "passed": 426,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothPass": 420,
+        "firstPasses": 6,
+        "secondPasses": 16
+      },
+      "second": {
+        "allAssertionsPassed": 1,
+        "failed": 6,
+        "pages": 2,
+        "passed": 436,
+        "someAssertionsFailed": 1
+      }
+    },
+    "html/semantics/disabled-elements": {
+      "first": {
+        "allAssertionsPassed": 1,
+        "pages": 1,
+        "passed": 10
+      },
+      "paired": {
+        "bothPass": 10
+      },
+      "second": {
+        "allAssertionsPassed": 1,
+        "pages": 1,
+        "passed": 10
+      }
+    },
+    "html/semantics/edits": {
+      "first": {
+        "allAssertionsPassed": 2,
+        "pages": 2,
+        "passed": 2
+      },
+      "paired": {
+        "bothPass": 2
+      },
+      "second": {
+        "allAssertionsPassed": 2,
+        "pages": 2,
+        "passed": 2
+      }
+    },
+    "html/semantics/embedded-content": {
+      "first": {
+        "allAssertionsPassed": 102,
+        "failed": 317,
+        "harnessError": 3,
+        "notRun": 6,
+        "pages": 154,
+        "pagesWith404": 33,
+        "passed": 496,
+        "pixelMatch": 6,
+        "pixelMismatch": 1,
+        "someAssertionsFailed": 42,
+        "timeout": 3
+      },
+      "paired": {
+        "bothMatch": 6,
+        "bothPass": 484,
+        "firstPasses": 12,
+        "neitherPasses": 67,
+        "secondMatches": 1,
+        "secondPasses": 259
+      },
+      "second": {
+        "allAssertionsPassed": 127,
+        "failed": 78,
+        "harnessError": 1,
+        "pages": 154,
+        "pagesWith404": 42,
+        "passed": 743,
+        "pixelMatch": 7,
+        "someAssertionsFailed": 19,
+        "timeout": 1
+      }
+    },
+    "html/semantics/forms": {
+      "first": {
+        "allAssertionsPassed": 198,
+        "failed": 121,
+        "pages": 280,
+        "passed": 2430,
+        "pixelMatch": 17,
+        "pixelMismatch": 22,
+        "someAssertionsFailed": 43
+      },
+      "paired": {
+        "bothMatch": 12,
+        "bothPass": 2418,
+        "firstMatches": 5,
+        "firstPasses": 12,
+        "neitherMatches": 6,
+        "neitherPasses": 44,
+        "secondMatches": 16,
+        "secondPasses": 77
+      },
+      "second": {
+        "allAssertionsPassed": 221,
+        "failed": 56,
+        "pages": 280,
+        "passed": 2495,
+        "pixelMatch": 28,
+        "pixelMismatch": 11,
+        "pixelMismatchMaxDelta2": 3,
+        "someAssertionsFailed": 20
+      }
+    },
+    "html/semantics/grouping-content": {
+      "first": {
+        "allAssertionsPassed": 13,
+        "pages": 38,
+        "passed": 22,
+        "pixelMatch": 24,
+        "pixelMismatch": 1
+      },
+      "paired": {
+        "bothMatch": 23,
+        "bothPass": 22,
+        "firstMatches": 1,
+        "secondMatches": 1
+      },
+      "second": {
+        "allAssertionsPassed": 13,
+        "pages": 38,
+        "passed": 22,
+        "pixelMatch": 24,
+        "pixelMismatch": 1
+      }
+    },
+    "html/semantics/interactive-elements": {
+      "first": {
+        "allAssertionsPassed": 11,
+        "failed": 4,
+        "pages": 13,
+        "passed": 29,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothPass": 29,
+        "secondPasses": 4
+      },
+      "second": {
+        "allAssertionsPassed": 13,
+        "pages": 13,
+        "passed": 33
+      }
+    },
+    "html/semantics/permission-element": {
+      "first": {
+        "blankPair": 17,
+        "failed": 7,
+        "pages": 23,
+        "pagesWith404": 1,
+        "passed": 5,
+        "precondition": 1,
+        "someAssertionsFailed": 6
+      },
+      "paired": {
+        "bothPass": 5,
+        "secondPasses": 8
+      },
+      "second": {
+        "allAssertionsPassed": 6,
+        "pages": 23,
+        "passed": 13,
+        "pixelMatch": 17
+      }
+    },
+    "html/semantics/popovers": {
+      "first": {
+        "allAssertionsPassed": 12,
+        "failed": 6,
+        "pages": 18,
+        "passed": 81,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 5
+      },
+      "paired": {
+        "bothMatch": 1,
+        "bothPass": 81,
+        "secondPasses": 6
+      },
+      "second": {
+        "allAssertionsPassed": 17,
+        "pages": 18,
+        "passed": 87,
+        "pixelMatch": 1
+      }
+    },
+    "html/semantics/scripting-1": {
+      "first": {
+        "allAssertionsPassed": 135,
+        "failed": 99,
+        "harnessError": 1,
+        "pages": 199,
+        "pagesWith404": 1,
+        "passed": 507,
+        "pixelMatch": 3,
+        "someAssertionsFailed": 60
+      },
+      "paired": {
+        "bothMatch": 3,
+        "bothPass": 497,
+        "firstPasses": 10,
+        "neitherPasses": 9,
+        "onlyFirstReported": 1,
+        "onlySecondReported": 1,
+        "secondPasses": 89
+      },
+      "second": {
+        "allAssertionsPassed": 184,
+        "failed": 17,
+        "harnessError": 2,
+        "notRun": 1,
+        "pages": 199,
+        "pagesWith404": 1,
+        "passed": 587,
+        "pixelMatch": 3,
+        "someAssertionsFailed": 10,
+        "timeout": 1
+      }
+    },
+    "html/semantics/selectors": {
+      "first": {
+        "allAssertionsPassed": 12,
+        "failed": 4,
+        "pages": 17,
+        "passed": 54,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 4
+      },
+      "paired": {
+        "bothMatch": 1,
+        "bothPass": 53,
+        "firstPasses": 1,
+        "neitherPasses": 1,
+        "secondPasses": 3
+      },
+      "second": {
+        "allAssertionsPassed": 15,
+        "failed": 2,
+        "pages": 17,
+        "passed": 56,
+        "pixelMatch": 1,
+        "someAssertionsFailed": 1
+      }
+    },
+    "html/semantics/tabular-data": {
+      "first": {
+        "allAssertionsPassed": 27,
+        "failed": 2,
+        "pages": 29,
+        "passed": 132,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothPass": 132,
+        "secondPasses": 2
+      },
+      "second": {
+        "allAssertionsPassed": 29,
+        "pages": 29,
+        "passed": 134
+      }
+    },
+    "html/semantics/text-level-semantics": {
+      "first": {
+        "allAssertionsPassed": 5,
+        "failed": 2,
+        "pages": 30,
+        "pagesWith404": 1,
+        "passed": 23,
+        "pixelMatch": 18,
+        "pixelMismatch": 5,
+        "someAssertionsFailed": 2
+      },
+      "paired": {
+        "bothMatch": 17,
+        "bothPass": 23,
+        "firstMatches": 1,
+        "secondMatches": 5,
+        "secondPasses": 2
+      },
+      "second": {
+        "allAssertionsPassed": 7,
+        "pages": 30,
+        "passed": 25,
+        "pixelMatch": 22,
+        "pixelMismatch": 1
+      }
+    },
+    "html/semantics/the-button-element": {
+      "first": {
+        "allAssertionsPassed": 1,
+        "pages": 1,
+        "passed": 11
+      },
+      "paired": {
+        "bothPass": 11
+      },
+      "second": {
+        "allAssertionsPassed": 1,
+        "pages": 1,
+        "passed": 11
+      }
+    },
+    "html/syntax": {
+      "first": {
+        "allAssertionsPassed": 71,
+        "failed": 47,
+        "harnessError": 1,
+        "pages": 99,
+        "passed": 2772,
+        "pixelMatch": 7,
+        "pixelMismatch": 4,
+        "someAssertionsFailed": 16,
+        "timeout": 1
+      },
+      "paired": {
+        "bothMatch": 7,
+        "bothPass": 2769,
+        "firstPasses": 3,
+        "neitherPasses": 8,
+        "secondMatches": 4,
+        "secondPasses": 40
+      },
+      "second": {
+        "allAssertionsPassed": 77,
+        "failed": 10,
+        "harnessError": 1,
+        "pages": 99,
+        "passed": 2809,
+        "pixelMatch": 11,
+        "someAssertionsFailed": 10,
+        "timeout": 1
+      }
+    },
+    "mathml": {
+      "first": {
+        "allAssertionsPassed": 82,
+        "failed": 499,
+        "pages": 265,
+        "passed": 2371,
+        "pixelMatch": 70,
+        "pixelMismatch": 35,
+        "someAssertionsFailed": 78
+      },
+      "paired": {
+        "bothMatch": 64,
+        "bothPass": 2348,
+        "firstMatches": 6,
+        "firstPasses": 23,
+        "neitherMatches": 10,
+        "neitherPasses": 32,
+        "secondMatches": 25,
+        "secondPasses": 467
+      },
+      "second": {
+        "allAssertionsPassed": 141,
+        "failed": 55,
+        "pages": 265,
+        "passed": 2815,
+        "pixelMatch": 89,
+        "pixelMismatch": 16,
+        "someAssertionsFailed": 19
+      }
+    },
+    "quirks": {
+      "first": {
+        "allAssertionsPassed": 7,
+        "failed": 3,
+        "pages": 35,
+        "passed": 86,
+        "pixelMatch": 24,
+        "pixelMismatch": 3,
+        "someAssertionsFailed": 1
+      },
+      "paired": {
+        "bothMatch": 23,
+        "bothPass": 86,
+        "firstMatches": 1,
+        "neitherMatches": 1,
+        "secondMatches": 2,
+        "secondPasses": 3
+      },
+      "second": {
+        "allAssertionsPassed": 8,
+        "pages": 35,
+        "passed": 89,
+        "pixelMatch": 25,
+        "pixelMismatch": 2
+      }
+    },
+    "shadow-dom": {
+      "first": {
+        "allAssertionsPassed": 112,
+        "failed": 36,
+        "pages": 129,
+        "pagesWith404": 1,
+        "passed": 1375,
+        "someAssertionsFailed": 17
+      },
+      "paired": {
+        "bothPass": 1365,
+        "firstPasses": 4,
+        "neitherPasses": 2,
+        "onlyFirstReported": 6,
+        "secondPasses": 34
+      },
+      "second": {
+        "allAssertionsPassed": 127,
+        "failed": 6,
+        "interrupted": 1,
+        "pages": 129,
+        "pagesWith404": 1,
+        "passed": 1399,
+        "someAssertionsFailed": 1
+      }
+    },
+    "svg": {
+      "first": {
+        "allAssertionsPassed": 122,
+        "blankPair": 15,
+        "failed": 1000,
+        "harnessError": 42,
+        "notRun": 58,
+        "pages": 738,
+        "passed": 2182,
+        "pixelMatch": 63,
+        "pixelMismatch": 145,
+        "someAssertionsFailed": 351,
+        "timeout": 25
+      },
+      "paired": {
+        "bothMatch": 54,
+        "bothPass": 2022,
+        "firstMatches": 8,
+        "firstPasses": 160,
+        "neitherMatches": 77,
+        "neitherPasses": 315,
+        "onlySecondReported": 133,
+        "secondMatches": 67,
+        "secondPasses": 768
+      },
+      "second": {
+        "allAssertionsPassed": 425,
+        "blankPair": 4,
+        "failed": 477,
+        "harnessError": 4,
+        "pages": 738,
+        "pagesWith404": 2,
+        "passed": 2920,
+        "pixelMatch": 129,
+        "pixelMismatch": 90,
+        "pixelMismatchMaxDelta2": 2,
+        "someAssertionsFailed": 86,
+        "timeout": 1
+      }
+    },
+    "web-animations": {
+      "first": {
+        "allAssertionsPassed": 44,
+        "failed": 209,
+        "harnessError": 1,
+        "pages": 111,
+        "passed": 2758,
+        "pixelMismatch": 2,
+        "someAssertionsFailed": 64,
+        "timeout": 1
+      },
+      "paired": {
+        "bothPass": 2707,
+        "firstPasses": 45,
+        "neitherMatches": 2,
+        "neitherPasses": 32,
+        "onlyFirstReported": 6,
+        "onlySecondReported": 529,
+        "secondPasses": 178
+      },
+      "second": {
+        "allAssertionsPassed": 85,
+        "failed": 77,
+        "pages": 111,
+        "passed": 3414,
+        "pixelMismatch": 2,
+        "someAssertionsFailed": 24
+      }
+    },
+    "webstorage": {
+      "first": {
+        "allAssertionsPassed": 12,
+        "pages": 12,
+        "passed": 12
+      },
+      "paired": {
+        "bothPass": 12
+      },
+      "second": {
+        "allAssertionsPassed": 12,
+        "pages": 12,
+        "passed": 12
+      }
+    }
+  },
+  "capture": "marked-pair-80ms-v4",
+  "first": {
+    "batchSize": 128,
+    "binarySha256": "e10f919550623ffaffe34b98945904aad586a1e5ec3252ae917c44ccbc4edb69",
+    "engine": "rub",
+    "pagesWithHarnessOrDriverErrors": [
+      "/css/css-anchor-position/anchor-scroll-js-expose.html",
+      "/css/css-animations/animation-in-offscreen-iframe.html",
+      "/css/css-animations/animationevent-marker-pseudoelement.html",
+      "/css/css-animations/cancel-events-on-remove.html",
+      "/css/css-animations/display-none-animation-finished.html",
+      "/css/css-contain/content-visibility/animation-display-lock.html",
+      "/css/css-highlight-api/HighlightRegistry-iteration-with-modifications.html",
+      "/css/css-highlight-api/highlight-pseudo-from-font-computed.html",
+      "/css/css-highlight-api/HighlightRegistry-iteration.html",
+      "/css/css-images/object-fit-svg-scroll-into-view.html",
+      "/css/css-pseudo/selection-underline-position.html",
+      "/css/css-pseudo/pseudo-replaced-elements.html",
+      "/css/css-sizing/svg-intrinsic-size-zero-img-and-object.html",
+      "/css/css-transitions/pseudo-elements-001.html",
+      "/css/css-transitions/properties-value-002.html",
+      "/css/css-transitions/properties-value-inherit-003.html",
+      "/css/css-ui/resize-018.html",
+      "/css/css-ui/resize-017.html",
+      "/css/css-ui/resize-015.html",
+      "/css/css-ui/resize-016.html",
+      "/css/css-writing-modes/tools/generators/template.html",
+      "/custom-elements/registries/scoped-registry-initialize-upgrades.html",
+      "/custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-keep-null.html",
+      "/dom/events/EventListener-invoke-legacy.html",
+      "/dom/nodes/moveBefore/css-transition-trigger.html",
+      "/dom/nodes/moveBefore/relevant-mutations.html",
+      "/html/semantics/embedded-content/the-img-element/sizes/sizes-auto-unrendered.html",
+      "/html/semantics/embedded-content/the-img-element/image-loading-lazy-relevant-mutations.html",
+      "/html/syntax/serializing-html-fragments/escaping.html",
+      "/svg/coordinate-systems/outer-svg-intrinsic-size-002.html",
+      "/svg/types/scripted/SVGLength-ic.html",
+      "/svg/types/scripted/SVGAnimatedEnumeration-initial-values.html",
+      "/svg/interact/scripted/async-04.html",
+      "/svg/linking/scripted/a.rel-noreferrer-policy.html",
+      "/svg/types/scripted/SVGLength-ex.html",
+      "/svg/types/scripted/SVGAngle-unit-type-out-of-range.html",
+      "/svg/types/scripted/SVGLength-ch.html",
+      "/svg/coordinate-systems/outer-svg-resize-001o.html",
+      "/svg/types/scripted/SVGLength-lh.html",
+      "/svg/types/scripted/SVGLength-cap.html",
+      "/css/css-typed-om/stylevalue-subclasses/cssColorValue.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/background-position.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/object-position.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/offset-anchor.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/offset-position.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/perspective-origin.html",
+      "/css/css-anchor-position/transform-015.html",
+      "/css/css-exclusions/wrap-flow-001.html",
+      "/css/css-exclusions/wrap-flow-002.html",
+      "/css/css-exclusions/wrap-flow-003.html",
+      "/css/css-exclusions/wrap-flow-004.html",
+      "/css/css-exclusions/wrap-flow-005.html",
+      "/css/css-exclusions/wrap-flow-006.html",
+      "/css/css-exclusions/wrap-through-001.html",
+      "/css/css-font-loading/font-face-reject.html",
+      "/css/css-font-loading/fontfacesetloadevent-constructor.html",
+      "/css/css-link-params/link-parameters-substitution.html",
+      "/css/css-scroll-anchoring/shadow-dom-subscroller.html",
+      "/css/css-scroll-snap/scroll-margin-visibility-check.html",
+      "/css/css-scroll-snap/scroll-snap-type-pair-005.html",
+      "/css/css-syntax/non-ascii-codepoints.html",
+      "/custom-elements/append-children-to-new-parent-cycle.html",
+      "/custom-elements/form-associated/upgrade-pseudo-class-invalidation.html",
+      "/html/semantics/embedded-content/the-embed-element/embed-change-src-2.html",
+      "/html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/in-order.html",
+      "/svg/animations/additive-color-precision-animation.html",
+      "/svg/animations/animate-currentcolor-in-visited-link.html",
+      "/svg/animations/animate-path-arc-zero-radius.html",
+      "/svg/animations/animateMotion-path-accumulate-sum.html",
+      "/svg/animations/animateMotion-path-moveto-only.html",
+      "/svg/animations/animateMotion-path-zero-length-subpaths.html",
+      "/svg/animations/animateMotion-rotate-angle-dynamic.html",
+      "/svg/animations/animateMotion-rotate-angle.html",
+      "/svg/animations/begin-attribute-mutation.html",
+      "/svg/animations/begin-end-accesskey-not-event-name.html",
+      "/svg/animations/beginelement-instance-time-1.html",
+      "/svg/animations/beginevents-1.html",
+      "/svg/animations/correct-events-for-short-animations-with-syncbases.html",
+      "/svg/animations/cyclic-syncbase-2.html",
+      "/svg/animations/cyclic-syncbase-events.html",
+      "/svg/animations/event-listeners.html",
+      "/svg/animations/eventbase-non-svg-element.html",
+      "/svg/animations/interval-restart-events.html",
+      "/svg/animations/invalid-attribute-type-does-not-block-begin-event.html",
+      "/svg/animations/pause-and-seek-before-begin.html",
+      "/svg/animations/repeatcount-attribute-mutation.html",
+      "/svg/animations/repeatn-remove-add-animation.html",
+      "/svg/animations/scripted/animatetransform-type-missing-value-default.html",
+      "/svg/animations/scripted/eventbase-after-removal.html",
+      "/svg/animations/scripted/syncbase-after-removal.html",
+      "/svg/animations/slider-switch.html",
+      "/svg/animations/smil-clock-value-parsing.html",
+      "/svg/animations/syncbase-offset-overflow.html",
+      "/svg/coordinate-systems/outer-svg-resize-001e.html",
+      "/svg/linking/scripted/href-mpath-element.html",
+      "/svg/types/scripted/SVGLength-rlh.html",
+      "/web-animations/timing-model/animations/start-time-compat.html",
+      "/css/css-flexbox/css-flexbox-height-animation-stretch.html"
+    ],
+    "summary": {
+      "driver_blank": 157,
+      "driver_error": 1,
+      "driver_interrupted": 1,
+      "fail": 20801,
+      "harness_errors": 96,
+      "harness_pages": 10018,
+      "missing_assets": 789,
+      "not_run": 83,
+      "pass": 159880,
+      "precondition": 12,
+      "timeout": 129,
+      "visual_fail": 6141,
+      "visual_pass": 13691
+    },
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+  },
+  "largestGaps": [
+    {
+      "paired": {
+        "secondPasses": 196
+      },
+      "path": "/css/css-size-adjust/animations/text-size-adjust-interpolation.html"
+    },
+    {
+      "paired": {
+        "secondPasses": 192
+      },
+      "path": "/css/css-break/animation/widows-interpolation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 336,
+        "firstPasses": 3,
+        "neitherPasses": 6,
+        "onlySecondReported": 150
+      },
+      "path": "/web-animations/animation-model/animation-types/interpolation-per-property-002.html"
+    },
+    {
+      "paired": {
+        "bothPass": 68,
+        "firstPasses": 8,
+        "neitherPasses": 40,
+        "secondPasses": 142
+      },
+      "path": "/html/semantics/embedded-content/the-img-element/naturalWidth-naturalHeight-width-height.html"
+    },
+    {
+      "paired": {
+        "bothPass": 176,
+        "secondPasses": 142
+      },
+      "path": "/css/css-values/calc-size/animation/interpolate-size-height-interpolation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 343,
+        "onlyFirstReported": 6,
+        "onlySecondReported": 139
+      },
+      "path": "/css/css-cascade/all-prop-initial-xml.html"
+    },
+    {
+      "paired": {
+        "bothPass": 120,
+        "secondPasses": 132
+      },
+      "path": "/css/css-text/animations/text-indent-interpolation.html"
+    },
+    {
+      "paired": {
+        "neitherPasses": 42,
+        "secondPasses": 126
+      },
+      "path": "/css/css-text/animations/hyphen-no-interpolation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 275,
+        "firstPasses": 1,
+        "neitherPasses": 2,
+        "onlySecondReported": 120,
+        "secondPasses": 1
+      },
+      "path": "/web-animations/animation-model/animation-types/addition-per-property-002.html"
+    },
+    {
+      "paired": {
+        "bothPass": 276,
+        "firstPasses": 4,
+        "neitherPasses": 2,
+        "onlySecondReported": 120,
+        "secondPasses": 1
+      },
+      "path": "/web-animations/animation-model/animation-types/accumulation-per-property-002.html"
+    },
+    {
+      "paired": {
+        "bothPass": 108,
+        "secondPasses": 120
+      },
+      "path": "/css/css-values/calc-size/animation/interpolate-size-min-width-interpolation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 108,
+        "secondPasses": 120
+      },
+      "path": "/css/css-values/calc-size/animation/interpolate-size-min-height-interpolation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 24,
+        "secondPasses": 120
+      },
+      "path": "/css/css-values/calc-size/animation/interpolate-size-logical-properties-interpolation.html"
+    },
+    {
+      "paired": {
+        "secondPasses": 120
+      },
+      "path": "/css/css-break/animation/orphans-interpolation.html"
+    },
+    {
+      "paired": {
+        "secondPasses": 114
+      },
+      "path": "/css/css-fonts/animations/font-palette-interpolation.html"
+    },
+    {
+      "paired": {
+        "neitherPasses": 27,
+        "secondPasses": 112
+      },
+      "path": "/css/css-pseudo/first-line-allowed-properties.html"
+    },
+    {
+      "paired": {
+        "bothPass": 23,
+        "neitherPasses": 1,
+        "secondPasses": 109
+      },
+      "path": "/css/css-animations/parsing/animation-range-shorthand.html"
+    },
+    {
+      "paired": {
+        "bothPass": 162,
+        "secondPasses": 108
+      },
+      "path": "/css/css-values/calc-size/animation/interpolate-size-width-interpolation.html"
+    },
+    {
+      "paired": {
+        "secondPasses": 100
+      },
+      "path": "/css/css-borders/border-shape/border-shape-animation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 72,
+        "secondPasses": 96
+      },
+      "path": "/css/css-transforms/animation/transform-origin-interpolation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 684,
+        "secondPasses": 96
+      },
+      "path": "/css/css-shapes/animation/shape-outside-interpolation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 492,
+        "onlyFirstReported": 96,
+        "onlySecondReported": 96
+      },
+      "path": "/css/css-fonts/animations/system-fonts.html"
+    },
+    {
+      "paired": {
+        "bothPass": 1,
+        "onlyFirstReported": 28,
+        "onlySecondReported": 28,
+        "secondPasses": 61
+      },
+      "path": "/css/css-animations/text-decoration-inset-auto.html"
+    },
+    {
+      "paired": {
+        "secondPasses": 88
+      },
+      "path": "/css/css-position/overlay/animation/overlay-interpolation.html"
+    },
+    {
+      "paired": {
+        "bothPass": 220,
+        "secondPasses": 84
+      },
+      "path": "/css/filter-effects/animation/filter-interpolation-003.html"
+    }
+  ],
+  "second": {
+    "batchSize": 128,
+    "binarySha256": "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467",
+    "engine": "chromium",
+    "pagesWithHarnessOrDriverErrors": [
+      "/css/css-animations/display-none-animation-finished.html",
+      "/css/css-images/object-fit-svg-scroll-into-view.html",
+      "/css/css-ui/resize-018.html",
+      "/css/css-ui/resize-017.html",
+      "/css/css-ui/resize-015.html",
+      "/css/css-ui/resize-016.html",
+      "/css/css-writing-modes/tools/generators/template.html",
+      "/custom-elements/registries/scoped-registry-append.html",
+      "/dom/nodes/moveBefore/dialog-moveBefore-shadow-root.html",
+      "/encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-form-errors-stateful.html",
+      "/html/syntax/serializing-html-fragments/escaping.html",
+      "/shadow-dom/retarget-cross-document-shadow-root.html",
+      "/svg/coordinate-systems/outer-svg-intrinsic-size-002.html",
+      "/svg/coordinate-systems/outer-svg-resize-001o.html",
+      "/css/css-grid/subgrid/nested-grid-subgrid-resize.html",
+      "/css/css-grid/subgrid/line-names-parent-auto-repeat-002.html",
+      "/css/css-typed-om/stylevalue-subclasses/cssColorValue.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/background-position.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/object-position.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/offset-anchor.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/offset-position.html",
+      "/css/css-typed-om/the-stylepropertymap/properties/perspective-origin.html",
+      "/css/css-color-adjust/rendering/dark-color-scheme/prefers-color-scheme-meta-dynamic.html",
+      "/css/css-exclusions/wrap-flow-001.html",
+      "/css/css-exclusions/wrap-flow-002.html",
+      "/css/css-exclusions/wrap-flow-003.html",
+      "/css/css-exclusions/wrap-flow-004.html",
+      "/css/css-exclusions/wrap-flow-005.html",
+      "/css/css-exclusions/wrap-flow-006.html",
+      "/css/css-exclusions/wrap-through-001.html",
+      "/css/css-link-params/link-parameters-substitution.html",
+      "/css/css-scroll-snap/snap-after-style-change-respects-scroll-behavior.html",
+      "/css/css-syntax/non-ascii-codepoints.html",
+      "/dom/nodes/moveBefore/moveBefore-display-contents-detach.html",
+      "/html/semantics/embedded-content/the-embed-element/embed-change-src-2.html",
+      "/html/semantics/scripting-1/the-script-element/fetch-src/empty-set-while-connected.html",
+      "/html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/in-order.html",
+      "/svg/animations/seek-repeat-event-condition.html",
+      "/svg/coordinate-systems/outer-svg-resize-001e.html",
+      "/css/css-flexbox/css-flexbox-height-animation-stretch.html"
+    ],
+    "summary": {
+      "driver_blank": 62,
+      "driver_error": 1,
+      "driver_interrupted": 5,
+      "fail": 10568,
+      "harness_errors": 34,
+      "harness_pages": 10015,
+      "missing_assets": 1093,
+      "not_run": 1,
+      "pass": 171295,
+      "timeout": 8,
+      "visual_fail": 3366,
+      "visual_pass": 16560
+    },
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+  },
+  "suiteSha256": "4cd9b8d7cefe39c3f9a26d9ee502850edf83bcc2c00cfa88d9a9973d298a67d2",
+  "suites": [
+    {
+      "newPages": 6596,
+      "planned": 6596,
+      "suiteSha256": "0dbe0d06a7f96fee6f83caca135020509a184c653080aee360538266b40e2772"
+    },
+    {
+      "newPages": 353,
+      "planned": 355,
+      "suiteSha256": "c21d88914c7322cc2562736169fe29148fe18855343c7d6f08427285d6018632"
+    },
+    {
+      "newPages": 4891,
+      "planned": 4891,
+      "suiteSha256": "6900639d847cd1af79caa564ca5d00fd3c6a573682093eb42a35a3a4965f9fd2"
+    },
+    {
+      "newPages": 9150,
+      "planned": 9150,
+      "suiteSha256": "294df26d0c272393d2b86e52f77533ed351cc98c31c92a0800bc2092fd6029f3"
+    },
+    {
+      "newPages": 9019,
+      "planned": 9019,
+      "suiteSha256": "4b20590192e5f9ff15dc57671212bf86c498893c6bc02fca683d9394008d9292"
+    }
+  ],
+  "total": {
+    "first": {
+      "allAssertionsPassed": 7107,
+      "blankPair": 157,
+      "driverError": 1,
+      "failed": 20801,
+      "harnessError": 96,
+      "interrupted": 1,
+      "notRun": 83,
+      "pages": 30009,
+      "pagesWith404": 789,
+      "passed": 159880,
+      "pixelMatch": 13691,
+      "pixelMismatch": 6141,
+      "pixelMismatchMaxDelta2": 25,
+      "precondition": 12,
+      "someAssertionsFailed": 2815,
+      "timeout": 129
+    },
+    "paired": {
+      "bothMatch": 12946,
+      "bothPass": 157000,
+      "firstMatches": 743,
+      "firstPasses": 2640,
+      "neitherMatches": 2607,
+      "neitherPasses": 7912,
+      "onlyFirstReported": 340,
+      "onlySecondReported": 1307,
+      "secondMatches": 3529,
+      "secondPasses": 13013
+    },
+    "second": {
+      "allAssertionsPassed": 8859,
+      "blankPair": 62,
+      "driverError": 1,
+      "failed": 10568,
+      "harnessError": 34,
+      "interrupted": 5,
+      "notRun": 1,
+      "pages": 30009,
+      "pagesWith404": 1093,
+      "passed": 171295,
+      "pixelMatch": 16560,
+      "pixelMismatch": 3366,
+      "pixelMismatchMaxDelta2": 63,
+      "someAssertionsFailed": 1122,
+      "timeout": 8
+    }
+  },
+  "withoutRequestOrRunErrors": {
+    "first": {
+      "allAssertionsPassed": 6130,
+      "failed": 20297,
+      "pages": 28633,
+      "passed": 157891,
+      "pixelMatch": 13665,
+      "pixelMismatch": 6124,
+      "pixelMismatchMaxDelta2": 25,
+      "precondition": 12,
+      "someAssertionsFailed": 2714
+    },
+    "paired": {
+      "bothMatch": 12923,
+      "bothPass": 155104,
+      "firstMatches": 742,
+      "firstPasses": 2586,
+      "neitherMatches": 2601,
+      "neitherPasses": 7776,
+      "onlyFirstReported": 290,
+      "onlySecondReported": 1154,
+      "secondMatches": 3523,
+      "secondPasses": 12444
+    },
+    "second": {
+      "allAssertionsPassed": 7790,
+      "failed": 10370,
+      "pages": 28633,
+      "passed": 168694,
+      "pixelMatch": 16446,
+      "pixelMismatch": 3343,
+      "pixelMismatchMaxDelta2": 63,
+      "someAssertionsFailed": 1054
+    }
+  },
+  "wpt": "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d"
+}

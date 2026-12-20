@@ -6,6 +6,8 @@ Beta uses customized versions of Servo, Stylo, Taffy, and WebRender on Windows a
 
 The [Windows](https://github.com/cailet0422/RUB/actions/runs/50580597501) and [Linux](https://github.com/cailet0422/RUB/actions/runs/50580597485) binaries each passed 2,441 checks in 14 RUB regression suites. A separate Linux run reproduced every count. The [results](benchmarks/rendering-0.5.0-beta.1.json) list the SHA-256 digests and individual suites. See the [WPT comparisons](https://github.com/cailet0422/RUB/blob/rust-webview/docs/benchmarks/standards/README.md) for a broader sample and known failures.
 
+Across 30,009 selected WPT pages, the released Windows build passed 88.38% of the script assertions shared with Chrome 159 (94.13%) and matched 62.40% of the paired reference images (Chrome 75.30%). On Linux, the corresponding figures were 88.41% and 69.05% for RUB, and 94.16% and 83.10% for Chrome. The [breakdown](benchmarks/standards/README.md#v050-beta1-release-comparison) includes missing results and a separate comparison without execution errors or missing resources.
+
 In a fresh Linux profile we also inspected the first screen of the Rust homepage, the Korean Wikipedia article on HTML, MDN’s Korean CSS Grid guide, W3C’s CSS 2.1 specification, NAVER, GitHub Releases and example.com. All displayed content. NAVER showed a browser update prompt over part of the page. Sign-in, checkout and other interactions were outside this check.
 
 ## Coverage by area
