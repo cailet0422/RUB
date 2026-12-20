@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Same text with nonnested colored regions</title>
+<style>
+div { font:20px/24px monospace; width:320px; font-kerning:none }
+span { color:green }
+</style>
+<div><span>one אבג 2</span> three <span><bdi>אב</bdi></span> four</div>
+<div dir="rtl"><span>אב 1 two</span> <span>3</span> ארבע <span>five</span><span> 6 ז</span></div>
+<div><span>אב one</span> G <span>ABC</span><br><span>سطر عربي <bdi>ABC</bdi></span> 2</div>

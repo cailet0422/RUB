@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Reflowing inline annotations and adjacent styled spans</title>
+<style>
+main { font:14px/18px sans-serif }
+span { padding:0 2px; color:navy }
+</style>
+<main></main><main></main>
+<script>
+"use strict";
+const [annotations, groups] = document.querySelectorAll("main");
+// A long stream of alternating inline and parent text, as in highlighted code.
+for (let i = 0; i < 448; i++) {
+    const span = annotations.appendChild(document.createElement("span"));
+    span.textContent = "var";
+    annotations.append(" n" + i + " = 0; ");
+}
+// The same number of adjacent spans split across shorter containers.
+for (let i = 0; i < 28; i++) {
+    const group = groups.appendChild(document.createElement("div"));
+    for (let j = 0; j < 16; j++) {
+        const span = group.appendChild(document.createElement("span"));
+        span.textContent = "item " + j + " ";
+    }
+}
+function layout(box, width) {
+    box.style.width = width + "px";
+    return box.offsetHeight;
+}
+const rows = [], timings = {};
+for (const [box, name] of [[annotations, "annotations"], [groups, "groups"]]) {
+    const widths = [274, 475], heights = widths.map(w => layout(box, w));
+    rows.push([name + " wraps", heights[0] > heights[1] && heights[1] > 0 ? 0 : 1, heights.join(",")]);
+    timings[name] = [];
+    for (let i = 0; i < 6; i++) {
+        const start = performance.now();
+        const height = layout(box, widths[i % 2]);
+        timings[name].push(performance.now() - start);
+        rows.push([name + " resize " + i, height === heights[i % 2] ? 0 : 1, String(height)]);
+    }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows,timings}}, location.origin);
+</script>

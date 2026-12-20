@@ -19,7 +19,7 @@ use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::DisplayOutside;
 use unicode_bidi::{BidiInfo, Level};
 
-use super::inline_box::{InlineBoxContainerState, InlineBoxIdentifier, InlineBoxTreePathToken};
+use super::inline_box::{InlineBoxContainerState, InlineBoxIdentifier};
 use super::{InlineFormattingContextLayout, LineBlockSizes, line_height};
 use crate::cell::ArcRefCell;
 use crate::containing_block::ContainingBlock;
@@ -200,6 +200,9 @@ impl LineItemLayout<'_, '_> {
 
     /// Start and end inline boxes in tree order, so that it reflects the given inline box.
     fn prepare_layout_for_inline_box(&mut self, new_inline_box: Option<InlineBoxIdentifier>) {
+        if new_inline_box == self.current_state.identifier {
+            return;
+        }
         // Optimize the case where we are moving to the root of the inline box stack.
         let Some(new_inline_box) = new_inline_box else {
             while !self.state_stack.is_empty() {
@@ -208,18 +211,16 @@ impl LineItemLayout<'_, '_> {
             return;
         };
 
-        // Otherwise, follow the path given to us by our collection of inline boxes, so we know which
-        // inline boxes to start and end.
-        let path = self
+        let (close, open) = self
             .layout
             .ifc
             .inline_boxes
             .get_path(self.current_state.identifier, new_inline_box);
-        for token in path {
-            match token {
-                InlineBoxTreePathToken::Start(ref identifier) => self.start_inline_box(identifier),
-                InlineBoxTreePathToken::End(_) => self.end_inline_box(),
-            }
+        for _ in 0..close {
+            self.end_inline_box();
+        }
+        for identifier in open.iter().rev() {
+            self.start_inline_box(identifier);
         }
     }
 
@@ -347,7 +348,8 @@ impl LineItemLayout<'_, '_> {
     fn start_inline_box(&mut self, identifier: &InlineBoxIdentifier) {
         let inline_box_state =
             &*self.layout.inline_box_states[identifier.index_in_inline_boxes as usize];
-        let inline_box = self.layout.ifc.inline_boxes.get(identifier);
+        let ifc = self.layout.ifc;
+        let inline_box = ifc.inline_boxes.get(identifier);
         let inline_box = &*(inline_box.borrow());
 
         let space_above_baseline = inline_box_state.calculate_space_above_baseline();
@@ -414,7 +416,8 @@ impl LineItemLayout<'_, '_> {
         let identifier = inner_state.identifier.expect("Ended unknown inline box");
         let inline_box_state =
             &*self.layout.inline_box_states[identifier.index_in_inline_boxes as usize];
-        let inline_box = self.layout.ifc.inline_boxes.get(&identifier);
+        let ifc = self.layout.ifc;
+        let inline_box = ifc.inline_boxes.get(&identifier);
         let inline_box = &*(inline_box.borrow());
 
         let containing_block = self.layout.containing_block();

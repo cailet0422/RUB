@@ -6,3 +6,5 @@ bidi-plaintext.html
 bidi-plaintext-visual.html bidi-plaintext-visual-ref.html
 bidi-trimming.html
 bidi-trimming-visual.html bidi-trimming-visual-ref.html
+bidi-paths.html
+bidi-paths-visual.html bidi-paths-visual-ref.html

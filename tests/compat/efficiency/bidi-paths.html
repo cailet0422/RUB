@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Moving between deep, adjacent and distant inline ancestors</title>
+<style>
+div { width:600px; font:0/0 monospace; white-space:pre }
+span { padding:0 1px }
+i { display:inline-block; width:8px; height:12px }
+</style>
+<div></div>
+<script>
+"use strict";
+const line = document.querySelector("div"), rows = [];
+function group(depth) {
+    const first = document.createElement("span");
+    let inner = first;
+    for (let i = 1; i < depth; i++) {
+        inner = inner.appendChild(document.createElement("span"));
+    }
+    inner.appendChild(document.createElement("i"));
+    return first;
+}
+function verify(name) {
+    const rect = line.getBoundingClientRect();
+    const rtl = line.dir === "rtl";
+    let offset = 0;
+    for (const [i, child] of Array.from(line.children).entries()) {
+        const marker = child.querySelector("i");
+        const depth = child.querySelectorAll("span").length + 1;
+        const width = depth * 2 + (marker ? 8 : 0);
+        const x = rtl ? rect.right - offset - width : rect.left + offset;
+        const box = child.getBoundingClientRect();
+        const ok = box.left === x && box.width === width &&
+            (!marker || marker.getBoundingClientRect().left === x + depth);
+        rows.push([name + " " + i, ok ? 0 : 1, ok ? "" : [x, width, box.left, box.width].join(",")]);
+        offset += width;
+    }
+}
+for (const dir of ["ltr", "rtl"]) {
+    line.dir = dir;
+    const children = [1, 2, 0, 4, 5, 6, 16, 0, 64, 1, 4, 5].map(depth =>
+        depth ? group(depth) : document.createElement("span"));
+    line.replaceChildren(...children);
+    verify(dir + " forward");
+    line.replaceChildren(...children.reverse());
+    verify(dir + " reverse");
+    children[3].replaceChildren(...group(6).children);
+    verify(dir + " replace subtree");
+}
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>

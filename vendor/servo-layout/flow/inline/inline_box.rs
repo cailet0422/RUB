@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
-use std::vec::IntoIter;
 
 use app_units::Au;
 use fonts::FontRef;
@@ -11,6 +10,7 @@ use layout_api::LayoutNode;
 use malloc_size_of_derive::MallocSizeOf;
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
+use smallvec::SmallVec;
 use style::Zero;
 use style::computed_values::alignment_baseline::T as AlignmentBaseline;
 use style::computed_values::baseline_source::T as BaselineSource;
@@ -83,135 +83,74 @@ impl InlineBox {
     }
 }
 
+#[derive(Debug, MallocSizeOf)]
+struct InlineBoxEntry {
+    inline_box: ArcRefCell<InlineBox>,
+    parent: Option<InlineBoxIdentifier>,
+}
+
 #[derive(Debug, Default, MallocSizeOf)]
 pub(crate) struct InlineBoxes {
-    /// A collection of all inline boxes in a particular [`super::InlineFormattingContext`].
-    inline_boxes: Vec<ArcRefCell<InlineBox>>,
-
-    /// A list of tokens that represent the actual tree of inline boxes, while allowing
-    /// easy traversal forward and backwards through the tree. This structure is also
-    /// stored in the [`super::InlineFormattingContext::inline_items`], but this version is
-    /// faster to iterate.
-    inline_box_tree: Vec<InlineBoxTreePathToken>,
+    entries: Vec<InlineBoxEntry>,
 }
 
 impl InlineBoxes {
     pub(super) fn len(&self) -> usize {
-        self.inline_boxes.len()
+        self.entries.len()
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &ArcRefCell<InlineBox>> {
-        self.inline_boxes.iter()
+        self.entries.iter().map(|entry| &entry.inline_box)
     }
 
-    pub(super) fn get(&self, identifier: &InlineBoxIdentifier) -> ArcRefCell<InlineBox> {
-        self.inline_boxes[identifier.index_in_inline_boxes as usize].clone()
-    }
-
-    pub(super) fn end_inline_box(&mut self, identifier: InlineBoxIdentifier) {
-        self.inline_box_tree
-            .push(InlineBoxTreePathToken::End(identifier));
+    pub(super) fn get(&self, identifier: &InlineBoxIdentifier) -> &ArcRefCell<InlineBox> {
+        &self.entries[identifier.index_in_inline_boxes as usize].inline_box
     }
 
     pub(super) fn start_inline_box(
         &mut self,
         inline_box: ArcRefCell<InlineBox>,
+        parent: Option<InlineBoxIdentifier>,
     ) -> InlineBoxIdentifier {
-        assert!(self.inline_boxes.len() <= u32::MAX as usize);
-        assert!(self.inline_box_tree.len() <= u32::MAX as usize);
-
-        let index_in_inline_boxes = self.inline_boxes.len() as u32;
-        let index_of_start_in_tree = self.inline_box_tree.len() as u32;
-
+        assert!(self.entries.len() <= u32::MAX as usize);
         let identifier = InlineBoxIdentifier {
-            index_of_start_in_tree,
-            index_in_inline_boxes,
+            index_in_inline_boxes: self.entries.len() as u32,
         };
         inline_box.borrow_mut().identifier = identifier;
-
-        self.inline_boxes.push(inline_box);
-        self.inline_box_tree
-            .push(InlineBoxTreePathToken::Start(identifier));
-
+        self.entries.push(InlineBoxEntry { inline_box, parent });
         identifier
     }
 
+    /// Return the number of containers to close and the containers to open
+    /// in reverse order. Every parent was inserted before its descendants.
+    /// Ascending the larger index therefore reaches the common ancestor
+    /// without visiting unrelated siblings, even after bidi reordering.
     pub(super) fn get_path(
         &self,
-        from: Option<InlineBoxIdentifier>,
+        mut from: Option<InlineBoxIdentifier>,
         to: InlineBoxIdentifier,
-    ) -> IntoIter<InlineBoxTreePathToken> {
-        if from == Some(to) {
-            return Vec::new().into_iter();
-        }
-
-        let mut from_index = match from {
-            Some(InlineBoxIdentifier {
-                index_of_start_in_tree,
-                ..
-            }) => index_of_start_in_tree as usize,
-            None => 0,
-        };
-        let mut to_index = to.index_of_start_in_tree as usize;
-        let is_reversed = to_index < from_index;
-
-        // Do not include the first or final token, depending on direction. These can be equal
-        // if we are starting or going to the root of the inline formatting context, in which
-        // case we don't want to adjust.
-        if to_index > from_index && from.is_some() {
-            from_index += 1;
-        } else if to_index < from_index {
-            to_index += 1;
-        }
-
-        let mut path = Vec::with_capacity(from_index.abs_diff(to_index));
-        let min = from_index.min(to_index);
-        let max = from_index.max(to_index);
-
-        for token in &self.inline_box_tree[min..=max] {
-            // Skip useless recursion into inline boxes; we are looking for a direct path.
-            if Some(&token.reverse()) == path.last() {
-                path.pop();
+    ) -> (usize, SmallVec<[InlineBoxIdentifier; 4]>) {
+        let mut to = Some(to);
+        let mut close = 0;
+        let mut open = SmallVec::new();
+        while from != to {
+            if from > to {
+                let id = from.unwrap();
+                from = self.entries[id.index_in_inline_boxes as usize].parent;
+                close += 1;
             } else {
-                path.push(*token);
+                let id = to.unwrap();
+                to = self.entries[id.index_in_inline_boxes as usize].parent;
+                open.push(id);
             }
         }
-
-        if is_reversed {
-            path.reverse();
-            for token in path.iter_mut() {
-                *token = token.reverse();
-            }
-        }
-
-        path.into_iter()
+        (close, open)
     }
 }
 
-#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
-pub(super) enum InlineBoxTreePathToken {
-    Start(InlineBoxIdentifier),
-    End(InlineBoxIdentifier),
-}
-
-impl InlineBoxTreePathToken {
-    fn reverse(&self) -> Self {
-        match self {
-            Self::Start(index) => Self::End(*index),
-            Self::End(index) => Self::Start(*index),
-        }
-    }
-}
-
-/// An identifier for a particular [`InlineBox`] to be used to fetch it from an [`InlineBoxes`]
-/// store of inline boxes.
-///
-/// [`u32`] is used for the index, in order to save space. The value refers to the token
-/// in the start tree data structure which can be fetched to find the actual index of
-/// of the [`InlineBox`] in [`InlineBoxes::inline_boxes`].
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, MallocSizeOf, PartialEq)]
+/// Index of an inline box in the enclosing inline formatting context.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, MallocSizeOf, Ord, PartialEq, PartialOrd)]
 pub(crate) struct InlineBoxIdentifier {
-    pub index_of_start_in_tree: u32,
     pub index_in_inline_boxes: u32,
 }
 

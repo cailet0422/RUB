@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inline subtree switches after bidi reordering</title>
+<style>
+div { font:20px/24px monospace; width:320px; font-kerning:none }
+span { color:green }
+</style>
+<div><span>one <span><span><span><span><span>אבג</span></span></span></span></span> 2</span> three <span><bdi>אב</bdi></span> four</div>
+<div dir="rtl"><span>אב<span> 1 <span>two</span></span></span> <span>3</span> ארבע <span><span><span>five</span></span> 6 ז</span></div>
+<div><span>אב <span><span>one</span></span></span> G <span>ABC</span><br><span>سطر عربي <bdi>ABC</bdi></span> 2</div>

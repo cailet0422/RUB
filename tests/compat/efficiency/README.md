@@ -352,3 +352,11 @@ It reports raw layout timings in milliseconds for 240 paragraphs of
 wrapping text and 240 groups of short labels with explicit breaks. Check
 height assertions before comparing timings. Timing differences do not
 affect pass or fail.
+
+Inline ancestry tests check empty siblings, depths up to 64, reversing
+the same nodes, subtree replacement, and mixed-direction runs. The exact
+pair compares nested and flat colored regions with the same text. For
+layout timings, `bidi-paths-benchmark.txt` resizes a stream alternating
+448 spans and unwrapped text nodes, then 448 adjacent spans grouped into
+shorter blocks. Compare the two groups separately and verify the reported
+heights match.
