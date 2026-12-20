@@ -324,10 +324,12 @@ impl PlatformFontMethods for PlatformFont {
         let width = advance_width - (left_side_bearing + right_side_bearing);
         let height = advance_height - (top_side_bearing + bottom_side_bearing);
 
+        // DirectWrite returns design units. Canvas ink bounds and glyph
+        // advances must use the same CSS pixel scale, including the bearings.
         Rect::new(
             Point2D::new(left_side_bearing, y_offset),
             Size2D::new(width, height),
-        )
+        ) * self.scaled_du_to_px
     }
 
     fn variations(&self) -> &[FontVariation] {

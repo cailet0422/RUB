@@ -969,6 +969,21 @@ async function fontCases() {
         }
         ctx.restore();
 
+        // A is 560 by 700 design units in a 1000-unit em. Use integral
+        // endpoints so neither hinting nor fractional rounding is involved.
+        ctx.save();
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+        for (const size of [50, 100]) {
+            ctx.font = size + "px " + name;
+            const m = ctx.measureText("A");
+            check(kind + " scaled ink " + size,
+                  [m.actualBoundingBoxLeft, m.actualBoundingBoxRight,
+                   m.actualBoundingBoxAscent, m.actualBoundingBoxDescent],
+                  [0, size * 56 / 100, size * 70 / 100, 0]);
+        }
+        ctx.restore();
+
         // At 16px each A advances 9.6px. Integer rounding per glyph would
         // add 16px to this line. Allow up to one app unit per character.
         const line = document.createElement("span");
