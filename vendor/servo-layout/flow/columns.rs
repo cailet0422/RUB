@@ -7,6 +7,7 @@
 //! until fragment conversion so RTL and vertical flows progress correctly.
 
 use style::computed_values::box_decoration_break::T as BoxDecorationBreak;
+use style::computed_values::contain::T as Contain;
 use style::computed_values::position::T as Position;
 use style::logical_geometry::WritingMode;
 use style::properties::longhands::box_sizing::computed_value::T as BoxSizing;
@@ -98,6 +99,9 @@ fn forces_column(value: BreakBetween) -> bool {
 struct Children {
     leaves: Vec<Leaf>,
     cuts: Vec<Au>,
+    /// If the children form monolithic rows, cuts are opportunities
+    /// between complete rows, not forced breaks.
+    atomic_rows: bool,
 }
 
 impl Children {
@@ -115,7 +119,37 @@ impl Children {
         }
 
         let mut cuts = Vec::new();
-        if !hints.is_empty() {
+        let atomic_rows = leaves.iter().any(|leaf| leaf.monolithic);
+        if atomic_rows {
+            // Item positions with parallel overflow or a mixture of
+            // splittable and monolithic rows require a separate layout.
+            if block_edges != Au(0)
+                || !hints.is_empty()
+                || leaves.iter().any(|leaf| !leaf.monolithic)
+            {
+                return None;
+            }
+            let mut end = Au(0);
+            let mut row = Au(0);
+            for leaf in &leaves {
+                let top = leaf.rect.start_corner.block;
+                let bottom = top + leaf.rect.size.block;
+                if top == row && bottom == end {
+                    continue;
+                }
+                if top != end {
+                    return None;
+                }
+                if top > Au(0) {
+                    cuts.push(top);
+                }
+                row = top;
+                end = bottom;
+            }
+            if end != size.block {
+                return None;
+            }
+        } else if !hints.is_empty() {
             // A forced break expands an automatic parent to the end of
             // this column. Definite sizes can produce parallel overflow.
             if block_edges != Au(0) || !container.style().box_size(mode).block.is_initial() {
@@ -142,7 +176,11 @@ impl Children {
                 }
             }
         }
-        Some(Box::new(Self { leaves, cuts }))
+        Some(Box::new(Self {
+            leaves,
+            cuts,
+            atomic_rows,
+        }))
     }
 }
 
@@ -163,6 +201,7 @@ struct Leaf {
     owner: LayoutBox,
     fragment: Arc<BoxFragment>,
     rect: LogicalRect<Au>,
+    monolithic: bool,
 }
 
 impl Leaf {
@@ -230,6 +269,11 @@ impl Leaf {
             owner,
             fragment: child.clone(),
             rect,
+            // Orthogonal children were excluded above. Only block-axis
+            // containment prevents fragmentation in this writing mode.
+            monolithic: style
+                .effective_containment(child.base.flags)
+                .contains(Contain::BLOCK_SIZE),
         })
     }
 
@@ -330,7 +374,19 @@ impl Unit {
         )
     }
 
+    fn atomic_rows(&self) -> bool {
+        self.nested.as_ref().is_some_and(|c| c.atomic_rows)
+    }
+
     fn minimum(&self) -> Au {
+        if self.atomic_rows() {
+            return self
+                .leaves()
+                .iter()
+                .map(|leaf| leaf.rect.size.block)
+                .max()
+                .unwrap_or_default();
+        }
         self.edges
             .filter(|e| !e.avoid)
             .map_or(self.end - self.start, Edges::minimum)
@@ -375,6 +431,9 @@ fn units(
                     && !style.establishes_scroll_container(b.base.flags)
                     && b.children.len() < MAX_SLICES as usize
                     && style.writing_mode.is_vertical() == mode.is_vertical()
+                    && !style
+                        .effective_containment(b.base.flags)
+                        .contains(Contain::BLOCK_SIZE)
                     && match b.specific_layout_info().as_deref() {
                         None => true,
                         Some(SpecificLayoutInfo::Grid(grid)) => {
@@ -460,18 +519,36 @@ fn distribute(units: &[Unit], limit: Au, mut place: Option<impl FnMut(usize, Pie
         } else {
             budget -= charge;
         }
+        let atomic = item.atomic_rows();
         let mut previous = item.start;
-        for end in cuts
+        for (row, end) in cuts
             .iter()
             .map(|cut| item.start + *cut)
             .chain(std::iter::once(item.end))
+            .enumerate()
         {
+            if atomic && row < cuts.len() {
+                // Pack as many complete rows as fit. An oversized first
+                // row overflows its fragmentainer without being clipped.
+                let first = item.start + cuts[0];
+                let start =
+                    if previous == item.start && !item.forced && first - column_start <= limit {
+                        column_start
+                    } else {
+                        previous
+                    };
+                let next = cuts.get(row + 1).map_or(item.end, |cut| item.start + *cut);
+                if next - start <= limit {
+                    continue;
+                }
+            }
             let from = std::mem::replace(&mut previous, end);
             let forced = from != item.start || item.forced;
             // Keep avoid boxes together unless the entire column is too
             // small. Drop avoidance before overflowing the content.
             let split = item.edges.filter(|edges| {
-                budget >= cost
+                !atomic
+                    && budget >= cost
                     && from >= column_start
                     && end - from > edges.after
                     && limit > edges.before

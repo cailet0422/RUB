@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Block-axis containment inside CSS columns</title>
+<style>
+body { margin:0 }
+main { width:200px; columns:4; column-fill:auto; column-gap:0; height:60px }
+section { width:50px; flex-flow:column }
+div { width:50px; height:100px; flex:none; background:green }
+</style>
+<main><section><div></div></section></main>
+<script>
+"use strict";
+const main = document.querySelector("main");
+const outer = main.firstElementChild;
+const inner = outer.firstElementChild;
+const rows = [];
+function check(name, ok, detail) {
+    rows.push([name, ok ? 0 : 1, String(detail)]);
+}
+function geometry(name, el, expected) {
+    const rects = Array.from(el.getClientRects(), r => [r.x,r.y,r.width,r.height].join(",")).join(" ");
+    check(name, rects === expected, rects);
+}
+const tall = "0,0,50,100";
+const sliced = "0,0,50,60 50,0,50,40";
+for (const display of ["block","flex","grid"]) {
+    outer.style.display = display;
+    for (const contain of ["size","inline-size","layout","paint","strict","none"]) {
+        inner.style.contain = contain;
+        const expected = ["size","strict"].includes(contain) ? tall : sliced;
+        geometry(display + " parent " + contain, outer, expected);
+        geometry(display + " child " + contain, inner, expected);
+    }
+    inner.style.contain = "size";
+    outer.append(inner.cloneNode());
+    geometry(display + " two tall rows", outer, tall + " 50,0,50,100");
+    geometry(display + " second tall row", outer.lastChild, "50,0,50,100");
+    inner.style.height = "25px";
+    geometry(display + " preserve first gap", outer, "0,0,50,60 50,0,50,100");
+    outer.lastChild.style.height = "25px";
+    outer.append(inner.cloneNode());
+    geometry(display + " two on first column", outer, "0,0,50,60 50,0,50,25");
+    geometry(display + " last after break", outer.lastChild, "50,0,50,25");
+    outer.replaceChildren(inner);
+    inner.style.height = "";
+}
+outer.style.display = "block";
+inner.style.cssText = "";
+outer.style.height = "100px";
+for (const contain of ["size","inline-size","paint","strict","none"]) {
+    outer.style.contain = contain;
+    geometry("outer " + contain, outer, ["size","strict"].includes(contain) ? tall : sliced);
+}
+outer.style.contain = "size";
+inner.style.writingMode = "vertical-rl";
+geometry("orthogonal inside contained block", inner, tall);
+check("overflow hit", document.elementFromPoint(5,85) === inner);
+main.style.overflow = "clip";
+check("ancestor clips contained overflow", document.elementFromPoint(5,85) !== inner);
+main.style.cssText = "writing-mode:vertical-rl; width:60px; height:200px";
+outer.style.cssText = "width:100px; height:50px; contain:size";
+inner.style.cssText = "width:100px; height:50px";
+geometry("vertical contained block", outer, "-40,0,100,50");
+outer.style.contain = "inline-size";
+geometry("vertical inline containment", outer, "0,0,60,50 20,50,40,50");
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>
