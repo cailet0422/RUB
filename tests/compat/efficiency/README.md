@@ -375,3 +375,35 @@ intrinsic sizes, emergency wrapping and editable caret positions. These
 checks insert and delete text in the editable DOM, leaving the system
 clipboard untouched. Preserved spaces, no-break spaces, Korean text
 and supplementary characters serve as controls.
+
+The text fragment tests verify range geometry and selection across
+narrow and wide layouts. They include vertical text, transformed
+containers, first-letter styling, preserved spaces, and editable DOM
+insertion with Korean, emoji and combining marks. They do not simulate
+a platform IME session.
+
+The separate `bidi-fragments-benchmark.txt` records layout times for
+100 Korean messages and 100 mixed-language paragraphs. Each group
+alternates between 186 and 410 CSS pixels six times. Use identical
+fonts on each run, check the final heights, and compare the timing
+samples for each language group separately.
+
+On Linux, run the optional process benchmark in an isolated Xvfb
+session from the repository root. Both arguments must be RUB builds.
+To control CPU placement, prefix the command with `taskset` using
+available cores on your system.
+
+```sh
+python3 tests/compat/efficiency/fragments.py /path/to/before /path/to/after --json /tmp/text.json
+```
+
+Each launch in ABBA order uses a fresh profile. Samples bracket the
+workload between a warm frame with one row per language and the final
+restored layout after two animation frames. The report includes process
+CPU and elapsed milliseconds, their ratio in cores, and Linux process
+memory in KiB. USS sums private clean and dirty memory. Growth is
+relative to the warm frame. VmHWM is peak RSS since process startup.
+These readings include renderer and allocator activity. They cannot
+isolate heap allocations or quantify changes in other build profiles.
+The report pools the individual layout timings per group and checks
+all heights for stability across launches.

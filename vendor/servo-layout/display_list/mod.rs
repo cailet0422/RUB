@@ -1284,7 +1284,7 @@ impl Fragment {
 
         let (largest_advance, entirely_white_space) = collect_glyphs(
             &mut builder.glyph_buffer,
-            &fragment.glyphs,
+            fragment.glyphs.as_deref(),
             baseline_origin,
             fragment.justification_adjustment,
         );
@@ -2648,44 +2648,42 @@ fn vertical_glyphs(
 }
 
 /// Clear `glyphs` and fill it with a [`GlyphInstance`] for every glyph in the given
-/// `shaped_text_slices`. Return a tuple that contains:
+/// shaped text slice. Return a tuple that contains:
 ///
 /// - The measure of the largest advance
-/// - A boolean which is true if the slices only contained white space.
+/// - Whether the slice only contained white space.
 fn collect_glyphs(
     glyphs: &mut Vec<GlyphInstance>,
-    shaped_text_slices: &[Arc<ShapedTextSlice>],
+    shaped_text_slice: Option<&ShapedTextSlice>,
     mut baseline_origin: PhysicalPoint<Au>,
     justification_adjustment: Au,
 ) -> (Au, bool) {
     glyphs.clear();
     let mut largest_advance = Au::zero();
-    let mut entirely_white_space = true;
+    let Some(shaped_text_slice) = shaped_text_slice else {
+        return (largest_advance, true);
+    };
+    for glyph in shaped_text_slice.glyphs() {
+        let glyph_offset = glyph.offset().unwrap_or(Point2D::zero());
+        let point = LayoutPoint::new(
+            baseline_origin.x.to_f32_px() + glyph_offset.x.to_f32_px(),
+            baseline_origin.y.to_f32_px() + glyph_offset.y.to_f32_px(),
+        );
+        let glyph_instance = GlyphInstance {
+            index: glyph.id(),
+            point,
+        };
+        glyphs.push(glyph_instance);
 
-    for shaped_text_slice in shaped_text_slices {
-        entirely_white_space &= shaped_text_slice.all_white_space();
-        for glyph in shaped_text_slice.glyphs() {
-            let glyph_offset = glyph.offset().unwrap_or(Point2D::zero());
-            let point = LayoutPoint::new(
-                baseline_origin.x.to_f32_px() + glyph_offset.x.to_f32_px(),
-                baseline_origin.y.to_f32_px() + glyph_offset.y.to_f32_px(),
-            );
-            let glyph_instance = GlyphInstance {
-                index: glyph.id(),
-                point,
-            };
-            glyphs.push(glyph_instance);
-
-            if glyph.char_is_word_separator() {
-                baseline_origin.x += justification_adjustment;
-            }
-
-            let advance = glyph.advance();
-            baseline_origin.x += advance;
-            largest_advance.max_assign(advance);
+        if glyph.char_is_word_separator() {
+            baseline_origin.x += justification_adjustment;
         }
+
+        let advance = glyph.advance();
+        baseline_origin.x += advance;
+        largest_advance.max_assign(advance);
     }
-    (largest_advance, entirely_white_space)
+    (largest_advance, shaped_text_slice.all_white_space())
 }
 
 /// The position of an underline relative to the top of the text fragment box.

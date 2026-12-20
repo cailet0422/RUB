@@ -624,23 +624,15 @@ impl LineUnderConstruction {
             .iter()
             .rev()
             .filter_map(|item| match item {
-                LineItem::TextRun(_, text_run) => Some(
-                    text_run
-                        .text
-                        .iter()
-                        .rev()
-                        .map(|shaped_text_slice| {
-                            let mut word_separators = shaped_text_slice.total_word_separators();
-                            if !saw_content {
-                                word_separators -=
-                                    shaped_text_slice.hanging_and_removable_word_separators();
-                            }
-                            saw_content |=
-                                shaped_text_slice.has_non_hangable_non_removable_content();
-                            word_separators
-                        })
-                        .sum::<usize>(),
-                ),
+                LineItem::TextRun(_, text_run) => {
+                    let slice = text_run.text.as_ref()?;
+                    let mut word_separators = slice.total_word_separators();
+                    if !saw_content {
+                        word_separators -= slice.hanging_and_removable_word_separators();
+                        saw_content = slice.has_non_hangable_non_removable_content();
+                    }
+                    Some(word_separators)
+                },
                 LineItem::Atomic(..) | LineItem::Tab { .. } => {
                     saw_content = true;
                     None
@@ -1882,7 +1874,7 @@ impl InlineFormattingContextLayout<'_> {
         self.push_line_item_to_unbreakable_segment(LineItem::TextRun(
             current_inline_box_identifier,
             TextRunLineItem {
-                text: vec![slice],
+                text: Some(slice),
                 text_fragment_run_data: text_run.run_data.clone(),
                 base_fragment_info: text_run.base_fragment_info,
                 info: info.clone(),
@@ -1919,7 +1911,7 @@ impl InlineFormattingContextLayout<'_> {
         self.push_line_item_to_unbreakable_segment(LineItem::TextRun(
             self.current_inline_box_identifier(),
             TextRunLineItem {
-                text: Default::default(),
+                text: None,
                 text_fragment_run_data: caret_placeholder.run_data,
                 base_fragment_info: caret_placeholder.base_fragment_info,
                 info: FontAndScriptInfo::simple_for_font(font),

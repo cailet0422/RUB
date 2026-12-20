@@ -554,25 +554,19 @@ impl LineItemLayout<'_, '_> {
     }
 
     fn layout_text_run(&mut self, text_item: TextRunLineItem) {
-        if text_item.text.is_empty() && !text_item.is_empty_for_text_cursor {
+        let inline_advance = if let Some(slice) = &text_item.text {
+            let mut advance = slice.total_advance();
+            if !self.justification_adjustment.is_zero() {
+                advance += self
+                    .justification_adjustment
+                    .scale_by(slice.total_word_separators() as f32);
+            }
+            advance
+        } else if text_item.is_empty_for_text_cursor {
+            Au::zero()
+        } else {
             return;
-        }
-
-        let mut number_of_justification_opportunities = 0;
-        let mut inline_advance = text_item
-            .text
-            .iter()
-            .map(|shaped_text_slice| {
-                number_of_justification_opportunities += shaped_text_slice.total_word_separators();
-                shaped_text_slice.total_advance()
-            })
-            .sum();
-
-        if !self.justification_adjustment.is_zero() {
-            inline_advance += self
-                .justification_adjustment
-                .scale_by(number_of_justification_opportunities as f32);
-        }
+        };
 
         // The block start of the TextRun is often zero (meaning it has the same font metrics as the
         // inline box's strut), but for children of the inline formatting context root or for
@@ -841,7 +835,9 @@ pub(super) struct TextRunLineItem {
     pub text_fragment_run_data: Arc<SharedTextRunData>,
     pub info: FontAndScriptInfo,
     pub base_fragment_info: BaseFragmentInfo,
-    pub text: Vec<Arc<ShapedTextSlice>>,
+    /// One unbreakable slice per item. Trimming can remove the slice,
+    /// and an empty caret placeholder never has one.
+    pub text: Option<Arc<ShapedTextSlice>>,
     /// The range of characters this [`TextRunLineItem`] represents within the text of its
     /// original DOM node (modified by text transformation).
     pub character_range_in_dom_node: Range<Utf32CodeUnits>,
@@ -851,71 +847,50 @@ pub(super) struct TextRunLineItem {
 }
 
 impl TextRunLineItem {
-    /// Trim the removable white space at the end of this [`TextRunLineItem`].
+    /// Trim the removable white space at the end of this line item.
     pub(crate) fn trim_removable_white_space_at_end(&mut self) {
-        while let Some(last) = self.text.last_mut() {
-            if last.all_removable() {
-                self.text.pop();
-                continue;
+        if let Some(slice) = &mut self.text {
+            if slice.all_removable() {
+                self.text = None;
+            } else {
+                slice.trim_removable_white_space();
             }
-            last.trim_removable_white_space();
-            break;
         }
     }
 
     fn trim_whitespace_at_start(&mut self, whitespace_trimmed: &mut Au) -> bool {
-        let index_of_first_non_whitespace = self
-            .text
-            .iter()
-            .position(|slice| !slice.all_removable())
-            .unwrap_or(self.text.len());
-
-        *whitespace_trimmed += self
-            .text
-            .drain(0..index_of_first_non_whitespace)
-            .map(|glyph| glyph.total_advance())
-            .sum();
-
-        if let Some(first) = self.text.first_mut() &&
-            let Some(advance) = first.trim_leading_space()
-        {
-            *whitespace_trimmed += advance;
-            // Offsets track transformed characters. The offset map resolves
-            // this single space to the full length of the original sequence.
-            self.character_range_in_dom_node.start += Utf32CodeUnits(1);
+        let Some(slice) = &mut self.text else {
+            return true;
+        };
+        if slice.all_removable() {
+            *whitespace_trimmed += slice.total_advance();
+            self.text = None;
+            return true;
         }
-        // Only keep going if we only encountered whitespace.
-        self.text.is_empty()
+        if let Some(advance) = slice.trim_leading_space() {
+            *whitespace_trimmed += advance;
+            // The offset map expands this one transformed space back to
+            // the original sequence of DOM characters.
+            self.character_range_in_dom_node.start += Utf32CodeUnits(1);
+            if slice.glyph_count() == 0 {
+                self.text = None;
+                return true;
+            }
+        }
+        false
     }
 
-    /// Returns a [`TrailingWhiteSpace`] with the measurement of hanging
-    /// and removable white space and boolean saying whether or not there
-    /// was preceding content.
+    /// Return trailing advances and whether any preceding content remains.
     pub(crate) fn trailing_white_space(&self) -> (TrailingWhiteSpace<Au>, bool) {
-        let mut hangable = Au::zero();
-        let mut removable = Au::zero();
-        let mut preceded_by_content = false;
-
-        for slice in self.text.iter().rev() {
-            if hangable.is_zero() {
-                removable += slice.removable_advance();
-            } else {
-                hangable += slice.removable_advance();
-            }
-            hangable += slice.hangable_advance();
-
-            if slice.has_non_hangable_non_removable_content() {
-                preceded_by_content = true;
-                break;
-            }
-        }
-
+        let Some(slice) = &self.text else {
+            return (TrailingWhiteSpace { hangable: Au(0), removable: Au(0) }, false);
+        };
         (
             TrailingWhiteSpace {
-                hangable,
-                removable,
+                hangable: slice.hangable_advance(),
+                removable: slice.removable_advance(),
             },
-            preceded_by_content,
+            slice.has_non_hangable_non_removable_content(),
         )
     }
 }

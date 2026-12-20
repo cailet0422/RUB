@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Text fragment geometry, selection and editing across reflow</title>
+<style>
+#box { position:absolute; inset:18px auto auto 18px; inline-size:300px;
+       font:18px/26px monospace; text-align:justify; overflow-wrap:anywhere }
+.initial::first-letter { font-size:130%; color:green }
+</style>
+<div id="box"></div>
+<script>
+"use strict";
+const box = document.getElementById("box"), rows = [];
+function check(name, ok) {
+    rows.push([name, ok ? 0 : 1, ok ? "" : "unexpected text or geometry"]);
+}
+function range(start = 0, end = box.firstChild.length) {
+    const result = document.createRange();
+    result.setStart(box.firstChild, start);
+    result.setEnd(box.firstChild, end);
+    return result;
+}
+function geometry(r) {
+    return Array.from(r.getClientRects(), rect => [rect.left, rect.top, rect.width, rect.height]);
+}
+const selection = getSelection();
+for (const mode of ["horizontal-tb", "vertical-rl"]) {
+    box.style.writingMode = mode;
+    for (const [dir, text] of [
+        ["ltr", "alpha beta gamma   delta"], ["rtl", "אב גדה וז חט"],
+        ["ltr", "가나다라마바사 아자차카타파하"], ["rtl", "نص عربي آخر"],
+        ["ltr", "A🙂 B 👩‍💻 한글 e\u0301"], ["ltr", "first\u00a0word and second word"]
+    ]) {
+        box.dir = dir;
+        box.textContent = text;
+        for (const kind of ["plain", "initial", "transform", "pre-wrap"]) {
+            box.className = kind;
+            box.style.transform = kind === "transform" ? "rotate(7deg)" : "none";
+            box.style.whiteSpace = kind === "pre-wrap" ? "pre-wrap" : "normal";
+            const label = [mode, dir, kind, text].join(" ");
+            const full = range(), partial = range(1, text.length - 1);
+            const selected = text.slice(1, -1);
+            const first = [geometry(full), geometry(partial)];
+            selection.removeAllRanges();
+            selection.addRange(partial);
+            box.style.inlineSize = "72px";
+            const wrapped = geometry(full);
+            check(label + " wrap", wrapped.length > 1 &&
+                wrapped.every(r => r.every(Number.isFinite)));
+            check(label + " select", selection.rangeCount === 1 &&
+                selection.getRangeAt(0).toString() === selected);
+            box.style.inlineSize = "300px";
+            const last = [geometry(full), geometry(partial)];
+            check(label + " restore", first[0].length && first[1].length &&
+                JSON.stringify(first) === JSON.stringify(last));
+        }
+    }
+}
+selection.removeAllRanges();
+box.className = "";
+box.style.cssText = "";
+box.dir = "ltr";
+box.contentEditable = "true";
+box.textContent = "A B C";
+const node = box.firstChild;
+for (const insert of ["한", "한글", "👩‍💻", "e\u0301"]) {
+    node.insertData(2, insert);
+    const offset = 2 + insert.length;
+    selection.collapse(node, offset);
+    const rect = range(offset, offset + 1).getBoundingClientRect();
+    const point = document.caretPositionFromPoint(rect.left + 1, rect.top + rect.height / 2);
+    check(insert + " caret", point && point.offsetNode === node &&
+        point.offset === offset && selection.anchorOffset === offset);
+    node.deleteData(2, insert.length);
+    check(insert + " restore", node.data === "A B C" && selection.anchorOffset === 2);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>

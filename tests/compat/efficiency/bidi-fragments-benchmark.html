@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="timeout" content="long">
+<title>Reflow of mixed-language articles with fallback fonts</title>
+<style>
+main { width:410px; font:16px/24px sans-serif }
+section { word-break:keep-all; overflow-wrap:anywhere }
+</style>
+<main lang="ko"></main>
+<main lang="en"></main>
+<script>
+"use strict";
+const [feed, article] = document.querySelectorAll("main");
+const intro = "한국어 문서에서 글자가 올바르게 표시되는지 확인합니다. 대화 💬 일정 📅 개발자 👩‍💻 영어와 한글을 섞어서 씁니다. ";
+const story = "English, العربية, 中文 and 한국어 with emoji 🧑🏽‍💻 and a combining mark e\u0301. ";
+function frame() {
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+async function measure() {
+    const sample = location.search === "?sample";
+    const rows = [], timings = {};
+    feed.textContent = intro;
+    article.textContent = story;
+    await frame();
+    if (sample) await fetch("/warm", {method:"POST"});
+    const start = performance.now();
+    for (let i = 0; i < 100; ++i) {
+        const message = feed.appendChild(document.createElement("div"));
+        message.textContent = intro + i;
+        const part = article.appendChild(document.createElement("section"));
+        part.textContent = story + i;
+    }
+    const height = feed.offsetHeight + article.offsetHeight;
+    timings.first = [performance.now() - start];
+    await frame();
+    for (const [parent, name] of [[feed, "korean"], [article, "mixed"]]) {
+        const widths = [186, 410];
+        function layout(width) {
+            parent.style.width = width + "px";
+            return parent.offsetHeight;
+        }
+        const heights = widths.map(layout);
+        rows.push([name + " wraps", heights[0] > heights[1] && heights[1] > 0 ? 0 : 1, heights.join(",")]);
+        const times = [];
+        for (let i = 0; i < 6; ++i) {
+            const start = performance.now();
+            const measured = layout(widths[i % 2]);
+            times.push(performance.now() - start);
+            rows.push([name + " resize " + i, measured === heights[i % 2] ? 0 : 1, String(measured)]);
+        }
+        timings[name] = times;
+    }
+    const stable = feed.offsetHeight + article.offsetHeight === height;
+    rows.push(["restored height", stable ? 0 : 1, String(height)]);
+    await frame();
+    const rubWpt = {type:"script",status:0,rows,timings};
+    if (sample) {
+        await fetch("/done", {method:"POST",body:JSON.stringify(rubWpt)});
+    } else {
+        parent.postMessage({rubWpt}, location.origin);
+    }
+}
+measure();
+</script>

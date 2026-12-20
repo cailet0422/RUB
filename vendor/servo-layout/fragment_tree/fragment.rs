@@ -129,8 +129,9 @@ pub(crate) struct TextFragment {
     #[conditional_malloc_size_of]
     pub font_metrics: Arc<FontMetrics>,
     pub font_key: FontInstanceKey,
+    /// A text fragment owns one slice unless it is an empty caret placeholder.
     #[conditional_malloc_size_of]
-    pub glyphs: Vec<Arc<ShapedTextSlice>>,
+    pub glyphs: Option<Arc<ShapedTextSlice>>,
     /// Extra space to add for each justification opportunity.
     pub justification_adjustment: Au,
     /// The range of characters this [`TextFragment`] represents within the text of its
@@ -503,10 +504,7 @@ impl TextFragment {
         tree.add_item(format!(
             "Text {:?} num_glyphs={}",
             self.base,
-            self.glyphs
-                .iter()
-                .map(|shaped_text_slice| shaped_text_slice.glyph_count())
-                .sum::<usize>(),
+            self.glyphs.as_ref().map_or(0, |slice| slice.glyph_count()),
         ));
     }
 
@@ -590,7 +588,10 @@ impl TextFragment {
 
         // Walk in DOM order, converting the projected point to the same
         // logical axis used by partial Range rectangles.
-        let rtl = self.glyphs.first().is_some_and(|slice| slice.is_rtl());
+        let Some(glyph_store) = &self.glyphs else {
+            return Some(self.character_range_in_dom_node.start);
+        };
+        let rtl = glyph_store.is_rtl();
         let inline = if Self::reverses_advance(mode, rtl) {
             extent - inline
         } else {
@@ -598,22 +599,18 @@ impl TextFragment {
         };
         let mut current_character = self.character_range_in_dom_node.start;
         let mut current_offset = Au::zero();
-        let slices = self.glyphs.iter();
-        let slices = if rtl { Either::Left(slices.rev()) } else { Either::Right(slices) };
-        for glyph_store in slices {
-            let glyphs = glyph_store.glyphs();
-            let glyphs = if rtl { Either::Left(glyphs.rev()) } else { Either::Right(glyphs) };
-            for glyph in glyphs {
-                let mut advance = glyph.advance();
-                if glyph.char_is_word_separator() {
-                    advance += self.justification_adjustment;
-                }
-                if current_offset + advance.scale_by(0.5) >= inline {
-                    return Some(current_character);
-                }
-                current_offset += advance;
-                current_character += glyph.character_count();
+        let glyphs = glyph_store.glyphs();
+        let glyphs = if rtl { Either::Left(glyphs.rev()) } else { Either::Right(glyphs) };
+        for glyph in glyphs {
+            let mut advance = glyph.advance();
+            if glyph.char_is_word_separator() {
+                advance += self.justification_adjustment;
             }
+            if current_offset + advance.scale_by(0.5) >= inline {
+                return Some(current_character);
+            }
+            current_offset += advance;
+            current_character += glyph.character_count();
         }
 
         Some(current_character)
@@ -621,13 +618,10 @@ impl TextFragment {
 
     fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
         let rect = self.base.rect();
-        let mut hanging_advance = Au::zero();
-        for slice in self.glyphs.iter().rev() {
-            hanging_advance += slice.hangable_advance();
-            if slice.has_non_hangable_non_removable_content() {
-                break;
-            }
-        }
+        let hanging_advance = self
+            .glyphs
+            .as_ref()
+            .map_or(Au::zero(), |slice| slice.hangable_advance());
 
         let writing_mode = self.writing_mode();
         let size = LogicalVec2::from_physical_size(&rect.size, writing_mode);
@@ -646,7 +640,7 @@ impl TextFragment {
         let mut writing_mode = self.style().writing_mode;
         let is_rtl = self
             .glyphs
-            .first()
+            .as_ref()
             .is_some_and(|shaped_text| shaped_text.is_rtl());
 
         // If the directionality of the run is different from the parent writing mode then,
