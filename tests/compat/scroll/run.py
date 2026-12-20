@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("imports", "constructed", "svg_style", "svg_root", "inline_style", "svg_scroll", "svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("adoption", "adoption_cost", "imports", "constructed", "svg_style", "svg_root", "inline_style", "svg_scroll", "svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -218,6 +218,8 @@ def main():
     modes.add_argument("--svg-hits", action="store_true", help="check inline SVG queries and trusted mouse targets")
     modes.add_argument("--svg-scroll", action="store_true", help="check SVG targets in nested scroll containers")
     modes.add_argument("--svg-style", action="store_true", help="check SVG stylesheets, CSSOM, media and CSP")
+    modes.add_argument("--adoption", action="store_true", help="check adopted stylesheets across documents")
+    modes.add_argument("--adoption-cost", action="store_true", help="time adopted stylesheet append and removal")
     modes.add_argument("--constructed", action="store_true", help="check constructed CSSStyleSheet replacements and adoption")
     modes.add_argument("--imports", action="store_true", help="check nested imports and origin restrictions across loopback ports")
     modes.add_argument("--inline-style", action="store_true", help="check style element ownership, imports and CSSOM")

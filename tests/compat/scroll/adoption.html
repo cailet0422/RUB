@@ -1,0 +1,123 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Adopted stylesheet ownership, identity and cascade</title>
+<div id="ancestor"><div id="host"></div></div>
+<template id="template"><template></template></template>
+<iframe id="frame"></iframe>
+<script>
+const rows=[];
+function check(id,actual,expected){rows.push({id,actual:actual??null,expected,ok:actual===expected})}
+function attempt(action) {try {action();return "allowed"} catch(e){return e.name}}
+function makeSheet(value,win=window){
+  const sheet=new win.CSSStyleSheet();
+  sheet.replaceSync("span{color:"+value+"}");
+  return sheet;
+}
+function checkChanges(root,child,label){
+  const color=()=>getComputedStyle(child).color;
+  const red=makeSheet("red"), blue=makeSheet("blue"), green=makeSheet("lime");
+  const list=root.adoptedStyleSheets;
+  root.adoptedStyleSheets=[red,blue];
+  check(label+".set",color(),"rgb(0, 0, 255)");
+  const invalid=document.createElement("style");
+  document.head.append(invalid);
+  check(label+".invalid",attempt(()=>{list[1]=invalid.sheet}),"NotAllowedError");
+  check(label+".unchanged",list[1]===blue,true);
+  check(label+".applied",color(),"rgb(0, 0, 255)");
+  invalid.remove();
+  root.adoptedStyleSheets=[red,blue];
+  list.push(red);
+  check(label+".append.same",color(),"rgb(255, 0, 0)");
+  list.pop();
+  check(label+".pop.same",color(),"rgb(0, 0, 255)");
+  list.push(green);
+  check(label+".push",color(),"rgb(0, 255, 0)");
+  list[1]=red;
+  check(label+".replace",color(),"rgb(0, 255, 0)");
+  list.pop();
+  check(label+".pop",color(),"rgb(255, 0, 0)");
+  list[0]=green;
+  check(label+".first",color(),"rgb(255, 0, 0)");
+  list.reverse();
+  check(label+".reverse",color(),"rgb(0, 255, 0)");
+  list.length=1;
+  check(label+".shrink",color(),"rgb(255, 0, 0)");
+  list.pop();
+  check(label+".empty",color(),"rgb(0, 0, 0)");
+  check(label+".identity",root.adoptedStyleSheets===list,true);
+}
+function run(){
+  const get=id=>document.getElementById(id);
+  const host=get("host"), ancestor=get("ancestor");
+  const shadow=host.attachShadow({mode:"closed"});
+  const child=document.createElement("span");
+  child.textContent="test";
+  shadow.append(child);
+  const sibling=child.cloneNode(true);
+  document.body.append(sibling);
+  checkChanges(document,sibling,"document");
+  checkChanges(shadow,child,"shadow");
+
+  const sheet=makeSheet("blue");
+  shadow.adoptedStyleSheets=[sheet,sheet];
+  const retained=shadow.adoptedStyleSheets;
+  retained.annotation="retained";
+  const color=()=>child.ownerDocument.defaultView.getComputedStyle(child).color;
+  document.adoptNode(ancestor);
+  check("same.length",retained.length,2);
+  document.body.append(ancestor);
+  check("same.applied",color(),"rgb(0, 0, 255)");
+
+  const template=get("template");
+  for (const [id,content] of [["template",template.content],["nested",template.content.firstElementChild.content]]){
+    content.append(ancestor);
+    check(id+".doc",shadow.ownerDocument===content.ownerDocument,true);
+    check(id+".retained",retained.length,2);
+    document.body.append(ancestor);
+    check(id+".back",retained[0]===sheet,true);
+    check(id+".applied",color(),"rgb(0, 0, 255)");
+  }
+
+  const frame=get("frame"), other=frame.contentDocument;
+  const frameSheet=makeSheet("lime",frame.contentWindow);
+  other.adoptNode(ancestor);
+  check("adopt.owner",child.ownerDocument===other,true);
+  check("adopt.identity",shadow.adoptedStyleSheets===retained,true);
+  check("adopt.annotation",retained.annotation,"retained");
+  check("adopt.length",retained.length,0);
+  check("adopt.removed",retained[0]===undefined,true);
+  other.body.append(ancestor);
+  check("adopt.unapplied",color(),"rgb(0, 0, 0)");
+  check("adopt.validate",attempt(()=>retained.push(sheet)),"NotAllowedError");
+  check("adopt.accept",attempt(()=>retained.push(frameSheet)),"allowed");
+  check("adopt.applied",color(),"rgb(0, 255, 0)");
+  child.tabIndex=0;
+  child.focus();
+  check("adopt.focus",shadow.activeElement===child,true);
+  const rect=child.getBoundingClientRect();
+  check("adopt.hit",shadow.elementFromPoint(rect.left+3,rect.top+3)===child,true);
+  check("adopt.hits",shadow.elementsFromPoint(rect.left+3,rect.top+3).includes(child),true);
+  frameSheet.replaceSync("span {color:blue}");
+  check("adopt.update",color(),"rgb(0, 0, 255)");
+  sheet.replaceSync("span {color:red}");
+  check("adopt.isolated",color(),"rgb(0, 0, 255)");
+
+  const inert=other.createElement("template").content;
+  inert.append(ancestor);
+  check("inert.retained",retained[0]===frameSheet,true);
+  document.body.append(ancestor);
+  check("back.length",retained.length,0);
+  check("back.identity",shadow.adoptedStyleSheets===retained,true);
+  check("back.reject",attempt(()=>retained.push(frameSheet)),"NotAllowedError");
+  shadow.adoptedStyleSheets=[sheet];
+  check("back.applied",color(),"rgb(255, 0, 0)");
+
+  // The host now belongs to the top document again.
+  frame.remove();
+  check("back.unloaded",color(),"rgb(255, 0, 0)");
+}
+window.onload=()=>{
+  try { run() } catch(e) {check("error",String(e),"done")}
+  fetch("/results",{method:"POST",body:JSON.stringify(rows)});
+};
+</script>

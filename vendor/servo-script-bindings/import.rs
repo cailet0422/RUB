@@ -21,7 +21,7 @@ pub(crate) mod base {
     pub(crate) use js::panic::maybe_resume_unwind;
     #[allow(unused_imports)]
     pub(crate) use js::realm::{AutoRealm, CurrentRealm};
-    pub(crate) use js::rust::wrappers2::{Call, GetArrayLength, JS_GetElement, JS_SetElement};
+    pub(crate) use js::rust::wrappers2::{Call, GetArrayLength, JS_SetElement};
     pub(crate) use js::rust::{
         CustomTrace, HandleObject, HandleValue, MutableHandle, MutableHandleObject,
         MutableHandleValue,

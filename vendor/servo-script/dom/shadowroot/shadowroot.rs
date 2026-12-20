@@ -10,6 +10,7 @@ use dom_struct::dom_struct;
 use html5ever::serialize::TraversalScope;
 use js::context::{JSContext, NoGC};
 use script_bindings::cell::{DomRefCell, RefMut};
+use script_bindings::codegen::GenericBindings::ShadowRootBinding::ShadowRoot_Binding::ObservableArrayAdoptedStyleSheets;
 use script_bindings::dom::UnrootedDom;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::error::{ErrorResult, Fallible};
@@ -38,6 +39,7 @@ use crate::dom::bindings::codegen::UnionTypes::{
 };
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::num::Finite;
+use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{Dom, DomRoot, LayoutDom, MutNullableDom};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::css::cssstylesheet::CSSStyleSheet;
@@ -60,7 +62,6 @@ use crate::dom::node::{
 use crate::dom::sanitizer::Sanitizer;
 use crate::dom::trustedtypes::trustedhtml::TrustedHTML;
 use crate::dom::types::EventTarget;
-use crate::dom::window::Window;
 
 /// Whether a shadow root hosts an User Agent widget.
 #[derive(JSTraceable, MallocSizeOf, PartialEq)]
@@ -75,12 +76,10 @@ pub(crate) struct ShadowRoot {
     /// The [`DocumentFragment`] that this [`ShadowRoot`] inherits from.
     document_fragment: DocumentFragment,
     document_or_shadow_root: DocumentOrShadowRoot,
-    document: Dom<Document>,
     /// List of author styles associated with nodes in this shadow tree.
     #[custom_trace]
     author_styles: DomRefCell<AuthorStyles<ServoStylesheetInDocument>>,
     stylesheet_list: MutNullableDom<StyleSheetList>,
-    window: Dom<Window>,
 
     /// <https://dom.spec.whatwg.org/#dom-shadowroot-mode>
     mode: ShadowRootMode,
@@ -134,11 +133,9 @@ impl ShadowRoot {
 
         ShadowRoot {
             document_fragment,
-            document_or_shadow_root: DocumentOrShadowRoot::new(document.window()),
-            document: Dom::from_ref(document),
+            document_or_shadow_root: DocumentOrShadowRoot::new(),
             author_styles: DomRefCell::new(AuthorStyles::new()),
             stylesheet_list: MutNullableDom::new(None),
-            window: Dom::from_ref(document.window()),
             mode,
             slot_assignment_mode,
             clonable,
@@ -180,10 +177,6 @@ impl ShadowRoot {
         self.upcast::<DocumentFragment>()
             .host_unrooted(no_gc)
             .expect("ShadowRoot always has an element as host")
-    }
-
-    pub(crate) fn owner_doc(&self) -> &Document {
-        &self.document
     }
 
     pub(crate) fn stylesheet_count(&self) -> usize {
@@ -240,7 +233,7 @@ impl ShadowRoot {
             StylesheetSetRef::Author(stylesheets),
             sheet,
             insertion_point,
-            self.document.style_shared_author_lock(),
+            self.owner_document().style_shared_author_lock(),
         );
     }
 
@@ -256,7 +249,7 @@ impl ShadowRoot {
             StylesheetSetRef::Author(stylesheets),
             sheet,
             None,
-            self.document.style_shared_author_lock(),
+            self.owner_document().style_shared_author_lock(),
         );
     }
 
@@ -271,14 +264,15 @@ impl ShadowRoot {
     }
 
     pub(crate) fn invalidate_stylesheets(&self, no_gc: &NoGC) {
-        self.document.invalidate_shadow_roots_stylesheets();
+        let document = self.owner_document();
+        document.invalidate_shadow_roots_stylesheets();
         self.author_styles.borrow_mut().stylesheets.force_dirty();
         // Mark the host element dirty so a reflow will be performed.
         self.Host().upcast::<Node>().dirty(no_gc, NodeDamage::Style);
 
         // Also mark the host element with `RestyleHint::restyle_subtree` so a reflow
         // can traverse into the shadow tree.
-        let mut restyle = self.document.ensure_pending_restyle(&self.Host());
+        let mut restyle = document.ensure_pending_restyle(&self.Host());
         restyle.hint.insert(RestyleHint::restyle_subtree());
     }
 
@@ -418,7 +412,7 @@ impl ShadowRootMethods<crate::DomTypeHolder> for ShadowRoot {
             x,
             y,
             None,
-            self.document.has_browsing_context(),
+            self.owner_document().has_browsing_context(),
         ) {
             Some(e) => {
                 let retargeted_node = e.upcast::<EventTarget>().retarget(self.upcast());
@@ -446,7 +440,7 @@ impl ShadowRootMethods<crate::DomTypeHolder> for ShadowRoot {
                 x,
                 y,
                 None,
-                self.document.has_browsing_context(),
+                self.owner_document().has_browsing_context(),
             )
             .iter()
         {
@@ -490,7 +484,7 @@ impl ShadowRootMethods<crate::DomTypeHolder> for ShadowRoot {
         self.stylesheet_list.or_init(|| {
             StyleSheetList::new(
                 cx,
-                &self.window,
+                self.global().as_window(),
                 StyleSheetListOwner::ShadowRoot(Dom::from_ref(self)),
             )
         })
@@ -648,7 +642,7 @@ impl ShadowRootMethods<crate::DomTypeHolder> for ShadowRoot {
     fn GetFullscreenElement(&self) -> Option<DomRoot<Element>> {
         DocumentOrShadowRoot::get_fullscreen_element(
             self.upcast::<Node>(),
-            self.document.overlay_handler().fullscreen_element(),
+            self.owner_document().overlay_handler().fullscreen_element(),
         )
     }
 }
@@ -658,13 +652,30 @@ impl VirtualMethods for ShadowRoot {
         Some(self.upcast::<DocumentFragment>() as &dyn VirtualMethods)
     }
 
+    /// <https://dom.spec.whatwg.org/#concept-node-adopt>
+    fn adopting_steps(&self, cx: &mut JSContext, old_doc: &Document) {
+        self.super_type().unwrap().adopting_steps(cx, old_doc);
+        if self.adopted_stylesheets.borrow().is_empty()
+            || old_doc.shares_template_owner_with(&self.owner_document())
+        {
+            return;
+        }
+
+        // A constructed sheet belongs to its constructor document. Drop
+        // its adopter, the effective style and the JS array entries together,
+        // retaining the identity of an already exposed ObservableArray.
+        DocumentOrShadowRoot::clear_adopted_stylesheets(
+            &mut self.adopted_stylesheets.safe_borrow_mut(cx),
+            &StyleSheetListOwner::ShadowRoot(Dom::from_ref(self)),
+        );
+        ObservableArrayAdoptedStyleSheets::clear_indexed_values::<crate::DomTypeHolder>(self);
+    }
+
     fn bind_to_tree(&self, cx: &mut JSContext, context: &BindContext) {
         if let Some(s) = self.super_type() {
             s.bind_to_tree(cx, context);
         }
 
-        // TODO(stevennovaryo): Handle adoptedStylesheet to deal with different
-        //                      constructor document.
         if context.tree_connected {
             self.owner_document_unrooted(cx.no_gc())
                 .register_shadow_root(self);

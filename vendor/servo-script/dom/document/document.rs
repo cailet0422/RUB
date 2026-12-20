@@ -4643,7 +4643,7 @@ impl Document {
 
         Document {
             node: Node::new_document_node(),
-            document_or_shadow_root: DocumentOrShadowRoot::new(window),
+            document_or_shadow_root: DocumentOrShadowRoot::new(),
             window: Dom::from_ref(window),
             has_browsing_context,
             implementation: Default::default(),
@@ -5172,6 +5172,18 @@ impl Document {
         // TODO
         // Step 3. Set document's salvageable state to false.
         self.salvageable.set(false);
+    }
+
+    /// A document and its inert template contents share a single template
+    /// owner. Test the existing link without creating an inert document.
+    pub(crate) fn shares_template_owner_with(&self, other: &Document) -> bool {
+        let Some(owner) = self.appropriate_template_contents_owner_document.get() else {
+            return false;
+        };
+        other
+            .appropriate_template_contents_owner_document
+            .get()
+            .as_ref() == Some(&owner)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#appropriate-template-contents-owner-document>
@@ -7945,7 +7957,7 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     ///
     /// To react to an ObservableArray indexed write:
     /// 1. Convert the binding-provided context into a JS API context.
-    /// 2. Insert `value` at `index` in the DOM-side list.
+    /// 2. Validate and assign `value` at `index` in the DOM-side list.
     /// 3. Reconcile the effective constructed stylesheets for this document.
     fn OnSetAdoptedStyleSheets(
         &self,

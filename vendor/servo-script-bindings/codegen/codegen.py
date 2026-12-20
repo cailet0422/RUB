@@ -5034,9 +5034,6 @@ class CGObservableArrayProxyHandler_callback(CGThing):
     def preConversion(self) -> str:
         return ""
 
-    def preCallback(self) -> str:
-        return ""
-
     def postCallback(self) -> str:
         raise NotImplementedError
 
@@ -5074,7 +5071,6 @@ class CGObservableArrayProxyHandler_callback(CGThing):
             unsafe fn ${functionName}<D: DomTypes>(${args}) -> bool {
                 ${preConversion}
                 ${convertType}
-                ${preCallback}
                 let mut owner = UndefinedValue();
                 GetProxyReservedSlot(proxy.get(), crate::observablearray::OBSERVABLE_ARRAY_OWNER_SLOT, &mut owner);
                 if !owner.is_undefined() {
@@ -5092,7 +5088,6 @@ class CGObservableArrayProxyHandler_callback(CGThing):
             args=", ".join([a.declare() for a in self.args]),
             preConversion=self.preConversion(),
             convertType=convertType,
-            preCallback=self.preCallback(),
             nativeType=nativeType,
             traitName=traitName,
             methodName=methodName,
@@ -5126,21 +5121,10 @@ class CGObservableArrayProxyHandler_SetIndexedValue(CGObservableArrayProxyHandle
             """
         )
 
-    def preCallback(self) -> str:
-        return dedent(
-            """
-            if index < old_len {
-                rooted!(&in(cx) let mut old_value = UndefinedValue());
-                if !JS_GetElement(cx, backing_list, index, old_value.handle_mut()) {
-                    return false;
-                }
-                if !on_delete_item::<D>(cx, proxy, old_value.handle(), index) {
-                    return false;
-                }
-            }
-            """
-        )
-
+    # A native OnSet owns both appending and replacing an indexed item.
+    # It validates the new value before removing an existing entry from
+    # its native list. An independent OnDelete call before OnSet would
+    # drop that entry on exception but leave the JS backing list unchanged.
     def postCallback(self) -> str:
         return dedent(
             """
@@ -5184,8 +5168,23 @@ class CGObservableArrayProxyHandlerGenerator(CGThing):
             self.descriptor, "set_indexed_value", setIndexedArgs, self.attr
         ).define()
         return f"""
-mod {namespace} {{
+pub mod {namespace} {{
     use super::*;
+
+    /// Synchronize the ObservableArray after a native bulk removal.
+    /// Do not invoke a JS getter or any of the per-item callbacks.
+    pub fn clear_indexed_values<D: DomTypes>(owner: &{self.descriptor.concreteType}) {{
+        let object = crate::reflector::DomObject::reflector(owner).get_jsobject();
+        let mut value = UndefinedValue();
+        // SAFETY: use the same typed owner and generated slot as the
+        // getter. Neither reading nor clearing a reserved slot can GC.
+        unsafe {{
+            {getReservedSlotFunc(self.descriptor)}(object.get(), {memberReservedSlot(self.attr, self.descriptor)}, &mut value);
+            if value.is_object() {{
+                crate::observablearray::clear_backing_list(value.to_object());
+            }}
+        }}
+    }}
 
     pub(crate) static HANDLER: ThreadUnsafeOnceLock<*const libc::c_void> = ThreadUnsafeOnceLock::new();
 

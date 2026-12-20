@@ -192,6 +192,22 @@ base URLs, invalid URLs, and construction inside an opaque document.
 python3 tests/compat/scroll/run.py target/debug/rub --constructed --json /tmp/rub-constructed.json
 ```
 
+## Stylesheet adoption
+
+`--adoption` covers document and shadow-root array operations, duplicate
+entries, rejected indexed assignments, template documents and a host
+moved to an iframe and back. It retains the original array to verify
+identity and checks focus, hit testing and style after each transfer.
+
+`--adoption-cost` reports four sets of 64 pushes and 64 pops for a
+document and a shadow root. Run both binaries on the same idle host and
+compare elapsed times separately for each owner.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --adoption --json /tmp/rub-adoption.json
+python3 tests/compat/scroll/run.py target/debug/rub --adoption-cost --json /tmp/rub-adoption-cost.json
+```
+
 ## Imported stylesheets
 
 `--imports` checks parent and owner links, relative URLs, live media lists

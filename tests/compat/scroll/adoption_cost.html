@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Adopted stylesheet mutation cost</title>
+<div></div>
+<script>
+const rows=[];
+const shadow=document.querySelector("div").attachShadow({mode:"open"});
+const span=document.createElement("span");
+span.textContent="sample";
+shadow.append(span);
+const sheets=Array.from({length:64},(_,i)=>{
+  const sheet=new CSSStyleSheet();
+  sheet.replaceSync("span {padding-left:"+i+"px}");
+  return sheet;
+});
+function measure(root,kind){
+  const list=root.adoptedStyleSheets;
+  let count=0;
+  const start=performance.now();
+  for(let i=0;i<4;i++){
+    for(const sheet of sheets) list.push(sheet);
+    count+=list.length;
+    while(list.length) list.pop();
+  }
+  const ms=performance.now()-start;
+  rows.push({id:kind,actual:count,expected:256,ok:count===256,ms,iterations:512});
+}
+measure(shadow,"shadow");
+measure(document,"document");
+fetch("/results",{method:"POST",body:JSON.stringify(rows)});
+</script>

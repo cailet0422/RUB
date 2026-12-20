@@ -11,7 +11,6 @@ use js::context::JSContext;
 use layout_api::HitTestFlags;
 use script_bindings::codegen::GenericBindings::DocumentBinding::DocumentMethods;
 use script_bindings::codegen::GenericBindings::ShadowRootBinding::ShadowRootMethods;
-use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::error::{Error, ErrorResult};
 use servo_arc::Arc;
 use servo_config::pref;
@@ -31,9 +30,8 @@ use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::css::stylesheetlist::StyleSheetListOwner;
 use crate::dom::customelementregistry::CustomElementRegistry;
 use crate::dom::element::Element;
-use crate::dom::node::{self, Node};
+use crate::dom::node::{self, Node, NodeTraits};
 use crate::dom::types::{CSSStyleSheet, EventTarget, ShadowRoot};
-use crate::dom::window::Window;
 
 /// Stylesheet could be constructed by a CSSOM object CSSStylesheet or parsed
 /// from HTML element such as `<style>` or `<link>`.
@@ -118,14 +116,12 @@ impl ::style::stylesheets::StylesheetInDocument for ServoStylesheetInDocument {
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 #[derive(JSTraceable, MallocSizeOf)]
 pub(crate) struct DocumentOrShadowRoot {
-    window: Dom<Window>,
     custom_element_registry: MutNullableDom<CustomElementRegistry>,
 }
 
 impl DocumentOrShadowRoot {
-    pub(crate) fn new(window: &Window) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            window: Dom::from_ref(window),
             custom_element_registry: MutNullableDom::new(None),
         }
     }
@@ -176,7 +172,9 @@ impl DocumentOrShadowRoot {
     ) -> Option<DomRoot<Element>> {
         let x = *x as f32;
         let y = *y as f32;
-        let viewport = self.window.viewport_details().size;
+        let document = this.owner_doc();
+        let window = document.window();
+        let viewport = window.viewport_details().size;
 
         if !has_browsing_context {
             return None;
@@ -187,9 +185,7 @@ impl DocumentOrShadowRoot {
         }
 
         let flags = HitTestFlags::empty();
-        let result = self
-            .window
-            .elements_from_point_query(cx, flags, LayoutPoint::new(x, y));
+        let result = window.elements_from_point_query(cx, flags, LayoutPoint::new(x, y));
         let Some(result) = result.items.first() else {
             return document_element;
         };
@@ -201,7 +197,7 @@ impl DocumentOrShadowRoot {
 
         // The single hit resolves image-map areas. The plural query below
         // reports the painted image box, since an area has no CSS box.
-        let node = self.window.refine_hit_target(
+        let node = window.refine_hit_target(
             cx,
             node,
             result.point_in_target,
@@ -222,7 +218,9 @@ impl DocumentOrShadowRoot {
     ) -> Vec<DomRoot<Element>> {
         let x = *x as f32;
         let y = *y as f32;
-        let viewport = self.window.viewport_details().size;
+        let document = this.owner_doc();
+        let window = document.window();
+        let viewport = window.viewport_details().size;
 
         if !has_browsing_context {
             return vec![];
@@ -239,9 +237,7 @@ impl DocumentOrShadowRoot {
         // would be overlapping it, when applying the transforms that apply to the
         // descendants of the viewport, append the associated element to sequence.
         let flags = HitTestFlags::empty();
-        let result = self
-            .window
-            .elements_from_point_query(cx, flags, LayoutPoint::new(x, y));
+        let result = window.elements_from_point_query(cx, flags, LayoutPoint::new(x, y));
 
         let mut elements = Vec::new();
         for item in result.items {
@@ -249,7 +245,7 @@ impl DocumentOrShadowRoot {
             // cannot run script or reflow, keeping the returned addresses valid.
             let address = UntrustedNodeAddress(item.node.0 as *const c_void);
             let node = unsafe { node::from_untrusted_node_address(address) };
-            self.window.visit_svg_hits(cx.no_gc(), &node, item.point_in_target, |hit| {
+            window.visit_svg_hits(cx.no_gc(), &node, item.point_in_target, |hit| {
                 elements.extend(self.retarget_hit_test_result(this, hit));
                 false
             });
@@ -282,7 +278,7 @@ impl DocumentOrShadowRoot {
     /// <https://html.spec.whatwg.org/multipage/#dom-documentorshadowroot-activeelement-dev>
     pub(crate) fn active_element(&self, this: &Node) -> Option<DomRoot<Element>> {
         // Step 1. Let candidate be this's node document's focused area's DOM anchor.
-        let document = self.window.Document();
+        let document = this.owner_doc();
         let candidate = document
             .focus_handler()
             .focused_area()
@@ -370,77 +366,61 @@ impl DocumentOrShadowRoot {
         }
     }
 
-    /// <https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets>
-    ///
-    /// To replace the DOM-side adopted stylesheet list:
-    /// 1. Validate each incoming stylesheet against the owner document.
-    /// 2. Remove the old effective constructed stylesheets from the style set.
-    /// 3. Rebuild the effective constructed stylesheet order from `incoming_stylesheets`.
-    fn set_adopted_stylesheets(
-        adopted_stylesheets: &mut Vec<Dom<CSSStyleSheet>>,
-        incoming_stylesheets: &[Dom<CSSStyleSheet>],
-        owner: &StyleSheetListOwner,
-    ) -> ErrorResult {
-        if !pref!(dom_adoptedstylesheet_enabled) {
-            return Ok(());
-        }
-
-        let owner_doc = match owner {
-            StyleSheetListOwner::Document(doc) => doc,
-            StyleSheetListOwner::ShadowRoot(root) => root.owner_doc(),
+    fn validate_adopted_sheet(sheet: &CSSStyleSheet, owner: &StyleSheetListOwner) -> ErrorResult {
+        let valid = match owner {
+            StyleSheetListOwner::Document(doc) => sheet.constructor_document_matches(doc),
+            StyleSheetListOwner::ShadowRoot(root) => {
+                sheet.constructor_document_matches(&root.owner_document())
+            },
         };
-
-        for sheet in incoming_stylesheets {
-            // > If value’s constructed flag is not set, or its constructor document is not equal
-            // > to this DocumentOrShadowRoot’s node document, throw a "NotAllowedError" DOMException.
-            if !sheet.constructor_document_matches(owner_doc) {
-                return Err(Error::NotAllowed(Some(
-                    "Stylesheet is not constructed or its constructor document does not match"
-                        .into(),
-                )));
-            }
+        if !valid {
+            return Err(Error::NotAllowed(Some(
+                "Stylesheet is not constructed or its constructor document does not match".into(),
+            )));
         }
+        Ok(())
+    }
 
-        // The set to check for the duplicates when removing the old stylesheets.
-        let mut stylesheet_remove_set = HashSet::with_capacity(adopted_stylesheets.len());
-
-        // Remove the old stylesheets from the StyleSet. This workflow is limited by utilities
-        // Stylo StyleSet given to us.
-        for sheet_to_remove in adopted_stylesheets.iter() {
-            // Check for duplicates, only proceed with the removal if the stylesheet is not removed yet.
-            if stylesheet_remove_set.insert(sheet_to_remove) {
-                owner.remove_stylesheet(
-                    StylesheetSource::Constructed(sheet_to_remove.clone()),
-                    &sheet_to_remove.style_stylesheet(),
-                );
-                sheet_to_remove.remove_adopter(owner);
-            }
-        }
-
-        // The set to check for the duplicates when adding a new stylesheet.
-        let mut stylesheet_add_set = HashSet::with_capacity(incoming_stylesheets.len());
-
-        // Readd all stylesheet to the StyleSet. This workflow is limited by the utilities
-        // Stylo StyleSet given to us.
-        for sheet in incoming_stylesheets {
-            // Check for duplicates.
-            if !stylesheet_add_set.insert(sheet) {
-                // The idea is that this case is rare, so we pay the price of removing the
-                // old sheet from the styles and append it later rather than the other way
-                // around.
+    /// The observable array may contain duplicate sheets. There is only
+    /// one effective cascade entry and one adopter registration per sheet.
+    pub(crate) fn clear_adopted_stylesheets(
+        adopted_stylesheets: &mut Vec<Dom<CSSStyleSheet>>,
+        owner: &StyleSheetListOwner,
+    ) {
+        let mut removed = HashSet::with_capacity(adopted_stylesheets.len());
+        for sheet in adopted_stylesheets.iter() {
+            if removed.insert(sheet) {
                 owner.remove_stylesheet(
                     StylesheetSource::Constructed(sheet.clone()),
                     &sheet.style_stylesheet(),
                 );
-            } else {
-                sheet.add_adopter(owner.clone());
+                sheet.remove_adopter(owner);
             }
+        }
+        adopted_stylesheets.clear();
+    }
 
+    /// Rebuild for arbitrary reordering or removal of the last occurrence
+    /// of a repeated sheet. Each sheet cascades at its final array index.
+    fn reorder_adopted_stylesheets(
+        adopted_stylesheets: &mut Vec<Dom<CSSStyleSheet>>,
+        incoming_stylesheets: &[Dom<CSSStyleSheet>],
+        owner: &StyleSheetListOwner,
+    ) {
+        Self::clear_adopted_stylesheets(adopted_stylesheets, owner);
+        let mut seen = HashSet::with_capacity(incoming_stylesheets.len());
+        for sheet in incoming_stylesheets {
+            if seen.insert(sheet) {
+                sheet.add_adopter(owner.clone());
+            } else {
+                owner.remove_stylesheet(
+                    StylesheetSource::Constructed(sheet.clone()),
+                    &sheet.style_stylesheet(),
+                );
+            }
             owner.append_constructed_stylesheet(sheet);
         }
-
-        *adopted_stylesheets = incoming_stylesheets.to_vec();
-        Ok(())
+        adopted_stylesheets.extend_from_slice(incoming_stylesheets);
     }
 
     /// <https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets>
@@ -450,9 +430,41 @@ impl DocumentOrShadowRoot {
         index: u32,
         owner: &StyleSheetListOwner,
     ) -> ErrorResult {
-        rooted_vec!(let mut incoming_stylesheets <- adopted_stylesheets.iter().cloned());
-        incoming_stylesheets.insert(index as usize, Dom::from_ref(value));
-        Self::set_adopted_stylesheets(adopted_stylesheets, &incoming_stylesheets, owner)
+        if !pref!(dom_adoptedstylesheet_enabled) {
+            return Ok(());
+        }
+        Self::validate_adopted_sheet(value, owner)?;
+        let index = index as usize;
+        if index > adopted_stylesheets.len() {
+            return Err(Error::IndexSize(None));
+        }
+        // Assigning an array appends each new sheet in turn. Avoid
+        // removing and rebuilding the entire style set for each append.
+        if index == adopted_stylesheets.len() {
+            if adopted_stylesheets.last().is_some_and(|sheet| &**sheet == value) {
+                adopted_stylesheets.push(Dom::from_ref(value));
+                return Ok(());
+            }
+            if adopted_stylesheets.iter().any(|sheet| &**sheet == value) {
+                owner.remove_stylesheet(
+                    StylesheetSource::Constructed(Dom::from_ref(value)),
+                    &value.style_stylesheet(),
+                );
+            } else {
+                value.add_adopter(owner.clone());
+            }
+            owner.append_constructed_stylesheet(value);
+            adopted_stylesheets.push(Dom::from_ref(value));
+            return Ok(());
+        }
+
+        // Only replace a previous entry after validating the new value.
+        if &*adopted_stylesheets[index] != value {
+            rooted_vec!(let mut incoming <- adopted_stylesheets.iter().cloned());
+            incoming[index] = Dom::from_ref(value);
+            Self::reorder_adopted_stylesheets(adopted_stylesheets, &incoming, owner);
+        }
+        Ok(())
     }
 
     /// <https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets>
@@ -461,9 +473,31 @@ impl DocumentOrShadowRoot {
         index: u32,
         owner: &StyleSheetListOwner,
     ) -> ErrorResult {
-        rooted_vec!(let mut incoming_stylesheets <- adopted_stylesheets.iter().cloned());
-        incoming_stylesheets.remove(index as usize);
-        Self::set_adopted_stylesheets(adopted_stylesheets, &incoming_stylesheets, owner)
+        if !pref!(dom_adoptedstylesheet_enabled) {
+            return Ok(());
+        }
+        let index = index as usize;
+        let Some(sheet) = adopted_stylesheets.get(index) else {
+            return Err(Error::IndexSize(None));
+        };
+        if adopted_stylesheets[index + 1..].contains(sheet)
+            || (index > 0 && &adopted_stylesheets[index - 1] == sheet)
+        {
+            // A later occurrence or adjacent duplicate preserves the order.
+            adopted_stylesheets.remove(index);
+        } else if !adopted_stylesheets[..index].contains(sheet) {
+            owner.remove_stylesheet(
+                StylesheetSource::Constructed(sheet.clone()),
+                &sheet.style_stylesheet(),
+            );
+            sheet.remove_adopter(owner);
+            adopted_stylesheets.remove(index);
+        } else {
+            rooted_vec!(let mut incoming <- adopted_stylesheets.iter().cloned());
+            incoming.remove(index);
+            Self::reorder_adopted_stylesheets(adopted_stylesheets, &incoming, owner);
+        }
+        Ok(())
     }
 
     /// <https://fullscreen.spec.whatwg.org/#dom-document-fullscreenelement>

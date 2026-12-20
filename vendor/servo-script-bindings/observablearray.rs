@@ -176,6 +176,22 @@ pub unsafe fn clear_owner_slot(proxy: *mut JSObject) {
     }
 }
 
+/// Discard indexed values after the owner has removed its internal list.
+/// The proxy and its ordinary properties stay alive. The next access
+/// will allocate a new, empty, prototype-less backing array.
+///
+/// # Safety
+/// `proxy` must be a live ObservableArray proxy owned by the caller.
+pub(crate) unsafe fn clear_backing_list(proxy: *mut JSObject) {
+    unsafe {
+        SetProxyReservedSlot(
+            proxy,
+            OBSERVABLE_ARRAY_BACKING_LIST_OBJECT_SLOT,
+            &UndefinedValue(),
+        );
+    }
+}
+
 pub fn set_length(cx: &mut JSContext, proxy: HandleObject, length: u32) -> bool {
     let backing_list: *mut JSObject = ptr::null_mut();
     rooted!(&in(cx) let mut rooted_backing_list = backing_list);
