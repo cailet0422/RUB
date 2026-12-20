@@ -469,11 +469,14 @@ impl Element {
                 // Existing children may change match after insertion or
                 // removal on either side of a sibling selector. Queue one
                 // subtree hint instead of walking siblings per mutation.
-                if self
-                    .get_selector_flags()
-                    .intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR)
-                {
+                let flags = self.get_selector_flags();
+                if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR) {
                     restyle.hint.insert(RestyleHint::restyle_subtree());
+                } else if flags.intersects(ElementSelectorFlags::MAY_HAVE_TREE_COUNTING_FUNCTION) {
+                    // Coalesce repeated insertions/removals in a single
+                    // parent hint. The ranking of direct children can change
+                    // even when all their selectors still match.
+                    restyle.hint.insert(RestyleHint::RECASCADE_CHILDREN);
                 }
                 doc.note_dirty_element(no_gc, self);
                 restyle

@@ -69,6 +69,10 @@ bitflags! {
         /// We don't need to match this element but do a selector match of it's
         /// children if they are affected by style container queries.
         const RESTYLE_CHILD_IF_AFFECTED_BY_STYLE_QUERIES = 1 <<14;
+
+        /// Recompute a sibling-dependent value on the immediate children
+        /// without rematching all selectors or visiting every descendant.
+        const RECASCADE_CHILDREN = 1 << 15;
     }
 }
 
@@ -132,6 +136,9 @@ impl RestyleHint {
         let mut result = Self::empty();
         if self.contains(Self::RESTYLE_PSEUDOS) {
             result |= Self::RESTYLE_SELF_IF_PSEUDO;
+        }
+        if self.contains(Self::RECASCADE_CHILDREN) {
+            result |= Self::RECASCADE_SELF;
         }
         if self.contains(Self::RECASCADE_DESCENDANTS) {
             result |= Self::recascade_subtree();
