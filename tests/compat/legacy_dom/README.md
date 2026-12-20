@@ -55,6 +55,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/svg-paint.txt \
   --json /tmp/legacy-svg-paint.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/svg-units.txt \
+  --json /tmp/legacy-svg-units.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -94,6 +97,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `svg-paint.html` | SVG 선형 및 방사형 그라데이션, 패턴의 길이·단위·반복 속성, 애니메이션 값의 읽기 전용 동작 |
 | `xpath-sorting.html` | 순서가 바뀐 형제 노드와 아이디 목록의 XPath 정렬, 네임스페이스 접두사, 문서에서 분리한 목록 |
 | `font-registry.html` | 자바스크립트에서 불러온 글꼴의 삭제와 재등록, 로드 중 삭제, 같은 글꼴을 가리키는 여러 규칙과 프레임별 등록 상태 |
+| `svg-units.html` | SVG 마스크, 클리핑 경로, 필터의 단위와 영역, 필터 기본 요소의 열거형과 키워드 반영 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -127,10 +131,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `svg-paint-wpt.txt`는 [SVG 페인트 서버](https://svgwg.org/svg2-draft/pservers.html)와 길이 속성의 초깃값을 확인합니다. 애니메이션이 없는 상태에서 DOM 속성이 기본값을 반영하는지 검사합니다.
 
+`svg-units-wpt.txt`는 [Filter Effects](https://drafts.csswg.org/filter-effects-1/)와 [CSS Masking](https://drafts.csswg.org/css-masking-1/)의 DOM 객체 및 속성을 확인합니다. 필터 합성의 `lighter`는 기존 `arithmetic` 번호를 유지하고 Firefox와 같은 7을 사용합니다. 이 검사는 필터의 실제 그리기를 포함하지 않습니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

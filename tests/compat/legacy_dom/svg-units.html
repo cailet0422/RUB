@@ -1,0 +1,122 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Filter, mask and clipPath DOM geometry and units</title>
+<svg viewBox="0 0 200 80" width="400" height="160">
+  <defs><mask id="maskRoot"/><clipPath id="clipRoot"/><filter id="filterRoot"/></defs>
+</svg>
+<script>
+"use strict";
+const rows = [];
+const NS = "http://www.w3.org/2000/svg";
+const filter = document.getElementById("filterRoot");
+function create(tag) {
+  return document.createElementNS(NS, tag);
+}
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+function testEnum(element, attr, initial, names) {
+  const value = element[attr];
+  equal(value instanceof SVGAnimatedEnumeration, true);
+  equal(value, element[attr]);
+  equal(value.baseVal, initial);
+  for (let i = 0; i < names.length; ++i) {
+    element.setAttribute(attr, names[i]);
+    equal(value.baseVal, i + 1);
+    value.baseVal = i + 1;
+    equal(element.getAttribute(attr), names[i]);
+    equal(value.animVal, i + 1);
+  }
+  element.setAttribute(attr, "notAKeyword");
+  equal(value.baseVal, initial);
+  let threw = "";
+  try {
+    value.baseVal = 0;
+  } catch (error) {
+    threw = error.name;
+  }
+  equal(threw, "TypeError");
+  equal(element.getAttribute(attr), "notAKeyword");
+  element.removeAttribute(attr);
+  equal(value.baseVal, initial);
+}
+check("Clip path units are independent on a clone", () => {
+  const clip = document.getElementById("clipRoot");
+  equal(clip instanceof SVGClipPathElement, true);
+  testEnum(clip, "clipPathUnits", 1, ["userSpaceOnUse", "objectBoundingBox"]);
+  const copy = clip.cloneNode(true);
+  copy.clipPathUnits.baseVal = SVGUnitTypes.SVG_UNIT_TYPE_OBJECTBOUNDINGBOX;
+  equal(clip.clipPathUnits.baseVal, 1);
+  equal(copy.getAttribute("clipPathUnits"), "objectBoundingBox");
+});
+for (const [id, boxUnits, contentUnits] of [
+  ["maskRoot", "maskUnits", "maskContentUnits"],
+  ["filterRoot", "filterUnits", "primitiveUnits"],
+]) {
+  check(id + " defaults and user units", () => {
+    const root = document.getElementById(id);
+    equal(root instanceof window[id === "maskRoot" ? "SVGMaskElement" : "SVGFilterElement"], true);
+    testEnum(root, boxUnits, 2, ["userSpaceOnUse", "objectBoundingBox"]);
+    testEnum(root, contentUnits, 1, ["userSpaceOnUse", "objectBoundingBox"]);
+    for (const name of ["x", "y", "width", "height"]) {
+      const value = root[name];
+      equal(root[name], value);
+      const initial = name.length === 1 ? "-10%" : "120%";
+      equal(value.baseVal.valueAsString, initial);
+      value.baseVal.valueAsString = "25%";
+      equal(root.getAttribute(name), "25%");
+      equal(value.animVal.value, name === "x" || name === "width" ? 50 : 20);
+      root.removeAttribute(name);
+      equal(value.animVal.valueAsString, initial);
+    }
+  });
+}
+for (const tag of [
+  "feBlend", "feColorMatrix", "feComposite", "feConvolveMatrix",
+  "feDiffuseLighting", "feDisplacementMap", "feDropShadow", "feGaussianBlur",
+  "feMorphology", "feOffset", "feSpecularLighting", "feTurbulence",
+]) {
+  check(tag + " filter primitive bounds", () => {
+    const primitive = filter.appendChild(create(tag));
+    equal(primitive.x.baseVal.valueAsString, "0%");
+    equal(primitive.y.animVal.valueAsString, "0%");
+    equal(primitive.width.baseVal.valueAsString, "100%");
+    equal(primitive.height.animVal.valueAsString, "100%");
+    primitive.setAttribute("width", "42");
+    equal(primitive.width.animVal.value, 42);
+    primitive.width.baseVal.value = 17;
+    equal(primitive.getAttribute("width"), "17");
+    primitive.remove();
+  });
+}
+for (const [tag, attribute, initial, names] of [
+  ["feFuncR", "type", 1, "identity table discrete linear gamma"],
+  ["feColorMatrix", "type", 1, "matrix saturate hueRotate luminanceToAlpha"],
+  ["feConvolveMatrix", "edgeMode", 1, "duplicate wrap none"],
+  ["feDisplacementMap", "xChannelSelector", 4, "R G B A"],
+  ["feDisplacementMap", "yChannelSelector", 4, "R G B A"],
+  ["feMorphology", "operator", 1, "erode dilate"],
+  ["feTurbulence", "type", 2, "fractalNoise turbulence"],
+  ["feTurbulence", "stitchTiles", 2, "stitch noStitch"],
+  ["feBlend", "mode", 1, "normal multiply screen darken lighten overlay color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity"],
+]) {
+  check(tag + " " + attribute + " enumeration", () => {
+    testEnum(create(tag), attribute, initial, names.split(" "));
+  });
+}
+check("The lighter compositing operator preserves the existing arithmetic value", () => {
+  const node = create("feComposite");
+  equal(SVGFECompositeElement.SVG_FECOMPOSITE_OPERATOR_ARITHMETIC, 6);
+  equal(SVGFECompositeElement.SVG_FECOMPOSITE_OPERATOR_LIGHTER, 7);
+  testEnum(node, "operator", 1, ["over", "in", "out", "atop", "xor", "arithmetic", "lighter"]);
+});
+parent.postMessage({rubWpt: {type:"script", status:0, rows}}, location.origin);
+</script>

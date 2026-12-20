@@ -21,6 +21,15 @@ pub(super) enum Enumeration {
     UserSpaceUnits,
     BoundingBoxUnits,
     SpreadMethod,
+    ComponentTransfer,
+    BlendMode,
+    ColorMatrix,
+    Composite,
+    EdgeMode,
+    Channel,
+    Morphology,
+    Turbulence,
+    Stitch,
 }
 
 impl Enumeration {
@@ -28,15 +37,51 @@ impl Enumeration {
     /// according to the unsigned short constants on their SVG interfaces.
     fn keywords(self) -> &'static [&'static str] {
         match self {
-            Self::UserSpaceUnits | Self::BoundingBoxUnits => &["userSpaceOnUse", "objectBoundingBox"],
+            Self::UserSpaceUnits | Self::BoundingBoxUnits => {
+                &["userSpaceOnUse", "objectBoundingBox"]
+            },
             Self::SpreadMethod => &["pad", "reflect", "repeat"],
+            Self::ComponentTransfer => &["identity", "table", "discrete", "linear", "gamma"],
+            Self::BlendMode => &[
+                "normal",
+                "multiply",
+                "screen",
+                "darken",
+                "lighten",
+                "overlay",
+                "color-dodge",
+                "color-burn",
+                "hard-light",
+                "soft-light",
+                "difference",
+                "exclusion",
+                "hue",
+                "saturation",
+                "color",
+                "luminosity",
+            ],
+            Self::ColorMatrix => &["matrix", "saturate", "hueRotate", "luminanceToAlpha"],
+            Self::Composite => &["over", "in", "out", "atop", "xor", "arithmetic", "lighter"],
+            Self::EdgeMode => &["duplicate", "wrap", "none"],
+            Self::Channel => &["R", "G", "B", "A"],
+            Self::Morphology => &["erode", "dilate"],
+            Self::Turbulence => &["fractalNoise", "turbulence"],
+            Self::Stitch => &["stitch", "noStitch"],
         }
     }
 
     fn initial(self) -> u16 {
         match self {
-            Self::BoundingBoxUnits => 2,
-            Self::UserSpaceUnits | Self::SpreadMethod => 1,
+            Self::UserSpaceUnits
+            | Self::SpreadMethod
+            | Self::ComponentTransfer
+            | Self::BlendMode
+            | Self::ColorMatrix
+            | Self::Composite
+            | Self::EdgeMode
+            | Self::Morphology => 1,
+            Self::BoundingBoxUnits | Self::Turbulence | Self::Stitch => 2,
+            Self::Channel => 4,
         }
     }
 }

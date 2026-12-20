@@ -90,9 +90,12 @@ use crate::dom::htmlmarqueeelement::HTMLMarqueeElement;
 use crate::dom::mathmlelement::MathMLElement;
 use crate::dom::svg::svgaelement::SVGAElement;
 use crate::dom::svg::svgcircleelement::SVGCircleElement;
+use crate::dom::svg::svgclippathelement::SVGClipPathElement;
 use crate::dom::svg::svgdefselement::SVGDefsElement;
 use crate::dom::svg::svgelement::SVGElement;
 use crate::dom::svg::svgellipseelement::SVGEllipseElement;
+use crate::dom::svg::svgfeblendelement::SVGFEBlendElement;
+use crate::dom::svg::svgfecolormatrixelement::SVGFEColorMatrixElement;
 use crate::dom::svg::svgfecompositeelement::SVGFECompositeElement;
 use crate::dom::svg::svgfeconvolvematrixelement::SVGFEConvolveMatrixElement;
 use crate::dom::svg::svgfediffuselightingelement::SVGFEDiffuseLightingElement;
@@ -110,10 +113,12 @@ use crate::dom::svg::svgfepointlightelement::SVGFEPointLightElement;
 use crate::dom::svg::svgfespecularlightingelement::SVGFESpecularLightingElement;
 use crate::dom::svg::svgfespotlightelement::SVGFESpotLightElement;
 use crate::dom::svg::svgfeturbulenceelement::SVGFETurbulenceElement;
+use crate::dom::svg::svgfilterelement::SVGFilterElement;
 use crate::dom::svg::svggelement::SVGGElement;
 use crate::dom::svg::svgimageelement::SVGImageElement;
 use crate::dom::svg::svglineargradientelement::SVGLinearGradientElement;
 use crate::dom::svg::svglineelement::SVGLineElement;
+use crate::dom::svg::svgmaskelement::SVGMaskElement;
 use crate::dom::svg::svgpathelement::SVGPathElement;
 use crate::dom::svg::svgpatternelement::SVGPatternElement;
 use crate::dom::svg::svgpolygonelement::SVGPolygonElement;
@@ -148,8 +153,11 @@ fn create_svg_element(
     match name.local {
         local_name!("a") => make!(SVGAElement),
         local_name!("circle") => make!(SVGCircleElement),
+        local_name!("clipPath") => make!(SVGClipPathElement),
         local_name!("defs") => make!(SVGDefsElement),
         local_name!("ellipse") => make!(SVGEllipseElement),
+        local_name!("feBlend") => make!(SVGFEBlendElement),
+        local_name!("feColorMatrix") => make!(SVGFEColorMatrixElement),
         local_name!("feComposite") => make!(SVGFECompositeElement),
         local_name!("feConvolveMatrix") => make!(SVGFEConvolveMatrixElement),
         local_name!("feDiffuseLighting") => make!(SVGFEDiffuseLightingElement),
@@ -167,10 +175,12 @@ fn create_svg_element(
         local_name!("feSpecularLighting") => make!(SVGFESpecularLightingElement),
         local_name!("feSpotLight") => make!(SVGFESpotLightElement),
         local_name!("feTurbulence") => make!(SVGFETurbulenceElement),
+        local_name!("filter") => make!(SVGFilterElement),
         local_name!("g") => make!(SVGGElement),
         local_name!("image") => make!(SVGImageElement),
         local_name!("line") => make!(SVGLineElement),
         local_name!("linearGradient") => make!(SVGLinearGradientElement),
+        local_name!("mask") => make!(SVGMaskElement),
         local_name!("path") => make!(SVGPathElement),
         local_name!("pattern") => make!(SVGPatternElement),
         local_name!("polygon") => make!(SVGPolygonElement),

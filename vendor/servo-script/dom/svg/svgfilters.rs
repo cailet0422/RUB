@@ -17,6 +17,8 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{DomRoot, MutNullableDom};
 use crate::dom::document::Document;
 use crate::dom::node::Node;
+use crate::dom::svg::SVGAnimatedLength;
+use crate::dom::svg::svganimatedenumeration::{Enumeration, SVGAnimatedEnumeration};
 use crate::dom::svg::svganimatednumber::{NumberPart, SVGAnimatedNumber};
 use crate::dom::svg::svgelement::SVGElement;
 
@@ -40,10 +42,22 @@ macro_rules! constructor {
     };
 }
 
+/// Filter Effects defines the same subregion on each primitive. Keep the
+/// length objects lazy and stable across content attribute changes.
+#[derive(Default, JSTraceable, MallocSizeOf)]
+struct PrimitiveRegion {
+    x: MutNullableDom<SVGAnimatedLength>,
+    y: MutNullableDom<SVGAnimatedLength>,
+    width: MutNullableDom<SVGAnimatedLength>,
+    height: MutNullableDom<SVGAnimatedLength>,
+}
+
 macro_rules! filter_element {
     ($kind:ident, $module:ident, $element:ident, $methods:ident,
      $($getter:ident => $slot:ident: $name:literal, $part:ident, $initial:literal;)*
-     $(@$setter:ident)?) => {
+     $(@$setter:ident)?
+     $([$enum_getter:ident => $enum_slot:ident: $attr:literal, $options:ident])*
+     $({$region:ident})?) => {
         pub(crate) mod $module {
             use super::*;
 
@@ -51,6 +65,8 @@ macro_rules! filter_element {
             pub(crate) struct $element {
                 svgelement: SVGElement,
                 $($slot: MutNullableDom<SVGAnimatedNumber>,)*
+                $($enum_slot: MutNullableDom<SVGAnimatedEnumeration>,)*
+                $($region: PrimitiveRegion,)?
             }
 
             impl $element {
@@ -64,6 +80,8 @@ macro_rules! filter_element {
                             ElementState::empty(), local_name, prefix, document,
                         ),
                         $($slot: Default::default(),)*
+                        $($enum_slot: Default::default(),)*
+                        $($region: Default::default(),)?
                     }
                 }
 
@@ -82,6 +100,27 @@ macro_rules! filter_element {
                         })
                     }
                 )*
+                $(
+                    fn $enum_getter(&self, cx: &mut JSContext) -> DomRoot<SVGAnimatedEnumeration> {
+                        self.$enum_slot.or_init(|| {
+                            SVGAnimatedEnumeration::new(cx, self.upcast(), $attr, Enumeration::$options)
+                        })
+                    }
+                )*
+                $(
+                    fn X(&self, cx: &mut JSContext) -> DomRoot<SVGAnimatedLength> {
+                        self.$region.x.or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "x"))
+                    }
+                    fn Y(&self, cx: &mut JSContext) -> DomRoot<SVGAnimatedLength> {
+                        self.$region.y.or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "y"))
+                    }
+                    fn Width(&self, cx: &mut JSContext) -> DomRoot<SVGAnimatedLength> {
+                        self.$region.width.or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "width"))
+                    }
+                    fn Height(&self, cx: &mut JSContext) -> DomRoot<SVGAnimatedLength> {
+                        self.$region.height.or_init(|| SVGAnimatedLength::new(cx, self.upcast(), "height"))
+                    }
+                )?
                 $(
                     fn $setter(
                         &self,
@@ -134,6 +173,17 @@ filter_element!(abstract, svgcomponenttransferfunctionelement, SVGComponentTrans
     Amplitude => amplitude: "amplitude", Single, 1.0;
     Exponent => exponent: "exponent", Single, 1.0;
     Offset => offset: "offset", Single, 0.0;
+    [Type => enum_type: "type", ComponentTransfer]
+);
+
+filter_element!(concrete, svgfeblendelement, SVGFEBlendElement, SVGFEBlendElementMethods,
+    [Mode => enum_mode: "mode", BlendMode]
+    {region}
+);
+
+filter_element!(concrete, svgfecolormatrixelement, SVGFEColorMatrixElement, SVGFEColorMatrixElementMethods,
+    [Type => enum_type: "type", ColorMatrix]
+    {region}
 );
 
 filter_element!(concrete, svgfecompositeelement, SVGFECompositeElement, SVGFECompositeElementMethods,
@@ -141,6 +191,8 @@ filter_element!(concrete, svgfecompositeelement, SVGFECompositeElement, SVGFECom
     K2 => k2: "k2", Single, 0.0;
     K3 => k3: "k3", Single, 0.0;
     K4 => k4: "k4", Single, 0.0;
+    [Operator => enum_operator: "operator", Composite]
+    {region}
 );
 
 filter_element!(concrete, svgfeconvolvematrixelement, SVGFEConvolveMatrixElement, SVGFEConvolveMatrixElementMethods,
@@ -148,6 +200,8 @@ filter_element!(concrete, svgfeconvolvematrixelement, SVGFEConvolveMatrixElement
     Bias => bias: "bias", Single, 0.0;
     KernelUnitLengthX => kernel_unit_length_x: "kernelUnitLength", First, 0.0;
     KernelUnitLengthY => kernel_unit_length_y: "kernelUnitLength", Second, 0.0;
+    [EdgeMode => enum_edge_mode: "edgeMode", EdgeMode]
+    {region}
 );
 
 filter_element!(concrete, svgfediffuselightingelement, SVGFEDiffuseLightingElement, SVGFEDiffuseLightingElementMethods,
@@ -155,10 +209,14 @@ filter_element!(concrete, svgfediffuselightingelement, SVGFEDiffuseLightingEleme
     DiffuseConstant => diffuse_constant: "diffuseConstant", Single, 1.0;
     KernelUnitLengthX => kernel_unit_length_x: "kernelUnitLength", First, 0.0;
     KernelUnitLengthY => kernel_unit_length_y: "kernelUnitLength", Second, 0.0;
+    {region}
 );
 
 filter_element!(concrete, svgfedisplacementmapelement, SVGFEDisplacementMapElement, SVGFEDisplacementMapElementMethods,
     Scale => scale: "scale", Single, 0.0;
+    [XChannelSelector => enum_x_channel_selector: "xChannelSelector", Channel]
+    [YChannelSelector => enum_y_channel_selector: "yChannelSelector", Channel]
+    {region}
 );
 
 filter_element!(concrete, svgfedistantlightelement, SVGFEDistantLightElement, SVGFEDistantLightElementMethods,
@@ -172,22 +230,27 @@ filter_element!(concrete, svgfedropshadowelement, SVGFEDropShadowElement, SVGFED
     StdDeviationX => std_deviation_x: "stdDeviation", First, 2.0;
     StdDeviationY => std_deviation_y: "stdDeviation", Second, 2.0;
     @SetStdDeviation
+    {region}
 );
 
 filter_element!(concrete, svgfegaussianblurelement, SVGFEGaussianBlurElement, SVGFEGaussianBlurElementMethods,
     StdDeviationX => std_deviation_x: "stdDeviation", First, 0.0;
     StdDeviationY => std_deviation_y: "stdDeviation", Second, 0.0;
     @SetStdDeviation
+    {region}
 );
 
 filter_element!(concrete, svgfemorphologyelement, SVGFEMorphologyElement, SVGFEMorphologyElementMethods,
     RadiusX => radius_x: "radius", First, 0.0;
     RadiusY => radius_y: "radius", Second, 0.0;
+    [Operator => enum_operator: "operator", Morphology]
+    {region}
 );
 
 filter_element!(concrete, svgfeoffsetelement, SVGFEOffsetElement, SVGFEOffsetElementMethods,
     Dx => dx: "dx", Single, 0.0;
     Dy => dy: "dy", Single, 0.0;
+    {region}
 );
 
 filter_element!(concrete, svgfepointlightelement, SVGFEPointLightElement, SVGFEPointLightElementMethods,
@@ -202,6 +265,7 @@ filter_element!(concrete, svgfespecularlightingelement, SVGFESpecularLightingEle
     SpecularExponent => specular_exponent: "specularExponent", Single, 1.0;
     KernelUnitLengthX => kernel_unit_length_x: "kernelUnitLength", First, 0.0;
     KernelUnitLengthY => kernel_unit_length_y: "kernelUnitLength", Second, 0.0;
+    {region}
 );
 
 filter_element!(concrete, svgfespotlightelement, SVGFESpotLightElement, SVGFESpotLightElementMethods,
@@ -219,6 +283,9 @@ filter_element!(concrete, svgfeturbulenceelement, SVGFETurbulenceElement, SVGFET
     BaseFrequencyX => base_frequency_x: "baseFrequency", First, 0.0;
     BaseFrequencyY => base_frequency_y: "baseFrequency", Second, 0.0;
     Seed => seed: "seed", Single, 0.0;
+    [Type => enum_type: "type", Turbulence]
+    [StitchTiles => enum_stitch_tiles: "stitchTiles", Stitch]
+    {region}
 );
 transfer_function!(svgfefuncaelement, SVGFEFuncAElement);
 transfer_function!(svgfefuncrelement, SVGFEFuncRElement);

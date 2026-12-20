@@ -135,6 +135,11 @@ impl SVGLength {
                     ("svg", "width" | "height") | ("linearGradient", "x2") => percent(100.),
                     ("linearGradient", "x1" | "y1" | "y2") | ("radialGradient", "fr") => percent(0.),
                     ("radialGradient", "cx" | "cy" | "r" | "fx" | "fy") => percent(50.),
+                    ("filter" | "mask", "x" | "y") => percent(-10.),
+                    ("filter" | "mask", "width" | "height") => percent(120.),
+                    // The filter primitive subregion defaults to the full filter region.
+                    (tag, "x" | "y") if tag.starts_with("fe") => percent(0.),
+                    (tag, "width" | "height") if tag.starts_with("fe") => percent(100.),
                     _ => Length::zero(),
                 }
             })

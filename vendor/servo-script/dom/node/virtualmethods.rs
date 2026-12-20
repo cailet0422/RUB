@@ -445,9 +445,14 @@ pub(crate) fn vtable_for(node: &Node) -> &dyn VirtualMethods {
         NodeTypeId::Element(ElementTypeId::SVGElement(SVGElementTypeId::SVGGraphicsElement(
             SVGGraphicsElementTypeId::SVGAElement,
         ))) => node.downcast::<SVGAElement>().unwrap() as &dyn VirtualMethods,
-        // Numeric filter primitives inherit SVGElement's attribute and event behavior.
+        // Clipping, masking and filter elements inherit SVGElement's attribute and event behavior.
         NodeTypeId::Element(ElementTypeId::SVGElement(
             SVGElementTypeId::SVGComponentTransferFunctionElement(_) |
+            SVGElementTypeId::SVGClipPathElement |
+            SVGElementTypeId::SVGMaskElement |
+            SVGElementTypeId::SVGFilterElement |
+            SVGElementTypeId::SVGFEBlendElement |
+            SVGElementTypeId::SVGFEColorMatrixElement |
             SVGElementTypeId::SVGFECompositeElement |
             SVGElementTypeId::SVGFEConvolveMatrixElement |
             SVGElementTypeId::SVGFEDiffuseLightingElement |

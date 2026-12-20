@@ -1,0 +1,11 @@
+svg/types/scripted/SVGAnimatedEnumeration-SVGClipPathElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGComponentTransferFunctionElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGFEColorMatrixElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGFECompositeElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGFEConvolveMatrixElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGFEDisplacementMapElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGFEMorphologyElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGFETurbulenceElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGFilterElement.html
+svg/types/scripted/SVGAnimatedEnumeration-SVGMaskElement.html
+svg/types/scripted/SVGAnimatedLength-initial-values.html
