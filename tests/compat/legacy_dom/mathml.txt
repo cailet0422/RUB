@@ -3,3 +3,4 @@ tabindex.html
 math-presentation.html
 math-size.html
 math-space.html
+math-display.html

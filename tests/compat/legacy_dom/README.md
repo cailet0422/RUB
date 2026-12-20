@@ -95,6 +95,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `window-named.html` | HTML의 이름 속성, SVG와 MathML 등 여러 네임스페이스의 아이디, 삽입과 삭제에 따른 실시간 목록 갱신 |
 | `math-size.html` | 자체 제작한 두 글꼴에서 OpenType MATH 표의 첨자 축소 비율과 기본 비율, 실제 글자 폭 및 CSS 우선순위 |
 | `math-space.html` | 수식 공백의 너비와 높이, CSS 재정의 및 변화하는 기준선, 백분율 무시, 네임스페이스 |
+| `math-display.html` | 수식과 HTML의 표시 유형, 표 요소의 계산값, 가상 요소 및 수식 행의 공백과 너비 변경 |
 | `svg-paint.html` | SVG 선형 및 방사형 그라데이션, 패턴의 길이·단위·반복 속성, 애니메이션 값의 읽기 전용 동작 |
 | `xpath-sorting.html` | 순서가 바뀐 형제 노드와 아이디 목록의 XPath 정렬, 네임스페이스 접두사, 문서에서 분리한 목록 |
 | `font-registry.html` | 자바스크립트에서 불러온 글꼴의 삭제와 재등록, 로드 중 삭제, 같은 글꼴을 가리키는 여러 규칙과 프레임별 등록 상태 |
@@ -119,6 +120,8 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `math-space-wpt.txt`는 [수식 공백](https://w3c.github.io/mathml-core/#space-mspace)의 속성과 기준선, CSS 크기, 상자 간격 및 수식 배치를 확인합니다. 두 참조 이미지 검사도 포함합니다.
 
+`math-display-wpt.txt`는 [수식 표시 유형](https://w3c.github.io/mathml-core/#new-display-math-value)과 CSS 표시 유형 파싱, 가상 요소를 확인합니다.
+
 `font-load-wpt.txt`는 [CSS 글꼴 로딩](https://drafts.csswg.org/css-font-loading/)의 완료와 실패 이벤트, 스타일시트 변경을 확인합니다. 오류 처리 검사 두 개가 의도적으로 없는 `/fonts/does-not-exist.ttf`를 요청하므로 실행기는 이를 누락된 파일로 기록합니다.
 
 `math-style-wpt.txt`는 MathML 요소에 연결된 인라인 스타일과 Typed OM을 확인합니다.
@@ -140,7 +143,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"

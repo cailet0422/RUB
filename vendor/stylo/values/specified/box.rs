@@ -176,6 +176,7 @@ pub enum DisplayInside {
     RubyText,
     RubyTextContainer,
     WebkitBox,
+    Math,
 }
 
 impl DisplayInside {
@@ -189,10 +190,10 @@ impl DisplayInside {
 
     /// https://drafts.csswg.org/css-display/#inside-model:
     ///     If <display-outside> is omitted, the element’s outside display type defaults to block
-    ///     — except for ruby, which defaults to inline.
+    ///     — except for ruby and math, which default to inline.
     fn default_display_outside(self) -> DisplayOutside {
         match self {
-            DisplayInside::Ruby => DisplayOutside::Inline,
+            DisplayInside::Ruby | DisplayInside::Math => DisplayOutside::Inline,
             _ => DisplayOutside::Block,
         }
     }
@@ -235,6 +236,10 @@ impl Display {
     );
     pub const Inline: Self =
         Self(((DisplayOutside::Inline as u16) << Self::OUTSIDE_SHIFT) | DisplayInside::Flow as u16);
+    pub const Math: Self =
+        Self(((DisplayOutside::Inline as u16) << Self::OUTSIDE_SHIFT) | DisplayInside::Math as u16);
+    pub const BlockMath: Self =
+        Self(((DisplayOutside::Block as u16) << Self::OUTSIDE_SHIFT) | DisplayInside::Math as u16);
     pub const InlineBlock: Self = Self(
         ((DisplayOutside::Inline as u16) << Self::OUTSIDE_SHIFT) | DisplayInside::FlowRoot as u16,
     );
@@ -529,6 +534,7 @@ impl DisplayKeyword {
             "grid" => Inside(DisplayInside::Grid),
             "grid-lanes" if is_display_grid_lanes_enabled() => Inside(DisplayInside::GridLanes),
             "ruby" if is_display_ruby_enabled() => Inside(DisplayInside::Ruby),
+            "math" if crate::pref!("layout.css.math-properties.enabled") => Inside(DisplayInside::Math),
         })
     }
 }
@@ -553,6 +559,7 @@ impl ToCss for Display {
                 (DisplayOutside::Inline, DisplayInside::Flex) => dest.write_str("inline-flex"),
                 (DisplayOutside::Inline, DisplayInside::Table) => dest.write_str("inline-table"),
                 (DisplayOutside::Block, DisplayInside::Ruby) => dest.write_str("block ruby"),
+                (DisplayOutside::Block, DisplayInside::Math) => dest.write_str("block math"),
                 (_, inside) => {
                     if self.is_list_item() {
                         if outside != DisplayOutside::Block {
@@ -584,7 +591,9 @@ impl ToTyped for Display {
         let outside = self.outside();
         let inside = self.inside();
 
-        if outside == DisplayOutside::Block && inside == DisplayInside::Ruby {
+        if outside == DisplayOutside::Block &&
+            matches!(inside, DisplayInside::Ruby | DisplayInside::Math)
+        {
             return Err(());
         }
 
@@ -665,6 +674,8 @@ impl SpecifiedValueInfo for Display {
             "inline flow-root list-item",
             "list-item",
             "none",
+            "block math",
+            "math",
             "block ruby",
             "ruby",
             "ruby-base",

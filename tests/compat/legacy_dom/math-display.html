@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MathML display types and table fixups</title>
+<style>
+    .pseudo::before { content: "x"; display: math }
+    .pseudo::after { content: "x"; display: math block }
+</style>
+<body>
+<math id="formula"><mrow id="row" class="pseudo"><mi>x</mi></mrow><mtable><mtr><mtd>y</mtd></mtr></mtable><mspace height="30px" width="10px"></mspace></math>
+<div id="other"></div>
+<script>
+"use strict";
+const rows = [];
+function equal(name, actual, expected) {
+    rows.push([name, actual === expected ? 0 : 1, "expected " + expected + ", got " + actual]);
+}
+const formula = document.getElementById("formula");
+const row = document.getElementById("row");
+const other = document.getElementById("other");
+equal("math root default", getComputedStyle(formula).display, "math");
+equal("math child default", getComputedStyle(row).display, "block math");
+equal("math pseudo inline", getComputedStyle(row, "::before").display, "inline");
+equal("math pseudo block", getComputedStyle(row, "::after").display, "block");
+formula.setAttribute("display", "block");
+equal("math block attribute", getComputedStyle(formula).display, "block math");
+for (const input of ["math", "inline math", "math inline", "block math", "math block"]) {
+    const block = input.includes("block");
+    const canonical = block ? "block math" : "math";
+    row.style.display = input;
+    other.style.display = input;
+    equal(input + " supported", CSS.supports("display", input), true);
+    equal(input + " specified", row.style.display, canonical);
+    equal(input + " computed on math", getComputedStyle(row).display, canonical);
+    equal(input + " computed on html", getComputedStyle(other).display, block ? "block" : "inline");
+    for (const [tag, result] of [["mtable", block ? "table" : "inline-table"], ["mtr", "table-row"], ["mtd", "table-cell"]]) {
+        const element = formula.querySelector(tag);
+        element.style.display = input;
+        equal(input + " computed on " + tag, getComputedStyle(element).display, result);
+    }
+}
+for (const input of ["math list-item", "math flow", "inline-math", "math math"]) {
+    equal(input + " rejected", CSS.supports("display", input), false);
+}
+row.style.display = "contents";
+equal("contents on math child", getComputedStyle(row).display, "none");
+const spacer = formula.querySelector("mspace");
+spacer.style.cssText = "display:inline-block; width:auto; height:auto; font-size:20px";
+spacer.textContent = "width";
+equal("custom display enables ordinary layout", spacer.getBoundingClientRect().width > 1, true);
+spacer.style.cssText = "display:math; width:auto; height:auto; font-size:20px";
+equal("math spacer suppresses children again", spacer.getBoundingClientRect().width, 0);
+const run = document.createElement("div");
+run.innerHTML = '<math><mrow><mspace width="19px"></mspace> \n ' +
+    '<mspace width="21px"></mspace></mrow></math>';
+document.body.appendChild(run);
+const group = run.querySelector("mrow");
+equal("horizontal row ignores formatting spaces", group.getBoundingClientRect().width, 40);
+group.firstElementChild.setAttribute("width", "27px");
+equal("row grows after mutation", group.getBoundingClientRect().width, 48);
+group.lastElementChild.remove();
+equal("row shrinks after removal", group.getBoundingClientRect().width, 27);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

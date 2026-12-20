@@ -1532,7 +1532,7 @@ impl From<stylo::Display> for Display {
             stylo::DisplayInside::Flow => DisplayInside::Flow {
                 is_list_item: packed.is_list_item(),
             },
-            stylo::DisplayInside::FlowRoot => DisplayInside::FlowRoot {
+            stylo::DisplayInside::Math | stylo::DisplayInside::FlowRoot => DisplayInside::FlowRoot {
                 is_list_item: packed.is_list_item(),
             },
             stylo::DisplayInside::Flex => DisplayInside::Flex,

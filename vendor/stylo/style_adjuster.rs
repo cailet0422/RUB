@@ -532,6 +532,34 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
         }
     }
 
+    /// <https://w3c.github.io/mathml-core/#new-display-math-value>
+    #[cfg(feature = "servo")]
+    fn adjust_for_math_display<E: TElement>(&mut self, element: Option<E>) {
+        let display = *self.style.get_box().get_display();
+        if !matches!(display, Display::Math | Display::BlockMath) {
+            return;
+        }
+
+        let block = display == Display::BlockMath;
+        let adjusted = match element {
+            Some(element) if self.style.pseudo.is_none() && element.is_mathml_element() => {
+                let name: &str = element.local_name().as_ref();
+                if name == "mtable" {
+                    if block { Display::Table } else { Display::InlineTable }
+                } else if name == "mtr" {
+                    Display::TableRow
+                } else if name == "mtd" {
+                    Display::TableCell
+                } else {
+                    return;
+                }
+            },
+            _ if block => Display::Block,
+            _ => Display::Inline,
+        };
+        self.style.mutate_box().set_display(adjusted);
+    }
+
     /// <textarea>'s editor root needs to inherit the overflow value from its
     /// parent, but we need to make sure it's still scrollable.
     #[cfg(feature = "gecko")]
@@ -1066,6 +1094,8 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
 
         self.adjust_for_links(element);
         self.adjust_for_prohibited_display_contents(element);
+        #[cfg(feature = "servo")]
+        self.adjust_for_math_display(element);
         #[cfg(feature = "gecko")]
         {
             self.adjust_for_fieldset_content();

@@ -496,14 +496,13 @@ input:is(
 /* MathML Core, Appendix A. Scope the defaults to the MathML namespace so
    that same-named custom or foreign elements keep their own presentation. */
 math|* {
-  /* Math children form atomic inline boxes. Use flow-root layout until the
-     dedicated math formatting context handles their internal layout. */
-  display: inline-block;
+  display: block math;
   font-size: math;
   writing-mode: horizontal-tb !important;
 }
 
 math|math {
+  display: inline math;
   white-space: nowrap;
   font-size: inherit;
   direction: ltr;
@@ -518,7 +517,7 @@ math|math {
 }
 
 math|math[display="block" i] {
-  display: block;
+  display: block math;
   math-style: normal;
 }
 

@@ -11,11 +11,12 @@ use layout_api::{
 };
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
+use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
 use style::dom::NodeInfo;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
 use style::values::generics::counters::{Content, ContentItem};
-use style::values::specified::Quotes;
+use style::values::specified::{Quotes, box_ as stylo};
 
 use crate::context::LayoutContext;
 use crate::dom::{BoxSlot, LayoutBox, NodeExt};
@@ -190,12 +191,23 @@ fn traverse_children_of<'dom>(
         traverse_eager_pseudo_element(PseudoElement::Before, parent_element_info, context, handler);
     }
 
+    let math_row = matches!(
+        parent_element_info.style.get_box().display,
+        stylo::Display::Math | stylo::Display::BlockMath
+    );
     for child in parent_element_info.node.flat_tree_children() {
         if child.is_text_node() {
+            let text = child.text_content();
+            if math_row &&
+                parent_element_info.style.get_white_space_collapse() == &WhiteSpaceCollapse::Collapse &&
+                text.bytes().all(|byte| byte.is_ascii_whitespace())
+            {
+                continue;
+            }
             let info = NodeAndStyleInfo::new(child, child.style(&context.style_context));
-            handler.handle_text(&info, child.text_content().into());
+            handler.handle_text(&info, text.into());
         } else if child.is_element() {
-            traverse_element(child, context, handler);
+            traverse_element(child, context, math_row, handler);
         }
     }
 
@@ -207,6 +219,7 @@ fn traverse_children_of<'dom>(
 fn traverse_element<'dom>(
     element: ServoLayoutNode<'dom>,
     context: &LayoutContext,
+    math_row: bool,
     handler: &mut impl TraversalHandler<'dom>,
 ) {
     let style = element.style(&context.style_context);
@@ -235,7 +248,16 @@ fn traverse_element<'dom>(
             }
 
             let contents = Contents::for_element(element, context);
-            let display = display.used_value_for_contents(&contents, &info);
+            let mut display = display.used_value_for_contents(&contents, &info);
+            // A math row positions its in-flow math children side by side,
+            // preserving the block outside type in their computed styles.
+            if math_row &&
+                info.style.get_box().display == stylo::Display::BlockMath &&
+                !info.style.get_box().position.is_absolutely_positioned() &&
+                let DisplayGeneratingBox::OutsideInside { outside, .. } = &mut display
+            {
+                *outside = DisplayOutside::Inline;
+            }
             let box_slot = element.box_slot();
             handler.handle_element(&info, display, contents, box_slot);
         },

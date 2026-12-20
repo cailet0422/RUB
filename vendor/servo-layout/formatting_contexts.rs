@@ -236,9 +236,12 @@ impl IndependentFormattingContext {
 
         match display_inside {
             DisplayInside::Flow { is_list_item } | DisplayInside::FlowRoot { is_list_item } => {
-                if let Some(ascent) = node_and_style_info.node.as_element().and_then(|element| {
-                    element.math_space_ascent(&context.style_context, &node_and_style_info.style)
-                }) {
+                if node_and_style_info.style.get_box().display.inside() ==
+                    style::values::specified::box_::DisplayInside::Math &&
+                    let Some(ascent) = node_and_style_info.node.as_element().and_then(|element| {
+                        element.math_space_ascent(&context.style_context, &node_and_style_info.style)
+                    })
+                {
                     return IndependentFormattingContextContents::MathSpace { ascent };
                 }
                 IndependentFormattingContextContents::Flow(BlockFormattingContext::construct(
