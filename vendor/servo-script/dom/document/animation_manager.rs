@@ -48,6 +48,7 @@ use crate::dom::bindings::num::Finite;
 use crate::dom::bindings::root::{Dom, DomRoot};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::bindings::trace::NoTrace;
+use crate::dom::element::Element;
 use crate::dom::event::Event;
 use crate::dom::node::{Node, NodeDamage, NodeTraits, from_untrusted_node_address};
 use crate::dom::transitionevent::TransitionEvent;
@@ -81,6 +82,10 @@ pub(crate) struct AnimationManager {
     targeted_effects: DomRefCell<FxHashSet<WeakRef<ScriptAnimation>>>,
     next_target_sweep: Cell<usize>,
 
+    /// Only overlapping finished effects need a replacement pass. Retain
+    /// each target once, up to the next document animation frame.
+    replacement_targets: DomRefCell<FxHashSet<Dom<Element>>>,
+
     /// Playback events retain their target only up to the next dispatch.
     playback_events: DomRefCell<Vec<(Dom<ScriptAnimation>, PlaybackRecord)>>,
 
@@ -113,6 +118,7 @@ impl AnimationManager {
             script_animations: Default::default(),
             targeted_effects: Default::default(),
             next_target_sweep: Cell::new(64),
+            replacement_targets: Default::default(),
             playback_events: Default::default(),
             rooted_animation_nodes: Default::default(),
             rooted_image_nodes: Default::default(),
@@ -135,6 +141,7 @@ impl AnimationManager {
         self.script_animations.borrow_mut().clear();
         *self.targeted_effects.borrow_mut() = FxHashSet::default();
         self.next_target_sweep.set(64);
+        self.replacement_targets.borrow_mut().clear();
         self.playback_events.borrow_mut().clear();
         self.animating_images.write().node_to_state_map.clear();
         self.rooted_animation_nodes.borrow_mut().clear();
@@ -432,10 +439,19 @@ impl AnimationManager {
         }
     }
 
+    pub(crate) fn queue_replacement(&self, window: &Window, target: &Element) {
+        let mut targets = self.replacement_targets.borrow_mut();
+        if targets.insert(Dom::from_ref(target)) && targets.len() == 1 {
+            window.send_to_constellation(ScriptToConstellationMessage::ChangeRunningAnimationsState(
+                AnimationsPresentState::AnimationsPresent,
+            ));
+        }
+    }
+
     pub(crate) fn tick_script_animations(&self, cx: &mut js::context::JSContext, window: &Window) {
         let no_gc = cx.no_gc();
         let mut entries = self.script_animations.safe_borrow_mut(no_gc);
-        if entries.is_empty() {
+        if entries.is_empty() && self.replacement_targets.borrow().is_empty() {
             return;
         }
         let mut notifications = Vec::new();
@@ -451,6 +467,15 @@ impl AnimationManager {
         });
         let done = entries.is_empty();
         drop(entries);
+        {
+            let mut targets = self.replacement_targets.safe_borrow_mut(no_gc);
+            for target in targets.drain() {
+                ScriptAnimation::remove_replaced(no_gc, &target);
+            }
+            if targets.capacity() > 128 {
+                targets.shrink_to_fit();
+            }
+        }
         if done {
             self.handle_animation_presence_or_pending_events_change(window);
         }
@@ -482,7 +507,8 @@ impl AnimationManager {
         let has_running_animations =
             self.has_running_animations.get() || !self.script_animations.borrow().is_empty();
         let has_pending_events =
-            !self.pending_events.borrow().is_empty() || !self.playback_events.borrow().is_empty();
+            !self.pending_events.borrow().is_empty() || !self.playback_events.borrow().is_empty() ||
+            !self.replacement_targets.borrow().is_empty();
 
         // Do not send the AnimationCallbacksAbsent state until all pending
         // animation events are delivered.

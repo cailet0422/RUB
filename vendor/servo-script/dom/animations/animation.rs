@@ -255,45 +255,63 @@ impl Animation {
             }
             _ => (),
         }
-        // Once a later finished effect entirely replaces the declarations
-        // of an earlier filling effect, release the target's reference to
-        // the earlier animation. Never remove paused or running animations.
         if !remove
             && stack.entries.len() > 1
             && !self.Pending()
             && self.PlayState() == AnimationPlayState::Finished
         {
-            let mut earlier = true;
-            let sample = self.sample.borrow();
-            stack.entries.retain(|entry| {
-                if &**entry == self {
-                    earlier = false;
-                    return true;
-                }
-                if !earlier
-                    || entry.ReplaceState() != AnimationReplaceState::Active
-                    || entry.Pending()
-                    || entry.PlayState() != AnimationPlayState::Finished
-                    || entry.timeline.get() != self.timeline.get()
-                {
-                    return true;
-                }
-                let Some(next) = sample.as_ref() else {
-                    return true;
-                };
-                let replaced = entry.sample.borrow().as_ref().is_some_and(|old| {
-                    old.declarations()
-                        .iter()
-                        .all(|decl| next.contains(decl.id()))
-                });
-                if replaced {
-                    register(entry, false);
-                    entry.replace_state.set(AnimationReplaceState::Removed);
-                    entry.queue_playback(no_gc, PlaybackKind::Remove);
-                }
-                !replaced
-            });
+            let doc = node.owner_doc_unrooted(no_gc);
+            doc.animation_manager().queue_replacement(doc.window(), target);
         }
+        Self::compose_stack(no_gc, node, data);
+    }
+
+    /// <https://drafts.csswg.org/web-animations-1/#removing-replaced-animations>
+    /// Walk in descending composite order after *all* timelines have advanced.
+    /// Several newer effects can together replace the properties of one older
+    /// effect. A persisted effect covers lower layers but is never removed.
+    pub(crate) fn remove_replaced(no_gc: &NoGC, target: &Element) {
+        let mut data = target.ensure_rare_data(no_gc);
+        let Some(stack) = data.script_animations.as_mut() else { return };
+        if stack.entries.len() < 2 {
+            return;
+        }
+        let mut covered = style::properties::PropertyDeclarationIdSet::default();
+        let mut changed = false;
+        for entry in stack.entries.iter().rev() {
+            if entry.Pending() || entry.PlayState() != AnimationPlayState::Finished ||
+                entry.timeline.get().is_none()
+            {
+                continue;
+            }
+            let sample = entry.sample.borrow();
+            let Some(sample) = sample.as_ref() else { continue };
+            if entry.ReplaceState() == AnimationReplaceState::Active &&
+                sample.declarations().iter().all(|decl| covered.contains(decl.id()))
+            {
+                changed = true;
+                target.upcast::<Node>().owner_doc_unrooted(no_gc)
+                    .animation_manager().set_targeted_effect(entry, false);
+                entry.replace_state.set(AnimationReplaceState::Removed);
+                entry.queue_playback(no_gc, PlaybackKind::Remove);
+            } else {
+                for decl in sample.declarations() {
+                    covered.insert(decl.id());
+                }
+            }
+        }
+        if changed {
+            stack.entries.retain(|entry| entry.ReplaceState() != AnimationReplaceState::Removed);
+            Self::compose_stack(no_gc, target.upcast(), data);
+        }
+    }
+
+    fn compose_stack(
+        no_gc: &NoGC,
+        node: &Node,
+        mut data: script_bindings::cell::RefMut<'_, Box<crate::dom::raredata::ElementRareData>>,
+    ) {
+        let Some(stack) = data.script_animations.as_mut() else { return };
         // The common single-effect case shares the sample without copying
         // every property into a second declaration block on every frame.
         let next = match stack.entries.as_slice() {

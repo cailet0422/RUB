@@ -510,6 +510,24 @@ impl KeyframeEffectMethods<crate::DomTypeHolder> for KeyframeEffect {
         Ok(effect)
     }
 
+    /// <https://drafts.csswg.org/web-animations-1/#dom-keyframeeffect-keyframeeffect-source>
+    fn Constructor_(
+        cx: &mut JSContext,
+        window: &Window,
+        proto: Option<HandleObject>,
+        source: &KeyframeEffect,
+    ) -> Fallible<DomRoot<KeyframeEffect>> {
+        let copy = Self::new_with_proto(cx, window, proto);
+        copy.target_element.set(source.target().as_deref());
+        copy.animationeffect.copy_timing_from(&source.animationeffect);
+        copy.composite.set(source.composite.get());
+        *copy.keyframes.borrow_mut() = source.keyframes.borrow().clone();
+        // Immutable tracks can be shared until either copy changes. The
+        // animation, clock and event delegate always belong to the new owner.
+        *copy.tracks.borrow_mut() = source.tracks.borrow().clone();
+        Ok(copy)
+    }
+
     /// <https://drafts.csswg.org/web-animations-1/#dom-keyframeeffect-getkeyframes>
     fn GetKeyframes(
         &self,
@@ -688,7 +706,7 @@ fn process_a_keyframes_argument(
 }
 
 /// <https://drafts.csswg.org/web-animations-1/#keyframe>
-#[derive(JSTraceable, MallocSizeOf)]
+#[derive(Clone, JSTraceable, MallocSizeOf)]
 struct Keyframe {
     computed_offset: f64,
     offset: Option<Finite<f64>>,
@@ -698,7 +716,7 @@ struct Keyframe {
     declarations: Vec<KeyframePropertyDeclaration>,
 }
 
-#[derive(JSTraceable, MallocSizeOf)]
+#[derive(Clone, JSTraceable, MallocSizeOf)]
 struct KeyframePropertyDeclaration {
     #[no_trace]
     property_id: PropertyId,

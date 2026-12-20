@@ -503,6 +503,35 @@ async function run() {
     catch (error) { return [error.name,offset(element)]; }
     return "accepted";
   });
+  await test("waapi/replace-union", ["active","active","removed","active","active",18], async () => {
+    const node = fresh();
+    const a = node.animate({width:"50px", opacity:0.5}, options);
+    a.finish();
+    const b = node.animate({width:"18px"}, options);
+    b.finish();
+    await next(); await next();
+    const result = [a.replaceState];
+    const c = node.animate({opacity:1}, options);
+    c.finish();
+    result.push(a.replaceState);
+    await next(); await next();
+    result.push(a.replaceState, b.replaceState, c.replaceState, width(node));
+    b.cancel(); c.cancel();
+    return result;
+  });
+  await test("waapi/replace-lower-finishes-later", ["active","removed","active"], async () => {
+    const node = fresh(), a = node.animate(move, options);
+    a.pause();
+    const b = node.animate(move, options);
+    b.finish();
+    await next(); await next();
+    const result = [a.replaceState];
+    a.finish();
+    await next(); await next();
+    result.push(a.replaceState, b.replaceState);
+    b.cancel();
+    return result;
+  });
   await test("waapi/replaced-fill", [160,0], async () => {
     element = fresh();
     const first = element.animate(move, options);
@@ -600,6 +629,31 @@ async function run() {
     finished.catch(()=>{});
     a.cancel();
     return result.concat(width(element),width(other));
+  });
+  await test("effect/copy", [true,true,true,null,16,16,24,1000,2000,"24px",32], () => {
+    const a = sample([{width:"8px"},{width:"24px"}]);
+    const copy = new KeyframeEffect(a.effect);
+    const result = [copy !== a.effect, copy.target === element,
+      copy.getTiming().duration === a.effect.getTiming().duration,
+      copy.getComputedTiming().localTime, width(element)];
+    const b = new Animation(copy, document.timeline);
+    b.currentTime = 500;
+    result.push(width(element));
+    copy.updateTiming({duration:2000});
+    copy.setKeyframes([{width:"16px"},{width:"48px"}]);
+    result.push(width(element), a.effect.getTiming().duration,
+      copy.getTiming().duration, a.effect.getKeyframes()[1].width);
+    a.cancel();
+    b.cancel();
+    return result.concat(width(element));
+  });
+  await test("effect/copy-no-target", [true,"add",3,"both",2], () => {
+    const effect = new KeyframeEffect(null, move,
+      {duration: 1500, iterations: 3, fill: "both", composite: "add"});
+    const copy = new KeyframeEffect(effect);
+    effect.setKeyframes([]);
+    return [copy.target === null, copy.composite, copy.getTiming().iterations,
+      copy.getTiming().fill, copy.getKeyframes().length];
   });
   await test("effect/replaced-object", [true,24,32,true], async () => {
     const a = sample([{width:"8px"},{width:"24px"}]);

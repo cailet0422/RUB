@@ -90,6 +90,11 @@ impl AnimationEffect {
         }
     }
 
+    pub(crate) fn copy_timing_from(&self, source: &Self) {
+        *self.specified_timing_properties.borrow_mut() =
+            source.specified_timing_properties.borrow().clone();
+    }
+
     pub(crate) fn animation(&self) -> &MutNullableDom<Animation> {
         &self.animation
     }
