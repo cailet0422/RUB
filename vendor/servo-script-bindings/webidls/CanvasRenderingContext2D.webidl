@@ -227,6 +227,7 @@ interface mixin CanvasTextDrawingStyles {
   attribute CanvasTextAlign textAlign; // "start", "end", "left", "right", "center" (default: "start")
   attribute CanvasTextBaseline textBaseline; // "top", "hanging", "middle", "alphabetic",
                                       // "ideographic", "bottom" (default: "alphabetic")
+  attribute DOMString lang; // default "inherit"
   attribute CanvasDirection direction; // "ltr", "rtl", "inherit" (default: "inherit")
 };
 

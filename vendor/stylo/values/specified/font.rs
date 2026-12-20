@@ -639,6 +639,9 @@ pub enum FontSize {
     /// will go into the offset.
     /// See bug 1355707.
     Keyword(KeywordInfo),
+    /// Scale the inherited size by the change in math-depth.
+    #[cfg(feature = "servo")]
+    Math,
     /// font-size: smaller
     Smaller,
     /// font-size: larger
@@ -898,6 +901,41 @@ impl FontSize {
         }))
     }
 
+    /// <https://w3c.github.io/mathml-core/#the-math-script-level-property>
+    /// Scale relative to the inherited depth. Only changes crossing the first
+    /// two script levels require looking up the parent's OpenType MATH table.
+    #[cfg(feature = "servo")]
+    fn math_scale(context: &Context) -> f32 {
+        use crate::font_metrics::FontMetricsOrientation;
+
+        const STEP: f32 = 0.71;
+        let parent = i32::from(*context.style().get_parent_font().get_math_depth());
+        let depth = i32::from(*context.style().get_font().get_math_depth());
+        if parent == depth {
+            return 1.;
+        }
+        if parent.max(depth) <= 0 || parent.min(depth) >= 2 {
+            return STEP.powi(depth - parent);
+        }
+
+        let metrics = context.query_font_metrics(
+            FontBaseSize::InheritedStyle,
+            FontMetricsOrientation::Horizontal,
+            QueryFontMetricsFlags::NEEDS_MATH_SCALES,
+        );
+        // Both script percentages are relative to depth zero. Taking their
+        // ratio also handles a decrease in depth, including an absolute reset.
+        let scale_at = |level: i32| match level {
+            ..=0 => STEP.powi(level),
+            1 => metrics.script_percent_scale_down.unwrap_or(STEP),
+            _ => {
+                metrics.script_script_percent_scale_down.unwrap_or(STEP * STEP)
+                    * STEP.powi(level - 2)
+            },
+        };
+        scale_at(depth) / scale_at(parent)
+    }
+
     /// Compute it against a given base font size
     pub fn to_computed_value_against(
         &self,
@@ -957,6 +995,12 @@ impl FontSize {
                         info = i;
                         i.to_computed_value(context).clamp_to_non_negative()
                     }
+                },
+                #[cfg(feature = "servo")]
+                FontSize::Math => {
+                    let factor = Self::math_scale(context);
+                    info = compose_keyword(factor);
+                    (base_size.resolve(context).computed_size() * factor).finite()
                 },
                 FontSize::Smaller => {
                     info = compose_keyword(1. / LARGER_FONT_SIZE_RATIO);
@@ -1075,6 +1119,13 @@ impl FontSize {
 
         if let Ok(kw) = input.try_parse(|i| FontSizeKeyword::parse(i)) {
             return Ok(FontSize::Keyword(KeywordInfo::new(kw)));
+        }
+
+        #[cfg(feature = "servo")]
+        if crate::pref!("layout.css.math-properties.enabled") &&
+            input.try_parse(|i| i.expect_ident_matching("math")).is_ok()
+        {
+            return Ok(FontSize::Math);
         }
 
         try_match_ident_ignore_ascii_case! { input,

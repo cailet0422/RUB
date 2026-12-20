@@ -14,3 +14,4 @@ mathml/relations/css-styling/parsing/math-style-computed.html
 mathml/relations/css-styling/default-properties-on-semantics-and-maction.html
 mathml/relations/css-styling/default-properties-on-the-math-root.html
 mathml/relations/css-styling/mathvariant-auto-selection.html
+mathml/relations/css-styling/scriptlevel-001.html

@@ -494,10 +494,12 @@ input:is(
 /* MathML Core, Appendix A. Scope the defaults to the MathML namespace so
    that same-named custom or foreign elements keep their own presentation. */
 math|* {
+  font-size: math;
   writing-mode: horizontal-tb !important;
 }
 
 math|math {
+  font-size: inherit;
   direction: ltr;
   text-indent: 0;
   letter-spacing: normal;
@@ -570,4 +572,11 @@ math|mover > math|*:nth-child(n+2),
 math|munderover > math|*:nth-child(n+2) {
   math-depth: add(1);
   math-style: compact;
+}
+
+math|munder[accentunder="true" i] > math|*:nth-child(2),
+math|mover[accent="true" i] > math|*:nth-child(2),
+math|munderover[accentunder="true" i] > math|*:nth-child(2),
+math|munderover[accent="true" i] > math|*:nth-child(3) {
+  font-size: inherit;
 }

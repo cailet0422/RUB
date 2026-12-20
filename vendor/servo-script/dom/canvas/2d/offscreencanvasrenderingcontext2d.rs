@@ -344,6 +344,16 @@ impl OffscreenCanvasRenderingContext2DMethods<crate::DomTypeHolder>
         self.context.SetTextBaseline(value)
     }
 
+    /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-lang>
+    fn Lang(&self) -> DOMString {
+        self.context.Lang()
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-lang>
+    fn SetLang(&self, value: DOMString) {
+        self.context.SetLang(value)
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-direction>
     fn Direction(&self) -> CanvasDirection {
         self.context.Direction()

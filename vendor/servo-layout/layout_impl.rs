@@ -2291,12 +2291,16 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
             .0
             .font_group_with_size(ServoArc::new(font.clone()), base_size.into());
 
-        let Some(first_font_metrics) = font_group
-            .first(font_context)
-            .map(|font| font.metrics().clone())
-        else {
+        let Some(first_font) = font_group.first(font_context) else {
             return Default::default();
         };
+        let first_font_metrics = first_font.metrics();
+        let (script_percent_scale_down, script_script_percent_scale_down) =
+            if flags.contains(QueryFontMetricsFlags::NEEDS_MATH_SCALES) {
+                first_font.math_script_scales()
+            } else {
+                (None, None)
+            };
 
         // Only use the x-height of this font if it is non-zero. Some fonts return
         // inaccurate metrics, which shouldn't be used.
@@ -2336,8 +2340,8 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
             cap_height: first_font_metrics.cap_height.map(CSSPixelLength::from),
             ic_width,
             ascent: first_font_metrics.ascent.into(),
-            script_percent_scale_down: None,
-            script_script_percent_scale_down: None,
+            script_percent_scale_down,
+            script_script_percent_scale_down,
         }
     }
 

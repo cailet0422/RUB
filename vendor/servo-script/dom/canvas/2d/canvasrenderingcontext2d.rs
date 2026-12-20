@@ -453,6 +453,16 @@ impl CanvasRenderingContext2DMethods<crate::DomTypeHolder> for CanvasRenderingCo
         self.canvas_state.set_text_baseline(value)
     }
 
+    /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-lang>
+    fn Lang(&self) -> DOMString {
+        self.canvas_state.lang()
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-lang>
+    fn SetLang(&self, value: DOMString) {
+        self.canvas_state.set_lang(value)
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-direction>
     fn Direction(&self) -> CanvasDirection {
         self.canvas_state.direction()

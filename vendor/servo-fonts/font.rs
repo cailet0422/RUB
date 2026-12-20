@@ -417,6 +417,22 @@ impl Font {
         })
     }
 
+    /// Relative script sizes from the already decoded OpenType MATH table.
+    /// Missing or invalid constants use the MathML Core fallback independently.
+    pub fn math_script_scales(&self) -> (Option<f32>, Option<f32>) {
+        let Ok(table) = self.skrifa_font().tables().math() else {
+            return (None, None);
+        };
+        let Ok(constants) = table.math_constants() else {
+            return (None, None);
+        };
+        let fraction = |percent: i16| (percent > 0).then(|| f32::from(percent) / 100.);
+        (
+            fraction(constants.script_percent_scale_down()),
+            fraction(constants.script_script_percent_scale_down()),
+        )
+    }
+
     /// Return a reference to the [`SkrifaFont`] for this [`Font`].
     pub(crate) fn skrifa_font(&self) -> &Arc<SkrifaFont> {
         &self.skrifa_font

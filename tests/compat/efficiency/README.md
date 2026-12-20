@@ -55,7 +55,8 @@ Rounding each glyph to an integer would make the line 16 pixels too wide.
 The `--text` cases compare logical and physical text alignment using
 metrics and rendered alpha checksums. They cover explicit LTR and RTL,
 inherited direction, changes to CSS direction, mixed scripts, combining
-marks, variation selectors and ASCII whitespace. With `--bench`, the
+marks, variation selectors and ASCII whitespace. Both HTML and offscreen
+contexts check language assignment, saving, restoring and resetting. With `--bench`, the
 page times three batches of 240 label measurements and three batches
 of four long lines. The width sums should match across builds on the
 same machine when font selection and text advances are unchanged.
@@ -112,9 +113,10 @@ python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite
 ```
 
 Separate manifests cover 59 scripted shadow pages, 58 gradient pages
-and 62 text pages. The gradient suite includes conic gradients, which RUB
+and 64 text pages. The gradient suite includes conic gradients, which RUB
 does not currently support. Text coverage includes alignment, direction,
-baselines, drawing, measurement and variation selectors.
+baselines, drawing, measurement, language-sensitive ligatures and
+variation selectors.
 
 ```sh
 python3 -B tests/compat/wpt/run.py target/release/rub --root "$WPT_ROOT" --suite tests/compat/efficiency/wpt-canvas-shadows.txt --json wpt-shadows.json

@@ -41,6 +41,8 @@ html/canvas/element/text/2d.text.draw.stroke.unaffected.html
 html/canvas/element/text/2d.text.drawing.style.measure.direction.html
 html/canvas/element/text/2d.text.drawing.style.measure.rtl.text.html
 html/canvas/element/text/2d.text.drawing.style.measure.textAlign.html
+html/canvas/element/text/2d.text.lang.default.html
+html/canvas/element/text/2d.text.lang.valid.html
 html/canvas/element/text/2d.text.measure.actualBoundingBox.combining-mark-offset.html
 html/canvas/element/text/2d.text.measure.actualBoundingBox.html
 html/canvas/element/text/2d.text.measure.actualBoundingBox.small-font.html

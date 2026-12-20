@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Math depth and OpenType script scaling</title>
+<body>
+<script>
+"use strict";
+// Both original fonts use a 600-unit X for a 1000-unit em. Only the first has
+// a MATH table, with script and scriptscript sizes of 55% and 34%.
+const withMath = "url(data:font/woff;base64,d09GRgABAAAAAALUAAsAAAAABEQAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABNQVRIAAACnAAAADYAAAEUAXUFvk9TLzIAAAF4AAAALgAAAGBFAERMY21hcAAAAbAAAAAxAAAAPACiAEVnbHlmAAAB7AAAABoAAAAajZ7yamhlYWQAAAEIAAAANgAAADYZD/dqaGhlYQAAAUAAAAAfAAAAJAV6AcRobXR4AAABqAAAAAgAAAAIAlgAMmxvY2EAAAHkAAAACAAAAAgAAAANbWF4cAAAAWAAAAAYAAAAIAAFAAZuYW1lAAACCAAAAIIAAAEFGwneA3Bvc3QAAAKMAAAAEAAAACgACAA7AAEAAAABAAA2+BlOXw889QADA+gAAAAA29DaAAAAAADb0NoAADIAAAImAooAAAADAAIAAAAAAAB4nGNgZGBgVvhvwcDAFMFgxGDEpMYAFEEBjAA9MQJEAHicY2BkYGBgZmBhANEMDEwMaAAAAS0ADHicY2BmimCcwMDKwMJAGDAic+yBAEgpMEQwK/y3YGBgVmA4gaZegYEBAL/7BNIAAAJYAAAAAAAyeJxjYGBgYmBgYAZiESDJCKZZGDSANBuQZgTKKjBE/P8P5IPp/w//rwKrAgIAjqgI4QAAAAAAAAAAAAANAAEAMgAAAiYCigADAAAzESERMgH0Aor9dgAAAHicjYq7DoJAEEXP4gYfBYnGDyDBltKPsAUS6y1WGhoWtvLnHXASY6DgJjNz5uQCB14YphhO856SsJfvy5YLZ+VUuGCHsUcxV+7KCRkPZcuNp3Iq/K776IJv/DBWvo2dCz+RL0yphpqeiCPgaWQGRiq5rdhu9muNfEOn/O98AIxOLOoAAHicY2BiwA+YwdgaAADPAER4nGNgZGBg4GJ4wPCBwZxBiWH4AQ4oLcbACPQnCPABISMQijDIgGkmoBiQZOqC0IxfAGPtBDcAAA==)";
+const plain = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBETGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhyR+Bl8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQC/+wTSAAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const rows = [];
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function near(actual, expected) {
+  if (!Number.isFinite(actual) || Math.abs(actual - expected) > 0.1) {
+    throw new Error("expected " + expected + ", got " + actual);
+  }
+}
+const size = el => parseFloat(getComputedStyle(el).fontSize);
+async function run() {
+  for (const [family, url, one, two] of [
+    ["CustomScript", withMath, 55, 34],
+    ["FallbackScript", plain, 71, 50.41]
+  ]) {
+    const face = new FontFace(family, url);
+    document.fonts.add(await face.load());
+    const container = document.createElement("div");
+    container.style.font = "100px " + family;
+    container.innerHTML = '<span style="font-size:math;math-depth:add(1)">X</span>' +
+      '<math><msup><mi mathvariant="normal">X</mi><mrow><mn>X</mn></mrow></msup></math>';
+    container.querySelector("math").style.fontFamily = family;
+    document.body.append(container);
+    const span = container.firstChild;
+    const exponent = container.querySelector("mrow");
+    const nested = exponent.firstElementChild;
+    check(family + " affects computed size and actual glyph advances", () => {
+      near(size(span), one);
+      near(span.getBoundingClientRect().width, one * .6);
+      near(size(exponent), one);
+      near(size(nested), one);
+    });
+    check(family + " percentages use depth zero for both steps", () => {
+      nested.setAttribute("scriptlevel", "+1");
+      near(size(nested), two);
+      nested.setAttribute("scriptlevel", "+2");
+      near(size(nested), two * .71);
+      nested.setAttribute("scriptlevel", "0");
+      near(size(nested), 100);
+    });
+    check(family + " explicit mathsize and author style override scaling", () => {
+      nested.setAttribute("scriptlevel", "0");
+      nested.setAttribute("mathsize", "42px");
+      near(size(nested), 42);
+      nested.style.fontSize = "20px";
+      near(size(nested), 20);
+      nested.style.removeProperty("font-size");
+      nested.removeAttribute("mathsize");
+      near(size(nested), 100);
+    });
+    check(family + " depth changes without crossing a script boundary", () => {
+      container.style.setProperty("math-depth", "3");
+      near(size(span), 71);
+      container.style.setProperty("math-depth", "-1");
+      near(size(span), 71);
+      container.style.removeProperty("math-depth");
+      near(size(span), one);
+    });
+    container.remove();
+    document.fonts.delete(face);
+  }
+}
+run().catch(error => check("fonts are loadable", () => { throw error; }))
+  .finally(() => parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin));
+</script>

@@ -583,6 +583,17 @@ function textCases(canvas, name) {
     canvas.width = 416;
     canvas.height = 64;
     const ctx = canvas.getContext("2d");
+    check(name + " default language", ctx.lang, "inherit");
+    ctx.save();
+    for (const value of ["", "en-US", "tr", "not-a-real-lang"]) {
+        ctx.lang = value;
+        check(name + " language " + JSON.stringify(value), ctx.lang, value);
+    }
+    ctx.restore();
+    check(name + " restored language", ctx.lang, "inherit");
+    ctx.lang = "en";
+    canvas.width = canvas.width;
+    check(name + " reset language", ctx.lang, "inherit");
     ctx.font = "20px sans-serif";
     const label = "Q2 אבג ABC 73";
     function measure(align, text = label) {

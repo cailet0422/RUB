@@ -141,6 +141,9 @@ pub(super) struct CanvasContextState {
     text_align: CanvasTextAlign,
     text_baseline: CanvasTextBaseline,
     direction: CanvasDirection,
+    /// None tracks the canvas language dynamically.
+    #[no_trace]
+    lang: Option<Atom>,
     /// The number of clips pushed onto the context while in this state.
     /// When restoring old state, same number of clips will be popped to restore state.
     clips_pushed: usize,
@@ -171,6 +174,7 @@ impl CanvasContextState {
             text_align: CanvasTextAlign::Start,
             text_baseline: CanvasTextBaseline::Alphabetic,
             direction: CanvasDirection::Inherit,
+            lang: None,
             line_dash: Vec::new(),
             line_dash_offset: 0.0,
             clips_pushed: 0,
@@ -1558,7 +1562,7 @@ impl CanvasState {
             Point2D::new(x, y),
             size,
             max_width,
-            self.resolved_text_align(cx, canvas),
+            &self.resolved_text_style(cx, canvas),
         ) else {
             return;
         };
@@ -1608,7 +1612,7 @@ impl CanvasState {
             Point2D::new(x, y),
             size,
             max_width,
-            self.resolved_text_align(cx, canvas),
+            &self.resolved_text_style(cx, canvas),
         ) else {
             return;
         };
@@ -1651,6 +1655,7 @@ impl CanvasState {
             );
         }
 
+        let style = self.resolved_text_style(cx, canvas);
         let font_context = &global.font_context();
         let font_style = self.font_style();
         let font_group = font_context.font_group(font_style);
@@ -1662,7 +1667,7 @@ impl CanvasState {
         // Accumulate the same run metrics without retaining any draw commands.
         let mut total_advance = 0.0;
         let mut bounds: Option<Rect<f64>> = None;
-        self.for_each_text_run(font_context, &text, &font_group, |run| {
+        Self::for_each_text_run(font_context, &text, &font_group, &style.language, |run| {
             if let Some((_, advance, rect)) = run.shape(total_advance, None) {
                 total_advance += advance;
                 bounds = Some(bounds.map_or(rect, |previous| previous.union(&rect)));
@@ -1670,9 +1675,8 @@ impl CanvasState {
         });
         let bounding_box = bounds.unwrap_or_default();
 
-        let align = self.resolved_text_align(cx, canvas);
         let width = f64::from(total_advance);
-        let anchor_x = Self::text_anchor_x(align, width);
+        let anchor_x = Self::text_anchor_x(style.align, width);
         let vertical = VerticalMetrics::new(&font);
         let anchor_y = vertical.anchor_y(self.text_baseline());
 
@@ -1757,6 +1761,16 @@ impl CanvasState {
 
     pub(super) fn set_text_baseline(&self, value: CanvasTextBaseline) {
         self.state.borrow_mut().text_baseline = value;
+    }
+
+    pub(super) fn lang(&self) -> DOMString {
+        let state = self.state.borrow();
+        DOMString::from(state.lang.as_ref().map_or("inherit", |lang| lang.as_str()))
+    }
+
+    pub(super) fn set_lang(&self, value: DOMString) {
+        let value = String::from(value);
+        self.state.borrow_mut().lang = (value != "inherit").then(|| Atom::from(value));
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-direction>
@@ -2436,7 +2450,7 @@ impl CanvasState {
         origin: Point2D<f64>,
         size: f64,
         max_width: Option<f64>,
-        align: CanvasTextAlign,
+        style: &ResolvedTextStyle,
     ) -> Option<(Rect<f64>, Vec<TextRun>)> {
         let font_context = &global_scope.font_context();
 
@@ -2460,7 +2474,7 @@ impl CanvasState {
         // TODO: Support bidi shaping and alignment along a shared baseline.
         let mut total_advance = 0.0;
         let mut shaped_runs = Vec::new();
-        self.for_each_text_run(font_context, &text, &font_group, |run| {
+        Self::for_each_text_run(font_context, &text, &font_group, &style.language, |run| {
             if let Some(text_run) = run.into_shaped_text_run(total_advance) {
                 total_advance += text_run.advance;
                 shaped_runs.push(text_run);
@@ -2486,14 +2500,14 @@ impl CanvasState {
                     origin,
                     new_size,
                     Some(max_width),
-                    align,
+                    style,
                 );
             }
         }
 
         // > Step 7: Find the anchor point for the line of text.
         let start = origin + Vector2D::new(
-            -Self::text_anchor_x(align, total_advance),
+            -Self::text_anchor_x(style.align, total_advance),
             VerticalMetrics::new(&first_font).anchor_y(self.text_baseline()),
         );
 
@@ -2519,15 +2533,12 @@ impl CanvasState {
     }
 
     fn for_each_text_run<'text>(
-        &self,
         font_context: &FontContext,
         text: &'text str,
         font_group: &FontGroup,
+        language: &Atom,
         mut visit: impl FnMut(UnshapedTextRun<'text>),
     ) {
-        // TODO: canvas also has experimental `lang` attribute (https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/lang),
-        // which Servo doesn't support yet. When this attribute is supported, some changes may be needed here.
-        let language = self.font_style()._x_lang.0.clone();
         let language_for_fallback = LanguageIdentifier::try_from_locale_bytes(language.as_bytes())
             .unwrap_or(LanguageIdentifier::UNKNOWN)
             .language;
@@ -2579,46 +2590,62 @@ impl CanvasState {
         }
     }
 
-    /// Resolve logical alignment once for both measurement and drawing.
-    fn resolved_text_align(
+    /// Use the same inherited direction and language for measuring and drawing.
+    fn resolved_text_style(
         &self,
         cx: &mut JSContext,
         canvas: Option<&HTMLCanvasElement>,
-    ) -> CanvasTextAlign {
-        let align = self.text_align();
-        if !matches!(align, CanvasTextAlign::Start | CanvasTextAlign::End) {
-            return align;
-        }
-        let rtl = match self.direction() {
-            CanvasDirection::Rtl => true,
-            CanvasDirection::Ltr => false,
-            CanvasDirection::Inherit => canvas.is_some_and(|canvas| {
-                let node = canvas.upcast::<Node>();
-                let element = canvas.upcast::<Element>();
-                if node.is_connected() {
-                    // Use current style without forcing layout for each string
-                    // on a page with no pending style changes.
-                    let dirty = node
-                        .owner_doc_unrooted(cx.no_gc())
-                        .restyle_reason(cx.no_gc())
-                        .needs_restyle();
-                    let style = if dirty {
-                        element.style(cx)
-                    } else {
-                        element.style_without_reflow()
-                    };
-                    if let Some(style) = style {
-                        return !style.writing_mode.is_bidi_ltr();
-                    }
-                }
-                element.state().contains(stylo_dom::ElementState::RTL)
-            }),
+    ) -> ResolvedTextStyle {
+        let (align, direction, mut language) = {
+            let state = self.state.borrow();
+            (state.text_align, state.direction, state.lang.clone())
         };
-        match (align, rtl) {
+        let inherit_direction = matches!(direction, CanvasDirection::Inherit) &&
+            matches!(align, CanvasTextAlign::Start | CanvasTextAlign::End);
+        let mut rtl = matches!(direction, CanvasDirection::Rtl);
+        if let Some(canvas) = canvas &&
+            (inherit_direction || language.is_none())
+        {
+            let node = canvas.upcast::<Node>();
+            let element = canvas.upcast::<Element>();
+            let style = if !node.is_connected_with_browsing_context(cx.no_gc()) {
+                None
+            } else if node
+                .owner_doc_unrooted(cx.no_gc())
+                .restyle_reason(cx.no_gc())
+                .needs_restyle()
+            {
+                // Language can be read from the DOM if CSS direction is
+                // not needed. Only inherited logical alignment needs a flush.
+                if inherit_direction { element.style(cx) } else { None }
+            } else {
+                element.style_without_reflow()
+            };
+            if inherit_direction {
+                rtl = style.as_ref().map_or_else(
+                    || element.state().contains(stylo_dom::ElementState::RTL),
+                    |style| !style.writing_mode.is_bidi_ltr(),
+                );
+            }
+            if language.is_none() {
+                language = Some(match style {
+                    Some(style) => style.get_font()._x_lang.0.clone(),
+                    None => node.get_lang().map(Atom::from).unwrap_or_default(),
+                });
+            }
+        }
+        let align = match (align, rtl) {
             (CanvasTextAlign::Start, true) | (CanvasTextAlign::End, false) => {
                 CanvasTextAlign::Right
-            }
-            _ => CanvasTextAlign::Left,
+            },
+            (CanvasTextAlign::Start, false) | (CanvasTextAlign::End, true) => {
+                CanvasTextAlign::Left
+            },
+            _ => align,
+        };
+        ResolvedTextStyle {
+            align,
+            language: language.unwrap_or_else(|| self.font_style()._x_lang.0.clone()),
         }
     }
 
@@ -2629,6 +2656,11 @@ impl CanvasState {
             _ => 0.,
         }
     }
+}
+
+struct ResolvedTextStyle {
+    align: CanvasTextAlign,
+    language: Atom,
 }
 
 /// Resolve vertical anchors identically for drawing and measureText.
@@ -3061,6 +3093,8 @@ fn calculate_derived_offscreen_font_size(
 
             (size.0, Some(info))
         },
+        // Offscreen canvases have no inherited change in math depth.
+        specified_font::FontSize::Math => (relative_base, None),
         specified_font::FontSize::Larger => (relative_base * LARGER_FONT_SIZE_RATIO, None),
         specified_font::FontSize::Smaller => (relative_base / LARGER_FONT_SIZE_RATIO, None),
         specified_font::FontSize::Length(length_percentage) => {
