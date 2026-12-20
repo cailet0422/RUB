@@ -4,7 +4,7 @@
 
 This experimental build uses the same Rust webview on Windows and Linux. RUB manages tabs, the address bar, and popups. [Servo 0.9](https://servo.org/) renders pages. Executables from this branch use neither WebView2 nor WebKitGTK. RUB customizes Servo’s rendering, networking, media, and DOM code and uses native libraries including SpiderMonkey for JavaScript and GStreamer for media.
 
-[Download Stable](https://github.com/cailet0422/RUB/releases/latest) · [Download v0.5.0-beta.2](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.2) · [Release notes](docs/release-0.5.0-beta.2.md) · [Standards comparisons](docs/benchmarks/standards/README.md) · [Memory measurements](docs/memory.md) · [Rendering compatibility](docs/compatibility.md) · [Codec tests](docs/media.md) · [Page tools](docs/engine-tools.md) · [Extension compatibility](docs/extensions.md)
+[Download Stable](https://github.com/cailet0422/RUB/releases/latest) · [Download v0.5.0-beta.2](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.2) · [Release notes](docs/release-0.5.0-beta.2.md) · [Release verification](docs/verification.md) · [Standards comparisons](docs/benchmarks/standards/README.md) · [Memory measurements](docs/memory.md) · [Rendering compatibility](docs/compatibility.md) · [Codec tests](docs/media.md) · [Page tools](docs/engine-tools.md) · [Extension compatibility](docs/extensions.md)
 
 **Korean text appears as boxes in beta.1?** Update to beta.2 and restart RUB. If you cannot read the controls, use the setup file or follow the [portable update instructions](docs/release-0.5.0-beta.2.md). You can keep your profile. The [offline Hangul test](https://github.com/cailet0422/RUB/raw/refs/tags/v0.5.0-beta.2/docs/device/RUB-Hangul.html) checks all 11,172 modern syllables.
 

@@ -4,9 +4,22 @@ Measurements include every process the browser starts. An empty window, one tab,
 
 ## v0.5.0-beta.2 · Korean text and memory
 
-We compared the [stable Linux v0.4.8 executable](https://github.com/cailet0422/RUB/releases/tag/v0.4.8) with the [beta.2 build](https://github.com/cailet0422/RUB/tree/4e0746933ff073576390d6ed7ea30b2dc8984d13). Each tab used a different local URL with 100 articles containing English and Korean text. Each run started with a fresh profile. We waited for the page load events before sampling the browser and its child processes five times per phase. We used the median of those five readings, then took the median across runs. Closing, discarding and reopening tabs measure different states.
+We compared the [stable v0.4.8 executables](https://github.com/cailet0422/RUB/releases/tag/v0.4.8) with the [beta.2 build](https://github.com/cailet0422/RUB/tree/4e0746933ff073576390d6ed7ea30b2dc8984d13). Each tab used a different local URL with 100 articles containing English and Korean text. Each run started with a fresh profile. We waited for the page load events before sampling the browser and its child processes five times per phase. We used the median of those five readings, then took the median across runs. Closing, discarding and reopening tabs measure different states.
 
-The [online memory report](https://github.com/cailet0422/RUB/blob/rust-webview/docs/memory.md) tracks additional platform comparisons. The Linux tests used the same beta executable distributed in this release.
+### Windows x64 with WebView2 131.0.2903.86
+
+The [current Windows comparison](https://github.com/cailet0422/RUB/actions/runs/50593831470) measured private commit on one Windows Server 2022 host. This metric includes pages outside physical memory. The [measurements](benchmarks/current-0.5.0-beta.2-windows.json) include the executable hashes, working sets and individual readings.
+
+| Phase | Runs | Stable WebView2 (MiB) | Beta Servo (MiB) | Change | Processes (Stable → Beta) |
+|---|---:|---:|---:|---:|---:|
+| 1 tab | 3 | 154.2 | 122.3 | -20.7% | 9 → 1 |
+| 5 tabs | 3 | 269.3 | 173.9 | -35.4% | 13 → 1 |
+| 20 tabs | 3 | 707.5 | 348.7 | -50.7% | 28 → 1 |
+| After sleep timer | 1 | 698.3 | 368.6 | -47.2% | 28 → 1 |
+| After discard timer | 1 | 211.6 | 206.1 | -2.6% | 9 → 1 |
+| Restored session | 3 | 157.8 | 135.2 | -14.3% | 9 → 1 |
+
+The [regular Windows build](https://github.com/cailet0422/RUB/actions/runs/50587920278) also checked the same beta executable against the earlier v0.4.7 release. That [separate run](benchmarks/release-0.5.0-beta.2-windows.json) used WebView2 131.0.2903.86. Keep the two baselines separate.
 
 ### Linux x64 with installed Korean fonts
 
@@ -43,7 +56,7 @@ The [three runs per configuration](benchmarks/memory-hangul-beta2-linux.json) co
 | Minimal | Back to 20 | 354.1 | 374.3 | +20.2 |
 | Minimal | Session restored | 216.3 | 224.7 | +8.4 |
 
-The beta shares a process across pages. This reduces isolation and can affect both memory use and stability. Memory use depends on the page, device, libraries and installed fonts.
+The beta shares a process across pages. This reduces isolation and can affect both memory use and stability. The two operating systems report different metrics. Memory use depends on the page, device, libraries and installed fonts.
 
 ## Release comparison · v0.4.7 and v0.5.0-beta.1
 

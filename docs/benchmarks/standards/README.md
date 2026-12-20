@@ -4,6 +4,40 @@ December 19–20, 2026 UTC · Linux x64 and Windows x64 · [Web Platform Tests 9
 
 These runs use identical inputs and methods. We selected cases to measure the impact of changes to RUB. They cannot establish overall web standards coverage. Numbers identify development builds. Build 94 was optimized. Individual feature experiments from build 98 onward used debug builds. Check the Chrome version and denominator for each table.
 
+## v0.5.0-beta.2 font and SVG checks
+
+We selected 2,086 of the 30,009 pages by matching `font|svg|korean|hangul` in each test path. All three builds used the same five filtered lists, a batch size of 128 and the same WPT revision. The sample contains 873 script pages and 1,213 reference tests. It emphasizes fonts and SVG, so its percentages are not directly comparable with the full release results below.
+
+The [Linux](trend-fonts-svg-beta2-linux.json) and [Windows](trend-fonts-svg-beta2-windows.json) reports list the binary hashes, input lists and per-area counts. The [first Windows run](https://github.com/cailet0422/RUB/actions/runs/50589411346) covers beta.1 and Chrome. The [second](https://github.com/cailet0422/RUB/actions/runs/50593816499) covers beta.2. A script assertion counts only if all three runners reported it. A reference pair counts only when all three captured both pages. Each browser compares its test image with its own reference. Matching requires identical pixels.
+
+### All common results
+
+| Platform | Pages | Type | Common results | RUB beta.1 | RUB beta.2 | Chrome 159 |
+|---|---:|---|---:|---:|---:|---:|
+| Linux | 2,086 | Script assertions | 12,590 | 10,750 (85.39%) | 10,750 (85.39%) | 11,689 (92.84%) |
+| Linux | 2,086 | Reference pairs | 1,162 | 650 (55.94%) | 656 (56.45%) | 886 (76.25%) |
+| Windows | 2,086 | Script assertions | 12,588 | 10,755 (85.44%) | 10,755 (85.44%) | 11,704 (92.98%) |
+| Windows | 2,086 | Reference pairs | 1,163 | 629 (54.08%) | 634 (54.51%) | 855 (73.52%) |
+
+### Pages without missing requests or execution errors in any run
+
+| Platform | Pages | Type | Common results | RUB beta.1 | RUB beta.2 | Chrome 159 |
+|---|---:|---|---:|---:|---:|---:|
+| Linux | 1,942 | Script assertions | 12,427 | 10,722 (86.28%) | 10,722 (86.28%) | 11,556 (92.99%) |
+| Linux | 1,942 | Reference pairs | 1,162 | 650 (55.94%) | 656 (56.45%) | 886 (76.25%) |
+| Windows | 1,941 | Script assertions | 12,423 | 10,725 (86.33%) | 10,725 (86.33%) | 11,569 (93.13%) |
+| Windows | 1,941 | Reference pairs | 1,163 | 629 (54.08%) | 634 (54.51%) | 855 (73.52%) |
+
+On Linux, 360 assertions and 51 reference tests lacked a result in at least one browser. The beta.2 run recorded 82 pages with a timeout, a blank capture or another execution error and 25 pages with missing requests. These groups can overlap.
+
+On Windows, 362 assertions and 50 reference tests lacked a result in at least one browser. The beta.2 run recorded 82 pages with a timeout, a blank capture or another execution error and 29 pages with missing requests. These groups can overlap.
+
+In the common set, beta.2 matched six more reference pairs on Linux and five more on Windows. The shared script scores stayed level. The [SVG stroke width](https://wpt.live/css/css-viewport/zoom/svg-stroke-width.html) and [viewBox](https://wpt.live/css/css-viewport/zoom/svg-viewBox.html) cases went from blank captures in beta.1 to matches in beta.2 on both systems. They sit outside the common totals because beta.1 had no usable image.
+
+Some image matches also disappeared. On both platforms [an SVG descendant selector](https://wpt.live/svg/linking/reftests/use-descendant-combinator-002.html) changed from a match to a mismatch. Inspection on Linux showed that both beta.1 images omitted the shape, so the original match hid a problem. In beta.2 the shape appeared black in the test and green in the reference. Font loading and frame timing can also change individual captures.
+
+The [Korean text checks](../../compatibility.md#korean-text) exercise the Windows user locale and a Linux environment with no installed Korean fonts. The WPT comparison alone does not measure that behavior.
+
 ## v0.5.0-beta.1 release comparison
 
 We ran the [released executables](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.1) and Chrome for Testing 159 on the same 30,009 selected pages per operating system. The [test guide](../../../tests/compat/wpt/README.md) describes the five lists, matching rules and source revision. Each script assertion counts once when both browsers report it under the same name on the same page. Reference pairs count when both browsers captured the test and its reference. A match requires identical pixels within a browser. Fonts, scrollbars and antialiasing affect the results.

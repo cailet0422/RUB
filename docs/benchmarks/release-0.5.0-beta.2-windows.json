@@ -1,0 +1,1844 @@
+{
+  "stable_tag": "v0.4.7",
+  "trials": [
+    {
+      "platform": "Windows-2022Server-10.0.20348-SP0",
+      "settings": {
+        "language": "en",
+        "theme": "light",
+        "default_asked": true,
+        "auto_update": false,
+        "ad_blocking": false,
+        "search_suggest": false,
+        "proxy_mode": "direct",
+        "hw_accel": true,
+        "tab_sleep_on_pressure": false,
+        "tab_sleep_minutes": 1,
+        "tab_discard_minutes": 2
+      },
+      "psutil": "7.2.2",
+      "ram_bytes": 17174360064,
+      "articles_per_page": 100,
+      "beta_commit": "4e0746933ff073576390d6ed7ea30b2dc8984d13",
+      "webview2": "131.0.2903.86",
+      "baseline": {
+        "binary": "rub.exe",
+        "sha256": "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa",
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 7.19,
+            "page_loads": {
+              "1": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 163733504,
+                "working_set_bytes": 428617728,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 163733504,
+                "working_set_bytes": 428617728,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 163749888,
+                "working_set_bytes": 428638208,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 163749888,
+                "working_set_bytes": 428638208,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 163749888,
+                "working_set_bytes": 428646400,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 163749888,
+            "working_set_bytes": 428638208,
+            "processes": 9
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 13.25,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 287133696,
+                "working_set_bytes": 571334656,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 287002624,
+                "working_set_bytes": 571244544,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 286244864,
+                "working_set_bytes": 571068416,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 286244864,
+                "working_set_bytes": 560824320,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 286244864,
+                "working_set_bytes": 560107520,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 286244864,
+            "working_set_bytes": 571068416,
+            "processes": 13
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 21.44,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 739598336,
+                "working_set_bytes": 1227513856,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 739557376,
+                "working_set_bytes": 1227583488,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 739557376,
+                "working_set_bytes": 1227759616,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 739557376,
+                "working_set_bytes": 1227874304,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 739553280,
+                "working_set_bytes": 1164492800,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 739557376,
+            "working_set_bytes": 1227583488,
+            "processes": 28
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 28.12,
+            "page_loads": {
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 161095680,
+                "working_set_bytes": 423399424,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 161095680,
+                "working_set_bytes": 423399424,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 161095680,
+                "working_set_bytes": 423411712,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 160980992,
+                "working_set_bytes": 423321600,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 160985088,
+                "working_set_bytes": 422621184,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 161095680,
+            "working_set_bytes": 423399424,
+            "processes": 9
+          }
+        ]
+      },
+      "beta": {
+        "binary": "rub-beta.exe",
+        "sha256": "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d",
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 9.19,
+            "page_loads": {
+              "1": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 127438848,
+                "working_set_bytes": 165552128,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 127438848,
+                "working_set_bytes": 165552128,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 127438848,
+                "working_set_bytes": 165552128,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 127438848,
+                "working_set_bytes": 165552128,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 127561728,
+                "working_set_bytes": 166449152,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 127438848,
+            "working_set_bytes": 165552128,
+            "processes": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 14.84,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 180318208,
+                "working_set_bytes": 198381568,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 180318208,
+                "working_set_bytes": 198381568,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 180318208,
+                "working_set_bytes": 198381568,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 180318208,
+                "working_set_bytes": 198381568,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 180318208,
+                "working_set_bytes": 198381568,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 180318208,
+            "working_set_bytes": 198381568,
+            "processes": 1
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 21.27,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 365252608,
+                "working_set_bytes": 310517760,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 365252608,
+                "working_set_bytes": 310517760,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 365252608,
+                "working_set_bytes": 310517760,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 365252608,
+                "working_set_bytes": 310517760,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 365252608,
+                "working_set_bytes": 310517760,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 365252608,
+            "working_set_bytes": 310517760,
+            "processes": 1
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 27.23,
+            "page_loads": {
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 140062720,
+                "working_set_bytes": 173772800,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 140062720,
+                "working_set_bytes": 173772800,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 140062720,
+                "working_set_bytes": 173772800,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 140062720,
+                "working_set_bytes": 173772800,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 140062720,
+                "working_set_bytes": 173772800,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 140062720,
+            "working_set_bytes": 173772800,
+            "processes": 1
+          }
+        ]
+      }
+    },
+    {
+      "platform": "Windows-2022Server-10.0.20348-SP0",
+      "settings": {
+        "language": "en",
+        "theme": "light",
+        "default_asked": true,
+        "auto_update": false,
+        "ad_blocking": false,
+        "search_suggest": false,
+        "proxy_mode": "direct",
+        "hw_accel": true,
+        "tab_sleep_on_pressure": false,
+        "tab_sleep_minutes": 1,
+        "tab_discard_minutes": 2
+      },
+      "psutil": "7.2.2",
+      "ram_bytes": 17174360064,
+      "articles_per_page": 100,
+      "beta_commit": "4e0746933ff073576390d6ed7ea30b2dc8984d13",
+      "webview2": "131.0.2903.86",
+      "baseline": {
+        "binary": "rub.exe",
+        "sha256": "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa",
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 7.73,
+            "page_loads": {
+              "1": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 167567360,
+                "working_set_bytes": 432648192,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 167571456,
+                "working_set_bytes": 432652288,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 167587840,
+                "working_set_bytes": 432680960,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 167587840,
+                "working_set_bytes": 432680960,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 167591936,
+                "working_set_bytes": 431980544,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 167587840,
+            "working_set_bytes": 432652288,
+            "processes": 9
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 13.8,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 287129600,
+                "working_set_bytes": 570011648,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 287129600,
+                "working_set_bytes": 570044416,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 287145984,
+                "working_set_bytes": 570609664,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 287141888,
+                "working_set_bytes": 560361472,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 287141888,
+                "working_set_bytes": 559656960,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 287141888,
+            "working_set_bytes": 570011648,
+            "processes": 13
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 22.09,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 744828928,
+                "working_set_bytes": 1229139968,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 744828928,
+                "working_set_bytes": 1229357056,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 744828928,
+                "working_set_bytes": 1229578240,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 744828928,
+                "working_set_bytes": 1226285056,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 744812544,
+                "working_set_bytes": 1166467072,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 744828928,
+            "working_set_bytes": 1229139968,
+            "processes": 28
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 28.66,
+            "page_loads": {
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 160448512,
+                "working_set_bytes": 423763968,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 160448512,
+                "working_set_bytes": 423763968,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 160448512,
+                "working_set_bytes": 423776256,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 160329728,
+                "working_set_bytes": 423682048,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 160329728,
+                "working_set_bytes": 422973440,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 160448512,
+            "working_set_bytes": 423763968,
+            "processes": 9
+          }
+        ]
+      },
+      "beta": {
+        "binary": "rub-beta.exe",
+        "sha256": "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d",
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 9.39,
+            "page_loads": {
+              "1": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 127795200,
+                "working_set_bytes": 166047744,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 127795200,
+                "working_set_bytes": 166047744,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 127795200,
+                "working_set_bytes": 166047744,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 127795200,
+                "working_set_bytes": 166047744,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 127610880,
+                "working_set_bytes": 166940672,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 127795200,
+            "working_set_bytes": 166047744,
+            "processes": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 15.05,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 181690368,
+                "working_set_bytes": 200871936,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 181690368,
+                "working_set_bytes": 200871936,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 181690368,
+                "working_set_bytes": 200871936,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 181690368,
+                "working_set_bytes": 200871936,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 181690368,
+                "working_set_bytes": 200871936,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 181690368,
+            "working_set_bytes": 200871936,
+            "processes": 1
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 21.34,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 361201664,
+                "working_set_bytes": 308068352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 361201664,
+                "working_set_bytes": 308068352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 361201664,
+                "working_set_bytes": 308068352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 361201664,
+                "working_set_bytes": 308068352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 361201664,
+                "working_set_bytes": 308068352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 361201664,
+            "working_set_bytes": 308068352,
+            "processes": 1
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 27.28,
+            "page_loads": {
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 138158080,
+                "working_set_bytes": 172945408,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 138158080,
+                "working_set_bytes": 172945408,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 138158080,
+                "working_set_bytes": 172945408,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 138158080,
+                "working_set_bytes": 172945408,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 138117120,
+                "working_set_bytes": 172945408,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 138158080,
+            "working_set_bytes": 172945408,
+            "processes": 1
+          }
+        ]
+      }
+    },
+    {
+      "platform": "Windows-2022Server-10.0.20348-SP0",
+      "settings": {
+        "language": "en",
+        "theme": "light",
+        "default_asked": true,
+        "auto_update": false,
+        "ad_blocking": false,
+        "search_suggest": false,
+        "proxy_mode": "direct",
+        "hw_accel": true,
+        "tab_sleep_on_pressure": false,
+        "tab_sleep_minutes": 1,
+        "tab_discard_minutes": 2
+      },
+      "psutil": "7.2.2",
+      "ram_bytes": 17174360064,
+      "articles_per_page": 100,
+      "beta_commit": "4e0746933ff073576390d6ed7ea30b2dc8984d13",
+      "webview2": "131.0.2903.86",
+      "baseline": {
+        "binary": "rub.exe",
+        "sha256": "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa",
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 13.01,
+            "page_loads": {
+              "1": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 163704832,
+                "working_set_bytes": 431980544,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 163508224,
+                "working_set_bytes": 431837184,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 163508224,
+                "working_set_bytes": 431837184,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 163540992,
+                "working_set_bytes": 431886336,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 164204544,
+                "working_set_bytes": 434819072,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 163540992,
+            "working_set_bytes": 431886336,
+            "processes": 9
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 19.08,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 283348992,
+                "working_set_bytes": 575791104,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 283348992,
+                "working_set_bytes": 575823872,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 283361280,
+                "working_set_bytes": 576417792,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 283357184,
+                "working_set_bytes": 566145024,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 283357184,
+                "working_set_bytes": 565444608,
+                "processes": 13,
+                "names": {
+                  "msedgewebview2.exe": 12,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 283357184,
+            "working_set_bytes": 575791104,
+            "processes": 13
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 27.36,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 740454400,
+                "working_set_bytes": 1234628608,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 740454400,
+                "working_set_bytes": 1234784256,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 740458496,
+                "working_set_bytes": 1234935808,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 740438016,
+                "working_set_bytes": 1190379520,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 740335616,
+                "working_set_bytes": 1175171072,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 740454400,
+            "working_set_bytes": 1234628608,
+            "processes": 28
+          },
+          {
+            "phase": "after_sleep_timer",
+            "elapsed_s": 121.34,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 731201536,
+                "working_set_bytes": 1346273280,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 731201536,
+                "working_set_bytes": 1346273280,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 731201536,
+                "working_set_bytes": 1346273280,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 731201536,
+                "working_set_bytes": 1345851392,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 731201536,
+                "working_set_bytes": 1345851392,
+                "processes": 28,
+                "names": {
+                  "msedgewebview2.exe": 27,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 731201536,
+            "working_set_bytes": 1346273280,
+            "processes": 28
+          },
+          {
+            "phase": "after_discard_timer",
+            "elapsed_s": 181.36,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 221663232,
+                "working_set_bytes": 558727168,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 221663232,
+                "working_set_bytes": 558727168,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 221663232,
+                "working_set_bytes": 556490752,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 221663232,
+                "working_set_bytes": 555335680,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 221696000,
+                "working_set_bytes": 555343872,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 221663232,
+            "working_set_bytes": 556490752,
+            "processes": 9
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 187.75,
+            "page_loads": {
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 161607680,
+                "working_set_bytes": 426356736,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 161607680,
+                "working_set_bytes": 426360832,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 161607680,
+                "working_set_bytes": 426360832,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 161611776,
+                "working_set_bytes": 426393600,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 161615872,
+                "working_set_bytes": 425697280,
+                "processes": 9,
+                "names": {
+                  "msedgewebview2.exe": 8,
+                  "rub.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 161607680,
+            "working_set_bytes": 426360832,
+            "processes": 9
+          }
+        ]
+      },
+      "beta": {
+        "binary": "rub-beta.exe",
+        "sha256": "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d",
+        "samples": [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 9.91,
+            "page_loads": {
+              "1": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 128978944,
+                "working_set_bytes": 166510592,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 128978944,
+                "working_set_bytes": 166510592,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 128978944,
+                "working_set_bytes": 166510592,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 128978944,
+                "working_set_bytes": 166510592,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 129003520,
+                "working_set_bytes": 167501824,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 128978944,
+            "working_set_bytes": 166510592,
+            "processes": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 15.58,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 182484992,
+                "working_set_bytes": 199671808,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 182484992,
+                "working_set_bytes": 199671808,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 182484992,
+                "working_set_bytes": 199671808,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 182484992,
+                "working_set_bytes": 199671808,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 182484992,
+                "working_set_bytes": 199671808,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 182484992,
+            "working_set_bytes": 199671808,
+            "processes": 1
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 21.86,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 363921408,
+                "working_set_bytes": 308613120,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 363921408,
+                "working_set_bytes": 308613120,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 363921408,
+                "working_set_bytes": 308613120,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 363921408,
+                "working_set_bytes": 308613120,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 363921408,
+                "working_set_bytes": 308613120,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 363921408,
+            "working_set_bytes": 308613120,
+            "processes": 1
+          },
+          {
+            "phase": "after_sleep_timer",
+            "elapsed_s": 115.84,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 376807424,
+                "working_set_bytes": 318214144,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 376807424,
+                "working_set_bytes": 318214144,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 376807424,
+                "working_set_bytes": 318214144,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 376807424,
+                "working_set_bytes": 318214144,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 376807424,
+                "working_set_bytes": 318214144,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 376807424,
+            "working_set_bytes": 318214144,
+            "processes": 1
+          },
+          {
+            "phase": "after_discard_timer",
+            "elapsed_s": 175.84,
+            "page_loads": {
+              "1": 1,
+              "2": 1,
+              "3": 1,
+              "4": 1,
+              "5": 1,
+              "6": 1,
+              "7": 1,
+              "8": 1,
+              "9": 1,
+              "10": 1,
+              "11": 1,
+              "12": 1,
+              "13": 1,
+              "14": 1,
+              "15": 1,
+              "16": 1,
+              "17": 1,
+              "18": 1,
+              "19": 1,
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 209653760,
+                "working_set_bytes": 223588352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 209653760,
+                "working_set_bytes": 223588352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 209653760,
+                "working_set_bytes": 223588352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 209653760,
+                "working_set_bytes": 223588352,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 209653760,
+                "working_set_bytes": 222072832,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 209653760,
+            "working_set_bytes": 223588352,
+            "processes": 1
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 181.66,
+            "page_loads": {
+              "20": 1
+            },
+            "readings": [
+              {
+                "private_commit_bytes": 140926976,
+                "working_set_bytes": 171819008,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 140926976,
+                "working_set_bytes": 171819008,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 140926976,
+                "working_set_bytes": 171819008,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 140926976,
+                "working_set_bytes": 171819008,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              },
+              {
+                "private_commit_bytes": 140926976,
+                "working_set_bytes": 171819008,
+                "processes": 1,
+                "names": {
+                  "rub-engine.exe": 1
+                }
+              }
+            ],
+            "private_commit_bytes": 140926976,
+            "working_set_bytes": 171819008,
+            "processes": 1
+          }
+        ]
+      }
+    }
+  ]
+}
