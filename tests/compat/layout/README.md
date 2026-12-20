@@ -214,3 +214,12 @@ both sides, add `--chromium` for Chrome, and retain the two JSON reports.
 The five tentative navigator.preferences pages have harness errors on
 both sides. The comparison reports both the full intersection of
 assertions and a second count excluding pages with run or request errors.
+
+The additional sizing cases compare in-flow and inset-constrained text
+and switch the parent between two vertical writing directions. The media
+environment page checks sandboxed CSS and resize, change and animation
+callback order across nested frames. The custom-media page edits live
+lists on cloned stylesheets, checks unselected and cyclic queries, and
+shares nested dependencies across 37 levels. Stylesheet definitions stay
+scoped to the stylesheet environment. Desktop defaults and the browser
+toolbar differ from an application-mode Chromium test window.

@@ -9,7 +9,7 @@
 use crate::Atom;
 use crate::derives::*;
 use crate::media_queries::MediaList;
-use crate::selector_map::{PrecomputedHashMap, PrecomputedHashSet};
+use crate::selector_map::PrecomputedHashMap;
 use crate::shared_lock::{DeepCloneWithLock, Locked};
 use crate::shared_lock::{SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
 use crate::stylesheets::CssRules;
@@ -146,8 +146,10 @@ pub type CustomMediaMap = PrecomputedHashMap<Atom, CustomMediaCondition>;
 /// A struct that can evaluate custom media conditions.
 pub struct CustomMediaEvaluator<'a> {
     map: Option<(&'a CustomMediaMap, &'a SharedRwLockReadGuard<'a>)>,
-    /// Set of media queries we're currently evaluating, needed for cycle detection.
-    currently_evaluating: PrecomputedHashSet<Atom>,
+    /// Cache for this one query evaluation. None marks a name on the
+    /// current path. A diamond of references visits each list only once.
+    results: PrecomputedHashMap<Atom, Option<KleeneValue>>,
+    depth: u8,
 }
 
 impl<'a> CustomMediaEvaluator<'a> {
@@ -155,7 +157,8 @@ impl<'a> CustomMediaEvaluator<'a> {
     pub fn new(map: &'a CustomMediaMap, guard: &'a SharedRwLockReadGuard<'a>) -> Self {
         Self {
             map: Some((map, guard)),
-            currently_evaluating: Default::default(),
+            results: Default::default(),
+            depth: 0,
         }
     }
 
@@ -163,7 +166,8 @@ impl<'a> CustomMediaEvaluator<'a> {
     pub fn none() -> Self {
         Self {
             map: None,
-            currently_evaluating: Default::default(),
+            results: Default::default(),
+            depth: 0,
         }
     }
 
@@ -180,12 +184,20 @@ impl<'a> CustomMediaEvaluator<'a> {
             CustomMediaCondition::False => return KleeneValue::False,
             CustomMediaCondition::MediaList(m) => m,
         };
-        if !self.currently_evaluating.insert(ident.0.clone()) {
-            // Found a cycle while evaluating this rule.
-            return KleeneValue::False;
+        if let Some(result) = self.results.get(&ident.0) {
+            // Negation must not turn a cyclic definition into a match.
+            return result.unwrap_or(KleeneValue::Unknown);
         }
+        // A shallow stylesheet can still define a very long chain. Bound
+        // the stack independently of the CSS parser's own nesting limit.
+        if self.depth >= 64 {
+            return KleeneValue::Unknown;
+        }
+        self.results.insert(ident.0.clone(), None);
+        self.depth += 1;
         let result = media.read_with(guard).matches(context, self);
-        self.currently_evaluating.remove(&ident.0);
+        self.depth -= 1;
+        self.results.insert(ident.0.clone(), Some(result));
         result
     }
 }

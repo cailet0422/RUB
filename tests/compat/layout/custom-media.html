@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Custom media declarations, stylesheet copies and live lists</title>
+<body>
+<div id="a"></div><div id="b"></div>
+<script>
+"use strict";
+const rows = [];
+function check(name,actual,expected=true) {
+  rows.push([name,actual === expected ? 0 : 1,JSON.stringify({actual,expected})]);
+}
+try {
+  const sheet = document.createElement("style");
+  sheet.textContent = `
+    @custom-media --small (width > 0px);
+    @custom-media --yes true;
+    @custom-media --no false;
+    @custom-media --either (--small) or (--no);
+    @custom-media --cycle not (--cycle);
+    @media (--either) { #a { height: 13px } }
+    @media (--cycle) { #a { padding-left: 9px } }
+    @media (--yes) { #b { height: 15px } }
+  `;
+  document.head.append(sheet);
+  const rules = sheet.sheet.cssRules, rule = rules[0];
+  const a = document.getElementById("a"), b = document.getElementById("b");
+  const css = getComputedStyle(a);
+  check("group size",rules.length,8);
+  check("DOM interface",rule instanceof CSSCustomMediaRule);
+  check("base interface",rule instanceof CSSRule);
+  check("CSSOM type",rule.type,0);
+  check("name",rule.name,"--small");
+  check("CSSOM owner",rule.parentStyleSheet === sheet.sheet);
+  check("true",rules[1].query,true);
+  check("false",rules[2].query,false);
+  const list = rule.query;
+  check("live query identity",rule.query === list);
+  check("media list",list instanceof MediaList);
+  check("resolved reference",css.height,"13px");
+  check("cyclic reference is unknown under not",css.paddingLeft,"0px");
+  check("boolean reference",getComputedStyle(b).height,"15px");
+  list.mediaText = "(width < 0px)";
+  check("edit invalidates dependent rule",css.height,"0px");
+  check("serialization after edit",rule.cssText.includes("(width < 0px)"));
+  list.appendMedium("all");
+  check("append matches",css.height,"13px");
+  list.deleteMedium("all");
+  check("delete invalidates",css.height,"0px");
+  const shadow1 = a.attachShadow({mode:"open"}), shadow2 = b.attachShadow({mode:"open"});
+  for (const shadow of [shadow1,shadow2]) shadow.innerHTML =
+    '<style>@custom-media --local (width > 1px);@media (--local){span{opacity:0.5}}</style><span>test</span>';
+  const first = shadow1.styleSheets[0].cssRules[0].query;
+  const second = shadow2.styleSheets[0].cssRules[0].query;
+  first.mediaText = "not all";
+  check("copy on write",second.mediaText,"(width > 1px)");
+  check("retained list tracks edits",first.mediaText,"not all");
+  check("first shadow",getComputedStyle(shadow1.querySelector("span")).opacity,"1");
+  check("second shadow",getComputedStyle(shadow2.querySelector("span")).opacity,"0.5");
+  const chain = document.createElement("style");
+  let text = "@custom-media --n0 false;";
+  for (let i = 1; i < 38; i++)
+    text += "@custom-media --n"+i+" (--n"+(i-1)+") or (--n"+(i-1)+");";
+  chain.textContent = text + "@media not (--n37) { body { padding-top: 2px } }";
+  document.head.append(chain);
+  check("shared branches",getComputedStyle(document.body).paddingTop,"2px");
+} catch(error) {
+  rows.push(["unexpected exception",1,String(error)]);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

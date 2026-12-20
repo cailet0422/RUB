@@ -1,3 +1,5 @@
 media-features.html
 grid-logical.html
 media-environment.html
+grid-sizing.html
+custom-media.html

@@ -17,6 +17,7 @@ pub(crate) mod csskeyframerule;
 pub(crate) mod csskeyframesrule;
 pub(crate) mod csslayerblockrule;
 pub(crate) mod csslayerstatementrule;
+pub(crate) mod csscustommediarule;
 pub(crate) mod cssmediarule;
 pub(crate) mod cssnamespacerule;
 pub(crate) mod cssnesteddeclarations;

@@ -12,6 +12,7 @@ use style::stylesheets::{CssRule as StyleCssRule, CssRuleType};
 
 use super::csscounterstylerule::CSSCounterStyleRule;
 use super::cssfontfacerule::CSSFontFaceRule;
+use super::csscustommediarule::CSSCustomMediaRule;
 use super::cssfontfeaturevaluesrule::CSSFontFeatureValuesRule;
 use super::cssimportrule::CSSImportRule;
 use super::csskeyframerule::CSSKeyframeRule;
@@ -90,6 +91,8 @@ impl CSSRule {
         } else if let Some(rule) = self.downcast::<CSSLayerStatementRule>() {
             rule as &dyn SpecificCSSRule
         } else if let Some(rule) = self.downcast::<CSSNestedDeclarations>() {
+            rule as &dyn SpecificCSSRule
+        } else if let Some(rule) = self.downcast::<CSSCustomMediaRule>() {
             rule as &dyn SpecificCSSRule
         } else if let Some(rule) = self.downcast::<CSSPropertyRule>() {
             rule as &dyn SpecificCSSRule
@@ -217,7 +220,9 @@ impl CSSRule {
                 parent_stylesheet,
                 s,
             )),
-            StyleCssRule::CustomMedia(_) => unimplemented!(), // TODO
+            StyleCssRule::CustomMedia(s) => DomRoot::upcast(CSSCustomMediaRule::new(
+                cx, window, parent_rule, parent_stylesheet, s,
+            )),
             StyleCssRule::NestedDeclarations(s) => DomRoot::upcast(CSSNestedDeclarations::new(
                 cx,
                 window,
@@ -341,7 +346,11 @@ impl CSSRule {
                     rule.update_rule(s.clone(), guard);
                 }
             },
-            StyleCssRule::CustomMedia(_) => unimplemented!(), // TODO
+            StyleCssRule::CustomMedia(s) => {
+                if let Some(rule) = self.downcast::<CSSCustomMediaRule>() {
+                    rule.update_rule(s.clone());
+                }
+            },
             StyleCssRule::NestedDeclarations(s) => {
                 if let Some(rule) = self.downcast::<CSSNestedDeclarations>() {
                     rule.update_rule(s.clone(), guard);
