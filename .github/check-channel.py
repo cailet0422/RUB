@@ -1,5 +1,6 @@
 """Exercise real Windows update controls on a disposable Actions runner."""
 import ctypes
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -185,6 +186,47 @@ def installer_check(home):
     print("Verified uninstall kept the test profile and removed registration, shortcut and executable")
 
 
+@contextmanager
+def fit_hosted_desktop():
+    if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("Desktop configuration requires a disposable hosted test runner")
+    ctypes.windll.user32.SetProcessDPIAware()
+
+    def size():
+        return tuple(win32api.GetSystemMetrics(k) for k in (0, 1))
+
+    # Window capture returns white pixels for the part of a GPU-backed window
+    # falling outside the 1024x768 desktop. Leave the RUB window and all
+    # fixture and reference coordinates unchanged. Do not persist the mode.
+    initial = size()
+    print("Test desktop before capture", initial, flush=True)
+    if initial[0] >= 1344 and initial[1] >= 900:
+        yield
+        return
+    modes = []
+    for i in range(512):
+        try:
+            m = win32api.EnumDisplaySettings(None, i)
+        except win32api.error:
+            break
+        if m.BitsPerPel == 32 and m.PelsWidth >= 1344 and m.PelsHeight >= 900:
+            modes.append(m)
+    for mode in sorted(modes, key=lambda m: m.PelsWidth * m.PelsHeight):
+        if win32api.ChangeDisplaySettings(mode, win32con.CDS_FULLSCREEN) == win32con.DISP_CHANGE_SUCCESSFUL:
+            break
+    else:
+        raise RuntimeError("No display mode fits the complete test window")
+    try:
+        print("Unclipped test desktop", size(), flush=True)
+        if size()[0] < 1344 or size()[1] < 900:
+            raise RuntimeError("Display was not resized")
+        yield
+    finally:
+        if win32api.ChangeDisplaySettings(None, 0) != win32con.DISP_CHANGE_SUCCESSFUL:
+            raise RuntimeError("Unable to restore the default test desktop")
+        print("Test desktop restored", size(), flush=True)
+
+
 def run(home):
     from zipfile import ZipFile
     stable = Path("stable.zip").resolve(strict=True)
@@ -246,7 +288,12 @@ def run(home):
 
     def capture(hwnd, label):
         assert win32gui.IsWindow(hwnd)
-        image = ImageGrab.grab(window=hwnd).convert("RGB")
+        # Read the composited client area. PrintWindow can keep returning a
+        # cached WebView2 frame after the settings page changes.
+        x, y = win32gui.ClientToScreen(hwnd, (0, 0))
+        w, h = win32gui.GetClientRect(hwnd)[2:]
+        assert 0 <= x and 0 <= y and x + w <= win32api.GetSystemMetrics(0) and y + h <= win32api.GetSystemMetrics(1)
+        image = ImageGrab.grab(bbox=(x, y, x+w, y+h), include_layered_windows=True).convert("RGB")
         image.save(screens / (label + ".png"))
         return image
 
@@ -374,4 +421,5 @@ if __name__ == "__main__":
     assert os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], ignore_cleanup_errors=True) as root:
         check = installer_check if sys.argv[1:] == ["installer"] else run
-        check(Path(root).resolve(strict=True))
+        with fit_hosted_desktop() if check is run else nullcontext():
+            check(Path(root).resolve(strict=True))
