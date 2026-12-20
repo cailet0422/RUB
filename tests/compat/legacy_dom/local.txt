@@ -7,3 +7,4 @@ input-names.html
 dataset.html
 enumeration.html
 system-fonts.html
+inline-if.html

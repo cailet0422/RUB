@@ -2460,6 +2460,34 @@ fn substitute_all(
             *non_custom_references |= refs.flags;
             for next in &refs.refs {
                 let (next_var, fallback) = match next.function {
+                    SubstitutionFunction::If(ref conditional) => {
+                        // Visit only tests through the first match and exactly
+                        // one value. A cycle in an unused branch is harmless.
+                        for branch in &conditional.0 {
+                            if let Some(test) = branch.deferred()
+                                && check_declaration_value_cycle!(test)
+                            {
+                                break;
+                            }
+                            let (query, _) = branch.resolve(
+                                source, &mut context.replacement_context(property_id),
+                            );
+                            query.for_each_custom_property(&mut |name| {
+                                visit_link(
+                                    VarType::Custom(name.clone()), index,
+                                    references_from_non_custom_properties,
+                                    context, lowlink, self_ref,
+                                );
+                            });
+                            if query.matches(&mut context.replacement_context(property_id))
+                                == selectors::kleene_value::KleeneValue::True
+                            {
+                                refs_stack.push(&branch.value.references);
+                                break;
+                            }
+                        }
+                        continue;
+                    },
                     SubstitutionFunction::Env(ref env_fn) => {
                         let name = match &env_fn.name {
                             SubstitutionArgument::Unparsed(arg) => {

@@ -199,7 +199,14 @@ fn eval_aspect_ratio(context: &Context) -> Ratio {
 }
 
 /// A list with all the media features that Servo supports.
-pub static MEDIA_FEATURES: [QueryFeatureDescription; 19] = [
+pub static MEDIA_FEATURES: [QueryFeatureDescription; 20] = [
+    // Servo composites into true-color RGBA8 / BGRA8 surfaces.
+    feature!(
+        atom!("color"),
+        AllowsRanges::Yes,
+        Evaluator::Integer(|_| 8),
+        FeatureFlags::empty(),
+    ),
     feature!(
         atom!("width"),
         AllowsRanges::Yes,

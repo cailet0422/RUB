@@ -220,7 +220,7 @@ impl StyleQuery {
         crate::pref!("layout.css.style-queries.enabled") && feature_type == FeatureType::Container
     }
 
-    fn parse(
+    pub(crate) fn parse(
         context: &ParserContext,
         input: &mut Parser,
         feature_type: FeatureType,
@@ -258,18 +258,52 @@ impl StyleQuery {
     ) -> KleeneValue {
         ctx.builder
             .add_flags(ComputedValueFlags::DEPENDS_ON_CONTAINER_STYLE_QUERY);
+        self.evaluate(&mut |feature| feature.matches(ctx, attribute_tracker))
+    }
+
+    pub(crate) fn for_each_custom_property(&self, f: &mut impl FnMut(&custom_properties::Name)) {
+        match self {
+            Self::Feature(StyleFeature::Plain(plain)) => f(&plain.name),
+            Self::Feature(StyleFeature::Range(range)) => range.for_each_custom_property(f),
+            Self::Not(query) | Self::InParens(query) => query.for_each_custom_property(f),
+            Self::Operation(conditions, _) => {
+                for condition in conditions {
+                    condition.for_each_custom_property(f);
+                }
+            },
+            Self::GeneralEnclosed(_) => {},
+        }
+    }
+
+    /// An inline style query runs on the current element and uses the
+    /// substitution map being resolved. It does not search for a container.
+    pub(crate) fn matches_inline(
+        &self,
+        cx: &mut substitution::SubstitutionReplacementContext,
+    ) -> KleeneValue {
+        self.evaluate(&mut |feature| match feature {
+            StyleFeature::Plain(plain) => plain.matches_inline(cx).into(),
+            StyleFeature::Range(range) => range.evaluate_with(
+                cx.computed_context,
+                &cx.substitution_functions.custom_properties,
+                cx.attribute_tracker,
+            ),
+        })
+    }
+
+    fn evaluate(&self, feature: &mut impl FnMut(&StyleFeature) -> KleeneValue) -> KleeneValue {
         match *self {
-            StyleQuery::Feature(ref f) => f.matches(ctx, attribute_tracker),
-            StyleQuery::Not(ref c) => !c.matches(ctx, attribute_tracker),
-            StyleQuery::InParens(ref c) => c.matches(ctx, attribute_tracker),
+            StyleQuery::Feature(ref f) => feature(f),
+            StyleQuery::Not(ref c) => !c.evaluate(feature),
+            StyleQuery::InParens(ref c) => c.evaluate(feature),
             StyleQuery::Operation(ref conditions, op) => {
                 debug_assert!(!conditions.is_empty(), "We never create an empty op");
                 match op {
                     Operator::And => KleeneValue::any_false(conditions.iter(), |c| {
-                        c.matches(ctx, attribute_tracker)
+                        c.evaluate(feature)
                     }),
                     Operator::Or => {
-                        KleeneValue::any(conditions.iter(), |c| c.matches(ctx, attribute_tracker))
+                        KleeneValue::any(conditions.iter(), |c| c.evaluate(feature))
                     },
                 }
             },
@@ -398,6 +432,38 @@ impl ToCss for StyleFeaturePlain {
 }
 
 impl StyleFeaturePlain {
+    fn matches_inline(&self, cx: &substitution::SubstitutionReplacementContext) -> bool {
+        let registration = cx.stylist.get_custom_property_registration(&self.name);
+        let current = cx.substitution_functions.get_var(registration, &self.name);
+        let initial = || cx.stylist.get_custom_property_initial_values().get(registration, &self.name);
+        match &self.value {
+            StyleFeatureValue::Value(Some(value)) => {
+                // References in a test have already been substituted. The
+                // registration defines equality (e.g. 1in and 96px).
+                if value.has_references() {
+                    return false;
+                }
+                if registration.is_universal() {
+                    return current
+                        .and_then(ComputedRegisteredValue::as_universal)
+                        .is_some_and(|v| v.css.trim() == value.css.trim());
+                }
+                custom_properties::compute_variable_value(
+                    value, registration, cx.computed_context, None,
+                ).is_some_and(|v| current == Some(&v))
+            },
+            StyleFeatureValue::Value(None) => current.is_some() && current != initial(),
+            StyleFeatureValue::Keyword(keyword) => match keyword {
+                CSSWideKeyword::Initial => current == initial(),
+                CSSWideKeyword::Unset if !registration.inherits() => current == initial(),
+                CSSWideKeyword::Inherit | CSSWideKeyword::Unset => {
+                    current == cx.computed_context.inherited_custom_properties().get(registration, &self.name)
+                },
+                CSSWideKeyword::Revert | CSSWideKeyword::RevertLayer | CSSWideKeyword::RevertRule => false,
+            },
+        }
+    }
+
     fn parse(context: &ParserContext, input: &mut Parser) -> Result<Self, ParseError> {
         let ident = input.expect_ident()?;
         // TODO(emilio): Maybe support non-custom properties?

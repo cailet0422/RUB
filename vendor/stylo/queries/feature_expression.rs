@@ -9,7 +9,7 @@ use super::feature::{Evaluator, QueryFeatureDescription};
 use super::feature::{FeatureFlags, KeywordDiscriminant};
 use crate::context::QuirksMode;
 use crate::custom_properties::{
-    ComputedSubstitutionFunctions, VariableValue as CustomVariableValue,
+    ComputedCustomProperties, ComputedSubstitutionFunctions, VariableValue as CustomVariableValue,
 };
 use crate::derives::*;
 use crate::dom::AttributeTracker;
@@ -923,6 +923,17 @@ impl QueryStyleRange {
         context: &computed::Context,
         attribute_tracker: &mut AttributeTracker,
     ) -> KleeneValue {
+        self.evaluate_with(context, context.inherited_custom_properties(), attribute_tracker)
+    }
+
+    /// A style() query inside if() reads the current element. A container
+    /// query instead reads the custom properties of its query container.
+    pub(crate) fn evaluate_with(
+        &self,
+        context: &computed::Context,
+        properties: &ComputedCustomProperties,
+        attribute_tracker: &mut AttributeTracker,
+    ) -> KleeneValue {
         match self {
             QueryStyleRange::StyleRange2 {
                 value1,
@@ -932,6 +943,7 @@ impl QueryStyleRange {
                 Self::resolve_value(
                     value1,
                     context,
+                    properties,
                     attribute_tracker,
                     &mut PrecomputedHashSet::default(),
                 )
@@ -939,6 +951,7 @@ impl QueryStyleRange {
                 Self::resolve_value(
                     value2,
                     context,
+                    properties,
                     attribute_tracker,
                     &mut PrecomputedHashSet::default(),
                 )
@@ -957,12 +970,14 @@ impl QueryStyleRange {
                 let v1 = Self::resolve_value(
                     value1,
                     context,
+                    properties,
                     attribute_tracker,
                     &mut PrecomputedHashSet::default(),
                 );
                 let v2 = Self::resolve_value(
                     value2,
                     context,
+                    properties,
                     attribute_tracker,
                     &mut PrecomputedHashSet::default(),
                 );
@@ -974,6 +989,7 @@ impl QueryStyleRange {
                                 Self::resolve_value(
                                     value3,
                                     context,
+                                    properties,
                                     attribute_tracker,
                                     &mut PrecomputedHashSet::default(),
                                 )
@@ -990,6 +1006,7 @@ impl QueryStyleRange {
     fn resolve_value(
         value: &QueryExpressionValue,
         context: &computed::Context,
+        properties: &ComputedCustomProperties,
         attribute_tracker: &mut AttributeTracker,
         visited_set: &mut PrecomputedHashSet<DashedIdent>,
     ) -> Option<Component> {
@@ -998,25 +1015,21 @@ impl QueryStyleRange {
                 // `ident` is the dashed ident, but we need the name
                 // without "--" for custom-property lookup.
                 let name = ident.undashed();
-                let stylist = context
-                    .builder
-                    .stylist
-                    .expect("container queries should have a stylist around");
+                let stylist = context.builder.stylist?;
                 let registration = stylist.get_custom_property_registration(&name);
-                let current_value = context
-                    .inherited_custom_properties()
-                    .get(registration, &name)?;
+                let current_value = properties.get(registration, &name)?;
                 match &current_value.v {
                     ValueInner::Component(component) => Some(component.clone()),
                     ValueInner::Universal(v) => {
                         // If visited_set.insert() returns false, ident was already seen
                         // and we risk infinite recursion, so instead return None
                         // (i.e. the value cannot be resolved).
-                        if visited_set.insert(ident.clone()) {
+                        if visited_set.len() < 64 && visited_set.insert(ident.clone()) {
                             Self::resolve_universal(
                                 &v.css,
                                 &v.url_data,
                                 context,
+                                properties,
                                 attribute_tracker,
                                 visited_set,
                             )
@@ -1024,21 +1037,15 @@ impl QueryStyleRange {
                             None
                         }
                     },
-                    ValueInner::List(_) => {
-                        debug_assert!(false, "We don't parse list values in style queries");
-                        None
-                    },
+                    ValueInner::List(_) => None,
                 }
             },
             QueryExpressionValue::Function(value) => {
                 let sub_funcs = ComputedSubstitutionFunctions::new(
-                    Some(context.inherited_custom_properties().clone()),
+                    Some(properties.clone()),
                     None,
                 );
-                let stylist = context
-                    .builder
-                    .stylist
-                    .expect("container queries should have a stylist around");
+                let stylist = context.builder.stylist?;
                 let substituted = substitution::substitute(
                     value,
                     /* property_id */ None,
@@ -1052,6 +1059,7 @@ impl QueryStyleRange {
                     &substituted.css,
                     &value.url_data,
                     context,
+                    properties,
                     attribute_tracker,
                     visited_set,
                 )
@@ -1088,6 +1096,7 @@ impl QueryStyleRange {
         css_text: &str,
         url_data: &UrlExtraData,
         context: &computed::Context,
+        properties: &ComputedCustomProperties,
         attribute_tracker: &mut AttributeTracker,
         visited_set: &mut PrecomputedHashSet<DashedIdent>,
     ) -> Option<Component> {
@@ -1105,7 +1114,7 @@ impl QueryStyleRange {
         QueryExpressionValue::parse_for_style_range(&parser_context, &mut Parser::new(css_text))
             .ok()
             .and_then(|parsed| {
-                Self::resolve_value(&parsed, context, attribute_tracker, visited_set)
+                Self::resolve_value(&parsed, context, properties, attribute_tracker, visited_set)
             })
     }
 
@@ -1136,6 +1145,25 @@ impl QueryStyleRange {
                 }
             },
             _ => None,
+        }
+    }
+
+    pub(crate) fn for_each_custom_property(&self, f: &mut impl FnMut(&Atom)) {
+        let mut visit = |value: &QueryExpressionValue| {
+            if let QueryExpressionValue::Custom(ident) = value {
+                f(&ident.undashed());
+            }
+        };
+        match self {
+            Self::StyleRange2 { value1, value2, .. } => {
+                visit(value1);
+                visit(value2);
+            },
+            Self::StyleRange3 { value1, value2, value3, .. } => {
+                visit(value1);
+                visit(value2);
+                visit(value3);
+            },
         }
     }
 

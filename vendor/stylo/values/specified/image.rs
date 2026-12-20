@@ -443,6 +443,7 @@ impl ImageSetItem {
             )?,
         };
 
+        let descriptors_start = input.position().byte_index();
         let mut resolution = input
             .try_parse(|input| Resolution::parse(context, input))
             .ok();
@@ -455,6 +456,14 @@ impl ImageSetItem {
                 .ok();
         }
 
+        // Descriptor data controls which resource loads, even if the URL
+        // itself is constant. A color nested in a gradient is safe here.
+        if context.disallow_urls_in_range(&crate::substitution::AttrTaintedRange::new(
+            descriptors_start,
+            input.position().byte_index(),
+        )) {
+            return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
+        }
         let resolution = resolution.unwrap_or_else(|| Resolution::from_x(1.0));
         let has_mime_type = mime_type.is_some();
         let mime_type = mime_type.unwrap_or_default();

@@ -6,6 +6,7 @@
 //! https://drafts.csswg.org/css-values-5/#arbitrary-substitution-function
 
 pub mod attr;
+mod conditional;
 pub mod env;
 pub mod var;
 
@@ -34,6 +35,7 @@ use strum_macros::VariantNames;
 use style_traits::{ParseError, ParsingMode, StyleParseErrorKind};
 
 pub use self::attr::AttrFunction;
+pub use self::conditional::IfFunction;
 pub use self::env::EnvFunction;
 pub use self::var::VarFunction;
 
@@ -47,6 +49,8 @@ pub enum SubstitutionFunctionKind {
     Env,
     /// DOM attribute
     Attr,
+    /// Inline conditional value
+    If,
 }
 
 /// Context for parsing an arbitrary substitution function.
@@ -200,15 +204,36 @@ fn parse_declaration_value_block(
     context: &mut SubstitutionParserContext,
     references: &mut References,
 ) -> Result<(TokenSerializationType, TokenSerializationType), ParseError> {
+    parse_tokens::<false>(input, context, references)
+}
+
+// A lone colon delimits an if() test, but not a nested function such as
+// style(--tone: dark). The regular declaration path never saves parser state.
+fn parse_tokens<const UNTIL_COLON: bool>(
+    input: &mut Parser,
+    context: &mut SubstitutionParserContext,
+    references: &mut References,
+) -> Result<(TokenSerializationType, TokenSerializationType), ParseError> {
     let mut is_first = true;
     let mut first_token_type = TokenSerializationType::Nothing;
     let mut last_token_type = TokenSerializationType::Nothing;
     let mut prev_reference_index: Option<usize> = None;
     loop {
         let token_start = input.position();
+        let before = UNTIL_COLON.then(|| input.state());
         let Ok(token) = input.next_including_whitespace_and_comments() else {
             break;
         };
+        if let Some(state) = before {
+            match token {
+                Token::Colon => {
+                    input.reset(&state);
+                    break;
+                },
+                Token::Semicolon | Token::Delim('!') => return Err(ParseError::unexpected_token()),
+                _ => {},
+            }
+        }
 
         let prev_token_type = last_token_type;
         let serialization_type = token.serialization_type();
@@ -445,6 +470,8 @@ pub enum SubstitutionFunction {
     Env(EnvFunction),
     /// An `attr()` reference.
     Attr(AttrFunction),
+    /// A conditional value whose unselected branches are not substituted.
+    If(IfFunction),
 }
 
 impl SubstitutionFunction {
@@ -459,6 +486,7 @@ impl SubstitutionFunction {
             SubstitutionFunctionKind::Var => Self::Var(VarFunction::parse(input, context)?),
             SubstitutionFunctionKind::Env => Self::Env(EnvFunction::parse(input, context)?),
             SubstitutionFunctionKind::Attr => Self::Attr(AttrFunction::parse(input, context)?),
+            SubstitutionFunctionKind::If => Self::If(IfFunction::parse(input, context)?),
         })
     }
 
@@ -469,6 +497,8 @@ impl SubstitutionFunction {
             Self::Var(..) => ReferenceFlags::VAR,
             Self::Env(..) => ReferenceFlags::ENV,
             Self::Attr(..) => ReferenceFlags::ATTR,
+            // style(--x) reads a custom property without a literal var().
+            Self::If(..) => ReferenceFlags::VAR,
         }
     }
 
@@ -481,6 +511,7 @@ impl SubstitutionFunction {
             Self::Var(function) => function.replace(source, context),
             Self::Env(function) => function.replace(source, context),
             Self::Attr(function) => function.replace(source, context),
+            Self::If(function) => function.replace(source, context),
         }
     }
 
@@ -494,6 +525,7 @@ impl SubstitutionFunction {
             Self::Var(function) => function.for_each_unparsed_value(f),
             Self::Env(function) => function.for_each_unparsed_value(f),
             Self::Attr(function) => function.for_each_unparsed_value(f),
+            Self::If(function) => function.for_each_unparsed_value(f),
         }
     }
 }

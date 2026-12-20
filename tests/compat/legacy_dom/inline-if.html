@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS conditional values and branch dependencies</title>
+<style>
+@property --measure { syntax: "<length>"; inherits: false; initial-value: 1px; }
+#card {
+    --tone: dark;
+    --measure: 96px;
+    --via: var(--tone);
+    --branch: if(style(--via: dark): var(--extent); else: var(--branch));
+    --extent: 37px;
+    --fallback: if(style(--missing): 1px; else: if(style(--via: light): 42px; else: 88px));
+    --color: if(style(--tone: dark): #125; else: #fed);
+    width: var(--branch, var(--fallback));
+    padding-left: if(supports(display: grid) and media(width > 0px): 4px; else: 9px);
+    color: var(--color);
+}
+</style>
+<div id="card"></div>
+<script>
+"use strict";
+const rows = [];
+const card = document.getElementById("card");
+const computed = getComputedStyle(card);
+function eq(label, actual, expected) {
+    rows.push([label, actual === expected ? 0 : 1, JSON.stringify({actual, expected})]);
+}
+function value(condition, expected) {
+    card.style.setProperty("--result", condition);
+    eq(condition, computed.getPropertyValue("--result").trim(), expected);
+}
+try {
+    eq("lazy false branch", card.offsetWidth, 41);
+    eq("active conditional color", computed.color, "rgb(17, 34, 85)");
+    eq("combined feature checks", computed.paddingLeft, "4px");
+    value("if(style(--tone): dark; else: light)", "dark");
+    value("if(style(--measure: 1in): inch; else: other)", "inch");
+    value("if(style(1px < --measure <= 100px): within; else: outside)", "within");
+    value("if(style(--missing: initial): unset-value; else: assigned)", "unset-value");
+    value("if(not style(--tone: light): chosen; else: ignored)", "chosen");
+    value("if(media(width < 1px): narrow; supports(display: grid): wide; else: unknown)", "wide");
+    value("if(style(--tone: dark): rgb(1, 2, 3); else: none)", "rgb(1, 2, 3)");
+    value("if(style(--tone: dark): 'a:b;c'; else: none)", "'a:b;c'");
+    value("if(style(--tone: dark): yes; else: var(--result))", "yes");
+    value("if(style(--tone: dark): var(--result); else: no)", "");
+    value("if(style(--result): own; else: fallback)", "");
+    value("if(style(--tone: light): ignored;)", "");
+    card.style.setProperty("--tone", "light");
+    eq("switch to cyclic branch and use fallback", card.offsetWidth, 46);
+    eq("conditional color after update", computed.color, "rgb(255, 238, 221)");
+    card.style.setProperty("--tone", "other");
+    eq("nested fallback", card.offsetWidth, 92);
+    card.style.removeProperty("--tone");
+    eq("leave cycle", card.offsetWidth, 41);
+    card.style.setProperty("--extent", "60px");
+    eq("nested variable change", card.offsetWidth, 64);
+    card.style.setProperty("--key", "else");
+    value("if(var(--key): first; else: second)", "first");
+    value("if(media(min-color: 1): color; else: mono)", "color");
+    value("if(style(sibling-index() = 1): first; else: later)", "first");
+    const before = document.createElement("div");
+    card.before(before);
+    eq("recompute after inserting a sibling", computed.getPropertyValue("--result").trim(), "later");
+    before.remove();
+    eq("recompute after removing a sibling", computed.getPropertyValue("--result").trim(), "first");
+    card.style.setProperty("--other", "var(--other)");
+    value("if(style(not (--tone: var(--other))): yes; else: no)", "yes");
+    card.setAttribute("data-key", "dark");
+    card.style.backgroundImage = 'image-set(url("data:,a") if(style(--tone: attr(data-key type(*))): 1x; else: 3x), url("data:,b") 2x)';
+    eq("attribute cannot select an image resolution", computed.backgroundImage, "none");
+    card.setAttribute("data-key", "light");
+    eq("fallback cannot select an image resolution either", computed.backgroundImage, "none");
+    for (const invalid of ["if()", "if(!style(--x): a)", "if(style(--x) a)", "if(else: b!)"]) {
+        eq("invalid " + invalid, CSS.supports("color", invalid), false);
+    }
+} catch(error) {
+    rows.push(["unexpected exception", 1, String(error)]);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>
