@@ -260,3 +260,10 @@ outside the CSS range of 1 to 10,999.
 When comparing the pinned reference pairs, check both pages. Some
 symbols() tests use an @counter-style rule on the reference side.
 An engine missing both features can produce identical blank output.
+
+For an update inside a larger document, run the same benchmark command
+with `lists-dashboard.txt`. A page heading and the first item's value
+change together. The test reads the second marker's width and checks the
+height of 360 unchanged rows after a color change. Each result contains
+six samples for each operation. Compare timings only when all twelve
+checks pass in both builds.

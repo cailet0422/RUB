@@ -5,3 +5,4 @@ lists-regional.html lists-regional-ref.html
 lists-cssom.html
 lists-custom.html lists-custom-ref.html
 lists-marker-context.html
+lists-boundaries.html

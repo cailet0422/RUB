@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mutating one small list inside a larger unchanged dashboard</title>
+<style>
+main { width:440px; font:16px/20px sans-serif }
+ol, section, aside { padding:0; margin:0; list-style-position:inside }
+#number { font-family:monospace; width:max-content; white-space:pre }
+#number { list-style-type:symbols(symbolic "X") }
+</style>
+<header>Page 1</header><ol start="1"><li>First</li><li id="number">Y</li></ol><main><aside></aside><aside></aside></main>
+<script>
+"use strict";
+const rows = [], timings = {ordinal:[], color:[]};
+for (const side of document.querySelectorAll("aside")) {
+    for (let i = 0; i < 180; i++) {
+        const card = document.createElement("div");
+        card.textContent = "A sibling outside the live list, position " + i;
+        side.appendChild(card);
+    }
+}
+const list = document.querySelector("ol");
+const header = document.querySelector("header");
+const number = document.getElementById("number");
+const main = document.querySelector("main");
+const height = main.offsetHeight;
+const narrow = number.offsetWidth;
+for (let i = 0; i < 6; ++i) {
+    let start = performance.now();
+    header.textContent = i % 2 ? "Page 1" : "Page 2";
+    list.firstElementChild.setAttribute("value", i % 2 ? 1 : 10);
+    const width = number.offsetWidth;
+    timings.ordinal.push(performance.now() - start);
+    const correct = i % 2 ? width === narrow : width > narrow;
+    rows.push(["visible number " + i, correct ? 0 : 1, String(width)]);
+    start = performance.now();
+    number.style.color = i % 2 ? "green" : "blue";
+    const current = main.offsetHeight;
+    timings.color.push(performance.now() - start);
+    rows.push(["paint height " + i, current === height ? 0 : 1, String(current)]);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows,timings}}, location.origin);
+</script>

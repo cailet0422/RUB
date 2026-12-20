@@ -194,13 +194,27 @@ pub(crate) fn compute_damage_and_rebuild_box_tree_below_dirty_root<'dom>(
         return damage_from_parent;
     };
 
-    let (element_damage, is_display_none) = {
+    // A preceding sibling can change generated text without making this
+    // subtree dirty for selector matching. Visit those siblings too, but
+    // invalidate boxes only on the actual marker or pseudo-element hosts.
+    let changed_labels = layout_context.counters.changed_nodes();
+    if changed_labels.is_some() && element.style_data().is_none() {
+        return damage_from_parent;
+    }
+    let (mut element_damage, is_display_none) = {
         let mut element_data = element.element_data_mut();
+        if changed_labels.is_some() && element_data.styles.primary.is_none() {
+            return damage_from_parent;
+        }
         (
             LayoutDamage::from(std::mem::take(&mut element_data.damage)),
             element_data.styles.is_display_none(),
         )
     };
+
+    if changed_labels.is_some_and(|nodes| nodes.contains(&node.opaque())) {
+        element_damage.insert(LayoutDamage::DescendantHasBoxDamage | LayoutDamage::Relayout);
+    }
 
     let has_dirty_descendants;
     #[expect(unsafe_code)]
@@ -230,7 +244,7 @@ pub(crate) fn compute_damage_and_rebuild_box_tree_below_dirty_root<'dom>(
     // Propagate damage to children and gather the resulting damage into `from_children`.
     damage_set.propagate_damage_to_children(
         layout_context,
-        has_dirty_descendants,
+        has_dirty_descendants || changed_labels.is_some(),
         damage_for_children,
         layout_roots,
     );

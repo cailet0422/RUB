@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use layout_api::{LayoutDamage, LayoutElement, LayoutNode, PseudoElementChain};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use script::layout_dom::ServoLayoutNode;
 use smallvec::SmallVec;
 use style::computed_values::contain::T as Contain;
@@ -34,6 +34,9 @@ pub(crate) struct CounterIndex {
     document_marker_rules: OnceLock<bool>,
     box_damage: AtomicBool,
     entries: OnceLock<Arc<Entries>>,
+    /// Only existing labels affected indirectly by another element need
+    /// extra damage. The set is discarded at the end of this reflow.
+    changed: OnceLock<FxHashSet<OpaqueNode>>,
 }
 
 #[derive(Default)]
@@ -152,34 +155,30 @@ impl CounterIndex {
         root: ServoLayoutNode<'_>,
         stylesheets_changed: bool,
         device_changed: bool,
+        has_boxes: bool,
     ) -> bool {
         let mut previous = previous.0.borrow_mut();
-        if previous.is_none() && !self.needed.load(Ordering::Relaxed) {
+        let marker_rules_changed = (stylesheets_changed || device_changed)
+            && has_boxes
+            && self.document_marker_rules(context);
+        if previous.is_none() && !self.needed.load(Ordering::Relaxed) && !marker_rules_changed {
             return false;
         }
         let mut changed = false;
         let recheck_rules = stylesheets_changed
+            || marker_rules_changed
             || (device_changed
                 && previous
                     .as_ref()
                     .is_some_and(|entries| entries.rules != RuleUse::None));
         if previous.is_none() || self.box_damage.load(Ordering::Relaxed) || recheck_rules {
             let entries = Entries::collect(context, root);
-            if let Some(old) = previous.as_ref() {
-                // New and removed boxes get normal damage. Only a changed
-                // existing label can require a rebuild outside the dirty
-                // subtree, e.g. inserting an item before a following sibling.
-                let history_changed = old.history != entries.history;
-                changed = (recheck_rules
-                    && (old.rules == RuleUse::Custom || entries.rules == RuleUse::Custom))
-                    || entries.markers.iter().any(|(key, current)| {
-                        old.markers.get(key).is_some_and(|prior| prior != current)
-                    })
-                    || entries.generated.iter().any(|(key, current)| {
-                        old.generated
-                            .get(key)
-                            .is_some_and(|prior| prior != current || history_changed)
-                    });
+            if has_boxes {
+                let changed_nodes = entries.changed_nodes(previous.as_deref(), recheck_rules);
+                if !changed_nodes.is_empty() {
+                    changed = true;
+                    let _ = self.changed.set(changed_nodes);
+                }
             }
             if entries.markers.is_empty() && entries.generated.is_empty() {
                 *previous = None;
@@ -191,6 +190,10 @@ impl CounterIndex {
             let _ = self.entries.set(Arc::clone(entries));
         }
         changed
+    }
+
+    pub fn changed_nodes(&self) -> Option<&FxHashSet<OpaqueNode>> {
+        self.changed.get()
     }
 
     pub fn marker(&self, info: &NodeAndStyleInfo) -> i32 {
@@ -225,6 +228,40 @@ enum Step<'dom> {
 }
 
 impl Entries {
+    fn changed_nodes(&self, old: Option<&Self>, recheck_rules: bool) -> FxHashSet<OpaqueNode> {
+        let mut changed = FxHashSet::default();
+        let custom = recheck_rules
+            && (self.rules == RuleUse::Custom
+                || old.is_some_and(|old| old.rules == RuleUse::Custom));
+        let history_changed = old.is_some_and(|old| old.history != self.history);
+        for (key, current) in &self.markers {
+            let prior = old.and_then(|old| old.markers.get(key));
+            if custom || prior.is_some_and(|prior| prior.value != current.value) {
+                changed.insert(key.0);
+            }
+        }
+        for (key, current) in &self.generated {
+            let ((node, chain), _) = *key;
+            let prior = old.and_then(|old| old.generated.get(key));
+            // Unlike eager ::before/::after, lazily computed marker content
+            // can appear or disappear without the host style changing.
+            if custom
+                || (recheck_rules && chain.innermost() == Some(PseudoElement::Marker))
+                || prior.is_some_and(|prior| prior != current || history_changed)
+            {
+                changed.insert(node);
+            }
+        }
+        if recheck_rules && let Some(old) = old {
+            for &((node, chain), _) in old.generated.keys() {
+                if chain.innermost() == Some(PseudoElement::Marker) {
+                    changed.insert(node);
+                }
+            }
+        }
+        changed
+    }
+
     fn collect(context: &LayoutContext, root: ServoLayoutNode<'_>) -> Self {
         let mut result = Self::default();
         let mut counters = Counters::default();

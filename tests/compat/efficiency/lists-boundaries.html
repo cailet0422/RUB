@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Counter updates across independent formatting contexts</title>
+<style>
+body { font:20px/26px monospace }
+section { display:flow-root }
+#measure { position:absolute; white-space:pre }
+ol { padding:0; margin:0; list-style:inside disc }
+li { width:max-content; white-space:pre }
+#result { display:inline-block; white-space:pre }
+#result::before { content:counter(n, symbols(symbolic "X")) }
+#root { counter-reset:n 2 }
+</style>
+<body>
+<span id="measure"></span>
+<ol><li>Y</li><li id="item">Y</li></ol>
+<div id="root">
+  <div id="step" style="counter-increment:n"></div>
+  <section><section><span id="result"></span></section></section>
+  <section style="display:none"><span id="hidden"></span></section>
+</div>
+<script>
+"use strict";
+const rows = [];
+const byId = id => document.getElementById(id);
+function verify(name, id, value) {
+    const measure = byId("measure");
+    measure.textContent = value;
+    const expected = measure.offsetWidth;
+    const actual = byId(id).offsetWidth;
+    const ok = actual === expected && expected > 0;
+    rows.push([name, ok ? 0 : 1, ok ? "" : "expected " + expected + ", got " + actual]);
+}
+verify("initial label", "result", "XXX");
+byId("step").style.counterIncrement = "n 5";
+verify("two independent contexts", "result", "XXXXXXX");
+byId("step").remove();
+verify("removed preceding sibling", "result", "XX");
+const width = byId("item").offsetWidth;
+const late = document.createElement("style");
+late.textContent = '@layer labels { *::marker { content:counter(list-item,symbols(symbolic "X")) " " } }';
+document.head.appendChild(late);
+verify("new rule on an existing list", "item", "XX Y");
+late.remove();
+rows.push(["removed rule restores marker", byId("item").offsetWidth === width ? 0 : 1, ""]);
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

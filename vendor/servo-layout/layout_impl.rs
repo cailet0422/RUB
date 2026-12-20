@@ -1743,10 +1743,9 @@ impl LayoutThread {
             root_node,
             reflow_request.stylesheets_changed(),
             device_has_changed,
+            self.box_tree.borrow().is_some(),
         );
-        let damage_from_environment = if counters_changed {
-            LayoutDamage::BoxDamage | LayoutDamage::Relayout
-        } else if device_has_changed {
+        let damage_from_environment = if device_has_changed {
             LayoutDamage::Relayout
         } else {
             LayoutDamage::empty()
