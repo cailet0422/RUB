@@ -1,0 +1,75 @@
+name: Package the verified RUB binaries with English documentation
+on:
+  push:
+    branches: [release/rub-stage]
+    paths: ['.github/workflows/english-packages.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            artifact: rub-servo-linux
+            build: 50580597485
+          - os: windows-2022
+            artifact: rub-beta-windows
+            build: 50580597501
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '9268b634d5fd55c5fb090ecde7e8b59e2553bac0'
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Check the source and ensure only documentation and test pages changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "9268b634d5fd55c5fb090ecde7e8b59e2553bac0"
+          test "$(git rev-parse HEAD~2)" = "5e5f663ae34659f1eadfbf244556e0825a8493b5"
+          git diff --name-only 5e5f663ae34659f1eadfbf244556e0825a8493b5 HEAD > "$RUNNER_TEMP/changed-paths"
+          if grep -Ev '^(RELEASING\.md|README\.md|packaging/RUB-portable\.txt|docs/.*\.(md|json|html)|tests/.*(README\.md|\.html)|vendor/[^/]+/RUB-PATCH\.md)$' "$RUNNER_TEMP/changed-paths"; then exit 1; fi
+          git diff --exit-code 5e5f663ae34659f1eadfbf244556e0825a8493b5 HEAD -- docs/yuv-license.md docs/render-licenses.md docs/dav1d-licenses.md
+          grep -q '^# RUB Beta' README.md
+          grep -q '^RUB portable mode' packaging/RUB-portable.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.build }}
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Pack the Windows installer and portable files
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $digest = 'e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372'
+          if ((Get-FileHash verified/rub-beta.exe -Algorithm SHA256).Hash -ne $digest) { throw "Source binary changed" }
+          New-Item -ItemType Directory -Path target/release -Force | Out-Null
+          Copy-Item verified/rub-beta.exe target/release/rub-beta.exe
+          $env:GITHUB_SHA = (git rev-parse HEAD)
+          ./packaging/windows/package.ps1
+          foreach ($p in Get-ChildItem dist/*.exe) {
+            if ((Get-FileHash $p -Algorithm SHA256).Hash -ne $digest) { throw "Executable changed" }
+          }
+      - name: Pack the Debian package and Linux portable files
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'e10f919550623ffaffe34b98945904aad586a1e5ec3252ae917c44ccbc4edb69  verified/rub-beta-linux-x64' | sha256sum -c -
+          install -D -m 755 verified/rub-beta-linux-x64 target/release/rub
+          GITHUB_SHA=$(git rev-parse HEAD) bash packaging/linux/package.sh
+          cmp dist/rub-beta-linux-x64 verified/rub-beta-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
