@@ -1,0 +1,127 @@
+{
+  "wpt": "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d",
+  "capture": "marked-pair-80ms-v4",
+  "suiteSha256": "66845bdce359c2d35feba1f7e71fde0126ec54278b7ed3edf7a32bec7994dc0e",
+  "planned": 1,
+  "runs": [
+    {
+      "label": "RUB117",
+      "binarySha256": "7cd270d112fff59fa9a0d00eb8e50c1674ee6e747da8c6bb6ec467cc2ec6df67",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB119",
+      "binarySha256": "aa5b62176a666f3b85de9831e8230ac09b647e12d0904f38d1b9d8261b676567",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "Chrome159",
+      "binarySha256": "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    }
+  ],
+  "total": {
+    "shared": {
+      "pages": 1,
+      "scripts": 1,
+      "pairedAssertions": 8910,
+      "unpairedAssertions": 0
+    },
+    "results": {
+      "RUB117": {
+        "allPassedPages": 0,
+        "passed": 4914,
+        "reported": 8910,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB119": {
+        "allPassedPages": 1,
+        "passed": 8910,
+        "reported": 8910,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "allPassedPages": 1,
+        "passed": 8910,
+        "reported": 8910,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "withoutRequestOrRunErrors": {
+    "shared": {
+      "pages": 1,
+      "scripts": 1,
+      "pairedAssertions": 8910,
+      "unpairedAssertions": 0
+    },
+    "results": {
+      "RUB117": {
+        "allPassedPages": 0,
+        "passed": 4914,
+        "reported": 8910,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB119": {
+        "allPassedPages": 1,
+        "passed": 8910,
+        "reported": 8910,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "allPassedPages": 1,
+        "passed": 8910,
+        "reported": 8910,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "areas": {
+    "svg": {
+      "shared": {
+        "pages": 1,
+        "scripts": 1,
+        "pairedAssertions": 8910,
+        "unpairedAssertions": 0
+      },
+      "results": {
+        "RUB117": {
+          "allPassedPages": 0,
+          "passed": 4914,
+          "reported": 8910,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB119": {
+          "allPassedPages": 1,
+          "passed": 8910,
+          "reported": 8910,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "allPassedPages": 1,
+          "passed": 8910,
+          "reported": 8910,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    }
+  }
+}
