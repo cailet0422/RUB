@@ -1,0 +1,97 @@
+{
+  "wpt": "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d",
+  "capture": "marked-pair-80ms-v4",
+  "suiteSha256": "1844e231f565a4bd9161d6e1c760dfdc76c63d154298aa2d37b2d0b404b42f0c",
+  "planned": 297,
+  "runs": [
+    {
+      "label": "RUB122",
+      "binarySha256": "9ce423dc848db8649fc1322355f325050a6d14a5d4139b9afc353869a066dc5e",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB124",
+      "binarySha256": "85cb4d1816ed36407f15ac97d68e16658081e3040c74f0570444608f3cf63a6a",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "Chrome159",
+      "binarySha256": "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    }
+  ],
+  "total": {
+    "shared": {
+      "pages": 297,
+      "references": 297,
+      "pairedReferences": 297
+    },
+    "results": {
+      "RUB122": {
+        "matched": 20,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB124": {
+        "matched": 52,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "matched": 297,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "withoutRequestOrRunErrors": {
+    "shared": {
+      "pages": 297,
+      "references": 297,
+      "pairedReferences": 297
+    },
+    "results": {
+      "RUB122": {
+        "matched": 20,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB124": {
+        "matched": 52,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "matched": 297,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "areas": {
+    "css/css-break": {
+      "shared": {
+        "pages": 297,
+        "references": 297,
+        "pairedReferences": 297
+      },
+      "results": {
+        "RUB122": {
+          "matched": 20,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB124": {
+          "matched": 52,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "matched": 297,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    }
+  }
+}
