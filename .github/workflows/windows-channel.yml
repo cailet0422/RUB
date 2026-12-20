@@ -12,8 +12,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 25
     env:
-      BETA_RUN: "50585590330"
-      BETA_SHA: "9268b634d5fd55c5fb090ecde7e8b59e2553bac0"
+      BETA_RUN: "50594179401"
+      BETA_SHA: "013abb0a2dfc918b7aff5fb74856383609721e24"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,12 +23,12 @@ jobs:
         with:
           name: rub-beta-windows
           path: beta
-          run-id: 50585590330
+          run-id: 50594179401
           github-token: ${{ github.token }}
       - name: Validate the pinned beta executable
         shell: pwsh
         run: |
-          $expected = "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
+          $expected = "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d"
           if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) {
             throw "Unexpected beta binary"
           }
@@ -74,7 +74,7 @@ jobs:
       - name: Download stable and exercise the visible selector, download and restart controls
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://github.com/cailet0422/RUB/releases/download/v0.4.7/RUB-v0.4.7-portable-windows-x64.zip" -OutFile stable.zip
+          Invoke-WebRequest -Uri "https://github.com/cailet0422/RUB/releases/download/v0.4.8/RUB-v0.4.8-portable-windows-x64.zip" -OutFile stable.zip
           python -u -B .github/check-channel.py
       - uses: actions/upload-artifact@v4
         if: always()

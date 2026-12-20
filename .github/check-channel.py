@@ -18,10 +18,10 @@ import win32con
 import win32gui
 import win32process
 
-STABLE = "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa"
-BETA = "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
-BETA_ZIP = "3ba92bc67247bab33bef6e89a6732f619c85b81c448a40e495fd5e7c8f6666b9"
-LIVE = True
+STABLE = "dd44a87e74eb85aa0272a65c3799a8213c3b32a1f6a10fa10eb2731b8273bb4a"
+BETA = "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d"
+BETA_ZIP = "f670c24a88d631952af154f17c3d89504f3a832be418d8ccc6b4e41b147756a1"
+LIVE = False
 screens = Path("screens").resolve()
 screens.mkdir(exist_ok=True)
 ctypes.windll.user32.SetProcessDPIAware()
@@ -80,7 +80,7 @@ def installer_check(home):
     from zipfile import ZipFile
 
     assert os.environ["RUNNER_OS"] == "Windows"
-    version = "0.5.0-beta.1"
+    version = "0.5.0-beta.2"
     setup = Path(f"beta/RUB-Setup-v{version}-windows-x64.exe").resolve(strict=True)
     portable = Path(f"beta/RUB-v{version}-portable-windows-x64.zip").resolve(strict=True)
     assert digest(setup) == BETA and digest(portable) == BETA_ZIP
@@ -229,25 +229,39 @@ def fit_hosted_desktop():
 
 def run(home):
     from zipfile import ZipFile
-    stable = Path("stable.zip").resolve(strict=True)
-    beta = Path("beta/rub-beta.exe").resolve(strict=True)
-    assert digest(stable) == "b592edaa675f2d11db03a33e29140680ba0e6b8729a94ca919032230fecadcec"
-    assert digest(beta) == BETA
+    auto = sys.argv[1] if sys.argv[1:] in (["stable"], ["beta"]) else None
+    if auto:
+        before_version, old, archive_hash = {
+            "stable": ("0.4.7", "69ebe6cf4b068c6f903f8c50cd50c4b919f66bd4957e0e3318da1c0e3b42f6fa", "b592edaa675f2d11db03a33e29140680ba0e6b8729a94ca919032230fecadcec"),
+            "beta": ("0.5.0-beta.1", "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372", "3ba92bc67247bab33bef6e89a6732f619c85b81c448a40e495fd5e7c8f6666b9"),
+        }[auto]
+        filename = f"RUB-v{before_version}-portable-windows-x64.zip"
+        stable = Path(filename).resolve(strict=True)
+        assert digest(stable) == archive_hash
+    else:
+        stable = Path("stable.zip").resolve(strict=True)
+        beta = Path("beta/rub-beta.exe").resolve(strict=True)
+        assert digest(stable) == "ccfe50904cb1b6c83baf0fd4a250f5ab2fac95dd1cab9dcb632a0d50ee15a8ce"
+        assert digest(beta) == BETA
     exe = home / "rub.exe"
     with ZipFile(stable) as archive:
         sources = {p.replace("\\", "/"): p for p in archive.namelist()}
         for name in ("rub.exe", "RUB-portable.txt"):
             with archive.open(sources["RUB/" + name]) as stream, (home / name).open("xb") as output:
                 shutil.copyfileobj(stream, output)
-    assert digest(exe) == STABLE
+    assert digest(exe) == (old if auto else STABLE)
     print("Running the stock portable release without update test overrides")
     profile, local = home / "Data", home / "local"
     profile.mkdir()
     local.mkdir()
     settings = profile / "settings.json"
-    settings.write_text(json.dumps(dict(language="en", theme="light", auto_update=True,
+    settings.write_text(json.dumps(dict(language="ko" if auto else "en", theme="light", auto_update=True,
         hw_accel=False, default_asked=True, ad_blocking=False, search_suggest=False, proxy_mode="direct")))
     seed_profile(profile)
+    if auto == "beta":
+        prefs = json.loads(settings.read_text(encoding="utf8"))
+        prefs.update(update_channel="beta")
+        settings.write_text(json.dumps(prefs), encoding="utf8")
     env = dict(os.environ, LOCALAPPDATA=str(local), RUB_LOG="1")
     for key in ["RUB_UPDATE_TEST", "RUB_DATA_DIR", "RUB_FAKE_VERSION", "GITHUB_TOKEN", "GH_TOKEN", "RUB_UI_DIR"]:
         env.pop(key, None)
@@ -296,6 +310,13 @@ def run(home):
         image = ImageGrab.grab(bbox=(x, y, x+w, y+h), include_layered_windows=True).convert("RGB")
         image.save(screens / (label + ".png"))
         return image
+
+    def settings_frame(hwnd, label):
+        def painted():
+            image = capture(hwnd, label)
+            region = image.crop((0, 138, image.width, image.height))
+            return sum(region.convert("L").histogram()[:140]) >= 2500
+        until("visible settings page", painted, 25)
 
     def click(hwnd, x, y):
         # Only the temporary RUB window and its own WebView2 descendants.
@@ -396,12 +417,48 @@ def run(home):
         print("Verified restored tabs", [t["url"] for t in tabs])
 
     subprocess.Popen([str(exe), "rub://bookmarks", "rub://settings#system"], env=env, cwd=home)
+    if auto:
+        expected, version = (BETA, "0.5.0-beta.2") if auto == "beta" else (STABLE, "0.4.8")
+        hwnd, app = opened(auto)
+        settings_frame(hwnd, auto + "-before")
+        assert digest(exe) == old
+        previous_id = exe.stat().st_ino
+
+        def staged():
+            for path in home.glob(".rub-update-*/rub.exe"):
+                if digest(path) == expected:
+                    return path.stat().st_ino
+
+        incoming = until("verified same-channel automatic download", staged, 200)
+        assert incoming != previous_id
+        time.sleep(16)
+        assert exe.stat().st_ino == previous_id and digest(exe) == old
+        settings_frame(hwnd, auto + "-ready")
+        print("Verified background download for", version, expected)
+        close(hwnd, app)
+        until("replacement on clean exit", lambda: exe.stat().st_ino == incoming, 45)
+        assert digest(exe) == expected
+        assert selected() == auto
+        session()
+        probe = subprocess.run([str(exe), "--rub-update-probe", version], cwd=home, env=env, timeout=90)
+        assert probe.returncode == 73, ("version probe", probe.returncode)
+        subprocess.Popen([str(exe), "--restore"], env=env, cwd=home)
+        hwnd, app = opened(auto)
+        settings_frame(hwnd, auto + "-after")
+        close(hwnd, app)
+        assert digest(exe) == expected and selected() == auto
+        assert json.loads(settings.read_text(encoding="utf8"))["language"] == "ko"
+        session()
+        print("Verified public automatic update, retained profile, exit, probe and real restart",
+              before_version, "to", version, expected)
+        return
+
     hwnd, app = opened("stable")
     choose(hwnd, "beta")
     if LIVE:
         hwnd, app = switch(hwnd, app, "beta")
     else:
-        # No beta published yet. Verify the handoff and use the pinned test
+        # The new beta is still private. Verify the handoff and use the pinned test
         # binary for a live return to the published stable release.
         close(hwnd, app)
         assert digest(exe) == STABLE and selected() == "beta"
