@@ -1,11 +1,11 @@
-RUB 포터블 / RUB portable
+RUB portable mode
 
-이 파일이 rub 실행 파일 옆에 있으면 RUB은 포터블 모드로 실행됩니다.
-설정, 북마크, 방문 기록 같은 모든 데이터가 이 폴더의 Data 폴더에 저장되고,
-컴퓨터의 다른 곳에는 아무것도 남기지 않습니다. 폴더째 USB 등에 옮겨 쓸 수 있어요.
-이 파일을 지우면 일반(설치형) 데이터 위치를 사용합니다.
+Keep this file next to the RUB executable to run in portable mode. RUB
+stores your settings, bookmarks, browsing history, and other profile data
+in the Data folder next to the executable. If you set RUB_DATA_DIR, that
+location takes precedence.
 
-While this file sits next to the rub executable, RUB runs in portable mode:
-settings, bookmarks, history and all other data are kept in the Data folder here
-and nothing is written elsewhere on the computer. Move the whole folder freely.
-Delete this file to use the normal (installed) data location instead.
+To move your portable copy to a USB drive or another location, close RUB
+and copy the entire folder, including this file and the Data folder.
+
+Remove this file to use the standard profile location on the next launch.
