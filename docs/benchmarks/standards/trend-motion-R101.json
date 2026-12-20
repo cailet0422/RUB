@@ -1,0 +1,174 @@
+{
+  "wpt": "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d",
+  "capture": "marked-pair-80ms-v4",
+  "suiteSha256": "4c3674993f3894476a429334bc732e43c2771e3e46568025c90b41938967b132",
+  "planned": 109,
+  "runs": [
+    {
+      "label": "RUB98",
+      "binarySha256": "aeefcc49ba1b7e8183910660255d5b622aaa0c25977a18a86044fcabe5265bb6",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB99",
+      "binarySha256": "97b009c190d95f8aab0f5c769c79b98b1dbfa471ee894c3e5373c0d25ecb4728",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB101",
+      "binarySha256": "27495023fffa4e37109f0b6bee0cc22964c63210982beecd71fed516bbcc3044",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "Chrome159",
+      "binarySha256": "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    }
+  ],
+  "total": {
+    "shared": {
+      "pages": 109,
+      "scripts": 45,
+      "pairedAssertions": 4877,
+      "unpairedAssertions": 48,
+      "references": 64,
+      "pairedReferences": 57
+    },
+    "results": {
+      "RUB98": {
+        "allPassedPages": 39,
+        "passed": 4840,
+        "reported": 4889,
+        "missingAssertions": 36,
+        "withMissingRequests": 0,
+        "withRunErrors": 0,
+        "matched": 0
+      },
+      "RUB99": {
+        "allPassedPages": 39,
+        "passed": 4842,
+        "reported": 4889,
+        "missingAssertions": 36,
+        "withMissingRequests": 0,
+        "withRunErrors": 8,
+        "matched": 40
+      },
+      "RUB101": {
+        "allPassedPages": 42,
+        "passed": 4858,
+        "reported": 4889,
+        "missingAssertions": 36,
+        "withMissingRequests": 0,
+        "withRunErrors": 7,
+        "matched": 40
+      },
+      "Chrome159": {
+        "allPassedPages": 43,
+        "passed": 4853,
+        "reported": 4889,
+        "missingAssertions": 36,
+        "withMissingRequests": 0,
+        "withRunErrors": 0,
+        "matched": 49
+      }
+    }
+  },
+  "withoutRequestOrRunErrors": {
+    "shared": {
+      "pages": 101,
+      "scripts": 44,
+      "pairedAssertions": 4367,
+      "unpairedAssertions": 48,
+      "references": 57,
+      "pairedReferences": 57
+    },
+    "results": {
+      "RUB98": {
+        "allPassedPages": 38,
+        "passed": 4330,
+        "reported": 4379,
+        "missingAssertions": 36,
+        "withMissingRequests": 0,
+        "withRunErrors": 0,
+        "matched": 0
+      },
+      "RUB99": {
+        "allPassedPages": 39,
+        "passed": 4332,
+        "reported": 4379,
+        "missingAssertions": 36,
+        "withMissingRequests": 0,
+        "withRunErrors": 0,
+        "matched": 40
+      },
+      "RUB101": {
+        "allPassedPages": 41,
+        "passed": 4348,
+        "reported": 4379,
+        "missingAssertions": 36,
+        "withMissingRequests": 0,
+        "withRunErrors": 0,
+        "matched": 40
+      },
+      "Chrome159": {
+        "allPassedPages": 42,
+        "passed": 4343,
+        "reported": 4379,
+        "missingAssertions": 36,
+        "withMissingRequests": 0,
+        "withRunErrors": 0,
+        "matched": 49
+      }
+    }
+  },
+  "areas": {
+    "css/motion": {
+      "shared": {
+        "pages": 109,
+        "scripts": 45,
+        "pairedAssertions": 4877,
+        "unpairedAssertions": 48,
+        "references": 64,
+        "pairedReferences": 57
+      },
+      "results": {
+        "RUB98": {
+          "allPassedPages": 39,
+          "passed": 4840,
+          "reported": 4889,
+          "missingAssertions": 36,
+          "withMissingRequests": 0,
+          "withRunErrors": 0,
+          "matched": 0
+        },
+        "RUB99": {
+          "allPassedPages": 39,
+          "passed": 4842,
+          "reported": 4889,
+          "missingAssertions": 36,
+          "withMissingRequests": 0,
+          "withRunErrors": 8,
+          "matched": 40
+        },
+        "RUB101": {
+          "allPassedPages": 42,
+          "passed": 4858,
+          "reported": 4889,
+          "missingAssertions": 36,
+          "withMissingRequests": 0,
+          "withRunErrors": 7,
+          "matched": 40
+        },
+        "Chrome159": {
+          "allPassedPages": 43,
+          "passed": 4853,
+          "reported": 4889,
+          "missingAssertions": 36,
+          "withMissingRequests": 0,
+          "withRunErrors": 0,
+          "matched": 49
+        }
+      }
+    }
+  }
+}

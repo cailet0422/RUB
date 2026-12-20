@@ -1,0 +1,161 @@
+{
+  "wpt": "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d",
+  "capture": "marked-pair-80ms-v4",
+  "suiteSha256": "99747ab338b695aa182125effcf0052574c305a1fb42e5e2dc52092272a78bf0",
+  "planned": 20,
+  "runs": [
+    {
+      "label": "RUB104",
+      "binarySha256": "a70462b5410a55bf7803a8c2f54c5a24e184836c302658597cb07d1a9356f491",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB106",
+      "binarySha256": "7e9db56937f273e5704e1ec492c919b2694361f4536365416fee397ba7d59714",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "Chrome159",
+      "binarySha256": "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    }
+  ],
+  "total": {
+    "shared": {
+      "pages": 20,
+      "scripts": 20,
+      "pairedAssertions": 946,
+      "unpairedAssertions": 0
+    },
+    "results": {
+      "RUB104": {
+        "allPassedPages": 3,
+        "passed": 618,
+        "reported": 946,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB106": {
+        "allPassedPages": 14,
+        "passed": 752,
+        "reported": 946,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "allPassedPages": 17,
+        "passed": 937,
+        "reported": 946,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "withoutRequestOrRunErrors": {
+    "shared": {
+      "pages": 20,
+      "scripts": 20,
+      "pairedAssertions": 946,
+      "unpairedAssertions": 0
+    },
+    "results": {
+      "RUB104": {
+        "allPassedPages": 3,
+        "passed": 618,
+        "reported": 946,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB106": {
+        "allPassedPages": 14,
+        "passed": 752,
+        "reported": 946,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "allPassedPages": 17,
+        "passed": 937,
+        "reported": 946,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "areas": {
+    "html/interaction": {
+      "shared": {
+        "pages": 2,
+        "scripts": 2,
+        "pairedAssertions": 122,
+        "unpairedAssertions": 0
+      },
+      "results": {
+        "RUB104": {
+          "allPassedPages": 1,
+          "passed": 121,
+          "reported": 122,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB106": {
+          "allPassedPages": 2,
+          "passed": 122,
+          "reported": 122,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "allPassedPages": 2,
+          "passed": 122,
+          "reported": 122,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    },
+    "mathml": {
+      "shared": {
+        "pages": 18,
+        "scripts": 18,
+        "pairedAssertions": 824,
+        "unpairedAssertions": 0
+      },
+      "results": {
+        "RUB104": {
+          "allPassedPages": 2,
+          "passed": 497,
+          "reported": 824,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB106": {
+          "allPassedPages": 12,
+          "passed": 630,
+          "reported": 824,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "allPassedPages": 15,
+          "passed": 815,
+          "reported": 824,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    }
+  }
+}
