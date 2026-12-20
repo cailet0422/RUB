@@ -237,6 +237,26 @@ impl Compositor {
         self.window.scale_factor()
     }
 
+    fn native_display_state(&self) -> script::display::DisplayState {
+        use script::display::DisplayState;
+        if self.window.is_minimized() == Some(true) {
+            DisplayState::Minimized
+        } else if self.window.fullscreen().is_some() {
+            DisplayState::Fullscreen
+        } else if self.window.is_maximized() {
+            DisplayState::Maximized
+        } else {
+            DisplayState::Normal
+        }
+    }
+
+    fn sync_display_state(&self) {
+        let state = self.native_display_state();
+        for layer in self.layers.borrow().iter().filter_map(Weak::upgrade) {
+            script::display::update(layer.view.id(), state);
+        }
+    }
+
     pub(super) fn screen_geometry(&self) -> Option<ScreenGeometry> {
         let window = &self.window;
         let screen = window.current_monitor()?.size();
@@ -294,6 +314,7 @@ impl Compositor {
         // Servo views initially have system focus and are visible. Resolve both
         // before returning to the event loop (also for background window.open).
         view.set_focused(false);
+        script::display::update(view.id(), self.native_display_state());
         let layer = Rc::new(Layer {
             owner: self.clone(),
             src: surface.src,
@@ -350,6 +371,7 @@ impl Compositor {
             }
             WindowEvent::Occluded(value) => {
                 self.occluded.set(*value);
+                self.sync_display_state();
                 if !value {
                     self.window.request_redraw();
                 }
@@ -362,6 +384,7 @@ impl Compositor {
     fn resize(&self, size: Size, scale: f64) {
         self.size.set(size);
         self.scale.set(scale);
+        self.sync_display_state();
         if empty(size) {
             return;
         }
@@ -598,6 +621,7 @@ impl Layer {
 
 impl Drop for Layer {
     fn drop(&mut self) {
+        script::display::update(self.view.id(), script::display::DisplayState::Normal);
         if self.visible() {
             // An application may drop its last windows after run_app returned.
             // X11's redraw channel is already closed at that point.

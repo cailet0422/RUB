@@ -293,6 +293,14 @@ pub trait Layout {
     /// [`Theme`] actually changed or `false` otherwise.
     fn set_theme(&mut self, theme: Theme) -> bool;
 
+    /// Update media features affected by the window, fullscreen and sandbox flags.
+    /// The caller must invalidate style and schedule matching list events on change.
+    fn update_document_media(
+        &mut self,
+        scripting_enabled: bool,
+        display_state: style::servo::media_features::DisplayState,
+    ) -> bool;
+
     /// Set the [`ViewportDetails`] on this [`Layout`]'s [`Device`]. The caller should also
     /// trigger a new layout when this happens, though it can happen later. Returns `true`
     /// if the [`ViewportDetails`] actually changed or `false` otherwise.
@@ -667,6 +675,7 @@ bitflags! {
         const ViewportChanged = 1 << 5;
         const PaintWorkletLoaded = 1 << 6;
         const TopLayerChanged = 1 << 7;
+        const DocumentMediaChanged = 1 << 8;
     }
 }
 

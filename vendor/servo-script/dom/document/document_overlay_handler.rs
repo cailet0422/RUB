@@ -130,6 +130,7 @@ impl DocumentOverlayHandler {
 
         // Step 5. Add to the top layer given element.
         self.add_an_element_to_the_top_layer(element, cx.no_gc());
+        element.owner_document().window().refresh_document_media();
     }
 
     /// <https://fullscreen.spec.whatwg.org/#unfullscreen-an-element>
@@ -143,6 +144,7 @@ impl DocumentOverlayHandler {
         }
         // FIXME: Unset element’s keyboard lock flag.
         self.remove_an_element_from_the_top_layer_immediately(element, no_gc);
+        element.owner_document().window().refresh_document_media();
     }
 
     /// <https://fullscreen.spec.whatwg.org/#unfullscreen-a-document>

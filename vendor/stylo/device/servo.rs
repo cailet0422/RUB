@@ -94,6 +94,11 @@ pub struct MediaData {
     /// Whether the user prefers reduced transparency
     #[ignore_malloc_size_of = "Pure stack type"]
     pub prefers_reduced_transparency: PrefersReducedTransparency,
+    /// The active sandbox flags can disable scripting in individual frames.
+    pub scripting_enabled: bool,
+    /// The desktop window state, overridden by the DOM fullscreen stack.
+    #[ignore_malloc_size_of = "Pure stack type"]
+    pub display_state: crate::servo::media_features::DisplayState,
     /// The capabilities of the primary pointer input
     #[ignore_malloc_size_of = "Pure stack type"]
     pub primary_pointer_capabilities: PointerCapabilities,

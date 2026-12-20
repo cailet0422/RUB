@@ -526,6 +526,7 @@ pub(crate) struct Window {
     /// together with the `resized` signal to decide whether to re-evaluate
     /// `MediaQueryList`s and dispatch `change` events.
     pending_media_query_evaluation: Cell<bool>,
+    display_generation: Cell<usize>,
 
     /// <https://html.spec.whatwg.org/multipage/#last-activation-timestamp>
     #[no_trace]
@@ -3785,6 +3786,7 @@ impl Window {
         self.document.set(Some(document));
         self.update_jsprincipals_from_document(document);
         self.layout_mut().set_quirks_mode(document.quirks_mode());
+        self.refresh_document_media();
     }
 
     /// The `JSPrincipals` object inside a [`Window`] stores a mutable origin used for
@@ -3841,6 +3843,7 @@ impl Window {
         }
         self.Document()
             .add_restyle_reason(RestyleReason::ViewportChanged);
+        self.pending_media_query_evaluation.set(true);
     }
 
     pub(crate) fn viewport_details(&self) -> ViewportDetails {
@@ -3883,6 +3886,21 @@ impl Window {
 
     pub(crate) fn webview_theme(&self) -> Theme {
         self.webview_state.theme.get()
+    }
+
+    pub(crate) fn refresh_document_media(&self) {
+        use crate::display::{self, DisplayState};
+        let document = self.Document();
+        self.display_generation.set(display::generation());
+        let state = if document.overlay_handler().fullscreen_element().is_some() {
+            DisplayState::Fullscreen
+        } else {
+            display::current(self.webview_id())
+        };
+        if self.layout_mut().update_document_media(document.scripting_enabled(), state) {
+            document.add_restyle_reason(RestyleReason::DocumentMediaChanged);
+            self.pending_media_query_evaluation.set(true);
+        }
     }
 
     pub(crate) fn refresh_theme(&self) {
@@ -4029,6 +4047,9 @@ impl Window {
     ///
     /// Returns true if there were any pending viewport resize events.
     pub(crate) fn run_the_resize_steps(&self, cx: &mut JSContext) -> bool {
+        if self.display_generation.get() != crate::display::generation() {
+            self.refresh_document_media();
+        }
         let layout_viewport_resized = self.run_resize_steps_for_layout_viewport(cx);
 
         if self.has_changed_visual_viewport_dimension.get() {
@@ -4569,6 +4590,7 @@ impl Window {
             weak_script_thread,
             has_changed_visual_viewport_dimension: Default::default(),
             pending_media_query_evaluation: Default::default(),
+            display_generation: Cell::new(0),
             last_activation_timestamp: Cell::new(UserActivationTimestamp::PositiveInfinity),
             devtools_wants_updates: Default::default(),
             has_dispatched_scroll_event: Cell::new(false),

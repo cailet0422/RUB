@@ -240,6 +240,46 @@ discrete_feature!(PrefersBoldText { NoPreference, Bold }, eval_bold_text, _cx,
 discrete_feature!(PrefersReducedData { NoPreference, Reduce }, eval_reduced_data, _cx,
     PrefersReducedData::NoPreference, |v| v != PrefersReducedData::NoPreference);
 
+/// Physical window state, also used to derive the effective display mode.
+#[derive(Clone, Copy, Debug, Default, FromPrimitive, Parse, PartialEq, ToCss)]
+#[repr(u8)]
+pub enum DisplayState {
+    /// A resizable desktop window.
+    #[default]
+    Normal,
+    /// The native window is minimized.
+    Minimized,
+    /// The native window is maximized.
+    Maximized,
+    /// Native or DOM fullscreen.
+    Fullscreen,
+}
+
+fn eval_display_state(cx: &Context, query: Option<DisplayState>) -> bool {
+    query.is_none_or(|q| q == cx.device().media_data().display_state)
+}
+
+discrete_feature!(Scripting { None, InitialOnly, Enabled }, eval_scripting, cx,
+    if cx.device().media_data().scripting_enabled { Scripting::Enabled } else { Scripting::None }, |v| v != Scripting::None);
+discrete_feature!(DisplayMode { Browser, MinimalUi, Standalone, Fullscreen, PictureInPicture, WindowControlsOverlay, Unframed, Application }, eval_display_mode, cx,
+    if cx.device().media_data().display_state == DisplayState::Fullscreen {
+        DisplayMode::Fullscreen
+    } else {
+        DisplayMode::Browser
+    }, |_| true);
+discrete_feature!(Resizable { True, False }, eval_resizable, cx,
+    if cx.device().media_data().display_state == DisplayState::Fullscreen {
+        Resizable::False
+    } else {
+        Resizable::True
+    }, |v| v == Resizable::True);
+discrete_feature!(NavigationControls { None, BackButton }, eval_navigation_controls, cx,
+    if cx.device().media_data().display_state == DisplayState::Fullscreen {
+        NavigationControls::None
+    } else {
+        NavigationControls::BackButton
+    }, |v| v != NavigationControls::None);
+
 fn eval_forced_colors(cx: &Context, query: Option<ForcedColors>) -> bool {
     let forced = cx.device().forced_colors();
     query.map_or(forced != ForcedColors::None, |expected| expected == forced)
@@ -247,7 +287,7 @@ fn eval_forced_colors(cx: &Context, query: Option<ForcedColors>) -> bool {
 
 /// Intern additional names when the first media expression is parsed.
 /// Existing names keep their static atoms and stable feature indices.
-pub static MEDIA_FEATURES: LazyLock<[QueryFeatureDescription; 33]> = LazyLock::new(|| [
+pub static MEDIA_FEATURES: LazyLock<[QueryFeatureDescription; 38]> = LazyLock::new(|| [
     // Servo composites into true-color RGBA8 / BGRA8 surfaces.
     feature!(
         atom!("color"),
@@ -448,6 +488,36 @@ pub static MEDIA_FEATURES: LazyLock<[QueryFeatureDescription; 33]> = LazyLock::n
         crate::Atom::from("prefers-reduced-data"),
         AllowsRanges::No,
         keyword_evaluator!(eval_reduced_data, PrefersReducedData),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("scripting"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_scripting, Scripting),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("display-mode"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_display_mode, DisplayMode),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("display-state"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_display_state, DisplayState),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("resizable"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_resizable, Resizable),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("navigation-controls"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_navigation_controls, NavigationControls),
         FeatureFlags::empty(),
     ),
 ]);

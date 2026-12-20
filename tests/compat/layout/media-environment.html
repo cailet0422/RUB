@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Desktop media state and frame event order</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(name, actual, expected = true) {
+  rows.push([name, actual === expected ? 0 : 1, JSON.stringify({actual, expected})]);
+}
+const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function frame(sandbox) {
+  const frame = document.createElement("iframe");
+  if (sandbox) frame.setAttribute("sandbox","allow-same-origin");
+  frame.style.cssText = "width:100px;height:100px;border:0";
+  frame.srcdoc = '<!doctype html><style>@media (scripting:none){body{padding-left:25px}}</style><body>frame';
+  await new Promise(resolve => {
+    frame.onload = resolve;
+    document.body.append(frame);
+  });
+  return frame;
+}
+async function run() {
+  for (const feature of ["scripting", "scripting:enabled", "display-mode:browser",
+                         "display-state", "resizable:true", "navigation-controls:back-button",
+                         "prefers-bold-text:no-preference","prefers-reduced-data:no-preference"]) {
+    check(feature,matchMedia("(" + feature + ")").matches);
+  }
+  for (const feature of ["scripting:initial-only","scripting:none","display-mode:standalone",
+                         "display-mode:fullscreen","display-state:fullscreen","resizable:false",
+                         "prefers-bold-text","prefers-reduced-data"]) {
+    check(feature,matchMedia("(" + feature + ")").matches,false);
+  }
+  check("keyword round trip",matchMedia("(DISPLAY-MODE:MINIMAL-UI)").media,"(display-mode: minimal-ui)");
+  const sandbox = await frame(true);
+  const win = sandbox.contentWindow;
+  check("sandbox disabled script",win.matchMedia("(scripting:none)").matches);
+  check("sandbox CSS",win.getComputedStyle(win.document.body).paddingLeft,"25px");
+  sandbox.remove();
+
+  const child = await frame(false);
+  const view = child.contentWindow;
+  await tick();
+  await tick();
+  const mq = view.matchMedia("(width:100px)");
+  check("initial frame",mq.matches);
+  const order = [];
+  view.addEventListener("resize",() => order.push("resize"));
+  mq.addEventListener("change",e => order.push(String(e.matches)));
+  child.style.width = "210px";
+  check("synchronous read",mq.matches,false);
+  check("queued, no sync dispatch",order.length,0);
+  await tick();
+  check("parent animation callback observes child resize and change",order.join(","),"resize,false");
+  child.style.width = "100px";
+  check("intermediate size",mq.matches);
+  child.style.width = "210px";
+  check("size restored",mq.matches,false);
+  await tick();
+  check("no redundant event",order.join(","),"resize,false");
+  child.remove();
+}
+run().catch(error => rows.push(["unexpected exception",1,String(error)])).finally(() =>
+  parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin));
+</script>

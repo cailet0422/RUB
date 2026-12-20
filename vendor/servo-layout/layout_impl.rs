@@ -292,6 +292,21 @@ impl Layout for LayoutThread {
         self.stylist.device()
     }
 
+    fn update_document_media(
+        &mut self,
+        scripting_enabled: bool,
+        display_state: style::servo::media_features::DisplayState,
+    ) -> bool {
+        let media = self.stylist.device_mut().media_data_mut();
+        if (media.scripting_enabled, media.display_state) == (scripting_enabled, display_state) {
+            return false;
+        }
+        media.scripting_enabled = scripting_enabled;
+        media.display_state = display_state;
+        self.device_has_changed = true;
+        true
+    }
+
     fn set_theme(&mut self, theme: Theme) -> bool {
         let theme: PrefersColorScheme = theme.into();
         let device = self.stylist.device_mut();
@@ -956,6 +971,8 @@ impl LayoutThread {
                 device_size: config.viewport_details.device_size.cast_unit(),
                 device_pixel_ratio: Scale::new(config.viewport_details.hidpi_scale_factor.get()),
                 prefers_color_scheme: config.theme.into(),
+                scripting_enabled: true,
+                display_state: Default::default(),
                 primary_pointer_capabilities: PointerCapabilities::default(),
                 all_pointer_capabilities: PointerCapabilities::default(),
                 // TODO: Obtain these from the embedder via a delegate or preferences.

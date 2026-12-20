@@ -27,6 +27,7 @@ mod tasks;
 extern crate script_bindings;
 
 pub(crate) mod conversions;
+pub mod display;
 mod css;
 mod fetch;
 #[macro_use]

@@ -1137,16 +1137,16 @@ impl ScriptThread {
         //
         // > In the steps below that iterate over docs, each Document must be processed in
         // > the order it is found in the list.
-        let documents_in_order = self.documents.borrow().documents_in_order();
+        let mut documents_in_order = self.documents.borrow().documents_in_order();
 
-        // TODO: The specification reads: "for doc in docs" at each step whereas this runs all
-        // steps per doc in docs. Currently `<iframe>` resizing depends on a parent being able to
-        // queue resize events on a child and have those run in the same call to this method, so
-        // that needs to be sorted out to fix this.
-        let mut painters_generating_frames = FxHashSet::default();
-        for pipeline_id in documents_in_order.iter() {
+        // Deliver queued resize and media changes in the entire document
+        // tree before running the first animation callback. In particular a
+        // synchronous media query in a parent can have just resized a child.
+        // Reuse the existing list and retain IDs only: callbacks can remove
+        // frames, replace their document, or block subsequent rendering.
+        documents_in_order.retain(|pipeline_id| {
             let Some(document) = self.documents.borrow().find_document(*pipeline_id) else {
-                continue;
+                return false;
             };
 
             if !document.is_fully_active() {
@@ -1155,11 +1155,11 @@ impl ScriptThread {
                         .event_handler()
                         .clear_pending_events_and_notify_embedder(cx.no_gc());
                 }
-                continue;
+                return false;
             }
 
             if document.waiting_on_canvas_image_updates() {
-                continue;
+                return false;
             }
 
             // Step 3. Filter non-renderable documents:
@@ -1178,7 +1178,7 @@ impl ScriptThread {
             //
             // This is implicitly the case when we call this method
             {
-                continue;
+                return false;
             }
 
             // Clear this as early as possible so that any callbacks that
@@ -1216,7 +1216,19 @@ impl ScriptThread {
                 // As per the spec, this can be run at any time.
                 document.react_to_environment_changes(cx);
             }
+            true
+        });
 
+        let mut painters_generating_frames = FxHashSet::default();
+        for pipeline_id in documents_in_order {
+            let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
+                continue;
+            };
+            if !document.is_fully_active() || document.is_render_blocked() ||
+                document.waiting_on_canvas_image_updates()
+            {
+                continue;
+            }
             let mut realm = enter_auto_realm(cx, &*document);
             let cx = &mut realm.current_realm();
 

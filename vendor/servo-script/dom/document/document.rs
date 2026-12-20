@@ -5890,7 +5890,9 @@ impl Document {
     }
 
     pub(crate) fn set_active_sandboxing_flag_set(&self, flags: SandboxingFlagSet) {
-        self.active_sandboxing_flag_set.set(flags)
+        if self.active_sandboxing_flag_set.replace(flags) != flags {
+            self.window().refresh_document_media();
+        }
     }
 
     pub(crate) fn creation_sandboxing_flag_set(&self) -> SandboxingFlagSet {
