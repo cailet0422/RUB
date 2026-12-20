@@ -44,6 +44,8 @@ async function run() {
     check("relative", 28, 25);
     fraction.setAttribute("linethickness", "invalid");
     check("invalid", 21, 18);
+    fraction.setAttribute("linethickness", "calc(4px + 1em)");
+    check("nonliteral thickness", 21, 18);
     fraction.setAttribute("linethickness", "-2px");
     check("negative", 19, 17);
     fraction.setAttribute("linethickness", "0");

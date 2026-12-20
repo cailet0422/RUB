@@ -362,10 +362,13 @@ impl<'dom> LayoutDom<'dom, MathMLElement> {
             return LengthPercentage::hundred_percent();
         };
         self.with_length_context(shared, style, |parser, context| {
-            cssparser::Parser::new(value)
-                .parse_entirely(|input| style::values::specified::LengthPercentage::parse(parser, input))
-                .map(|specified| specified.to_computed_value(context))
-                .unwrap_or_else(|_| LengthPercentage::hundred_percent())
+            // The MathML attribute accepts a length or percentage token.
+            // CSS math functions remain available on CSS declarations.
+            use style::values::specified::LengthPercentage as Specified;
+            match cssparser::Parser::new(value).parse_entirely(|input| Specified::parse(parser, input)) {
+                Ok(Specified::Calc(_)) | Err(_) => LengthPercentage::hundred_percent(),
+                Ok(specified) => specified.to_computed_value(context),
+            }
         })
     }
 
