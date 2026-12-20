@@ -135,7 +135,9 @@ def check(args, profile, server):
         ("encoded", "_CON.txt", b"rub fixture\x00\n"),
         ("data64", "binary.bin", bytes([1, 2, 3, 253, 252])),
         ("second", "binary (1).bin", body),
-        ("image", "image-map.txt", b"map data"),
+        # The image map dispatches the trusted click to the matched <area>.
+        # Require that exact target as well as checking the downloaded bytes.
+        ("area", "image-map.txt", b"map data"),
         ("slice", "slice.txt", b"234567"),
         ("child", "child.txt", b"cd!ef"),
         ("expired", None, None),
