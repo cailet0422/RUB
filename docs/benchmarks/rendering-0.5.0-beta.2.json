@@ -1,0 +1,30 @@
+{
+  "source": "4e0746933ff073576390d6ed7ea30b2dc8984d13",
+  "command": "python -B tests/compat/check.py BINARY --full --out reports",
+  "runs": {
+    "windows": {
+      "workflow": "50587920278",
+      "sha256": "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d"
+    },
+    "linux": {
+      "workflow": "50587920226",
+      "sha256": "f381deabb927435668b1e62c51af9e55a3cda93f82eaf33bacc1fa3c33060112"
+    }
+  },
+  "checks": {
+    "render": 282,
+    "layout": 558,
+    "logical": 234,
+    "legacy": 180,
+    "canvas": 235,
+    "legacy-local": 255,
+    "legacy-links": 15,
+    "legacy-overrides": 38,
+    "curves": 149,
+    "scroll": 70,
+    "images": 209,
+    "animations": 125,
+    "components": 78,
+    "timeline": 13
+  }
+}

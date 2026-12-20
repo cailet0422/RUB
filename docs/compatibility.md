@@ -2,6 +2,26 @@
 
 Beta uses customized versions of Servo, Stylo, Taffy, and WebRender on Windows and Linux. Tests open real pages and check the DOM, styles, input, click targets, and rendered output. The table describes test coverage. Complex sites may look or behave differently across browsers.
 
+## v0.5.0-beta.2 · Korean text
+
+On Windows Server 2022, changing the user locale to Korean reproduced the boxes in the [original beta](https://github.com/cailet0422/RUB/actions/runs/50586901961). The document still contained the expected characters. Of the first 12 screen checks, only the row requesting Malgun Gothic by its Korean family name passed. On Linux, a private font list without Korean families reproduced the problem in all 12 rows.
+
+| Screen test | Beta.1 | Beta.2 |
+|---|---:|---:|
+| Windows with a Korean user locale | 1 of 12 | 15 of 15 |
+| Windows with an English user locale | 12 of 12 | 15 of 15 |
+| Linux with no Korean system fonts | 0 of 12 | 15 of 15 |
+
+The updated fixture adds two inline SVG rows and one row of decomposed letters. On Windows with a Korean locale, the English and localized font names produced identical glyphs. Captures of the UTF-8 and EUC-KR pages matched pixel for pixel on both platforms. See the [screen results and font checks](benchmarks/hangul-0.5.0-beta.2.json).
+
+In the [Windows replay](https://github.com/cailet0422/RUB/actions/runs/50593823945), both binaries drew every modern Hangul syllable on a Canvas on the same desktop. In the Korean locale, beta.1 drew the same box for every syllable. Beta.2 produced 11,172 distinct nonempty shapes in each locale. Linux also produced 11,172 with and without installed Korean fonts.
+
+The [Linux text checks](benchmarks/hangul-coverage-linux.json) compared 23 documents and 44 grids of ordinary HTML text. Every tested encoding label produced the same visible output across all 15 rows. All 11,172 fallback glyphs matched a copy of the embedded subset loaded as a web font. The source comparison also verified the outlines, advance widths and left side bearings of 11,740 code points against Noto Sans CJK KR 2.004. See [how to reproduce the checks](#korean-text).
+
+On Linux with the installed Korean fonts hidden, we opened Settings, Bookmarks and About, followed by Korean Wikipedia, MDN’s Korean CSS Grid guide and NAVER. We saw readable tab titles and page text. NAVER still displayed a browser installation prompt. This spot check covered the first screen of each page.
+
+The [Windows](https://github.com/cailet0422/RUB/actions/runs/50587920278) and [Linux](https://github.com/cailet0422/RUB/actions/runs/50587920226) binaries each passed 2,441 checks in 14 regression suites. We repeated the full Linux suite on the exact release executable. The [suite results](benchmarks/rendering-0.5.0-beta.2.json) include binary hashes. These totals cover a fixed regression suite. The [WPT comparison log](https://github.com/cailet0422/RUB/blob/rust-webview/docs/benchmarks/standards/README.md) lists broader compatibility gaps.
+
 ## v0.5.0-beta.1 release binaries
 
 The [Windows](https://github.com/cailet0422/RUB/actions/runs/50580597501) and [Linux](https://github.com/cailet0422/RUB/actions/runs/50580597485) binaries each passed 2,441 checks in 14 RUB regression suites. A separate Linux run reproduced every count. The [results](benchmarks/rendering-0.5.0-beta.1.json) list the SHA-256 digests and individual suites. See the [WPT comparisons](https://github.com/cailet0422/RUB/blob/rust-webview/docs/benchmarks/standards/README.md) for a broader sample and known failures.

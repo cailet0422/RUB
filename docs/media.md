@@ -2,6 +2,23 @@
 
 HTML `<video>` and `<audio>` use Servo’s media backend and GStreamer. Windows Beta bundles the GStreamer runtime. Linux uses the system runtime. Rust code connects playback requests, codec checks, buffer settings, and rendering. Decoding requires native plugins and device drivers.
 
+## Playback in v0.5.0-beta.2
+
+The [Windows](https://github.com/cailet0422/RUB/actions/runs/50593831431) and Linux builds played all five device samples and passed the automatic and software WebCodecs checks for AV1 and HEVC at 8 and 10 bits and VVC at 10 bits. Both systems passed WebGL 2 pixel readback. The WebGPU compute shader returned `7, 14, 21, 28` using software adapters. The virtual machines had no matching hardware video decoders, so these results cannot establish performance on a physical GPU.
+
+All six 10-bit clips reached the end in three trials on each system. The [raw data](benchmarks/media-0.5.0-beta.2.json) includes the binary and sample hashes. Each clip lasts two seconds. The table shows the median dropped and total frames and the number of distinct image hashes observed during a separate pixel check. A changing image alone cannot confirm color accuracy or smooth playback.
+
+| Resolution | Codec | Windows dropped / total | Windows distinct hashes | Linux dropped / total | Linux distinct hashes |
+|---|---|---:|---:|---:|---:|
+| 1920×1080 | AV1 | 0 / 60 | 15 | 1 / 60 | 12 |
+| 1920×1080 | H.265 | 0 / 60 | 14 | 1 / 60 | 11 |
+| 1920×1080 | H.266 | 0 / 60 | 14 | 1 / 60 | 13 |
+| 3840×2160 | AV1 | 0 / 48 | 13 | 5 / 48 | 10 |
+| 3840×2160 | H.265 | 0 / 48 | 12 | 8 / 47 | 8 |
+| 3840×2160 | H.266 | 20 / 48 | 10 | 20 / 48 | 10 |
+
+The 4K H.266 sample dropped a median of 20 of 48 frames on each host. These software runs do not establish smooth 4K VVC playback. Use the [device test](device/README.md) to check the installed decoders on another machine.
+
 ## Playback in v0.5.0-beta.1
 
 The [Windows](https://github.com/cailet0422/RUB/actions/runs/50584661528) and Linux release binaries passed HTML playback and WebCodecs automatic and software decoding for all five small samples. They covered AV1 and HEVC at 8 and 10 bits, plus VVC at 10 bits. Neither virtual machine offered a matching hardware decoder. WebGL 2 pixel readback passed. The WebGPU shader returned `7, 14, 21, 28` on the Microsoft Basic Render Driver and on llvmpipe. Both are software adapters.

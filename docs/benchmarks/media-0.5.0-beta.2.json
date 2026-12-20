@@ -1,0 +1,1291 @@
+{
+  "source": "4e0746933ff073576390d6ed7ea30b2dc8984d13",
+  "clips": {
+    "1920x1080-av01.mp4": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06",
+    "1920x1080-hvc1.mp4": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16",
+    "1920x1080-vvc1.mp4": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4",
+    "3840x2160-av01.mp4": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29",
+    "3840x2160-hvc1.mp4": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477",
+    "3840x2160-vvc1.mp4": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+  },
+  "linux": {
+    "sha256": "f381deabb927435668b1e62c51af9e55a3cda93f82eaf33bacc1fa3c33060112",
+    "device": {
+      "testedAt": "2026-12-20T06:50:05.904Z",
+      "secureContext": true,
+      "localFile": false,
+      "samples": [
+        {
+          "codec": "av01.0.00M.08",
+          "name": "AV1 8-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              144,
+              33,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              144,
+              33,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        },
+        {
+          "codec": "av01.0.00M.10",
+          "name": "AV1 10-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              144,
+              34,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              144,
+              34,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        },
+        {
+          "codec": "hvc1.1.6.L30.90",
+          "name": "H.265 · HEVC 8-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              136,
+              16,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              136,
+              16,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        },
+        {
+          "codec": "hvc1.2.4.L30.90",
+          "name": "H.265 · HEVC 10-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              120,
+              16,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              120,
+              16,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        },
+        {
+          "codec": "vvc1.1.L16",
+          "name": "H.266 · VVC 10-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              129,
+              4,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              129,
+              4,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        }
+      ],
+      "web": {
+        "WebGL 2": true,
+        "WebAssembly": true,
+        "WebAssembly SIMD": true,
+        "Web Crypto": true,
+        "URLPattern": true,
+        "Streams": true,
+        "Compression Streams": true,
+        "Web Animations": true,
+        "Intersection Observer": true,
+        "Resize Observer": true,
+        "CSS Container Queries": true,
+        "Web Audio": true,
+        "Web Workers": true,
+        "IndexedDB": true,
+        "Shared Workers": true,
+        "OffscreenCanvas": true,
+        "WebSocket": true,
+        "WebRTC": false,
+        "Media Source Extensions": true,
+        "WebCodecs": true,
+        "MediaCapabilities": true,
+        "Service Workers": false,
+        "WebTransport": false,
+        "WebXR": false
+      },
+      "webgpu": {
+        "status": "pass",
+        "result": [
+          7,
+          14,
+          21,
+          28
+        ],
+        "fallback": true,
+        "adapter": "65541 llvmpipe (LLVM 19.1.7, 256 bits)"
+      }
+    },
+    "trials": [
+      {
+        "1920x1080-av01.mp4": {
+          "phase": "result",
+          "file": "1920x1080-av01.mp4",
+          "reason": "ended",
+          "started": 0.9547299999999997,
+          "elapsed": 2.9557399999999996,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPssMiB": 455.7,
+          "sha256": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06"
+        },
+        "1920x1080-hvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.32652999999999976,
+          "elapsed": 2.32742,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPssMiB": 424.3,
+          "sha256": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16"
+        },
+        "1920x1080-vvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.22200999999999932,
+          "elapsed": 2.221799999999999,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPssMiB": 531.9,
+          "sha256": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4"
+        },
+        "3840x2160-av01.mp4": {
+          "phase": "result",
+          "file": "3840x2160-av01.mp4",
+          "reason": "ended",
+          "started": 0.32875,
+          "elapsed": 2.3309499999999987,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 7,
+          "peakPssMiB": 1042.3,
+          "sha256": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29"
+        },
+        "3840x2160-hvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.16842000000000007,
+          "elapsed": 2.170619999999999,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 46,
+          "dropped": 13,
+          "peakPssMiB": 892.5,
+          "sha256": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477"
+        },
+        "3840x2160-vvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.4167399999999998,
+          "elapsed": 2.4222800000000007,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 28,
+          "peakPssMiB": 1170.1,
+          "sha256": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+        }
+      },
+      {
+        "1920x1080-av01.mp4": {
+          "phase": "result",
+          "file": "1920x1080-av01.mp4",
+          "reason": "ended",
+          "started": 0.7992,
+          "elapsed": 2.80038,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 1,
+          "peakPssMiB": 456.8,
+          "sha256": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06"
+        },
+        "1920x1080-hvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.11911000000000058,
+          "elapsed": 2.1219000000000006,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 1,
+          "peakPssMiB": 431.0,
+          "sha256": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16"
+        },
+        "1920x1080-vvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.4152399999999998,
+          "elapsed": 2.42021,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 1,
+          "peakPssMiB": 541.6,
+          "sha256": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4"
+        },
+        "3840x2160-av01.mp4": {
+          "phase": "result",
+          "file": "3840x2160-av01.mp4",
+          "reason": "ended",
+          "started": 0.19602000000000044,
+          "elapsed": 2.19757,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 5,
+          "peakPssMiB": 1044.0,
+          "sha256": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29"
+        },
+        "3840x2160-hvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.18021999999999935,
+          "elapsed": 2.182619999999999,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 3,
+          "peakPssMiB": 908.4,
+          "sha256": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477"
+        },
+        "3840x2160-vvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.5942399999999998,
+          "elapsed": 2.5992199999999976,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 20,
+          "peakPssMiB": 1165.5,
+          "sha256": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+        }
+      },
+      {
+        "1920x1080-av01.mp4": {
+          "phase": "result",
+          "file": "1920x1080-av01.mp4",
+          "reason": "ended",
+          "started": 0.8020900000000002,
+          "elapsed": 2.8034700000000004,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 5,
+          "peakPssMiB": 456.7,
+          "sha256": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06"
+        },
+        "1920x1080-hvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.10253999999999996,
+          "elapsed": 2.10367,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 59,
+          "dropped": 12,
+          "peakPssMiB": 424.4,
+          "sha256": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16"
+        },
+        "1920x1080-vvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.22335999999999967,
+          "elapsed": 2.2323900000000005,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 11,
+          "peakPssMiB": 531.6,
+          "sha256": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4"
+        },
+        "3840x2160-av01.mp4": {
+          "phase": "result",
+          "file": "3840x2160-av01.mp4",
+          "reason": "ended",
+          "started": 0.5425100000000003,
+          "elapsed": 2.5468600000000006,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 2,
+          "peakPssMiB": 1043.8,
+          "sha256": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29"
+        },
+        "3840x2160-hvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.179880000000001,
+          "elapsed": 2.1901499999999996,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 47,
+          "dropped": 8,
+          "peakPssMiB": 878.4,
+          "sha256": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477"
+        },
+        "3840x2160-vvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.40560999999999875,
+          "elapsed": 2.3929899999999997,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 19,
+          "peakPssMiB": 1172.4,
+          "sha256": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+        }
+      }
+    ],
+    "pixelReadback": {
+      "1920x1080-av01.mp4": {
+        "phase": "result",
+        "file": "1920x1080-av01.mp4",
+        "reason": "ended",
+        "started": 0.7334200000000001,
+        "elapsed": 2.7351000000000005,
+        "pos": 2,
+        "duration": 2,
+        "w": 1920,
+        "h": 1080,
+        "hashes": 12,
+        "errors": [],
+        "frames": 60,
+        "dropped": 9,
+        "peakPssMiB": 467.0,
+        "sha256": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06"
+      },
+      "1920x1080-hvc1.mp4": {
+        "phase": "result",
+        "file": "1920x1080-hvc1.mp4",
+        "reason": "ended",
+        "started": 0.0991300000000001,
+        "elapsed": 2.10042,
+        "pos": 2,
+        "duration": 2,
+        "w": 1920,
+        "h": 1080,
+        "hashes": 11,
+        "errors": [],
+        "frames": 57,
+        "dropped": 16,
+        "peakPssMiB": 435.5,
+        "sha256": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16"
+      },
+      "1920x1080-vvc1.mp4": {
+        "phase": "result",
+        "file": "1920x1080-vvc1.mp4",
+        "reason": "ended",
+        "started": 0.2415,
+        "elapsed": 2.2434000000000007,
+        "pos": 2,
+        "duration": 2,
+        "w": 1920,
+        "h": 1080,
+        "hashes": 13,
+        "errors": [],
+        "frames": 60,
+        "dropped": 13,
+        "peakPssMiB": 543.5,
+        "sha256": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4"
+      },
+      "3840x2160-av01.mp4": {
+        "phase": "result",
+        "file": "3840x2160-av01.mp4",
+        "reason": "ended",
+        "started": 0.25340999999999986,
+        "elapsed": 2.25625,
+        "pos": 2,
+        "duration": 2,
+        "w": 3840,
+        "h": 2160,
+        "hashes": 10,
+        "errors": [],
+        "frames": 48,
+        "dropped": 18,
+        "peakPssMiB": 1064.2,
+        "sha256": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29"
+      },
+      "3840x2160-hvc1.mp4": {
+        "phase": "result",
+        "file": "3840x2160-hvc1.mp4",
+        "reason": "ended",
+        "started": 0.22329000000000088,
+        "elapsed": 2.2766400000000013,
+        "pos": 2,
+        "duration": 2,
+        "w": 3840,
+        "h": 2160,
+        "hashes": 8,
+        "errors": [],
+        "frames": 43,
+        "dropped": 16,
+        "peakPssMiB": 922.0,
+        "sha256": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477"
+      },
+      "3840x2160-vvc1.mp4": {
+        "phase": "result",
+        "file": "3840x2160-vvc1.mp4",
+        "reason": "ended",
+        "started": 0.45221000000000094,
+        "elapsed": 2.4896600000000015,
+        "pos": 2,
+        "duration": 2,
+        "w": 3840,
+        "h": 2160,
+        "hashes": 10,
+        "errors": [],
+        "frames": 48,
+        "dropped": 20,
+        "peakPssMiB": 1208.4,
+        "sha256": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+      }
+    }
+  },
+  "windows": {
+    "sha256": "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d",
+    "device": {
+      "testedAt": "2026-12-20T06:58:32.164Z",
+      "secureContext": true,
+      "localFile": false,
+      "samples": [
+        {
+          "codec": "av01.0.00M.08",
+          "name": "AV1 8-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              144,
+              33,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              144,
+              33,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        },
+        {
+          "codec": "av01.0.00M.10",
+          "name": "AV1 10-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              144,
+              34,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              144,
+              34,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        },
+        {
+          "codec": "hvc1.1.6.L30.90",
+          "name": "H.265 · HEVC 8-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              136,
+              16,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              136,
+              16,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        },
+        {
+          "codec": "hvc1.2.4.L30.90",
+          "name": "H.265 · HEVC 10-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              120,
+              16,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              120,
+              16,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        },
+        {
+          "codec": "vvc1.1.L16",
+          "name": "H.266 · VVC 10-bit",
+          "video": {
+            "status": "pass",
+            "seconds": 1.5,
+            "width": 160,
+            "height": 96,
+            "totalVideoFrames": 12,
+            "droppedVideoFrames": 0
+          },
+          "auto": {
+            "status": "pass",
+            "pixel": [
+              129,
+              4,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          },
+          "hardware": {
+            "status": "unsupported"
+          },
+          "software": {
+            "status": "pass",
+            "pixel": [
+              129,
+              4,
+              255,
+              255
+            ],
+            "format": "RGBA"
+          }
+        }
+      ],
+      "web": {
+        "WebGL 2": true,
+        "WebAssembly": true,
+        "WebAssembly SIMD": true,
+        "Web Crypto": true,
+        "URLPattern": true,
+        "Streams": true,
+        "Compression Streams": true,
+        "Web Animations": true,
+        "Intersection Observer": true,
+        "Resize Observer": true,
+        "CSS Container Queries": true,
+        "Web Audio": true,
+        "Web Workers": true,
+        "IndexedDB": true,
+        "Shared Workers": true,
+        "OffscreenCanvas": true,
+        "WebSocket": true,
+        "WebRTC": false,
+        "Media Source Extensions": true,
+        "WebCodecs": true,
+        "MediaCapabilities": true,
+        "Service Workers": false,
+        "WebTransport": false,
+        "WebXR": false
+      },
+      "webgpu": {
+        "status": "pass",
+        "result": [
+          7,
+          14,
+          21,
+          28
+        ],
+        "fallback": true,
+        "adapter": "5140 Microsoft Basic Render Driver"
+      }
+    },
+    "trials": [
+      {
+        "1920x1080-av01.mp4": {
+          "phase": "result",
+          "file": "1920x1080-av01.mp4",
+          "reason": "ended",
+          "started": 0.16615999999999997,
+          "elapsed": 2.1738599999999995,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 339.6,
+          "sha256": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06"
+        },
+        "1920x1080-hvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.07998000000000002,
+          "elapsed": 2.08136,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 298.3,
+          "sha256": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16"
+        },
+        "1920x1080-vvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.21934999999999946,
+          "elapsed": 2.2221899999999994,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 549.8,
+          "sha256": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4"
+        },
+        "3840x2160-av01.mp4": {
+          "phase": "result",
+          "file": "3840x2160-av01.mp4",
+          "reason": "ended",
+          "started": 0.1352600000000002,
+          "elapsed": 2.1422300000000014,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 859.5,
+          "sha256": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29"
+        },
+        "3840x2160-hvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.1976800000000003,
+          "elapsed": 2.2075200000000006,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 702.1,
+          "sha256": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477"
+        },
+        "3840x2160-vvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.42046000000000094,
+          "elapsed": 2.43241,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 22,
+          "peakPrivateCommitMiB": 1198.3,
+          "sha256": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+        }
+      },
+      {
+        "1920x1080-av01.mp4": {
+          "phase": "result",
+          "file": "1920x1080-av01.mp4",
+          "reason": "ended",
+          "started": 0.12629999999999997,
+          "elapsed": 2.1285899999999995,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 337.8,
+          "sha256": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06"
+        },
+        "1920x1080-hvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.07537000000000034,
+          "elapsed": 2.08459,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 299.6,
+          "sha256": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16"
+        },
+        "1920x1080-vvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.15024000000000068,
+          "elapsed": 2.1631900000000006,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 550.2,
+          "sha256": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4"
+        },
+        "3840x2160-av01.mp4": {
+          "phase": "result",
+          "file": "3840x2160-av01.mp4",
+          "reason": "ended",
+          "started": 0.11851000000000021,
+          "elapsed": 2.1271100000000005,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 864.5,
+          "sha256": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29"
+        },
+        "3840x2160-hvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.18889999999999962,
+          "elapsed": 2.19334,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 704.1,
+          "sha256": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477"
+        },
+        "3840x2160-vvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.40860000000000035,
+          "elapsed": 2.4180699999999997,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 19,
+          "peakPrivateCommitMiB": 1199.0,
+          "sha256": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+        }
+      },
+      {
+        "1920x1080-av01.mp4": {
+          "phase": "result",
+          "file": "1920x1080-av01.mp4",
+          "reason": "ended",
+          "started": 0.12822000000000003,
+          "elapsed": 2.14154,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 338.1,
+          "sha256": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06"
+        },
+        "1920x1080-hvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.07412000000000035,
+          "elapsed": 2.0836200000000002,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 299.8,
+          "sha256": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16"
+        },
+        "1920x1080-vvc1.mp4": {
+          "phase": "result",
+          "file": "1920x1080-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.19630000000000017,
+          "elapsed": 2.21233,
+          "pos": 2,
+          "duration": 2,
+          "w": 1920,
+          "h": 1080,
+          "hashes": 0,
+          "errors": [],
+          "frames": 60,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 549.9,
+          "sha256": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4"
+        },
+        "3840x2160-av01.mp4": {
+          "phase": "result",
+          "file": "3840x2160-av01.mp4",
+          "reason": "ended",
+          "started": 0.12235000000000036,
+          "elapsed": 2.12909,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 864.9,
+          "sha256": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29"
+        },
+        "3840x2160-hvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-hvc1.mp4",
+          "reason": "ended",
+          "started": 0.18328000000000066,
+          "elapsed": 2.1910599999999993,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 0,
+          "peakPrivateCommitMiB": 703.3,
+          "sha256": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477"
+        },
+        "3840x2160-vvc1.mp4": {
+          "phase": "result",
+          "file": "3840x2160-vvc1.mp4",
+          "reason": "ended",
+          "started": 0.4015500000000011,
+          "elapsed": 2.4163899999999994,
+          "pos": 2,
+          "duration": 2,
+          "w": 3840,
+          "h": 2160,
+          "hashes": 0,
+          "errors": [],
+          "frames": 48,
+          "dropped": 20,
+          "peakPrivateCommitMiB": 1199.8,
+          "sha256": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+        }
+      }
+    ],
+    "pixelReadback": {
+      "1920x1080-av01.mp4": {
+        "phase": "result",
+        "file": "1920x1080-av01.mp4",
+        "reason": "ended",
+        "started": 0.1270999999999999,
+        "elapsed": 2.14129,
+        "pos": 2,
+        "duration": 2,
+        "w": 1920,
+        "h": 1080,
+        "hashes": 15,
+        "errors": [],
+        "frames": 60,
+        "dropped": 0,
+        "peakPrivateCommitMiB": 347.5,
+        "sha256": "5352b8304c62a66aed075a965347a82a4db11ac7baf583f9fd9515d084d5fc06"
+      },
+      "1920x1080-hvc1.mp4": {
+        "phase": "result",
+        "file": "1920x1080-hvc1.mp4",
+        "reason": "ended",
+        "started": 0.06773999999999979,
+        "elapsed": 2.0812999999999997,
+        "pos": 2,
+        "duration": 2,
+        "w": 1920,
+        "h": 1080,
+        "hashes": 14,
+        "errors": [],
+        "frames": 60,
+        "dropped": 0,
+        "peakPrivateCommitMiB": 308.8,
+        "sha256": "501ff8839a729fa95b2876dc8b319940adf6f0097fb7aa1247dc6b3d1a113e16"
+      },
+      "1920x1080-vvc1.mp4": {
+        "phase": "result",
+        "file": "1920x1080-vvc1.mp4",
+        "reason": "ended",
+        "started": 0.19744999999999982,
+        "elapsed": 2.2057299999999995,
+        "pos": 2,
+        "duration": 2,
+        "w": 1920,
+        "h": 1080,
+        "hashes": 14,
+        "errors": [],
+        "frames": 60,
+        "dropped": 0,
+        "peakPrivateCommitMiB": 557.7,
+        "sha256": "c1ad3be0227c69515aeeb7055b8b27b2d5fde417accc836bded243221ccba4d4"
+      },
+      "3840x2160-av01.mp4": {
+        "phase": "result",
+        "file": "3840x2160-av01.mp4",
+        "reason": "ended",
+        "started": 0.18889999999999962,
+        "elapsed": 2.1650699999999996,
+        "pos": 2,
+        "duration": 2,
+        "w": 3840,
+        "h": 2160,
+        "hashes": 13,
+        "errors": [],
+        "frames": 48,
+        "dropped": 0,
+        "peakPrivateCommitMiB": 893.3,
+        "sha256": "96f6acea0c06bde30e4278a2f9d406d590d4e5b55a64ce2872901983069dcf29"
+      },
+      "3840x2160-hvc1.mp4": {
+        "phase": "result",
+        "file": "3840x2160-hvc1.mp4",
+        "reason": "ended",
+        "started": 0.1534899999999998,
+        "elapsed": 2.1596,
+        "pos": 2,
+        "duration": 2,
+        "w": 3840,
+        "h": 2160,
+        "hashes": 12,
+        "errors": [],
+        "frames": 48,
+        "dropped": 0,
+        "peakPrivateCommitMiB": 736.7,
+        "sha256": "aca84033ac73e8e2237d3af66de142e88647d0891aa16732222f2dc66cca0477"
+      },
+      "3840x2160-vvc1.mp4": {
+        "phase": "result",
+        "file": "3840x2160-vvc1.mp4",
+        "reason": "ended",
+        "started": 0.5777099999999992,
+        "elapsed": 2.6135899999999985,
+        "pos": 2,
+        "duration": 2,
+        "w": 3840,
+        "h": 2160,
+        "hashes": 10,
+        "errors": [],
+        "frames": 48,
+        "dropped": 12,
+        "peakPrivateCommitMiB": 1313.1,
+        "sha256": "62360f8c5201977824855ff632b49b29f94e512dcbab221a000e4677195362f4"
+      }
+    }
+  }
+}

@@ -1,0 +1,637 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "settings": {
+    "language": "en",
+    "auto_update": false,
+    "ad_blocking": false,
+    "search_suggest": false,
+    "proxy_mode": "direct",
+    "tab_sleep_on_pressure": false,
+    "tab_sleep_minutes": 1,
+    "tab_discard_minutes": 2,
+    "hw_accel": true
+  },
+  "articlesPerPage": 100,
+  "settleSeconds": 3,
+  "test": "python3 -B tests/tools/memory.py --quick BINARY",
+  "normal": "Noto CJK fonts available",
+  "bare": "FONTCONFIG_FILE=tests/compat/hangul-minimal.conf, zero Korean families reported by fc-list :lang=ko",
+  "samples": {
+    "beta.1": {
+      "binarySha256": "e10f919550623ffaffe34b98945904aad586a1e5ec3252ae917c44ccbc4edb69",
+      "binaryBytes": 163745320,
+      "normal": [
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.5,
+            "processes": 1,
+            "pss_mib": 232.0,
+            "rss_mib": 256.8,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 11.1,
+            "processes": 1,
+            "pss_mib": 260.0,
+            "rss_mib": 288.1,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 17.3,
+            "processes": 1,
+            "pss_mib": 372.7,
+            "rss_mib": 413.4,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 23.4,
+            "processes": 1,
+            "pss_mib": 266.2,
+            "rss_mib": 291.0,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.6,
+            "processes": 1,
+            "pss_mib": 391.7,
+            "rss_mib": 432.4,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 35.1,
+            "processes": 1,
+            "pss_mib": 226.0,
+            "rss_mib": 250.7,
+            "load_events": 40
+          }
+        ],
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.6,
+            "processes": 1,
+            "pss_mib": 232.5,
+            "rss_mib": 257.2,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 11.1,
+            "processes": 1,
+            "pss_mib": 261.2,
+            "rss_mib": 289.3,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 17.2,
+            "processes": 1,
+            "pss_mib": 373.9,
+            "rss_mib": 414.6,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 23.2,
+            "processes": 1,
+            "pss_mib": 268.6,
+            "rss_mib": 293.3,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.6,
+            "processes": 1,
+            "pss_mib": 392.4,
+            "rss_mib": 433.1,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 35.1,
+            "processes": 1,
+            "pss_mib": 225.1,
+            "rss_mib": 249.8,
+            "load_events": 40
+          }
+        ],
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.8,
+            "processes": 1,
+            "pss_mib": 232.2,
+            "rss_mib": 257.0,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 11.0,
+            "processes": 1,
+            "pss_mib": 260.8,
+            "rss_mib": 288.9,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 16.6,
+            "processes": 1,
+            "pss_mib": 372.4,
+            "rss_mib": 413.1,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 22.8,
+            "processes": 1,
+            "pss_mib": 268.8,
+            "rss_mib": 293.5,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.2,
+            "processes": 1,
+            "pss_mib": 395.7,
+            "rss_mib": 436.4,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 34.6,
+            "processes": 1,
+            "pss_mib": 226.7,
+            "rss_mib": 251.4,
+            "load_events": 40
+          }
+        ]
+      ],
+      "bare": [
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.8,
+            "processes": 1,
+            "pss_mib": 223.0,
+            "rss_mib": 246.7,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 12.2,
+            "processes": 1,
+            "pss_mib": 246.3,
+            "rss_mib": 270.9,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 18.4,
+            "processes": 1,
+            "pss_mib": 335.5,
+            "rss_mib": 363.7,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 24.3,
+            "processes": 1,
+            "pss_mib": 259.6,
+            "rss_mib": 283.3,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.9,
+            "processes": 1,
+            "pss_mib": 356.4,
+            "rss_mib": 384.6,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 35.4,
+            "processes": 1,
+            "pss_mib": 215.8,
+            "rss_mib": 239.4,
+            "load_events": 40
+          }
+        ],
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.6,
+            "processes": 1,
+            "pss_mib": 222.4,
+            "rss_mib": 246.1,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 10.8,
+            "processes": 1,
+            "pss_mib": 245.3,
+            "rss_mib": 269.9,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 17.2,
+            "processes": 1,
+            "pss_mib": 335.0,
+            "rss_mib": 363.2,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 23.2,
+            "processes": 1,
+            "pss_mib": 260.7,
+            "rss_mib": 284.3,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.5,
+            "processes": 1,
+            "pss_mib": 354.1,
+            "rss_mib": 382.2,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 34.8,
+            "processes": 1,
+            "pss_mib": 216.3,
+            "rss_mib": 239.9,
+            "load_events": 40
+          }
+        ],
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.3,
+            "processes": 1,
+            "pss_mib": 222.5,
+            "rss_mib": 246.2,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 10.6,
+            "processes": 1,
+            "pss_mib": 243.7,
+            "rss_mib": 268.3,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 17.0,
+            "processes": 1,
+            "pss_mib": 337.2,
+            "rss_mib": 365.4,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 23.1,
+            "processes": 1,
+            "pss_mib": 259.6,
+            "rss_mib": 283.2,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.5,
+            "processes": 1,
+            "pss_mib": 352.9,
+            "rss_mib": 381.1,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 34.8,
+            "processes": 1,
+            "pss_mib": 216.3,
+            "rss_mib": 239.9,
+            "load_events": 40
+          }
+        ]
+      ]
+    },
+    "beta.2": {
+      "binarySha256": "f381deabb927435668b1e62c51af9e55a3cda93f82eaf33bacc1fa3c33060112",
+      "binaryBytes": 164352936,
+      "normal": [
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 6.2,
+            "processes": 1,
+            "pss_mib": 232.1,
+            "rss_mib": 256.8,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 11.4,
+            "processes": 1,
+            "pss_mib": 259.4,
+            "rss_mib": 287.5,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 16.9,
+            "processes": 1,
+            "pss_mib": 374.0,
+            "rss_mib": 414.7,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 23.2,
+            "processes": 1,
+            "pss_mib": 265.6,
+            "rss_mib": 290.3,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.9,
+            "processes": 1,
+            "pss_mib": 393.3,
+            "rss_mib": 434.0,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 35.5,
+            "processes": 1,
+            "pss_mib": 224.7,
+            "rss_mib": 249.4,
+            "load_events": 40
+          }
+        ],
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.8,
+            "processes": 1,
+            "pss_mib": 232.3,
+            "rss_mib": 257.0,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 11.0,
+            "processes": 1,
+            "pss_mib": 258.1,
+            "rss_mib": 286.2,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 17.2,
+            "processes": 1,
+            "pss_mib": 373.2,
+            "rss_mib": 413.9,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 23.9,
+            "processes": 1,
+            "pss_mib": 267.6,
+            "rss_mib": 292.4,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 30.7,
+            "processes": 1,
+            "pss_mib": 393.3,
+            "rss_mib": 434.0,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 36.7,
+            "processes": 1,
+            "pss_mib": 226.2,
+            "rss_mib": 250.9,
+            "load_events": 40
+          }
+        ],
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 6.0,
+            "processes": 1,
+            "pss_mib": 232.4,
+            "rss_mib": 257.1,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 11.4,
+            "processes": 1,
+            "pss_mib": 261.5,
+            "rss_mib": 289.6,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 17.6,
+            "processes": 1,
+            "pss_mib": 373.1,
+            "rss_mib": 413.8,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 23.6,
+            "processes": 1,
+            "pss_mib": 269.8,
+            "rss_mib": 294.5,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.9,
+            "processes": 1,
+            "pss_mib": 393.3,
+            "rss_mib": 434.0,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 35.4,
+            "processes": 1,
+            "pss_mib": 226.2,
+            "rss_mib": 250.9,
+            "load_events": 40
+          }
+        ]
+      ],
+      "bare": [
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.6,
+            "processes": 1,
+            "pss_mib": 232.0,
+            "rss_mib": 255.6,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 10.9,
+            "processes": 1,
+            "pss_mib": 254.8,
+            "rss_mib": 279.4,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 17.1,
+            "processes": 1,
+            "pss_mib": 356.2,
+            "rss_mib": 384.4,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 23.3,
+            "processes": 1,
+            "pss_mib": 271.1,
+            "rss_mib": 294.7,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 29.9,
+            "processes": 1,
+            "pss_mib": 375.6,
+            "rss_mib": 403.8,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 35.4,
+            "processes": 1,
+            "pss_mib": 224.7,
+            "rss_mib": 248.3,
+            "load_events": 40
+          }
+        ],
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.7,
+            "processes": 1,
+            "pss_mib": 230.7,
+            "rss_mib": 254.4,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 12.1,
+            "processes": 1,
+            "pss_mib": 256.5,
+            "rss_mib": 281.1,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 18.5,
+            "processes": 1,
+            "pss_mib": 356.7,
+            "rss_mib": 384.9,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 24.7,
+            "processes": 1,
+            "pss_mib": 267.7,
+            "rss_mib": 291.3,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 30.9,
+            "processes": 1,
+            "pss_mib": 373.4,
+            "rss_mib": 401.6,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 36.3,
+            "processes": 1,
+            "pss_mib": 224.5,
+            "rss_mib": 248.1,
+            "load_events": 40
+          }
+        ],
+        [
+          {
+            "phase": "1_tab",
+            "elapsed_s": 5.3,
+            "processes": 1,
+            "pss_mib": 230.2,
+            "rss_mib": 253.9,
+            "load_events": 1
+          },
+          {
+            "phase": "5_tabs",
+            "elapsed_s": 10.5,
+            "processes": 1,
+            "pss_mib": 253.5,
+            "rss_mib": 278.1,
+            "load_events": 5
+          },
+          {
+            "phase": "20_tabs",
+            "elapsed_s": 16.7,
+            "processes": 1,
+            "pss_mib": 355.0,
+            "rss_mib": 383.2,
+            "load_events": 20
+          },
+          {
+            "phase": "1_after_close",
+            "elapsed_s": 22.6,
+            "processes": 1,
+            "pss_mib": 267.4,
+            "rss_mib": 291.0,
+            "load_events": 20
+          },
+          {
+            "phase": "20_reopened",
+            "elapsed_s": 28.9,
+            "processes": 1,
+            "pss_mib": 374.3,
+            "rss_mib": 402.5,
+            "load_events": 39
+          },
+          {
+            "phase": "session_restored",
+            "elapsed_s": 34.5,
+            "processes": 1,
+            "pss_mib": 224.8,
+            "rss_mib": 248.4,
+            "load_events": 40
+          }
+        ]
+      ]
+    }
+  }
+}

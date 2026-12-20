@@ -1,0 +1,141 @@
+{
+  "source": "4e0746933ff073576390d6ed7ea30b2dc8984d13",
+  "font": {
+    "sourceSha256": "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a",
+    "subsetSha256": "40a04d0bf22f8a62d89c85a70b59201e3d7173c46241ddf21e2ff7a3c0969d84",
+    "sourceFamily": "Noto Sans CJK KR",
+    "family": "RUB Hangul Fallback",
+    "unitsPerEm": 1000,
+    "sourceCollectionFace": 1,
+    "encodedCharacters": 11740,
+    "modernSyllables": 11172,
+    "subsetBytes": 621152,
+    "distinctSyllableOutlines": 11172,
+    "emptySyllableOutlines": 0,
+    "changedOutlinesOrHorizontalMetrics": 0
+  },
+  "beta.1": {
+    "windowsSha256": "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372",
+    "linuxSha256": "e10f919550623ffaffe34b98945904aad586a1e5ec3252ae917c44ccbc4edb69",
+    "windowsKoKR": {
+      "checks": 12,
+      "failed": [
+        "sans-serif",
+        "system-ui",
+        "serif",
+        "monospace",
+        "Latin first",
+        "English family",
+        "UI stack",
+        "Bold",
+        "Input",
+        "Jamo",
+        "Canvas"
+      ],
+      "rgbSha256": "afaac738a03332d69055fc0e935ee875d15347839dd6af566f8f9d0be2fddb22"
+    },
+    "linuxNoKoreanFonts": {
+      "checks": 12,
+      "failed": [
+        "sans-serif",
+        "system-ui",
+        "serif",
+        "monospace",
+        "Latin first",
+        "English family",
+        "Korean family",
+        "UI stack",
+        "Bold",
+        "Input",
+        "Jamo",
+        "Canvas"
+      ],
+      "rgbSha256": "afdb11ad165955616605e7f54e31ba5b04e603e0f72bb4c9dc17c10c3fa7935f"
+    },
+    "linuxCanvas": {
+      "total": 11172,
+      "distinct": 1,
+      "blank": 0,
+      "repeated": 11171,
+      "examples": [
+        "U+AC01 matches U+AC00",
+        "U+AC02 matches U+AC00",
+        "U+AC03 matches U+AC00",
+        "U+AC04 matches U+AC00"
+      ]
+    },
+    "windowsCanvasKoKR": {
+      "total": 11172,
+      "distinct": 1,
+      "blank": 0,
+      "repeated": 11171,
+      "examples": [
+        "U+AC01 matches U+AC00",
+        "U+AC02 matches U+AC00",
+        "U+AC03 matches U+AC00",
+        "U+AC04 matches U+AC00"
+      ]
+    }
+  },
+  "beta.2": {
+    "linuxNormal": {
+      "UTF8andEUCKR": {
+        "checks": 15,
+        "failed": [],
+        "rgbSha256": "14c2620acd58717da51d3fdd06d67c23e69bee92e85a9229a4b3dc676ff821e1"
+      },
+      "canvas": {
+        "total": 11172,
+        "distinct": 11172,
+        "blank": 0,
+        "repeated": 0,
+        "examples": []
+      }
+    },
+    "linuxBare": {
+      "UTF8andEUCKR": {
+        "checks": 15,
+        "failed": [],
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196"
+      },
+      "canvas": {
+        "total": 11172,
+        "distinct": 11172,
+        "blank": 0,
+        "repeated": 0,
+        "examples": []
+      }
+    },
+    "linuxSha256": "f381deabb927435668b1e62c51af9e55a3cda93f82eaf33bacc1fa3c33060112",
+    "windowsSha256": "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d",
+    "windows-en-US": {
+      "checks": 15,
+      "failed": [],
+      "rgbSha256": "2f2200130bbbf25983c0a9dccf99f73d1d4c9241683960e5f0d9f6f45e672950"
+    },
+    "windowsCanvas-en-US": {
+      "total": 11172,
+      "distinct": 11172,
+      "blank": 0,
+      "repeated": 0,
+      "examples": []
+    },
+    "windows-ko-KR": {
+      "checks": 15,
+      "failed": [],
+      "rgbSha256": "2f2200130bbbf25983c0a9dccf99f73d1d4c9241683960e5f0d9f6f45e672950"
+    },
+    "windowsCanvas-ko-KR": {
+      "total": 11172,
+      "distinct": 11172,
+      "blank": 0,
+      "repeated": 0,
+      "examples": []
+    },
+    "windows-ko-KR-legacy": {
+      "checks": 15,
+      "failed": [],
+      "rgbSha256": "2f2200130bbbf25983c0a9dccf99f73d1d4c9241683960e5f0d9f6f45e672950"
+    }
+  }
+}

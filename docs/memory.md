@@ -2,6 +2,49 @@
 
 Measurements include every process the browser starts. An empty window, one tab, several tabs, and a window after closing tabs use different amounts of memory. The tables report measurements after pages loaded.
 
+## v0.5.0-beta.2 · Korean text and memory
+
+We compared the [stable Linux v0.4.8 executable](https://github.com/cailet0422/RUB/releases/tag/v0.4.8) with the [beta.2 build](https://github.com/cailet0422/RUB/tree/4e0746933ff073576390d6ed7ea30b2dc8984d13). Each tab used a different local URL with 100 articles containing English and Korean text. Each run started with a fresh profile. We waited for the page load events before sampling the browser and its child processes five times per phase. We used the median of those five readings, then took the median across runs. Closing, discarding and reopening tabs measure different states.
+
+The [online memory report](https://github.com/cailet0422/RUB/blob/rust-webview/docs/memory.md) tracks additional platform comparisons. The Linux tests used the same beta executable distributed in this release.
+
+### Linux x64 with installed Korean fonts
+
+The [Linux measurements](benchmarks/current-0.5.0-beta.2-linux.json) use proportional set size (PSS). Shared resident pages count in proportion to each process’s share. These tests used Xvfb and software rendering. Each timed trial used a one-minute sleep timer and a two-minute discard timer, with an extra polling interval. A timer reading alone cannot establish which individual tabs slept.
+
+| Phase | Runs | Stable WebKitGTK (MiB) | Beta Servo (MiB) | Change | Processes (Stable → Beta) |
+|---|---:|---:|---:|---:|---:|
+| 1 tab | 3 | 238.7 | 232.3 | -2.7% | 5 → 1 |
+| 5 tabs | 3 | 351.9 | 259.4 | -26.3% | 9 → 1 |
+| 20 tabs | 3 | 737.9 | 373.2 | -49.4% | 24 → 1 |
+| After closing 19 tabs | 3 | 246.3 | 267.6 | +8.6% | 5 → 1 |
+| Back to 20 tabs | 3 | 738.8 | 393.3 | -46.8% | 24 → 1 |
+| Restored session | 3 | 238.7 | 226.2 | -5.2% | 5 → 1 |
+| After sleep timer | 1 | 731.7 | 403.4 | -44.9% | 24 → 1 |
+| After discard timer | 1 | 245.9 | 289.2 | +17.6% | 5 → 1 |
+| Reactivate first tab | 1 | 278.5 | 287.7 | +3.3% | 6 → 1 |
+
+### Linux x64 before and after the font fix
+
+The [three runs per configuration](benchmarks/memory-hangul-beta2-linux.json) compare beta.1 with beta.2 using the same pages. The normal setup includes Noto CJK. The minimal setup exposes no installed Korean font families. In that setup beta.1 drew replacement boxes and beta.2 loaded the embedded Hangul subset. The compressed face adds 621,152 bytes to the source assets. The table measures total browser PSS, including layout, caches and drawing. Small differences between runs cannot isolate the cost of a font.
+
+| Font setup | Phase | Beta.1 (MiB) | Beta.2 (MiB) | Difference (MiB) |
+|---|---|---:|---:|---:|
+| Normal | 1 tab | 232.2 | 232.3 | +0.1 |
+| Normal | 5 tabs | 260.8 | 259.4 | -1.4 |
+| Normal | 20 tabs | 372.7 | 373.2 | +0.5 |
+| Normal | After closing 19 | 268.6 | 267.6 | -1.0 |
+| Normal | Back to 20 | 392.4 | 393.3 | +0.9 |
+| Normal | Session restored | 226.0 | 226.2 | +0.2 |
+| Minimal | 1 tab | 222.5 | 230.7 | +8.2 |
+| Minimal | 5 tabs | 245.3 | 254.8 | +9.5 |
+| Minimal | 20 tabs | 335.5 | 356.2 | +20.7 |
+| Minimal | After closing 19 | 259.6 | 267.7 | +8.1 |
+| Minimal | Back to 20 | 354.1 | 374.3 | +20.2 |
+| Minimal | Session restored | 216.3 | 224.7 | +8.4 |
+
+The beta shares a process across pages. This reduces isolation and can affect both memory use and stability. Memory use depends on the page, device, libraries and installed fonts.
+
 ## Release comparison · v0.4.7 and v0.5.0-beta.1
 
 We compared the published [stable binaries](https://github.com/cailet0422/RUB/releases/tag/v0.4.7) against the [beta binaries](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.1) built from [5e5f663](https://github.com/cailet0422/RUB/tree/5e5f663ae34659f1eadfbf244556e0825a8493b5). Each run used a new profile and separate URLs for the same local page with 100 articles. The harness confirmed page loads, then took the median of five readings per phase. Rows with three runs show the median across runs. Changes use the unrounded stable value as the baseline.

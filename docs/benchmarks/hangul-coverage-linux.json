@@ -1,0 +1,238 @@
+{
+  "test": "python3 -B tests/compat/hangul_coverage.py BINARY --out results",
+  "baselineOption": "--baseline",
+  "platform": "Linux x64 (Xvfb, software rendering)",
+  "beta.1": {
+    "binarySha256": "e10f919550623ffaffe34b98945904aad586a1e5ec3252ae917c44ccbc4edb69",
+    "systemKoreanFonts": 0,
+    "fontSha256": "40a04d0bf22f8a62d89c85a70b59201e3d7173c46241ddf21e2ff7a3c0969d84",
+    "grid": {
+      "fontSize": 29,
+      "cells": 11172,
+      "frames": 44,
+      "webFacesAdded": 44,
+      "webFacesRemoved": 43,
+      "nonemptyMaskMatches": 0,
+      "fallbackDistinct": 1,
+      "referenceDistinct": 11172,
+      "examples": [
+        "U+AC00",
+        "U+AC01",
+        "U+AC02",
+        "U+AC03",
+        "U+AC04",
+        "U+AC05",
+        "U+AC06",
+        "U+AC07",
+        "U+AC08",
+        "U+AC09",
+        "U+AC0A",
+        "U+AC0B"
+      ]
+    }
+  },
+  "beta.2": {
+    "binarySha256": "f381deabb927435668b1e62c51af9e55a3cda93f82eaf33bacc1fa3c33060112",
+    "systemKoreanFonts": 0,
+    "fontSha256": "40a04d0bf22f8a62d89c85a70b59201e3d7173c46241ddf21e2ff7a3c0969d84",
+    "labels": [
+      {
+        "case": "UTF-8 HTTP",
+        "fixtureSha256": "e32ac602ee0494f758f463c58dbb5e9acba9605e379157dc4e65e17b54201489",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "UTF-8 BOM over HTTP",
+        "fixtureSha256": "33544dcef25bdb0bad2ff8e639adcb522f4443e03f50d28a6f01ac3593047069",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "cseuckr HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "cseuckr HTML",
+        "fixtureSha256": "85a5b2f054b04523b5b27b78c4c4716e3bd43a14bb5282406de1390cb11c2c9b",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "csksc56011987 HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "csksc56011987 HTML",
+        "fixtureSha256": "34c1677a0845e856fab216f74e479f04dc4b31ee6dbc7a3f2d19fc991dd2825f",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "euc-kr HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "euc-kr HTML",
+        "fixtureSha256": "e82cf97dcae4c6e090ac41d20a0fba0c9c998d13b0f45b03eef6645da48f2964",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "iso-ir-149 HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "iso-ir-149 HTML",
+        "fixtureSha256": "986eca1fa404fe282f6ae363e73be5169425a34cc83aa142422cd7db7c202cad",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "korean HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "korean HTML",
+        "fixtureSha256": "17672f1494aa9998ffbfc29eca4efb480d82db64c4b5338ec21921d0ef1a5a1c",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "ks_c_5601-1987 HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "ks_c_5601-1987 HTML",
+        "fixtureSha256": "b02ecfcb32e38492a199946214263fa78b7df6ae1a3a943ab6abad76d6681e72",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "ks_c_5601-1989 HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "ks_c_5601-1989 HTML",
+        "fixtureSha256": "9c8a6d786393a85fdf65b1636584beaa8a2f524217c879a0e1efd71f47073487",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "ksc5601 HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "ksc5601 HTML",
+        "fixtureSha256": "48eb50ae1006dd3e2b19332a6cc19d96e98f75048504c561d0f1bdf20d918264",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "ksc_5601 HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "ksc_5601 HTML",
+        "fixtureSha256": "aa6bc84eb37b8744de4fa1120800f7ecdd21afb7790364f19a97c4471b822158",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "windows-949 HTTP over conflicting meta",
+        "fixtureSha256": "53480af82ef1bb6ce904cac3ddfb5fd3623d3903fabd926d9b8d4b482d912caf",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "windows-949 HTML",
+        "fixtureSha256": "291e794750896a943ba558d9dbf120ad90d36b02f2c100b29d6bd74386aaf16f",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      },
+      {
+        "case": "Legacy Content-Type pragma",
+        "fixtureSha256": "ad9fdf5d0efae5e32b09cd0af591e4888398a43d980c70b5485505c80e4da579",
+        "rgbSha256": "f0cefee28607cad38399a11edbd60413246fed1788a5c6eb81f2d1b6dc458196",
+        "rows": 15
+      }
+    ],
+    "grid": {
+      "fontSize": 29,
+      "cells": 11172,
+      "frames": 44,
+      "webFacesAdded": 44,
+      "webFacesRemoved": 43,
+      "nonemptyMaskMatches": 11172,
+      "fallbackDistinct": 11172,
+      "referenceDistinct": 11172,
+      "examples": []
+    }
+  },
+  "themeSample": {
+    "fontStack": "\"Pretendard\", \"Segoe UI Variable Text\", \"Segoe UI\", \"Malgun Gothic\", \"Yu Gothic UI\", \"Meiryo\", \"Noto Sans CJK KR\", \"Noto Sans\", \"DejaVu Sans\", system-ui, sans-serif",
+    "characters": 10,
+    "sizes": [
+      10,
+      11,
+      12,
+      12.5,
+      13,
+      14,
+      15,
+      16,
+      18,
+      20,
+      24,
+      28,
+      32
+    ],
+    "styles": [
+      "400 font-style:italic",
+      "400 normal",
+      "400 writing-mode:vertical-rl",
+      "500 normal",
+      "600 normal",
+      "700 normal"
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "results": {
+      "beta.1": {
+        "combinations": 156,
+        "passed": 0,
+        "systemKoreanFonts": 0
+      },
+      "beta.2": {
+        "combinations": 156,
+        "passed": 156,
+        "systemKoreanFonts": 0
+      },
+      "beta.2 with Korean fonts": {
+        "combinations": 156,
+        "passed": 156,
+        "systemKoreanFonts": 15
+      }
+    }
+  }
+}
