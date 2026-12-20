@@ -31,6 +31,14 @@ python serve.py
 
 Open the address printed in the terminal (`http://127.0.0.1:<port>/`) in RUB Beta and run the tests. Choose **Save results** to download the JSON file. Press Ctrl+C in the terminal to stop the server. It listens only on the loopback address, serves just the test page, and never reads other folders or result files.
 
+## Check Korean text
+
+Save the [Hangul test page](https://github.com/cailet0422/RUB/raw/refs/tags/v0.5.0-beta.2/docs/device/RUB-Hangul.html) and open it in RUB with Ctrl+O. It works offline. Compare the English and Korean font name rows. The decomposed row should show the same words. Check the editable text and SVG samples as well.
+
+Click **Check all 11,172 syllables** to compare every modern Hangul syllable in Canvas. With full coverage, the page reports 11,172 distinct shapes, zero blanks, and zero repeats. If you see boxes, check **Settings → About** for the installed version and update to v0.5.0-beta.2 or later. If the problem continues, include the sample row, operating system, language settings, and first affected code points in your report. The check does not send any data.
+
+The scan measures the opacity pattern at 32 pixels. A different shape for each code point does not guarantee correct letterforms. Hanja, historical text, and text input composition need separate checks.
+
 ## Updating the tests and samples
 
 The page uses the [video samples](../../tests/media/generate.sh), [configuration and frame extraction code](../../tests/media/records.py), and [built-in graphics tests](../../ui/shared/web-platform.js). From the repository root, run `python3 -B docs/device/refresh.py` to refresh the embedded data and `python3 -B docs/device/refresh.py --check` to verify it. See the [media guide](../media.md) for full playback coverage.

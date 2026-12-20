@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hangul check · RUB</title>
+<style>
+:root { color-scheme:light dark; font-family:system-ui,sans-serif; background:#f6f7f9; color:#172b33 }
+body { max-width:50rem; padding:0 1.3rem 2rem; margin:3rem auto; line-height:1.5 }
+header { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap }
+h1 { margin:0; font-size:1.8rem; letter-spacing:-.025em }
+h2 { margin:0 0 1rem; font-size:1.15rem }
+p { margin:.75rem 0 }
+section { margin-top:1.3rem; border:1px solid #ccd6dc; border-radius:.8rem; padding:1.3rem; background:white }
+dl { display:grid; margin:0; grid-template-columns:9rem auto; gap:.6rem }
+dt { align-self:center; font-size:.9rem }
+dd { margin:0; font-size:1.4rem; overflow-wrap:anywhere }
+button { font:inherit; font-weight:600; color:white; background:#006b65; border:none; padding:.65rem 1rem; border-radius:.5rem; cursor:pointer }
+button:disabled { opacity:.65; cursor:wait }
+input { box-sizing:border-box; width:100%; padding:.2rem .4rem; border-radius:.3rem; border:1px solid #8297a3; font:inherit }
+progress { display:block; width:100%; accent-color:#00776d }
+output { display:block; font-weight:650; margin:.8rem 0 0 }
+small { display:block; margin-top:.8rem; font-size:.9rem }
+code { font-size:1em }
+@media(prefers-color-scheme:dark) { :root { background:#102126; color:#e0eded } section { background:#192b30; border-color:#344b52 } }
+@media(max-width:36rem) { body { margin-top:1.5rem } dl { display:block } dd { margin:0 0 .7rem } }
+</style>
+<header>
+<h1>RUB · Hangul check</h1>
+<button id="run">Check all 11,172 syllables</button>
+</header>
+<p>Check the samples first. Each line should show Korean letters. Repeated boxes or missing letters indicate a font problem. The test runs offline and keeps all results on this device.</p>
+<section>
+<h2>Text samples</h2>
+<dl>
+<dt>Browser interface</dt><dd lang="ko" style="font-family:'Pretendard','Segoe UI Variable Text','Segoe UI','Malgun Gothic',system-ui">새 탭 · 북마크 · 설정 · 업데이트</dd>
+<dt>English font name</dt><dd lang="ko" style="font-family:'Malgun Gothic',sans-serif">안녕하세요 · 한글 · 뷁 · 힣</dd>
+<dt>Korean font name</dt><dd lang="ko" style="font-family:'맑은 고딕',sans-serif">안녕하세요 · 한글 · 뷁 · 힣</dd>
+<dt>Decomposed text</dt><dd lang="ko" id="nfd">안녕하세요 · 한글 · 뷁 · 힣</dd>
+<dt><label for="input">Editable field</label></dt><dd lang="ko"><input id="input" value="검색어를 입력하세요"></dd>
+<dt>SVG</dt><dd lang="ko"><svg xmlns="http://www.w3.org/2000/svg" width="220" height="33" viewBox="0 0 220 33" style="vertical-align:middle;background:#f2f6f7"><text x="6" y="24" style="fill:#17313b;font:22px sans-serif">한글 · 가나다 · 힣</text></svg></dd>
+</dl>
+</section>
+<section>
+<h2>Canvas coverage</h2>
+<progress id="progress" max="11172" value="0" aria-label="Syllables checked"></progress>
+<output id="status" role="status">Ready to check U+AC00 through U+D7A3.</output>
+<small id="details">Keep this tab open during the check. Each syllable is drawn at 32 pixels. The test counts empty cells and compares the exact opacity pattern of every nonempty cell.</small>
+<small>This checks whether the images are distinct. It cannot confirm the shape of every letter, test the input method, or assess Hanja and historical letter combinations.</small>
+</section>
+<script>
+"use strict";
+const field = id => document.getElementById(id);
+field("nfd").textContent = field("nfd").textContent.normalize("NFD");
+const total = 11172;
+const format = number => number.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const code = value => "U+" + value.toString(16).toUpperCase();
+async function checkHangul() {
+    const button = field("run");
+    const status = field("status");
+    const details = field("details");
+    const progress = field("progress");
+    button.disabled = true;
+    progress.value = 0;
+    status.textContent = "Preparing the test…";
+    details.textContent = "Keep this tab open until the check finishes.";
+    const canvas = document.createElement("canvas");
+    try {
+        const side = 44, columns = 32, rows = 8;
+        canvas.width = columns * side;
+        canvas.height = rows * side;
+        const ctx = canvas.getContext("2d", {willReadFrequently:true});
+        ctx.font = "32px sans-serif";
+        ctx.textAlign = "center";
+        const seen = new Map();
+        const alpha = new Uint8Array(side * side);
+        let blank = 0, repeated = 0;
+        const examples = [];
+        for (let start = 0; start < total; start += rows * columns) {
+            const count = Math.min(total - start, rows * columns);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            for (let i = 0; i < count; ++i) {
+                ctx.fillText(String.fromCharCode(0xac00 + start + i),
+                             (i % columns) * side + 22, Math.floor(i / columns) * side + 34);
+            }
+            const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            for (let i = 0; i < count; ++i) {
+                const cp = 0xac00 + start + i;
+                const origin = (i % columns) * side + Math.floor(i / columns) * side * canvas.width;
+                let ink = 0, pos = 0;
+                for (let y = 0; y < side; ++y) {
+                    let a = 4 * (origin + y * canvas.width) + 3;
+                    for (let x = 0; x < side; ++x, a += 4) {
+                        alpha[pos++] = data[a];
+                        ink |= data[a];
+                    }
+                }
+                if (!ink) {
+                    ++blank;
+                    if (examples.length < 4) examples.push(code(cp) + " is empty");
+                    continue;
+                }
+                const mask = String.fromCharCode.apply(null, alpha);
+                if (seen.has(mask)) {
+                    ++repeated;
+                    if (examples.length < 4) examples.push(code(cp) + " matches " + code(seen.get(mask)));
+                } else {
+                    seen.set(mask, cp);
+                }
+            }
+            progress.value = start + count;
+            status.textContent = "Checked " + format(start + count) + " of 11,172 syllables";
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        const result = {total, distinct:seen.size, blank, repeated, examples};
+        status.textContent = format(seen.size) + " distinct shapes · " + format(blank) + " blank · " + format(repeated) + " repeated";
+        details.textContent = examples.length ? examples.join(". ") + "." : "All 11,172 modern Hangul syllables produced different, nonempty images.";
+        return result;
+    } catch (error) {
+        status.textContent = "The check could not finish.";
+        details.textContent = String(error);
+        return {error:String(error)};
+    } finally {
+        canvas.width = canvas.height = 0;
+        button.disabled = false;
+    }
+}
+field("run").addEventListener("click", checkHangul);
+</script>
+</html>

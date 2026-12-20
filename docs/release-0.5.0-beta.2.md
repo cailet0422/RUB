@@ -1,6 +1,6 @@
 # RUB v0.5.0-beta.2 · Fix missing Korean text
 
-This beta fixes a problem that could replace Korean text with boxes or leave it blank in the browser interface and on web pages. Your text and profile do not need to be converted. [v0.4.7](https://github.com/cailet0422/RUB/releases/tag/v0.4.7) remains the default stable release.
+This beta fixes a problem that could replace Korean text with boxes or leave it blank in the browser interface and on web pages. Your text and profile do not need to be converted. The [stable channel](https://github.com/cailet0422/RUB/releases/latest) still uses the system webview by default.
 
 ### Update from beta.1
 
@@ -14,6 +14,8 @@ This beta fixes a problem that could replace Korean text with boxes or leave it 
 - On Windows and Linux, RUB tries additional installed Korean fonts. If none can draw the character, it loads a [bundled Hangul subset](https://github.com/cailet0422/RUB/blob/v0.5.0-beta.2/docs/hangul-license.md) on demand. The subset includes all 11,172 modern Hangul syllables. Hanja and other scripts still need suitable fonts.
 - Inline SVG text now has a fallback when the requested family is missing. An explicit SVG namespace no longer makes the entire image disappear.
 - New pixel tests cover UTF-8 and EUC-KR, including extended Korean characters, decomposed syllables, form fields, Canvas and SVG.
+
+To check your device, save the [offline Hangul test](https://github.com/cailet0422/RUB/raw/refs/tags/v0.5.0-beta.2/docs/device/RUB-Hangul.html), open it in RUB and choose **Check all 11,172 syllables**. The test looks for blank and repeated shapes. No information leaves your computer.
 
 ### Switching channels
 
