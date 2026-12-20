@@ -232,58 +232,58 @@ impl LineItemLayout<'_, '_> {
         &self,
         mut line_items: Vec<LineItem>,
     ) -> impl Iterator<Item = LineItem> + use<> {
-        let iterator = |line_items: Vec<LineItem>| {
-            // `BidiInfo::reorder_visual` will reorder the contents of the line so that they
-            // are in the correct order as if one was looking at the line from left-to-right.
-            // During this layout we do not lay out from left to right. Instead we lay out
-            // from inline-start to inline-end. If the overall line contents have been flipped
-            // for BiDi, flip them again so that they are in line start-to-end order rather
-            // than left-to-right order.
-            if self.containing_block().style.writing_mode.is_bidi_ltr() {
-                Either::Left(line_items.into_iter())
+        // UAX #9 L2 yields visual left-to-right order, whereas layout advances
+        // from inline-start to inline-end. Combining the two directions lets a
+        // uniform line use the existing vector in either direction.
+        let line_is_rtl = !self.containing_block().style.writing_mode.is_bidi_ltr();
+        let iterator = |items: Vec<LineItem>, visual_is_reversed: bool| {
+            if line_is_rtl == visual_is_reversed {
+                Either::Left(items.into_iter())
             } else {
-                Either::Right(line_items.into_iter().rev())
+                Either::Right(items.into_iter().rev())
             }
         };
-
-        if !self.layout.ifc.has_right_to_left_content {
-            // Even if the actual content of the inline formatting context does not
-            // contain internal right-to-left text, the overall direction of the inline
-            // formatting context might be right-to-left. In that case we still want to
-            // return a reverse iterator.
-            return iterator(line_items);
+        if !self.layout.ifc.has_right_to_left_content || line_items.len() < 2 {
+            return iterator(line_items, false);
         }
 
         let mut last_level = Level::ltr();
-        let levels: Vec<_> = line_items
-            .iter()
-            .map(|item| {
-                let level = match item {
-                    LineItem::TextRun(_, text_run) => text_run.info.font_info.bidi_level,
-                    // TODO: This level needs either to be last_level, or if there were
-                    // unicode characters inserted for the inline box, we need to get the
-                    // level from them.
-                    LineItem::InlineStartBoxPaddingBorderMargin(_) => last_level,
-                    LineItem::InlineEndBoxPaddingBorderMargin(_) => last_level,
-                    LineItem::Atomic(_, atomic) => atomic.bidi_level,
-                    LineItem::AbsolutelyPositioned(_, absolute) => {
-                        absolute.bidi_level.unwrap_or(last_level)
-                    },
-                    LineItem::Float(..) => {
-                        // At this point the float is already positioned, so it doesn't really matter what
-                        // position it's fragment has in the order of line items.
-                        last_level
-                    },
-                    LineItem::BlockLevel(..) => last_level,
-                    LineItem::Tab { bidi_level, .. } => *bidi_level,
-                };
-                last_level = level;
-                level
-            })
-            .collect();
-
-        sort_by_indices_in_place(&mut line_items, BidiInfo::reorder_visual(&levels));
-        iterator(line_items)
+        let item_levels = line_items.iter().map(|item| {
+            let level = match item {
+                LineItem::TextRun(_, text_run) => text_run.info.font_info.bidi_level,
+                LineItem::Atomic(_, atomic) => atomic.bidi_level,
+                LineItem::AbsolutelyPositioned(_, absolute) => {
+                    absolute.bidi_level.unwrap_or(last_level)
+                },
+                LineItem::Tab { bidi_level, .. } => *bidi_level,
+                // TODO: Resolve padding/borders from inserted inline controls.
+                LineItem::InlineStartBoxPaddingBorderMargin(_) |
+                LineItem::InlineEndBoxPaddingBorderMargin(_) |
+                LineItem::Float(..) |
+                LineItem::BlockLevel(..) => last_level,
+            };
+            last_level = level;
+            level
+        });
+        // Keep short runs on the stack. The full embedding levels are
+        // required for mixed lines, even when two levels have equal parity.
+        let mut inline = [Level::ltr(); 32];
+        let heap;
+        let levels = if line_items.len() <= inline.len() {
+            for (slot, level) in inline.iter_mut().zip(item_levels) {
+                *slot = level;
+            }
+            &inline[..line_items.len()]
+        } else {
+            heap = item_levels.collect::<Vec<_>>();
+            &heap[..]
+        };
+        // L2 reverses a single-level line exactly when the level is odd.
+        if levels.iter().all(|&level| level == levels[0]) {
+            return iterator(line_items, levels[0].is_rtl());
+        }
+        sort_by_indices_in_place(&mut line_items, BidiInfo::reorder_visual(levels));
+        iterator(line_items, false)
     }
 
     pub(super) fn layout(&mut self, line_items: Vec<LineItem>) -> Vec<FragmentAndLogicalRect> {

@@ -327,3 +327,8 @@ Use the WPT checkout or XHTML fixture database as `--root`, with
 `--batch-size 96 --continue-on-error`. These include orthogonal cases
 that also fail in other engines. Check each pair against its WPT
 reference before comparing browser totals.
+
+The bidi run checks include lines of one, two, eight, 31, 32, 33 and 37
+inlines in both directions, followed by a directional isolate and a
+change back to the original direction. These exercise both sides of
+the short-line allocation threshold.

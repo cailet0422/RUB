@@ -1,3 +1,4 @@
 bidi-static.html
 bidi-offsets.html
 bidi-static-visual.html bidi-static-visual-ref.html
+bidi-runs.html

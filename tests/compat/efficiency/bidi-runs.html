@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Placement of short and long bidirectional lines</title>
+<style>
+div { width:410px; height:20px; font:0/0 monospace }
+i { display:inline-block; width:10px; height:12px }
+</style>
+<body>
+<script>
+"use strict";
+const rows = [];
+for (const dir of ["ltr", "rtl"]) {
+    const sign = dir === "ltr" ? 1 : -1;
+    for (const count of [1, 2, 8, 31, 32, 33, 37]) {
+        const line = document.body.appendChild(document.createElement("div"));
+        line.dir = dir;
+        const cells = Array.from({length:count}, () => line.appendChild(document.createElement("i")));
+        const expected = (x, i) => x + sign * 10 * i;
+        const check = (name, boxes) => {
+            const first = boxes[0].getBoundingClientRect().x;
+            const xs = boxes.map(box => box.getBoundingClientRect().x);
+            const ok = xs.every((x, i) => x === expected(first, i));
+            rows.push([dir + " " + count + " " + name, ok ? 0 : 1, ok ? "" : xs.join(",")]);
+        };
+        check("uniform", cells);
+        const isolate = document.createElement("bdi");
+        isolate.dir = dir === "ltr" ? "rtl" : "ltr";
+        isolate.append(...cells);
+        line.append(isolate);
+        check("opposite isolate", cells.slice().reverse());
+        isolate.dir = dir;
+        check("restored isolate", cells);
+    }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>
