@@ -876,6 +876,14 @@ impl TextRunLineItem {
             .map(|glyph| glyph.total_advance())
             .sum();
 
+        if let Some(first) = self.text.first_mut() &&
+            let Some(advance) = first.trim_leading_space()
+        {
+            *whitespace_trimmed += advance;
+            // Offsets track transformed characters. The offset map resolves
+            // this single space to the full length of the original sequence.
+            self.character_range_in_dom_node.start += Utf32CodeUnits(1);
+        }
         // Only keep going if we only encountered whitespace.
         self.text.is_empty()
     }

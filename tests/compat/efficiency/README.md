@@ -368,3 +368,10 @@ that straddle directional controls. The XHTML manifest
 `wpt-bidi-edges-ref.txt` selects 24 unmodified CSS2 pairs. Run it
 with the pinned checkout or XHTML fixture database and report unsettled
 pairs separately from visual differences.
+
+Leading spaces before punctuation can share a slice with the first
+word. The tests compare trimmed and untrimmed input for visible ranges,
+intrinsic sizes, emergency wrapping and editable caret positions. These
+checks insert and delete text in the editable DOM, leaving the system
+clipboard untouched. Preserved spaces, no-break spaces, Korean text
+and supplementary characters serve as controls.

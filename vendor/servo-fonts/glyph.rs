@@ -609,6 +609,9 @@ pub struct ShapedTextSlice {
 
     /// Whether or not the text that created this slice was entirely white space.
     all_white_space: bool,
+
+    /// Only collapsed document spaces joined to following content are candidates.
+    starts_with_collapsible_space: bool,
 }
 
 impl ShapedTextSlice {
@@ -706,6 +709,7 @@ impl ShapedTextSlice {
         debug_assert!(range.start < range.end && range.start < self.content_glyph_count());
         debug_assert!(range.end <= self.content_glyph_count() || range.end == self.glyph_count());
         let mut result = self.clone();
+        result.starts_with_collapsible_space &= range.start == 0;
         result.glyph_range = if self.is_rtl() {
             self.glyph_range.end - range.end..self.glyph_range.end - range.start
         } else {
@@ -726,6 +730,50 @@ impl ShapedTextSlice {
             };
         }
         Arc::new(result)
+    }
+
+    /// A collapsible space can share an unbreakable slice with punctuation
+    /// (for example, " ."). Keep the cluster intact until line placement.
+    fn leading_space(&self) -> Option<GlyphCountAndAdvance> {
+        if !self.starts_with_collapsible_space {
+            return None;
+        }
+        let mut glyphs = if self.is_rtl() {
+            Either::Left(self.glyphs().rev())
+        } else {
+            Either::Right(self.glyphs())
+        };
+        let first = glyphs.next()?;
+        if !first.char_is_word_separator() || first.character_count() != Utf32CodeUnits(1) {
+            return None;
+        }
+        let mut space = GlyphCountAndAdvance::new(1, first.advance());
+        for glyph in glyphs.take_while(|glyph| glyph.character_count() == Utf32CodeUnits(0)) {
+            space.count += 1;
+            space.advance += glyph.advance();
+        }
+        Some(space)
+    }
+
+    /// The space to discount when this slice starts an intrinsic line.
+    pub fn leading_space_advance(&self) -> Option<Au> {
+        self.leading_space().map(|space| space.advance)
+    }
+
+    /// Remove one collapsed space without changing any cached shape data.
+    pub fn trim_leading_space(self: &mut Arc<Self>) -> Option<Au> {
+        let space = self.leading_space()?;
+        let slice = Arc::make_mut(self);
+        if slice.is_rtl() {
+            slice.glyph_range.end -= space.count;
+        } else {
+            slice.glyph_range.start += space.count;
+        }
+        slice.character_count -= Utf32CodeUnits(1);
+        slice.total_word_separators -= 1;
+        slice.total_advance -= space.advance;
+        slice.starts_with_collapsible_space = false;
+        Some(space.advance)
     }
 
     /// Trim the removable glyphs from the logical end of the slice. A line
@@ -791,6 +839,7 @@ impl ShapedTextSlicer {
         desired_character_offset: Utf32CodeUnits,
         trailing_white_space: TrailingWhiteSpace<Utf32CodeUnits>,
         all_white_space: bool,
+        starts_with_collapsible_space: bool,
     ) -> Option<Arc<ShapedTextSlice>> {
         let mut glyph_count = 0;
         let mut total_word_separators = 0;
@@ -881,6 +930,7 @@ impl ShapedTextSlicer {
                 removable: GlyphCountAndAdvance::new(removable_glyph_count, removable_advance),
             },
             all_white_space,
+            starts_with_collapsible_space,
         }))
     }
 }
@@ -912,6 +962,7 @@ mod tests {
                     hangable: Utf32CodeUnits(if removable { 1 } else { 2 }),
                     removable: Utf32CodeUnits(if removable { 1 } else { 0 }),
                 },
+                false,
                 false,
             )
             .unwrap()
@@ -949,5 +1000,46 @@ mod tests {
         line.trim_removable_white_space();
         assert_eq!(Arc::as_ptr(&line), ptr);
         assert_eq!(line.glyph_count(), 3);
+    }
+
+    #[test]
+    fn trim_only_the_leading_separator_and_keep_the_shared_slice() {
+        for rtl in [true, false] {
+            for width in [-3, 0, 12] {
+                let mut text = ShapedText::new(3, rtl);
+                let chars = [(' ', width), ('.', 6), ('A', 15)];
+                for i in 0..chars.len() {
+                    let pos = if rtl { chars.len() - 1 - i } else { i };
+                    let (character, advance) = chars[pos];
+                    text.add_glyph(character, &ShapedGlyph {
+                        glyph_id: pos as u32,
+                        string_byte_offset: pos,
+                        advance: Au(advance),
+                        offset: None,
+                    });
+                }
+                let original = ShapedTextSlicer::new(Arc::new(text))
+                    .slice_until_character_offset(
+                        Utf32CodeUnits(3),
+                        TrailingWhiteSpace {
+                            hangable: Utf32CodeUnits(0),
+                            removable: Utf32CodeUnits(0),
+                        },
+                        false,
+                        true,
+                    )
+                    .unwrap();
+                let mut line = original.clone();
+                assert_eq!(line.trim_leading_space(), Some(Au(width)));
+                assert_eq!(line.trim_leading_space(), None);
+                assert_eq!(line.glyph_count(), 2);
+                assert_eq!(line.total_word_separators(), 0);
+                assert_eq!(line.total_advance(), Au(21));
+                assert!(line.glyphs().all(|glyph| glyph.id() != 0));
+                assert_eq!(original.character_count(), Utf32CodeUnits(3));
+                assert_eq!(original.total_advance(), Au(21 + width));
+                assert!(original.logical_subslice(1..3).leading_space_advance().is_none());
+            }
+        }
     }
 }

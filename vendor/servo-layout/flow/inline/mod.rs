@@ -3421,6 +3421,17 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
             let removable_advance = run.removable_advance();
             let hangable_advance = run.hangable_advance();
             if run.has_non_hangable_non_removable_content() {
+                // Intrinsic min and max content may start on different lines.
+                if (!self.had_content_yet_for_min_content || !self.had_content_yet_for_max_content) &&
+                    let Some(space) = run.leading_space_advance()
+                {
+                    if !self.had_content_yet_for_min_content {
+                        self.current_line.min_content -= space;
+                    }
+                    if !self.had_content_yet_for_max_content {
+                        self.current_line.max_content -= space;
+                    }
+                }
                 self.commit_pending_opening_pbm_for_inline_boxes();
                 self.commit_pending_whitespace();
                 if let Some(breaks) = &mut emergency {

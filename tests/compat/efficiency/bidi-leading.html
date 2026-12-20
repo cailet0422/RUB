@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Collapsed line starts before punctuation and unbreakable text</title>
+<style>
+div { width:240px; font:20px/24px monospace }
+</style>
+<div id="test"></div>
+<div id="control"></div>
+<script>
+"use strict";
+const rows = [];
+const test = document.getElementById("test"), control = document.getElementById("control");
+function geometry(box, start, end = box.firstChild.length) {
+    const range = document.createRange();
+    range.setStart(box.firstChild, start);
+    range.setEnd(box.firstChild, end);
+    const rect = range.getBoundingClientRect();
+    return [rect.left, rect.width];
+}
+function same(label, a, b) {
+    const ok = a.every((v, i) => Math.abs(v - b[i]) < 0.05);
+    rows.push([label, ok ? 0 : 1, ok ? "" : a + " vs " + b]);
+}
+for (const dir of ["ltr", "rtl"]) {
+    for (const bidi of ["normal", "bidi-override"]) {
+        for (const mode of ["normal", "pre-line", "nowrap"]) {
+            for (const box of [test, control]) {
+                box.dir = dir;
+                box.style.unicodeBidi = bidi;
+                box.style.whiteSpace = mode;
+            }
+            for (const text of ["A", ")B", ".C", ",D", "!E", ":F", "。文", "한글",
+                                "🙂", ".(d c) b a", "א", "12", "(b)", "\u00a0x"]) {
+                test.textContent = "  " + text;
+                control.textContent = text;
+                same([dir,bidi,mode,text].join(" "), geometry(test, 2), geometry(control, 0));
+            }
+        }
+    }
+}
+for (const box of [test, control]) {
+    box.dir = "ltr";
+    box.style.cssText = "white-space:normal";
+}
+for (const width of ["min-content", "max-content"]) {
+    test.style.width = control.style.width = width;
+    for (const prefix of [".", "。", "!", ","]) {
+        test.textContent = "  " + prefix + "A";
+        control.textContent = prefix + "A";
+        same([width, prefix].join(" "), [test.offsetWidth], [control.offsetWidth]);
+    }
+}
+test.style.width = control.style.width = "240px";
+for (const mode of ["normal", "pre", "pre-wrap", "break-spaces"]) {
+    test.style.whiteSpace = control.style.whiteSpace = mode;
+    test.textContent = "  .A";
+    control.textContent = ".A";
+    const dx = geometry(test, 2)[0] - geometry(control, 0)[0];
+    const ok = mode === "normal" ? dx === 0 : dx > 12;
+    rows.push(["preserve " + mode, ok ? 0 : 1, ok ? "" : String(dx)]);
+}
+for (const mode of ["anywhere", "break-word"]) {
+    for (const box of [test, control]) {
+        box.style.cssText = "white-space:normal;word-break:normal;width:1.2ch;overflow-wrap:" + mode;
+    }
+    for (const text of [".AB", "!한글", ")🙂"]) {
+        test.textContent = "  " + text;
+        control.textContent = text;
+        same(mode + " " + text, [test.offsetHeight], [control.offsetHeight]);
+    }
+}
+test.style.cssText = control.style.cssText = "";
+test.contentEditable = "true";
+test.style.whiteSpace = control.style.whiteSpace = "normal";
+for (const text of [".A", ".🙂", "!한글"]) {
+    test.textContent = text;
+    control.textContent = text;
+    // Insert at a selection boundary without depending on the system clipboard.
+    const node = test.firstChild;
+    node.insertData(0, "   ");
+    const actual = geometry(test, 3, 4), plain = geometry(control, 0, 1);
+    same("insert " + text, actual, plain);
+    const x = plain[0] + plain[1] * 0.75;
+    const y = test.getBoundingClientRect().top + 12;
+    const point = document.caretPositionFromPoint(x, y);
+    const ok = point && point.offsetNode === node && point.offset === 4;
+    rows.push(["caret " + text, ok ? 0 : 1, ok ? "" : String(point && point.offset)]);
+    node.deleteData(0, 3);
+    same("delete " + text, geometry(test, 0), geometry(control, 0));
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

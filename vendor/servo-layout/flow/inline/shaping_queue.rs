@@ -106,10 +106,19 @@ impl BatchSlicer<'_> {
             current_character_offset += Utf32CodeUnits::length_of(AssumeUnder4GB, slice_text);
             let (trailing_white_space, all_white_space) =
                 trailing_white_space_of(slice_text, parent_style);
+            // UAX #14 may forbid a break after the space, e.g. before
+            // closing punctuation. Do not introduce a soft wrap opportunity.
+            let starts_with_collapsible_space = !all_white_space &&
+                slice_text.starts_with(' ') &&
+                matches!(
+                    text_style.white_space_collapse,
+                    WhiteSpaceCollapse::Collapse | WhiteSpaceCollapse::PreserveBreaks
+                );
             if let Some(slice) = self.slicer.slice_until_character_offset(
                 current_character_offset,
                 trailing_white_space,
                 all_white_space,
+                starts_with_collapsible_space,
             ) {
                 slices.push(slice);
             }

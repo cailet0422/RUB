@@ -10,3 +10,5 @@ bidi-paths.html
 bidi-paths-visual.html bidi-paths-visual-ref.html
 bidi-edges.html
 bidi-edges-visual.html bidi-edges-visual-ref.html
+bidi-leading.html
+bidi-leading-visual.html bidi-leading-visual-ref.html

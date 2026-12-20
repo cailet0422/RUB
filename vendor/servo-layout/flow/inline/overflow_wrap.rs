@@ -167,9 +167,24 @@ impl<'a> Breaks<'a> {
             limit -= layout.current_line.inline_position;
         }
         let advance = run.total_advance() - run.hangable_advance() - run.removable_advance();
-        if advance <= limit {
+        let leading = if !layout.current_line.has_content && !layout.current_line_segment.has_content {
+            run.leading_space_advance()
+        } else {
+            None
+        };
+        if advance - leading.unwrap_or(Au(0)) <= limit {
             return false;
         }
+        // A collapsed space at line start must not occupy a separate line
+        // when emergency wrapping considers individual grapheme clusters.
+        let mut trimmed;
+        let (run, start) = if leading.is_some() {
+            trimmed = run.clone();
+            let _ = trimmed.trim_leading_space();
+            (&trimmed, start + Utf32CodeUnits(1))
+        } else {
+            (run, start)
+        };
         let mut chars = start - text.run_data.character_range_in_ifc_text.start;
         let mut push = |layout: &mut InlineFormattingContextLayout, range: Range<usize>| {
             let part = if range.len() == run.glyph_count() {
