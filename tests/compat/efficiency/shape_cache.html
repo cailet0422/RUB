@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas shaping workload</title>
+<canvas width="500" height="40"></canvas>
+<script>
+"use strict";
+async function sample(phase, times = [], sum = 0) {
+    const r = await fetch("/sample", {
+        method:"POST", body:JSON.stringify({phase,times,sum}),
+    });
+    if (!r.ok) throw Error("sample failed");
+}
+
+addEventListener("load", async () => {
+  try {
+    const opts = new URLSearchParams(location.hash.slice(1));
+    const ctx = document.querySelector("canvas").getContext("2d");
+    ctx.font = "16px sans-serif";
+    const labels = Array.from({length: 48}, (_, i) => "Dec " + (i + 1) + " • Item\t" + i + " / $2,380.00");
+    const changing = Array.from({length: 480}, (_, i) => "Invoice #" + (125000 + i) + " / ref " + (132 + i));
+    const lines = ["Report 08 / 수익 109.25 / התקציב / 42% · ".repeat(40),
+                   "Telemetry: 120 samples collected; 4 entries delayed. ".repeat(32)];
+    const run = (items, count) => {
+        let total = 0;
+        for (let i = 0; i < count; ++i) {
+            for (const value of items) total += ctx.measureText(value).width;
+        }
+        return total;
+    };
+    const phase = async (key, items, count, repeats, expected) => {
+        const values = [];
+        let sum = 0;
+        for (let i = 0; i < repeats; ++i) {
+            const start = performance.now();
+            const batch = run(items, count);
+            values.push(performance.now() - start);
+            if (expected === undefined) expected = batch;
+            if (!Number.isFinite(batch) || !(batch > 0) || batch !== expected) {
+                throw Error(key + " widths changed");
+            }
+            sum += batch;
+        }
+        await sample(key, values, sum);
+    };
+    run(labels, 2);
+    run(lines, 2);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await sample("before");
+    await phase("labels", labels, 10, 5);
+    await phase("lines", lines, 5, 5);
+    await phase("distinct", changing, 1, 5);
+    if (opts.has("stress")) {
+        const length = Number(opts.get("length"));
+        const count = Number(opts.get("count"));
+        const base = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        const rows = Array.from({length:count}, (_, row) => {
+            let prefix = "";
+            do {
+                prefix = base[row % base.length] + prefix;
+                row = Math.floor(row / base.length);
+            } while (row);
+            return (prefix.padStart(4, "A") + base.repeat(Math.ceil(length / base.length))).slice(0, length);
+        });
+        const hot = rows.slice(-32);
+        await sample("generated");
+        const start = performance.now();
+        let total = 0, oldest = 0, recent = 0;
+        for (let i = 0; i < rows.length; ++i) {
+            const width = ctx.measureText(rows[i]).width;
+            if (!Number.isFinite(width) || width <= 0) throw Error("unique row " + i);
+            total += width;
+            if (i < 32) oldest += width;
+            if (i >= rows.length - 32) recent += width;
+        }
+        await sample("unique", [performance.now() - start], total);
+        await phase("recent", hot, 1, 3, recent);
+        await phase("revisit", rows.slice(0, 32), 1, 1, oldest);
+    }
+    await sample("done");
+  } catch (error) {
+    await sample("error", [], String(error));
+  }
+});
+</script>

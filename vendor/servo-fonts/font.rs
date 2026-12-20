@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::mem::size_of_val;
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 use std::{iter, str};
@@ -70,6 +71,11 @@ const MAXIMUM_SHAPE_CACHE_STRING_BYTE_LENGTH: usize = 4096;
 /// The maximum number of entries to keep in the shape cache. Before changing this
 /// value you should ensure that the change does not regress Speedometer.
 const MAXIMUM_SHAPE_CACHE_ENTRIES: usize = 4096;
+
+/// Also limit variable-size allocations per font. At 4096 entries this
+/// leaves room for 1 KiB per key and glyph run on average. The count cap
+/// bounds fixed overhead independently for small labels and words.
+const MAXIMUM_SHAPE_CACHE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 
 // PlatformFont encapsulates access to the platform's font API,
 // e.g. quartz, FreeType. It provides access to metrics and tables
@@ -202,6 +208,7 @@ struct CachedShapeData {
     glyph_bounds: FxHashMap<GlyphId, Rect<f32>>,
     glyph_indices: FxHashMap<char, Option<GlyphId>>,
     shaped_text: LruCache<ShapeCacheEntry, Arc<ShapedText>>,
+    shaped_text_bytes: usize,
 }
 
 impl Default for CachedShapeData {
@@ -211,6 +218,31 @@ impl Default for CachedShapeData {
             glyph_bounds: Default::default(),
             glyph_indices: Default::default(),
             shaped_text: LruCache::new(MAXIMUM_SHAPE_CACHE_ENTRIES),
+            shaped_text_bytes: 0,
+        }
+    }
+}
+
+impl CachedShapeData {
+    fn insert_shape(&mut self, key: ShapeCacheEntry, value: &Arc<ShapedText>) {
+        let bytes = key.payload_bytes(value);
+        if bytes > MAXIMUM_SHAPE_CACHE_PAYLOAD_BYTES {
+            return;
+        }
+        // Shaping happens outside the lock. Another thread may already have
+        // inserted this key, in which case only refresh its LRU position.
+        self.shaped_text.entry(key).or_insert_with(|| {
+            self.shaped_text_bytes += bytes;
+            Arc::clone(value)
+        });
+
+        // The entry API permits exceeding the configured count by one. Do
+        // both forms of eviction here so that we account for each removal.
+        while self.shaped_text.len() > self.shaped_text.capacity() ||
+            self.shaped_text_bytes > MAXIMUM_SHAPE_CACHE_PAYLOAD_BYTES
+        {
+            let (key, value) = self.shaped_text.remove_lru().expect("nonempty shape cache");
+            self.shaped_text_bytes -= key.payload_bytes(&value);
         }
     }
 }
@@ -558,6 +590,12 @@ struct ShapeCacheEntry {
     flags: ShapingFlags,
 }
 
+impl ShapeCacheEntry {
+    fn payload_bytes(&self, value: &ShapedText) -> usize {
+        self.text.capacity() + size_of_val(&*self.font_features) + value.glyph_storage_bytes()
+    }
+}
+
 impl Font {
     #[servo_tracing::instrument(name = "Font::shape_text", skip_all)]
     pub fn shape_text(&self, text: &str, options: &ShapingOptions) -> Arc<ShapedText> {
@@ -593,7 +631,7 @@ impl Font {
 
         if let Some(lookup_key) = lookup_key {
             let mut cache = self.cached_shape_data.write();
-            cache.shaped_text.insert(lookup_key, shaped_text.clone());
+            cache.insert_shape(lookup_key, &shaped_text);
         }
 
         shaped_text
@@ -1467,5 +1505,59 @@ impl VariationAxes {
         }
 
         result
+    }
+}
+
+#[cfg(test)]
+mod shape_cache_tests {
+    use super::*;
+
+    fn key(i: usize) -> ShapeCacheEntry {
+        ShapeCacheEntry {
+            text: i.to_string(),
+            letter_spacing: Au(0),
+            word_spacing: Au(0),
+            script: Script::Latin,
+            language: Atom::default(),
+            language_override: None,
+            font_features: Default::default(),
+            flags: ShapingFlags::empty(),
+        }
+    }
+
+    #[test]
+    fn duplicate_and_lru_removal_account_once() {
+        let mut cache = CachedShapeData::default();
+        cache.shaped_text.set_capacity(2);
+        let small = Arc::new(ShapedText::new(8, false));
+        cache.insert_shape(key(0), &small);
+        cache.insert_shape(key(1), &small);
+        let bytes = cache.shaped_text_bytes;
+        cache.insert_shape(key(0), &Arc::new(ShapedText::new(64, false)));
+        assert_eq!(cache.shaped_text_bytes, bytes);
+        cache.insert_shape(key(2), &small);
+        assert_eq!(cache.shaped_text_bytes, bytes);
+        assert!(cache.shaped_text.peek(&key(0)).is_some());
+        assert!(cache.shaped_text.peek(&key(1)).is_none());
+        assert!(cache.shaped_text.peek(&key(2)).is_some());
+    }
+
+    #[test]
+    fn evicts_long_runs_by_payload_before_entry_limit() {
+        let mut cache = CachedShapeData::default();
+        let first = Arc::new(ShapedText::new(4096, false));
+        cache.insert_shape(key(0), &first);
+        let run = Arc::new(ShapedText::new(4096, false));
+        let count = MAXIMUM_SHAPE_CACHE_PAYLOAD_BYTES / run.glyph_storage_bytes() + 1;
+        assert!(count < MAXIMUM_SHAPE_CACHE_ENTRIES);
+        for i in 1..count {
+            cache.insert_shape(key(i), &run);
+        }
+        assert!(cache.shaped_text_bytes <= MAXIMUM_SHAPE_CACHE_PAYLOAD_BYTES);
+        assert!(cache.shaped_text.peek(&key(0)).is_none());
+        assert_eq!(Arc::strong_count(&first), 1);
+        assert!(cache.shaped_text.peek(&key(count - 1)).is_some());
+        let total: usize = cache.shaped_text.iter().map(|(k, v)| k.payload_bytes(v)).sum();
+        assert_eq!(cache.shaped_text_bytes, total);
     }
 }

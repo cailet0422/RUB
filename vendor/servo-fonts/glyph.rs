@@ -342,6 +342,12 @@ impl ShapedText {
         glyph_store
     }
 
+    /// Heap storage retained by this run, including unused vector capacity.
+    pub(crate) fn glyph_storage_bytes(&self) -> usize {
+        self.glyphs.capacity() * size_of::<GlyphEntry>() +
+            self.detailed_glyphs.capacity() * size_of::<DetailedGlyphEntry>()
+    }
+
     /// Return the number of glyphs stored in this [`ShapedText`].
     #[inline]
     pub fn glyph_count(&self) -> usize {

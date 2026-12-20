@@ -181,3 +181,34 @@ the test tabs. Both warm up the built-in fonts before the first sample.
 Compare anonymous resident memory after each tab closes with the initial
 baseline. The script checks widths and pixel sums, and reports memory
 without imposing a threshold on allocator or operating system behavior.
+
+## Text shaping cache
+
+```sh
+python3 -B tests/compat/efficiency/shape_cache.py target/release/rub
+python3 -B tests/compat/efficiency/shape_cache.py target/release/rub --stress
+```
+
+On Linux, compare the same binary configuration on an idle machine. The
+probe warms up 48 short labels and two multilingual or plain long lines
+before timing 2,400 label and 50 long-line measurements. A further set of
+480 distinct short labels is measured five times in order. Each row records
+the width sum and five JavaScript batch times in milliseconds. The sums
+should match across equivalent builds using the same fonts.
+
+With `--stress`, measure 1,024 distinct 2,048-letter lines using one face.
+Use `--count` and `--length` to vary the workload. The probe revisits
+the 32 newest lines three times and the 32 oldest lines once. A smaller
+cache may increase the cost of revisiting evicted lines. Compare
+`anonMiB` after `unique` with `generated` in the same run. The difference
+includes allocator, JS string and browser overhead.
+
+`cpuMs` covers CPU consumed between HTTP samples by browser threads alive
+at both endpoints. `scriptMs` counts only threads named Script#... Both
+include reporting overhead. They require Linux /proc schedstat support.
+
+For paired comparisons, alternate A/B then B/A with the same CPU affinity
+and retain each raw sample. The 48-label and two-line phases are warm.
+The 480-label phase mixes cold entries with later passes. Scheduling and
+GC can perturb individual batches, so report per-run spread as well as
+typical times. Compare cumulative widths before comparing speed.
