@@ -215,6 +215,18 @@ python3 tests/compat/scroll/run.py target/debug/rub --svg-box --json /tmp/rub-sv
 python3 tests/compat/scroll/run.py target/debug/rub --svg-bench --json /tmp/rub-svg-bench.json
 ```
 
+## Scrolling to inline SVG targets
+
+`--svg-scroll` checks transformed groups, geometry, references, nested
+viewports and text inside a scrolling box. The checks combine
+`scroll-margin`, `scroll-padding`, borders and transforms with the
+nearest container option. They also cover hidden nodes and propagation
+to the document viewport.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-scroll --json /tmp/rub-svg-scroll.json
+```
+
 ## SVG font loading and selections
 
 `--svg-range` uses the small test face from `../layout/metrics.ttf` under

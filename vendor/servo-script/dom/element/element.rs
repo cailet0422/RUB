@@ -1015,10 +1015,27 @@ impl Element {
         container: Option<&Element>,
         inner_target_rect: Option<Rect<Au, CSSPixel>>,
     ) {
+        // Inline SVG descendants have no HTML fragments of their own.
+        // Use the outer image for scroll ancestry and retain the original
+        // target's CSS margin and bounds, including the SVG transforms.
+        let svg = if let Some(graphic) = self.downcast::<SVGGraphicsElement>() &&
+            graphic.is_inline_graphic()
+        {
+            let Some(target) = graphic.scroll_target(cx) else {
+                return;
+            };
+            Some(target)
+        } else {
+            None
+        };
+        let (anchor, inner_target_rect) = match &svg {
+            Some((anchor, rect, _)) => (&**anchor, Some(*rect)),
+            None => (self, inner_target_rect),
+        };
         let get_target_rect = |cx: &mut JSContext| match inner_target_rect {
-            None => self.upcast::<Node>().border_box(cx).unwrap_or_default(),
+            None => anchor.upcast::<Node>().border_box(cx).unwrap_or_default(),
             Some(inner_target_rect) => inner_target_rect.translate(
-                self.upcast::<Node>()
+                anchor.upcast::<Node>()
                     .content_box(cx)
                     .unwrap_or_default()
                     .origin
@@ -1033,7 +1050,11 @@ impl Element {
         // Instant moves already affect get_target_rect, but pending smooth
         // moves will only be visible in layout on a later animation frame.
         let mut pending_shift = euclid::Vector2D::<Au, CSSPixel>::zero();
-        let mut parent_scrolling_box = self.scrolling_box(cx, ScrollContainerQueryFlags::empty());
+        let mut parent_scrolling_box = anchor.scrolling_box(cx, ScrollContainerQueryFlags::empty());
+        let style = match &svg {
+            Some((_, _, style)) => Some(style.clone()),
+            None => self.style_without_reflow(),
+        };
         while let Some(scrolling_box) = parent_scrolling_box {
             parent_scrolling_box = scrolling_box.parent(cx);
 
@@ -1053,7 +1074,7 @@ impl Element {
                 block,
                 inline,
                 target_rect,
-                self,
+                style.as_deref(),
             );
 
             // Step 1.3: If `position` is not the same as `scrolling box`’s current scroll position, or
@@ -4455,7 +4476,9 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
 
         // Step 7: If the element does not have any associated box, or is not
         //         available to user-agent features, then return.
-        if !self.has_css_layout_box_deprecated(cx) {
+        if !self.downcast::<SVGGraphicsElement>().is_some_and(SVGGraphicsElement::is_inline_graphic) &&
+            !self.has_css_layout_box_deprecated(cx)
+        {
             return;
         }
 

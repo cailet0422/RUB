@@ -3,9 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // https://svgwg.org/svg2-draft/coords.html#BoundingBoxes
+use app_units::Au;
 use html5ever::{LocalName, local_name, ns};
 use js::context::JSContext;
 use kurbo::{Affine, Point, Rect, Vec2};
+use layout_api::BoxAreaType;
+use servo_arc::Arc;
+use style::properties::ComputedValues;
+use style_traits::CSSPixel;
 
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::SVGGraphicsElementBinding::{
@@ -27,6 +32,7 @@ use crate::dom::svg::hit_test::{display_none, resolve_style};
 use crate::dom::svg::svgelement::SVGElement;
 use crate::dom::svg::svggeometryelement::{SVGGeometryElement, length};
 use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
+use crate::dom::svg::svgsvgelement::SVGSVGElement;
 
 // A query never retains node or image references. Apply aggregate budgets
 // even if a subtree is referenced by several nested <use> elements.
@@ -300,22 +306,10 @@ impl SVGGraphicsElement {
     /// The outer SVG has a CSS box of its own. Its rendered descendants
     /// instead contribute their SVG object bounding box in viewport pixels.
     pub(crate) fn svg_client_rect(&self, cx: &mut JSContext) -> Option<DomRoot<DOMRect>> {
-        let node = self.upcast::<Node>();
-        if !node
-            .ancestors()
-            .next()
-            .is_some_and(|parent| parent.is::<SVGElement>())
-        {
+        if !self.is_inline_graphic() {
             return None;
         }
-        let matrix = self.rendered_screen_transform(cx)?;
-        let mut query = BoundsQuery::new(true, false);
-        query.client = true;
-        query.visit(cx, self.upcast::<Element>(), Affine::IDENTITY, 0)?;
-        let rect = matrix.transform_rect_bbox(query.bounds?);
-        if !rect.is_finite() {
-            return None;
-        }
+        let rect = self.client_bounds(cx)?;
         Some(DOMRect::new(
             cx,
             &self.global(),
@@ -324,6 +318,60 @@ impl SVGGraphicsElement {
             rect.width(),
             rect.height(),
         ))
+    }
+
+    pub(crate) fn is_inline_graphic(&self) -> bool {
+        self.upcast::<Node>()
+            .ancestors()
+            .next()
+            .is_some_and(|parent| parent.is::<SVGElement>())
+    }
+
+    fn client_bounds(&self, cx: &mut JSContext) -> Option<Rect> {
+        let matrix = self.rendered_screen_transform(cx)?;
+        let mut query = BoundsQuery::new(true, false);
+        query.client = true;
+        query.visit(cx, self.upcast::<Element>(), Affine::IDENTITY, 0)?;
+        let rect = matrix.transform_rect_bbox(query.bounds?);
+        if !rect.is_finite() {
+            return None;
+        }
+        Some(rect)
+    }
+
+    /// The outer SVG owns the layout fragment and the scrolling ancestors.
+    /// Retain the target's bounds relative to its content box so nested
+    /// scrollers can update the origin without remeasuring the whole shape.
+    pub(crate) fn scroll_target(
+        &self,
+        cx: &mut JSContext,
+    ) -> Option<(
+        DomRoot<Element>,
+        euclid::Rect<Au, CSSPixel>,
+        Arc<ComputedValues>,
+    )> {
+        let rect = self.client_bounds(cx)?;
+        let outer = self
+            .upcast::<Node>()
+            .ancestors()
+            .take(128)
+            .take_while(|node| node.is::<SVGElement>())
+            .last()?;
+        let svg = DomRoot::downcast::<SVGSVGElement>(outer)?;
+        let outer = DomRoot::upcast::<Element>(svg);
+        let origin = outer
+            .owner_window()
+            .box_area_query_without_reflow(outer.upcast::<Node>(), BoxAreaType::Content, false)?
+            .origin;
+        let target = euclid::Rect::new(
+            euclid::point2(Au::from_f64_px(rect.x0), Au::from_f64_px(rect.y0)),
+            euclid::size2(
+                Au::from_f64_px(rect.width()),
+                Au::from_f64_px(rect.height()),
+            ),
+        )
+        .translate(-origin.to_vector());
+        Some((outer, target, resolve_style(self.upcast())?))
     }
 
     pub(super) fn rendered_screen_transform(&self, cx: &mut JSContext) -> Option<Affine> {

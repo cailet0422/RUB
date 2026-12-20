@@ -265,7 +265,7 @@ impl ScrollingBox {
         block: ScrollAxisState,
         inline: ScrollAxisState,
         target_rect: Rect<Au, CSSPixel>,
-        target: &Element,
+        target_style: Option<&ComputedValues>,
     ) -> LayoutVector2D {
         let device_pixel_ratio = self.node().owner_window().device_pixel_ratio().get();
         let current_scroll_position = self.scroll_position(cx);
@@ -306,7 +306,7 @@ impl ScrollingBox {
         let padding = self.style_without_reflow()
             .map(|s| scroll_padding(&s, size))
             .unwrap_or_default();
-        let margin = target.style_without_reflow().map(|s| scroll_margin(&s)).unwrap_or_default();
+        let margin = target_style.map(scroll_margin).unwrap_or_default();
         Vector2D::new(
             Self::calculate_scroll_position_one_axis(
                 x_scroll_axis_state,

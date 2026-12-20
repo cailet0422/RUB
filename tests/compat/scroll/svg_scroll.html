@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scroll inline SVG graphics inside nested scrollers</title>
+<style>
+  html, body {margin:0}
+  #before, #after {height:1900px}
+  #box {width:310px;height:240px;overflow:hidden;scroll-padding:17px 0 0 11px;border:3px solid black}
+  svg {display:block;border:7px solid blue}
+  .space {scroll-margin-left:13px;scroll-margin-top:23px}
+  .off {display:none}
+  text {font:20px monospace}
+</style>
+<div id="before"></div>
+<div id="box">
+  <svg width="1800" height="1600" viewBox="0 0 900 800">
+    <defs><rect id="template" width="40" height="30"/></defs>
+    <g id="layer" transform="translate(240 180)">
+      <rect id="item" width="40" height="30"/>
+    </g>
+    <g transform="translate(40 50)">
+      <rect id="spaced" x="300" y="170" width="60" height="45" class="space"/>
+      <rect id="hidden" x="400" y="300" width="40" height="30" class="off"/>
+      <rect id="rotate" x="210" y="360" width="60" height="30" transform="rotate(90 210 360)"/>
+    </g>
+    <use id="copy" href="#template" x="395" y="450"/>
+    <svg x="370" y="200" width="200" height="150" viewBox="0 0 100 75">
+      <rect id="nested" x="20" y="30" width="30" height="25"/>
+    </svg>
+    <text x="440" y="610" id="row">AB<tspan id="span">CD</tspan></text>
+  </svg>
+</div>
+<div id="after"></div>
+<script>
+const rows=[], box=document.getElementById("box"), el=id=>document.getElementById(id);
+function near(id,actual,expected) {
+  rows.push({id,actual,expected,ok:Number.isFinite(actual)&&Math.abs(actual-expected)<=1});
+}
+function measure(id, target, x, y, options={}) {
+  box.scrollTo(0,0);
+  window.scrollTo(0,0);
+  target.scrollIntoView({inline:"start",block:"start",container:"nearest",...options});
+  near(id+".x",box.scrollLeft,x);
+  near(id+".y",box.scrollTop,y);
+  near(id+".container",window.scrollY,0);
+}
+async function run() {
+  await document.fonts.ready;
+  measure("rect",el("item"),476,350);
+  measure("group",el("layer"),476,350);
+  measure("rotated",el("rotate"),436,810);
+  measure("use",el("copy"),786,890);
+  measure("nested",el("nested"),816,510);
+  measure("margin",el("spaced"),663,407);
+  measure("hidden",el("hidden"),0,0);
+  measure("defs",el("template"),0,0);
+  measure("end",el("item"),257,187,{inline:"end",block:"end"});
+  el("item").scrollIntoView({inline:"nearest",block:"nearest",container:"nearest"});
+  near("nearest.x",box.scrollLeft,257);
+  near("nearest.y",box.scrollTop,187);
+  for (const id of ["row","span"]) {
+    const target=el(id);
+    box.scrollTo(0,0);
+    const r=target.getBoundingClientRect(), parent=box.getBoundingClientRect();
+    measure(id,target,r.x-parent.x-14,r.y-parent.y-20);
+  }
+  el("layer").setAttribute("transform","translate(270,220)");
+  measure("changed",el("item"),536,430);
+  el("item").scrollIntoView({inline:"start",block:"start"});
+  near("viewport",el("item").getBoundingClientRect().top,0);
+  near("viewport.inner",box.scrollTop,430);
+}
+run().catch(e=>rows.push({id:"exception",actual:String(e),expected:"none",ok:false})).finally(()=>
+ fetch("/results",{method:"POST",body:JSON.stringify(rows)}));
+</script>
