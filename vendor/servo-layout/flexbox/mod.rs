@@ -103,6 +103,11 @@ pub(crate) struct FlexContainer {
 }
 
 impl FlexContainer {
+    pub(crate) fn column_child_box(&self, index: usize) -> Option<LayoutBox> {
+        let child = self.children.get(index)?;
+        Some(LayoutBox::FlexLevel(child.clone()))
+    }
+
     pub fn construct(
         context: &LayoutContext,
         info: &NodeAndStyleInfo<'_>,

@@ -153,6 +153,17 @@ impl Baselines {
 }
 
 impl IndependentFormattingContext {
+    /// Direct box candidate for a column continuation. The caller
+    /// must validate the identity of the corresponding fragment.
+    pub(crate) fn column_child_box(&self, index: usize) -> Option<LayoutBox> {
+        match &self.contents {
+            IndependentFormattingContextContents::Flow(flow) => flow.contents.column_child_box(index),
+            IndependentFormattingContextContents::Flex(flex) => flex.column_child_box(index),
+            IndependentFormattingContextContents::Grid(grid) => grid.column_child_box(index),
+            _ => None,
+        }
+    }
+
     /// An undamaged operand can acquire a new form when its siblings
     /// change. Only reuse the atom when it still has the same context.
     pub(crate) fn can_reuse_in_math_row(&self, contents: &Contents) -> bool {

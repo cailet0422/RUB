@@ -7,6 +7,7 @@
 //! until fragment conversion so RTL and vertical flows progress correctly.
 
 use style::computed_values::box_decoration_break::T as BoxDecorationBreak;
+use style::computed_values::position::T as Position;
 use style::logical_geometry::WritingMode;
 use style::properties::longhands::box_sizing::computed_value::T as BoxSizing;
 use style::values::computed::box_::BreakBetween;
@@ -16,6 +17,7 @@ use style::values::computed::{ColumnCount, ColumnFill, ColumnSpan};
 use style::values::generics::length::LengthPercentageOrNormal;
 
 use super::*;
+use crate::dom::LayoutBox;
 use crate::fragment_tree::{ColumnRow, SpecificLayoutInfo};
 use crate::geom::PhysicalSides;
 
@@ -84,6 +86,134 @@ struct Unit {
     end: Au,
     forced: bool,
     edges: Option<Edges>,
+    leaves: Box<[Leaf]>,
+}
+
+impl BlockContainer {
+    pub(crate) fn column_child_box(&self, index: usize) -> Option<LayoutBox> {
+        let BlockContainer::BlockLevelBoxes(children) = self else {
+            return None;
+        };
+        let child = children.get(index)?;
+        Some(LayoutBox::BlockLevel(child.clone()))
+    }
+}
+
+/// Simple in-flow boxes in a block, flex or grid container can be
+/// continued together when their geometry is fully determined before
+/// fragmentation. Keep original fragments for incremental cache reuse.
+struct Leaf {
+    owner: LayoutBox,
+    fragment: Arc<BoxFragment>,
+    rect: LogicalRect<Au>,
+}
+
+impl Leaf {
+    fn new(
+        owner: &BlockLevelBox,
+        index: usize,
+        fragment: &Fragment,
+        size: LogicalVec2<Au>,
+        mode: WritingMode,
+    ) -> Option<Self> {
+        use style::values::computed::BreakWithin;
+        let Fragment::Box(child) = fragment else {
+            return None;
+        };
+        let style = child.style();
+        if !child.children.is_empty()
+            || child.specific_layout_info().is_some()
+            || child
+                .base
+                .flags
+                .intersects(FragmentFlags::IS_REPLACED | FragmentFlags::IS_WIDGET)
+            || !matches!(*style.get_display(), Display::Block | Display::FlowRoot)
+            || style.get_box().position != Position::Static
+            || style.writing_mode.is_vertical() != mode.is_vertical()
+            || !matches!(
+                style.get_break_inside(),
+                BreakWithin::Auto | BreakWithin::AvoidPage
+            )
+            || *style.get_break_before() != BreakBetween::Auto
+            || *style.get_break_after() != BreakBetween::Auto
+            || style.establishes_scroll_container(child.base.flags)
+        {
+            return None;
+        }
+        let edges = LogicalSides::from_physical(&(child.padding() + child.border()), mode);
+        let rect = LogicalRect::from_physical(child.content_rect(), mode, size);
+        if edges.block_start != Au(0)
+            || edges.block_end != Au(0)
+            || rect.size.block <= Au(0)
+            || rect.start_corner.block < Au(0)
+            || rect.start_corner.block + rect.size.block > size.block
+        {
+            return None;
+        }
+        let owner = match owner {
+            BlockLevelBox::SameFormattingContextBlock(block) => {
+                block.contents.column_child_box(index)
+            }
+            BlockLevelBox::Independent(block) => block.column_child_box(index),
+            _ => None,
+        }?;
+        let tag = child.base.tag?;
+        if owner.with_base(|base| base.base_fragment_info.tag)? != Some(tag) {
+            return None;
+        }
+        Some(Self {
+            owner,
+            fragment: child.clone(),
+            rect,
+        })
+    }
+
+    fn restore(&self) {
+        self.owner.with_base(|base| {
+            if !matches!(base.fragments().as_slice(), [Fragment::Box(old)] if Arc::ptr_eq(old, &self.fragment)) {
+                base.set_fragment(Fragment::Box(self.fragment.clone()));
+            }
+        });
+    }
+
+    fn slice(
+        &self,
+        mode: WritingMode,
+        start: Au,
+        end: Au,
+        decoration: Edges,
+    ) -> Option<FragmentAndLogicalRect> {
+        // Intersect with the part of the parent's original content box
+        // in this column. Cloned edges use space in every fragment.
+        let offset = decoration.before - decoration.repeated;
+        let start = (start - offset).max(Au(0));
+        let end = end - offset - decoration.repeated;
+        let top = self.rect.start_corner.block;
+        let bottom = top + self.rect.size.block;
+        let first = top.max(start);
+        let last = bottom.min(end);
+        if first >= last {
+            return None;
+        }
+        let mut rect = self.rect;
+        rect.start_corner.block = first - start;
+        rect.size.block = last - first;
+        let sliced = slice_box(
+            &self.fragment,
+            rect,
+            mode,
+            first == top,
+            last == bottom,
+            FragmentChildren::default(),
+        );
+        self.owner.with_base(|base| {
+            if first == top {
+                base.clear_fragments();
+            }
+            base.add_fragment(sliced.fragment.clone());
+        });
+        Some(sliced)
+    }
 }
 
 /// Amount of unbreakable border and padding at each edge of a box.
@@ -104,6 +234,25 @@ impl Edges {
 }
 
 impl Unit {
+    fn children_for_part(&self, mode: WritingMode, piece: Piece) -> FragmentChildren {
+        let Some(edges) = self.edges else {
+            return FragmentChildren::default();
+        };
+        FragmentChildren::Logical(
+            self.leaves
+                .iter()
+                .filter_map(|leaf| {
+                    leaf.slice(
+                        mode,
+                        piece.start - self.start,
+                        piece.end - self.start,
+                        edges,
+                    )
+                })
+                .collect(),
+        )
+    }
+
     fn minimum(&self) -> Au {
         self.edges
             .filter(|e| !e.avoid)
@@ -111,12 +260,18 @@ impl Unit {
     }
 }
 
-fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -> Vec<Unit> {
+fn units(
+    items: &[FragmentAndLogicalRect],
+    mode: WritingMode,
+    owners: Option<&[ArcRefCell<BlockLevelBox>]>,
+) -> Vec<Unit> {
     let mut break_after = false;
     let force = |b: BreakBetween| matches!(b, BreakBetween::Column | BreakBetween::Always);
     items
         .iter()
-        .map(|item| {
+        .enumerate()
+        .map(|(i, item)| {
+            let mut leaves = Box::default();
             let mut start = item.logical_rect.start_corner.block;
             let mut end = start + item.logical_rect.size.block;
             let mut forced = std::mem::take(&mut break_after);
@@ -128,10 +283,10 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -
                 let style = b.style();
                 forced |= force(*style.get_break_before());
                 break_after = force(*style.get_break_after());
-                // Only split a leaf. Containers with tracks, rules or
-                // child fragments require their own continuation layout.
+                // Containers with multiple tracks or children need
+                // their own continuation layout.
                 use style::values::computed::BreakWithin;
-                if can_slice
+                if let Some(owners) = owners
                     && matches!(item.fragment, Fragment::Box(_))
                     && matches!(
                         *style.get_display(),
@@ -142,13 +297,14 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -
                         .flags
                         .intersects(FragmentFlags::IS_REPLACED | FragmentFlags::IS_WIDGET)
                     && !style.establishes_scroll_container(b.base.flags)
-                    && b.children.is_empty()
+                    && b.children.len() < MAX_SLICES as usize
                     && style.writing_mode.is_vertical() == mode.is_vertical()
                     && match b.specific_layout_info().as_deref() {
                         None => true,
                         Some(SpecificLayoutInfo::Grid(grid)) => {
-                            grid.info.rows.positions.len() <= 1
-                                && grid.info.columns.positions.len() <= 1
+                            let count = b.children.len() + 1;
+                            grid.info.rows.positions.len() <= count
+                                && grid.info.columns.positions.len() <= count
                         }
                         Some(SpecificLayoutInfo::FlexRules(lines)) => lines.is_empty(),
                         _ => false,
@@ -163,7 +319,7 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -
                         } else {
                             Au(0)
                         };
-                    edges = Some(Edges {
+                    let decoration = Edges {
                         before: if clone { total } else { sides.block_start },
                         after: if clone { total } else { sides.block_end },
                         repeated,
@@ -171,7 +327,27 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -
                             style.get_break_inside(),
                             BreakWithin::Auto | BreakWithin::AvoidPage
                         ),
-                    });
+                    };
+                    if !b.children.is_empty()
+                        && style.writing_mode == mode
+                        && (!clone || total == repeated)
+                    {
+                        let owner = owners[i].borrow();
+                        // Reject the entire run if any fragment needs a
+                        // fresh layout, or the box order does not match.
+                        leaves = b
+                            .children
+                            .iter()
+                            .enumerate()
+                            .map(|(index, child)| {
+                                Leaf::new(&owner, index, child, item.logical_rect.size, mode)
+                            })
+                            .collect::<Option<Box<[_]>>>()
+                            .unwrap_or_default();
+                    }
+                    if b.children.is_empty() || !leaves.is_empty() {
+                        edges = Some(decoration);
+                    }
                 }
             }
             Unit {
@@ -179,6 +355,7 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -
                 end,
                 forced,
                 edges,
+                leaves,
             }
         })
         .collect()
@@ -206,8 +383,11 @@ fn distribute(units: &[Unit], limit: Au, mut place: Option<impl FnMut(usize, Pie
     for (index, item) in units.iter().enumerate() {
         // Keep avoid boxes together unless the entire column is too
         // small. In that case drop avoidance before overflowing content.
+        // Charge each copied child too. The same budget bounds
+        // both fragment count and work for wide rows of leaf boxes.
+        let cost = 1 + item.leaves.len() as i32;
         let split = item.edges.filter(|edges| {
-            budget > 0
+            budget >= cost
                 && item.start >= column_start
                 && item.end - item.start > edges.after
                 && limit > edges.before
@@ -231,7 +411,7 @@ fn distribute(units: &[Unit], limit: Au, mut place: Option<impl FnMut(usize, Pie
             // final border and padding together if the last cut is close.
             let stride = limit - edges.repeated;
             let capacity = (item.end - column_start - limit).0;
-            let extra = (1 + (capacity - 1) / stride.0).min(budget);
+            let extra = (1 + (capacity - 1) / stride.0).min(budget / cost);
             let last_cut = item.end - edges.after;
             if let Some(emit) = place.as_mut() {
                 for _ in 0..extra {
@@ -253,7 +433,7 @@ fn distribute(units: &[Unit], limit: Au, mut place: Option<impl FnMut(usize, Pie
                 column += extra;
                 column_start = (column_start + stride * extra).min(last_cut);
             }
-            budget -= extra;
+            budget -= cost * extra;
             max_height = max_height.max(limit);
         }
         max_height = max_height.max(item.end - column_start);
@@ -281,6 +461,7 @@ fn slice_box(
     mode: WritingMode,
     first: bool,
     last: bool,
+    children: FragmentChildren,
 ) -> FragmentAndLogicalRect {
     let style = source.style().clone();
     let clone = style.get_border().box_decoration_break == BoxDecorationBreak::Clone;
@@ -318,7 +499,7 @@ fn slice_box(
             flags: source.base.flags,
         },
         style,
-        FragmentChildren::default(),
+        children,
         content,
         sides,
         // Preserve the first fragment's CSSOM grid information without
@@ -456,7 +637,7 @@ pub(super) fn layout(
             (1, full)
         } else {
             let owners = blocks.filter(|v| v.len() == items.len());
-            let units = units(items, mode, owners.is_some());
+            let units = units(items, mode, owners);
             let remaining =
                 desired.or_else(|| cb.block_size().map(|size| (size - offset).max(Au(0))));
             // A definite max-block-size constrains column filling without
@@ -512,6 +693,7 @@ pub(super) fn layout(
                             mode,
                             part.start == units[i].start,
                             part.end == units[i].end,
+                            units[i].children_for_part(mode, part),
                         );
                         owners[i].borrow().with_base(|base| {
                             if part.start == units[i].start {
@@ -521,6 +703,9 @@ pub(super) fn layout(
                         });
                         out.push(new);
                     } else {
+                        for leaf in &units[i].leaves {
+                            leaf.restore();
+                        }
                         items[i].logical_rect.start_corner += shift;
                         if let Some(out) = split_items.as_mut() {
                             out.push(items[i].clone());

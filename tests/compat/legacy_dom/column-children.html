@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Nested flow boxes retain fragment geometry across reflows</title>
+<style>
+body { margin:0 }
+main { width:200px; height:50px; columns:4; column-gap:0; column-fill:auto }
+section { height:100px; width:50px; background:red }
+div { background:green; height:100px; width:50px }
+</style>
+<main><section><div></div></section></main>
+<script>
+"use strict";
+const rows = [];
+const main = document.querySelector("main");
+const outer = main.firstElementChild;
+const inner = outer.firstElementChild;
+function check(name, ok, detail) {
+    rows.push([name, ok ? 0 : 1, String(detail)]);
+}
+function geometry(name, el, expected) {
+    const parts = Array.from(el.getClientRects(), r => [r.x, r.y, r.width, r.height].join(",")).join(" ");
+    check(name, parts === expected, parts);
+}
+for (const display of ["block", "flow-root", "flex", "grid"]) {
+    outer.style.display = display;
+    geometry(display + " outer", outer, "0,0,50,50 50,0,50,50");
+    geometry(display + " inner", inner, "0,0,50,50 50,0,50,50");
+    check(display + " second hit", document.elementFromPoint(60, 15) === inner);
+    check(display + " no stale hit", document.elementFromPoint(15, 60) !== inner);
+    main.style.height = "110px";
+    geometry(display + " restored child", inner, "0,0,50,100");
+    main.style.height = "50px";
+    geometry(display + " re-fragmented child", inner, "0,0,50,50 50,0,50,50");
+    main.dir = "rtl";
+    geometry(display + " direction", inner, "150,0,50,50 100,0,50,50");
+    main.dir = "ltr";
+    inner.style.height = "85px";
+    geometry(display + " resized", inner, "0,0,50,50 50,0,50,35");
+    inner.style.height = "100px";
+    main.style.columns = "auto";
+    geometry(display + " no columns", inner, "0,0,50,100");
+    main.style.columns = "";
+}
+outer.style.cssText = "width:40px; height:auto; border:3px solid green; padding:2px";
+inner.style.cssText = "width:40px; height:80px";
+for (const display of ["block", "flow-root", "flex", "grid"]) {
+    outer.style.display = display;
+    outer.style.boxDecorationBreak = "clone";
+    geometry(display + " cloned parent", outer, "0,0,50,50 50,0,50,50");
+    geometry(display + " cloned child", inner, "5,5,40,40 55,5,40,40");
+    check(display + " second content hit", document.elementFromPoint(60, 10) === inner);
+    check(display + " second border hit", document.elementFromPoint(60, 1) === outer);
+    outer.style.boxDecorationBreak = "slice";
+    geometry(display + " sliced parent", outer, "0,0,50,50 50,0,50,40");
+    geometry(display + " sliced child", inner, "5,5,40,45 55,0,40,35");
+    main.style.height = "90px";
+    geometry(display + " decorations after grow", inner, "5,5,40,80");
+    main.style.height = "50px";
+}
+inner.style.cssText = "width:25px; height:75px";
+outer.replaceChildren(...Array.from({length:4}, () => inner.cloneNode()));
+const [a,b,c,d] = outer.children;
+for (const display of ["flex", "grid"]) {
+    outer.style.cssText = "width:50px;height:150px;flex-wrap:wrap;grid-template-columns:25px 25px";
+    outer.style.display = display;
+    geometry(display + " two rows", outer, "0,0,50,50 50,0,50,50 100,0,50,50");
+    geometry(display + " top left", a, "0,0,25,50 50,0,25,25");
+    geometry(display + " top right", b, "25,0,25,50 75,0,25,25");
+    geometry(display + " bottom left", c, "50,25,25,25 100,0,25,50");
+    geometry(display + " bottom right", d, "75,25,25,25 125,0,25,50");
+    check(display + " middle column hit", document.elementFromPoint(82, 30) === d);
+    check(display + " last column hit", document.elementFromPoint(118, 3) === c);
+    main.style.height = "150px";
+    geometry(display + " restored left", c, "0,75,25,75");
+    geometry(display + " restored right", d, "25,75,25,75");
+    main.style.height = "50px";
+}
+outer.style.cssText = "width:50px;height:auto";
+b.remove();
+d.remove();
+geometry("stacked siblings", outer, "0,0,50,50 50,0,50,50 100,0,50,50");
+geometry("stacked first", a, "0,0,25,50 50,0,25,25");
+geometry("stacked last", c, "50,25,25,25 100,0,25,50");
+outer.prepend(c);
+geometry("reordered first", c, "0,0,25,50 50,0,25,25");
+geometry("reordered last", a, "50,25,25,25 100,0,25,50");
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>

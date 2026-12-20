@@ -87,6 +87,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `inline-if.html` | CSS `if()`의 조건 결합, 순환 참조, 선택되지 않은 분기, 등록한 사용자 정의 속성, 형제 순서 변경, 속성값에 의한 이미지 선택 차단을 검사합니다. 관련 WPT 파일은 `inline-if-wpt.txt`에 있습니다. |
 | `system-fonts.html` | CSS 시스템 글꼴 키워드 6종을 Canvas와 OffscreenCanvas, FontFaceSet으로 검사합니다. RUB는 플랫폼의 system-ui 글꼴과 설정한 기본 글자 크기를 사용합니다. 기본 크기에 대해 small-caption은 x-small, 그 외 키워드는 small을 적용합니다. OS 테마의 세부 크기와 차이가 날 수 있습니다. |
 | `column-edges.html` | 다단 레이아웃에서 블록, 플렉스, 그리드의 테두리와 안쪽 여백, 쓰기 방향, 분할 회피, 장식 복제에 따른 각 조각의 위치와 크기를 확인합니다. |
+| `column-children.html` | 여러 단에 걸쳐 배치된 자식 블록과 플렉스 및 그리드 항목의 위치와 크기, 클릭 대상, 단 높이와 항목 순서 변경 후의 갱신을 확인합니다. |
 | `font-load.html` | 내장 시험 글꼴과 손상된 데이터로 확인하는 CSS 글꼴의 로드 결과와 이벤트, 삭제와 재삽입 |
 | `font-cycle.html` | 빈 문서의 초기 준비와 글꼴 로딩을 구분하고 CSS와 스크립트가 글꼴을 동시에 요청했을 때 발생하는 이벤트를 확인합니다. |
 | `font-table.xht` | XHTML 표 셀을 배치한 후 외부 스타일시트에서 글꼴을 불러옵니다. 셀의 글자 폭이 갱신되고 스타일시트를 지우면 원래 크기로 돌아오는지 확인합니다. |
@@ -144,7 +145,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `math-fraction-wpt.txt`는 [분수 조판](https://w3c.github.io/mathml-core/#fractions-mfrac)의 글꼴 수치와 분수선 두께, 동적 갱신, 배치를 확인합니다. 오프라인 검사기에 없는 `TestRendered` 이벤트와 `reftest-wait.js`가 필요한 문서는 제외합니다. 텍스트의 실제 획 경계에 따른 간격과 늘어나는 연산자는 별도입니다.
 
-`column-edges-wpt.txt`는 [CSS 조각화](https://drafts.csswg.org/css-break/)의 장식과 단 나눔을 대조 이미지와 비교합니다. `css/reference`의 XHTML 파일이 포함된 WPT 데이터가 필요합니다. 여러 자식 요소, 부동 요소와 줄 상자의 분할 등 아직 구현되지 않은 경우도 포함합니다.
+`column-edges-wpt.txt`는 [CSS 조각화](https://drafts.csswg.org/css-break/)의 장식과 단 나눔을 대조 이미지와 비교합니다. `css/reference`의 XHTML 파일이 포함된 WPT 데이터가 필요합니다. 부동 요소와 줄 상자의 분할 등 아직 구현되지 않은 경우도 포함합니다.
+
+`column-tiles-wpt.txt`는 여러 단에 걸친 플렉스 및 그리드 항목을 대조 이미지와 비교합니다. 일반 흐름에 놓인 빈 자식 상자는 처음 계산한 배치를 이용해 단에 따라 나눕니다. 강제 분할이나 내부 콘텐츠의 재배치가 필요한 사례도 비교 대상으로 포함합니다.
 
 `font-load-wpt.txt`는 [CSS 글꼴 로딩](https://drafts.csswg.org/css-font-loading/)의 완료와 실패 이벤트, 스타일시트 변경을 확인합니다. 오류 처리 검사 두 개가 의도적으로 없는 `/fonts/does-not-exist.ttf`를 요청하므로 실행기는 이를 누락된 파일로 기록합니다.
 
@@ -167,7 +170,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt math-operator-wpt math-dictionary-wpt math-fraction-wpt column-edges-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt math-space-wpt math-display-wpt math-operator-wpt math-dictionary-wpt math-fraction-wpt column-edges-wpt column-tiles-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt svg-paint-wpt svg-units-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"
