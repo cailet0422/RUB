@@ -1,0 +1,160 @@
+{
+  "wpt": "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d",
+  "capture": "marked-pair-80ms-v4",
+  "suiteSha256": "12f012ad36eec1eaf79bd803e4215b69a525fc55c8fda0aadfa9620a2eda00f5",
+  "planned": 76,
+  "runs": [
+    {
+      "label": "RUB107",
+      "binarySha256": "6707ccffd9b327a163d5d0d394870d6098fb058214cdf64694debfbb98bf6000",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB111",
+      "binarySha256": "27c1312a5f1a2f1b475967ab62424746740a995ee276fc67a426feec8bc4bb29",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "Chrome159",
+      "binarySha256": "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    }
+  ],
+  "total": {
+    "shared": {
+      "pages": 76,
+      "references": 76,
+      "pairedReferences": 76
+    },
+    "results": {
+      "RUB107": {
+        "matched": 9,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB111": {
+        "matched": 65,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "matched": 51,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "withoutRequestOrRunErrors": {
+    "shared": {
+      "pages": 76,
+      "references": 76,
+      "pairedReferences": 76
+    },
+    "results": {
+      "RUB107": {
+        "matched": 9,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB111": {
+        "matched": 65,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "matched": 51,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "areas": {
+    "css/css-contain": {
+      "shared": {
+        "pages": 11,
+        "references": 11,
+        "pairedReferences": 11
+      },
+      "results": {
+        "RUB107": {
+          "matched": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB111": {
+          "matched": 11,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "matched": 10,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    },
+    "css/css-counter-styles": {
+      "shared": {
+        "pages": 37,
+        "references": 37,
+        "pairedReferences": 37
+      },
+      "results": {
+        "RUB107": {
+          "matched": 3,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB111": {
+          "matched": 29,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "matched": 37,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    },
+    "css/css-lists": {
+      "shared": {
+        "pages": 28,
+        "references": 28,
+        "pairedReferences": 28
+      },
+      "results": {
+        "RUB107": {
+          "matched": 6,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB111": {
+          "matched": 25,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "matched": 4,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    }
+  },
+  "originalInputs": {
+    "RUB107": {
+      "planned": 525,
+      "suiteSha256": "a5ef915c18d514bc85b85f6d4628d53196e89ee670f06423a4b4c29f12640a17"
+    },
+    "RUB111": {
+      "planned": 76,
+      "suiteSha256": "12f012ad36eec1eaf79bd803e4215b69a525fc55c8fda0aadfa9620a2eda00f5"
+    },
+    "Chrome159": {
+      "planned": 9150,
+      "suiteSha256": "294df26d0c272393d2b86e52f77533ed351cc98c31c92a0800bc2092fd6029f3"
+    }
+  },
+  "subsetFrom": "RUB111"
+}
