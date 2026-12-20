@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+mod axes;
 mod layout;
 pub(crate) mod subgrid;
 mod stylo_taffy;
@@ -231,26 +232,22 @@ impl SpecificTaffyGridInfo {
     ) -> PhysicalRect<Au> {
         // Fragment flags are not used when resolving the grid area, so empty flags are
         // sufficient here.
-        let item_style = TaffyStyloStyle::new(item_style, FragmentFlags::empty());
-
-        // Convert direction to Taffy type
-        let direction = if containing_block_fragment.style().writing_mode.is_bidi_ltr() {
-            taffy::Direction::Ltr
-        } else {
-            taffy::Direction::Rtl
-        };
-
-        // Convert padding box to Taffy type
-        let containing_block_border = containing_block_fragment.border();
-        let border_left = containing_block_border.left.to_f32_px();
-        let border_top = containing_block_border.top.to_f32_px();
-
-        let containing_block_padding_rect = containing_block_fragment.padding_rect();
+        let axes = axes::GridAxes(containing_block_fragment.style().writing_mode);
+        let mut item_style = TaffyStyloStyle::new(item_style, FragmentFlags::empty());
+        item_style.axes = axes;
+        let direction = axes.direction();
+        let border = axes.offsets(containing_block_fragment.border());
+        let padding = axes.offsets(containing_block_fragment.padding());
+        let content = containing_block_fragment.content_rect();
+        let content_size = axes.size(taffy::Size {
+            width: content.width(),
+            height: content.height(),
+        });
         let padding_box = taffy::Rect {
-            left: border_left,
-            right: border_left + containing_block_padding_rect.width().to_f32_px(),
-            top: border_top,
-            bottom: border_top + containing_block_padding_rect.height().to_f32_px(),
+            left: border.left.to_f32_px(),
+            right: (border.left + padding.left + content_size.width + padding.right).to_f32_px(),
+            top: border.top.to_f32_px(),
+            bottom: (border.top + padding.top + content_size.height + padding.bottom).to_f32_px(),
         };
 
         // Call into Taffy to resolve grid area
@@ -262,18 +259,18 @@ impl SpecificTaffyGridInfo {
         );
 
         // Convert grid area into a PhysicalRect, and adjust it to be relative to the content box.
-        let containing_block_padding = containing_block_fragment.padding();
-        PhysicalRect::new(
+        let rect = PhysicalRect::new(
             PhysicalPoint::new(
                 Au::from_f32_px(area.left) -
-                    (containing_block_border.left + containing_block_padding.left),
+                    (border.left + padding.left),
                 Au::from_f32_px(area.top) -
-                    (containing_block_border.top + containing_block_padding.top),
+                    (border.top + padding.top),
             ),
             PhysicalSize::new(
                 Au::from_f32_px(area.right - area.left),
                 Au::from_f32_px(area.bottom - area.top),
             ),
-        )
+        );
+        axes.physical_rect(rect, content_size.height)
     }
 }

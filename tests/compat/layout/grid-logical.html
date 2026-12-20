@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS grid tracks, physical sides and writing modes</title>
+<style>
+#grid {
+  display: grid;
+  position: relative;
+  grid-template-columns: 30px 65px;
+  grid-template-rows: 35px 38px;
+  gap: 7px 5px;
+  inline-size: 100px;
+  block-size: 80px;
+  border: solid;
+  border-width: 2px 3px 5px 7px;
+  padding: 11px 13px 17px 19px;
+}
+#grid > div { min-width: 0; min-height: 0; }
+#sides { grid-area: 1 / 1; margin: 1px 2px 3px 4px; padding: 2px; border: solid 1px; }
+#plain { grid-area: 2 / 2; writing-mode: horizontal-tb; direction: ltr; }
+#abs { grid-area: 2 / 1 / 3 / 2; position: absolute; inset: 0; }
+#aspect { grid-area: 1 / 2; inline-size: 26px; aspect-ratio: 2 / 1; place-self: start; }
+</style>
+<div id="grid"><div id="sides"></div><div id="plain"></div><div id="abs"></div><div id="aspect"></div></div>
+<script>
+"use strict";
+const rows = [];
+const grid = document.getElementById("grid");
+function check(id, expected, actual) {
+  const ok = actual.every((v, i) => Math.abs(v - expected[i]) < 0.02);
+  rows.push([id, ok ? 0 : 1, JSON.stringify({expected, actual})]);
+}
+for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"]) {
+  for (const direction of ["ltr", "rtl"]) {
+    grid.style.writingMode = mode;
+    grid.style.direction = direction;
+    grid.style.blockSize = "80px";
+    const vertical = mode !== "horizontal-tb";
+    const bottomUp = (direction === "rtl") !== (mode === "sideways-lr");
+    const reverse = mode.endsWith("-rl");
+    const id = mode + " " + direction + " ";
+    const origin = grid.getBoundingClientRect();
+    function area(inline, block, size, extent) {
+      const i = bottomUp ? 100 - inline - size : inline;
+      const b = reverse ? 80 - block - extent : block;
+      return vertical ? [26 + b, 13 + i, extent, size] : [26 + i, 13 + b, size, extent];
+    }
+    function child(name, expected) {
+      const r = document.getElementById(name).getBoundingClientRect();
+      check(id + name, expected, [r.left - origin.left, r.top - origin.top, r.width, r.height]);
+    }
+    const outer = vertical ? [122, 135] : [142, 115];
+    check(id + "outer", outer, [origin.width, origin.height]);
+    const [x, y, w, h] = area(0, 0, 30, 35);
+    child("sides", [x + 4, y + 1, w - 6, h - 4]);
+    child("plain", area(35, 42, 65, 38));
+    child("abs", area(0, 42, 30, 38));
+    child("aspect", area(35, 0, 26, vertical ? 52 : 13));
+    grid.style.blockSize = "auto";
+    const auto = grid.getBoundingClientRect();
+    check(id + "auto block extent", outer, [auto.width, auto.height]);
+  }
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

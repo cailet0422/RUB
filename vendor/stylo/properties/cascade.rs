@@ -181,6 +181,18 @@ fn supports_flow_direction_change<E: TElement>(
     {
         return true;
     }
+    // Grid now normalizes its own tracks, physical size, and each item's
+    // sides to the grid's inline and block axes. Do not recascade it in
+    // its parent's writing mode, which would also remap logical dimensions.
+    let is_grid = |values: &ComputedValues| {
+        matches!(*values.get_display(), Display::Grid | Display::InlineGrid)
+    };
+    if element.is_html_element() &&
+        (is_grid(style) ||
+            (is_grid(parent) && matches!(*style.get_display(), Display::Block | Display::FlowRoot)))
+    {
+        return true;
+    }
     let definite = |size: &computed::Size| {
         matches!(size, computed::Size::LengthPercentage(value) if value.0.to_length().is_some())
     };
@@ -192,14 +204,12 @@ fn supports_flow_direction_change<E: TElement>(
         && (matches!(*style.get_display(), Display::Block | Display::FlowRoot | Display::InlineBlock)
             || (fixed && matches!(*style.get_display(), Display::Flex | Display::InlineFlex)))
         // Floats and atomic inlines use the same independent layout path.
-        // A horizontal grid passes its resolved physical area to the item.
         // A positioned child is out of flow and contributes no intrinsic
-        // size to its flex or grid parent. Keep in-flow flex items gated.
+        // size to its flex parent. Keep in-flow flex items gated.
         && (fixed || !style.get_float().is_floating())
         && (!parent.get_display().is_item_container()
             || (fixed && style.get_box().get_position().is_absolutely_positioned())
-            || (fixed && parent.writing_mode.is_horizontal()
-                && matches!(*parent.get_display(), Display::Grid | Display::InlineGrid)))
+            || (fixed && is_grid(parent)))
         && (fixed || supports_orthogonal_auto_size(element, style, parent))
         && (style.get_min_width().is_auto() || definite(style.get_min_width()))
         && (style.get_min_height().is_auto() || definite(style.get_min_height()))

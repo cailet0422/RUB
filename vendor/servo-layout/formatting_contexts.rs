@@ -591,7 +591,7 @@ impl IndependentFormattingContext {
 
     /// Resolve auto dimensions on the child's own axes. For orthogonal
     /// blocks these are the opposite of the containing block's axes.
-    fn auto_size_axes(parent: &ContainingBlock, subject: &ContainingBlock) -> LogicalVec2<bool> {
+    pub(crate) fn auto_size_axes(parent: &ContainingBlock, subject: &ContainingBlock) -> LogicalVec2<bool> {
         use style::values::specified::align::AlignFlags;
         // The subject carries the actual insets and dimensions chosen for
         // this positioning attempt. The CSSOM style can still contain
