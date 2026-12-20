@@ -29,7 +29,7 @@ use crate::dom::comment::Comment;
 use crate::dom::document::Document;
 use crate::dom::element::Element;
 use crate::dom::element::attributes::storage::AttributeStorage;
-use crate::dom::iterators::{PrecedingNodeIterator, ShadowIncluding};
+use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::processinginstruction::ProcessingInstruction;
 use crate::dom::text::Text;
@@ -111,6 +111,18 @@ impl<'cx> xpath::Dom for XPathContext<'cx> {
     type NamespaceResolver = XPathWrapper<'cx, RootedCallback<XPathNSResolver>>;
 }
 
+impl XPathWrapper<'_, DomRoot<Node>> {
+    // DOM has no tree links from Attr to its owner. XPath places attributes
+    // after their element and before the element's children.
+    fn tree_anchor(&self) -> DomRoot<Node> {
+        self.0
+            .downcast::<Attr>()
+            .and_then(|attr| attr.GetOwnerElement())
+            .map(DomRoot::upcast)
+            .unwrap_or_else(|| self.0.clone())
+    }
+}
+
 impl<'cx> xpath::Node for XPathWrapper<'cx, DomRoot<Node>> {
     type Context = XPathContext<'cx>;
     type ProcessingInstruction = XPathWrapper<'cx, DomRoot<ProcessingInstruction>>;
@@ -137,7 +149,7 @@ impl<'cx> xpath::Node for XPathWrapper<'cx, DomRoot<Node>> {
         // XPath uses the nearest xml:lang, including for attribute contexts
         // whose XPath parent is the owner element. HTML lang and a document's
         // Content-Language metadata do not affect this function.
-        std::iter::successors(Some(self.clone()), Self::parent).find_map(|node| {
+        self.inclusive_ancestors().find_map(|node| {
             node.0
                 .downcast::<Element>()?
                 .get_attribute_string_value_with_namespace(&ns!(xml), &local_name!("lang"))
@@ -184,30 +196,35 @@ impl<'cx> xpath::Node for XPathWrapper<'cx, DomRoot<Node>> {
     }
 
     fn inclusive_ancestors(&self) -> impl Iterator<Item = Self> {
-        self.0
-            .inclusive_ancestors(ShadowIncluding::No)
-            .map(XPathWrapper::from)
+        std::iter::successors(Some(self.clone()), Self::parent)
     }
 
     fn preceding_nodes(&self) -> impl Iterator<Item = Self> {
-        PrecedingNodeIteratorWithoutAncestors::new(&self.0).map(XPathWrapper::from)
+        // Walk complete preceding sibling subtrees from the deepest leaf up.
+        // The DOM iterator excludes its starting node, even for leaf subtrees.
+        std::iter::successors(previous_non_ancestor_node(&self.tree_anchor()), |node| {
+            previous_non_ancestor_node(node)
+        })
+        .flat_map(|root| {
+            let last = root.descending_last_children().last().unwrap_or_else(|| root.clone());
+            let rest = last.preceding_nodes(&root);
+            std::iter::once(last).chain(rest)
+        })
+        .map(XPathWrapper::from)
     }
 
     fn following_nodes(&self) -> impl Iterator<Item = Self> {
         let owner_document = self.0.owner_document();
-        let next_non_descendant_node = self
-            .0
-            .following_nodes(owner_document.upcast(), ShadowIncluding::No)
-            .next_skipping_children();
-        let following_nodes = next_non_descendant_node
-            .clone()
-            .map(|node| node.following_nodes(owner_document.upcast(), ShadowIncluding::No))
-            .into_iter()
-            .flatten();
-        next_non_descendant_node
-            .into_iter()
-            .chain(following_nodes)
-            .map(XPathWrapper::from)
+        let mut following = self
+            .tree_anchor()
+            .following_nodes(owner_document.upcast(), ShadowIncluding::No);
+        // Only attributes include children of the owner on their following axis.
+        let first = if self.0.is::<Attr>() {
+            following.next()
+        } else {
+            following.next_skipping_children()
+        };
+        first.into_iter().chain(following).map(XPathWrapper::from)
     }
 
     fn preceding_siblings(&self) -> impl Iterator<Item = Self> {
@@ -248,7 +265,7 @@ impl<'cx> xpath::Node for XPathWrapper<'cx, DomRoot<Node>> {
     }
 
     fn get_root_node(&self) -> Self {
-        XPathWrapper::from(self.0.GetRootNode(&GetRootNodeOptions::empty()))
+        XPathWrapper::from(self.tree_anchor().GetRootNode(&GetRootNodeOptions::empty()))
     }
 }
 
@@ -302,6 +319,8 @@ impl<'cx> xpath::Element for XPathWrapper<'cx, DomRoot<Element>> {
             attributes: self.0.dom_attrs(context.cx),
             position: 0,
         }
+        // XPath namespace declarations are not attribute nodes.
+        .filter(|attr| attr.namespace() != &ns!(xmlns))
         .map(XPathWrapper::from)
     }
 
@@ -392,16 +411,6 @@ pub(crate) fn parse_expression(
     })
 }
 
-enum PrecedingNodeIteratorWithoutAncestors {
-    Done,
-    NotDone {
-        current: DomRoot<Node>,
-        /// When we're currently walking over the subtree of a node in reverse tree order
-        /// then this is the iterator for doing that.
-        subtree_iterator: Option<PrecedingNodeIterator>,
-    },
-}
-
 /// Returns the previous element (in tree order) that is not an ancestor of `node`.
 fn previous_non_ancestor_node(node: &Node) -> Option<DomRoot<Node>> {
     let mut current = DomRoot::from_ref(node);
@@ -411,57 +420,5 @@ fn previous_non_ancestor_node(node: &Node) -> Option<DomRoot<Node>> {
         }
 
         current = current.GetParentNode()?;
-    }
-}
-
-impl PrecedingNodeIteratorWithoutAncestors {
-    fn new(node: &Node) -> Self {
-        let Some(current) = previous_non_ancestor_node(node) else {
-            return Self::Done;
-        };
-
-        Self::NotDone {
-            subtree_iterator: current
-                .descending_last_children()
-                .last()
-                .map(|node| node.preceding_nodes(&current)),
-            current,
-        }
-    }
-}
-
-impl Iterator for PrecedingNodeIteratorWithoutAncestors {
-    type Item = DomRoot<Node>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let Self::NotDone {
-            current,
-            subtree_iterator,
-        } = self
-        else {
-            return None;
-        };
-
-        if let Some(next_node) = subtree_iterator
-            .as_mut()
-            .and_then(|iterator| iterator.next())
-        {
-            return Some(next_node);
-        }
-
-        // Our current subtree is exhausted. Return the root of the subtree and move on to the next one
-        // in inverse tree order.
-        let Some(next_subtree) = previous_non_ancestor_node(current) else {
-            *self = Self::Done;
-            return None;
-        };
-
-        *current = next_subtree;
-        *subtree_iterator = current
-            .descending_last_children()
-            .last()
-            .map(|node| node.preceding_nodes(current));
-
-        self.next()
     }
 }

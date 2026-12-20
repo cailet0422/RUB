@@ -8947,8 +8947,6 @@ dependencies = [
 [[package]]
 name = "servo-xpath"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78fbf1e1e1ef5229f421d07ed2b33eb4a4aa9ae384f26f7c5f510f666fb2dc41"
 dependencies = [
  "log",
  "malloc_size_of_derive",

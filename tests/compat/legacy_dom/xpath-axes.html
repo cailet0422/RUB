@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>XPath node tests, axes and attribute contexts</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+const xml = new DOMParser().parseFromString(
+  '<catalog xmlns:d="urn:rub:item"><before><leaf/></before>' +
+  '<d:item id="entry" d:key="ok"><inner/></d:item><after><tail/></after></catalog>',
+  "application/xml"
+);
+const root = xml.documentElement;
+const [before, item, after] = root.children;
+const leaf = before.firstElementChild;
+const tail = after.firstElementChild;
+const inner = item.firstElementChild;
+const id = item.getAttributeNode("id");
+const key = item.getAttributeNodeNS("urn:rub:item", "key");
+const orphan = xml.createAttribute("id");
+function check(context, expr, expected, label = context.nodeName) {
+  const title = label + " " + expr;
+  try {
+    const result = context.ownerDocument.evaluate(
+      expr, context, p => p === "d" ? "urn:rub:item" : null,
+      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null
+    );
+    if (result.snapshotLength !== expected.length) {
+      throw new Error("expected " + expected.length + " nodes, got " + result.snapshotLength);
+    }
+    expected.forEach((node, index) => {
+      if (result.snapshotItem(index) !== node) {
+        throw new Error("expected " + node.nodeName + " at index " + index);
+      }
+    });
+    rows.push([title, 0, ""]);
+  } catch (error) {
+    rows.push([title, 1, String(error)]);
+  }
+}
+check(orphan, "self::*", [], "orphan");
+check(orphan, "ancestor-or-self::*", [], "orphan");
+check(orphan, "self::node()", [orphan], "orphan");
+check(id, "self::id", []);
+check(key, "self::d:key", []);
+check(id, "descendant-or-self::*", []);
+check(id, "parent::*", [item]);
+check(id, "ancestor::*", [root, item]);
+check(id, "ancestor::*[1]", [item]);
+check(id, "ancestor-or-self::node()", [xml, root, item, id]);
+check(id, "/catalog/d:item", [item]);
+check(item, "attribute::id", [id]);
+check(item, "@d:key", [key]);
+check(item, "@*", [id, key]);
+check(root, "@*", []);
+check(item, "following::*", [after, tail]);
+check(item, "following::*[1]", [after]);
+check(item, "preceding::*", [before, leaf]);
+check(item, "preceding::*[1]", [leaf]);
+check(id, "following::*", [inner, after, tail]);
+check(id, "preceding::*", [before, leaf]);
+check(id, "following-sibling::*", []);
+check(id, "preceding-sibling::*", []);
+const group = document.createElement("section");
+group.innerHTML = '<b></b><span title="item"></span><i></i>';
+const [b, span, i] = group.children;
+check(span, "following::*[1]", [i]);
+check(span, "preceding::*[1]", [b]);
+check(span.getAttributeNode("title"), "ancestor::span", [span]);
+const declaration = xml.createElement("declaration");
+declaration.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:f", "urn:fixture");
+declaration.setAttribute("label", "x");
+check(declaration, "@*", [declaration.getAttributeNode("label")]);
+check(after, "preceding::*[1]", [inner]);
+check(after, "preceding::*[3]", [leaf]);
+check(tail, "preceding::node()", [before, leaf, item, inner]);
+check(leaf, "following::node()", [item, inner, after, tail]);
+check(key, "following::node()[1]", [inner]);
+check(key, "preceding::node()[1]", [leaf]);
+check(id, "ancestor-or-self::d:item", [item]);
+check(item, "@d:*", [key]);
+parent.postMessage({rubWpt: {type:"script", status:0, rows}}, location.origin);
+</script>

@@ -98,6 +98,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `xpath-sorting.html` | 순서가 바뀐 형제 노드와 아이디 목록의 XPath 정렬, 네임스페이스 접두사, 문서에서 분리한 목록 |
 | `font-registry.html` | 자바스크립트에서 불러온 글꼴의 삭제와 재등록, 로드 중 삭제, 같은 글꼴을 가리키는 여러 규칙과 프레임별 등록 상태 |
 | `svg-units.html` | SVG 마스크, 클리핑 경로, 필터의 단위와 영역, 필터 기본 요소의 열거형과 키워드 반영 |
+| `xpath-axes.html` | XPath 축마다 달라지는 이름 검사 대상, 속성 소유자, 이웃 노드와 XML 네임스페이스 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 

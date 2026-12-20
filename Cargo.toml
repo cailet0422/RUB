@@ -112,6 +112,7 @@ servo-layout-api = { path = "vendor/servo-layout-api" }
 servo-layout = { path = "vendor/servo-layout" }
 servo-pixels = { path = "vendor/servo-pixels" }
 servo-script = { path = "vendor/servo-script" }
+servo-xpath = { path = "vendor/servo-xpath" }
 servo-script-bindings = { path = "vendor/servo-script-bindings" }
 servo-media-webrtc = { path = "vendor/servo-media-webrtc" }
 servo-media-player = { path = "vendor/servo-media-player" }
