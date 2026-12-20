@@ -1,0 +1,156 @@
+{
+  "wpt": "985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d",
+  "capture": "marked-pair-80ms-v4",
+  "suiteSha256": "9a20104925cae6134ccdc5d2cf12fe82ce52bc11f0dfef390d11745d7af4b0fd",
+  "planned": 5,
+  "runs": [
+    {
+      "label": "RUB114",
+      "binarySha256": "be766e21ecaedb20eb44cb73818323b0739e526b45e59e5b64092f141e23aaca",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB116",
+      "binarySha256": "777a8b9f3c28b469ef907ac79f6357fdff33a23400bdb49b2dbd711d334814cc",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "RUB118",
+      "binarySha256": "d5bcba01ef67c47ed41f8351e1f446528fc2fe20d290d213767b066b4bcbbcd6",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Servo/0.9.0 Firefox/153.0"
+    },
+    {
+      "label": "Chrome159",
+      "binarySha256": "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    }
+  ],
+  "total": {
+    "shared": {
+      "pages": 5,
+      "scripts": 5,
+      "pairedAssertions": 38,
+      "unpairedAssertions": 0
+    },
+    "results": {
+      "RUB114": {
+        "allPassedPages": 2,
+        "passed": 13,
+        "reported": 38,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB116": {
+        "allPassedPages": 5,
+        "passed": 38,
+        "reported": 38,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB118": {
+        "allPassedPages": 5,
+        "passed": 38,
+        "reported": 38,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "allPassedPages": 5,
+        "passed": 38,
+        "reported": 38,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "withoutRequestOrRunErrors": {
+    "shared": {
+      "pages": 5,
+      "scripts": 5,
+      "pairedAssertions": 38,
+      "unpairedAssertions": 0
+    },
+    "results": {
+      "RUB114": {
+        "allPassedPages": 2,
+        "passed": 13,
+        "reported": 38,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB116": {
+        "allPassedPages": 5,
+        "passed": 38,
+        "reported": 38,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "RUB118": {
+        "allPassedPages": 5,
+        "passed": 38,
+        "reported": 38,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      },
+      "Chrome159": {
+        "allPassedPages": 5,
+        "passed": 38,
+        "reported": 38,
+        "missingAssertions": 0,
+        "withMissingRequests": 0,
+        "withRunErrors": 0
+      }
+    }
+  },
+  "areas": {
+    "html/semantics/grouping-content": {
+      "shared": {
+        "pages": 5,
+        "scripts": 5,
+        "pairedAssertions": 38,
+        "unpairedAssertions": 0
+      },
+      "results": {
+        "RUB114": {
+          "allPassedPages": 2,
+          "passed": 13,
+          "reported": 38,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB116": {
+          "allPassedPages": 5,
+          "passed": 38,
+          "reported": 38,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "RUB118": {
+          "allPassedPages": 5,
+          "passed": 38,
+          "reported": 38,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        },
+        "Chrome159": {
+          "allPassedPages": 5,
+          "passed": 38,
+          "reported": 38,
+          "missingAssertions": 0,
+          "withMissingRequests": 0,
+          "withRunErrors": 0
+        }
+      }
+    }
+  }
+}
