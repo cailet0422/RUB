@@ -4,7 +4,7 @@
 
 This experimental build uses the same Rust webview on Windows and Linux. RUB manages tabs, the address bar, and popups. [Servo 0.9](https://servo.org/) renders pages. Executables from this branch use neither WebView2 nor WebKitGTK. RUB customizes Servo’s rendering, networking, media, and DOM code and uses native libraries including SpiderMonkey for JavaScript and GStreamer for media.
 
-[Download Stable](https://github.com/cailet0422/RUB/releases/latest) · [Download v0.5.0-beta.1 when available](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.1) · [Standards comparisons](docs/benchmarks/standards/README.md) · [Memory measurements](docs/memory.md) · [Rendering compatibility](docs/compatibility.md) · [Codec tests](docs/media.md) · [Page tools](docs/engine-tools.md) · [Extension compatibility](docs/extensions.md)
+[Download Stable](https://github.com/cailet0422/RUB/releases/latest) · [Download v0.5.0-beta.1](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.1) · [Release notes](docs/release-0.5.0-beta.1.md) · [Standards comparisons](docs/benchmarks/standards/README.md) · [Memory measurements](docs/memory.md) · [Rendering compatibility](docs/compatibility.md) · [Codec tests](docs/media.md) · [Page tools](docs/engine-tools.md) · [Extension compatibility](docs/extensions.md)
 
 ## Switch from Stable to Beta
 
@@ -26,7 +26,7 @@ On [GitHub Releases](https://github.com/cailet0422/RUB/releases), choose a versi
 | Linux x64 | `rub_…-beta.N_amd64.deb` | `RUB-v…-portable-linux-x64.tar.gz` | `rub-beta-linux-x64` |
 
 - **Windows 10 and 11 x64.** The single executable includes the engine, ANGLE, and GStreamer. Allow extra disk space for the verified runtime that RUB extracts to `%LOCALAPPDATA%\RUB-runtime` on first launch. See [Windows packaging and caching](packaging/windows/launcher/README.md).
-- **Linux.** We test beta builds on Debian 13 x64. From your downloads folder, run `sudo apt install ./rub_…_amd64.deb` using the actual filename. The portable and standalone builds also require the [runtime dependencies](packaging/linux/control). Install libdav1d7 for AV1. H.266 requires GStreamer 1.26 or later and the libav plugin with a VVC decoder.
+- **Linux.** We test beta builds on Debian 13 x64. From your downloads folder, run `sudo apt install ./rub_…_amd64.deb` using the actual filename. The portable and standalone builds also require the [runtime dependencies](packaging/linux/control). Install libdav1d7 for AV1. For H.266, install GStreamer 1.26 or later with `qtdemux` and `h266parse`. The release includes VVdeC and can also use libav builds with VVC support.
 - **Portable mode.** Extract the archive and run `RUB\rub.exe` on Windows or `RUB/rub` on Linux. When `RUB-portable.txt` sits next to the executable, RUB stores your profile in the adjacent `Data` folder. Standard installations use `%LOCALAPPDATA%\RUB` on Windows and `~/.local/share/RUB` on Linux.
 - **Updates.** RUB checks the release tag, channel, platform filename, file size, and SHA-256 hash, then verifies the new program launches with the expected version. For read-only installations, use the release page. Update `.deb` installations through the package manager. Review its version change prompts when downgrading.
 
@@ -57,6 +57,8 @@ In `rub://about`, choose **Test compute** to request an adapter and read back a 
 - Windows uses the configured system proxy or PAC address. Linux reads system proxy settings from environment variables. Both support direct connections and manual HTTP, HTTPS, and SOCKS settings. Restart after changes. An invalid manual configuration blocks connections. Check external tools’ network settings in each program.
 
 ## Build from source
+
+See [Publishing RUB](https://github.com/cailet0422/RUB/blob/main/RELEASING.md) for documentation and release conventions.
 
 Use [main](https://github.com/cailet0422/RUB/tree/main) for Stable and [rust-webview](https://github.com/cailet0422/RUB/tree/rust-webview) for this version. Install the latest stable Rust toolchain. To include the same H.266 decoder as the release packages, follow the [VVdeC build instructions](docs/media.md#h266-software-decoder) and enable `fast-vvc`. Release builds require substantial disk space on both Linux and Windows.
 

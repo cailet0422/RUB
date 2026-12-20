@@ -2,6 +2,23 @@
 
 HTML `<video>` and `<audio>` use Servo’s media backend and GStreamer. Windows Beta bundles the GStreamer runtime. Linux uses the system runtime. Rust code connects playback requests, codec checks, buffer settings, and rendering. Decoding requires native plugins and device drivers.
 
+## Playback in v0.5.0-beta.1
+
+The [Windows](https://github.com/cailet0422/RUB/actions/runs/50584661528) and Linux release binaries passed HTML playback and WebCodecs automatic and software decoding for all five small samples. They covered AV1 and HEVC at 8 and 10 bits, plus VVC at 10 bits. Neither virtual machine offered a matching hardware decoder. WebGL 2 pixel readback passed. The WebGPU shader returned `7, 14, 21, 28` on the Microsoft Basic Render Driver and on llvmpipe. Both are software adapters.
+
+Both platforms played all six 10-bit clips to the end in three runs. Each clip lasts two seconds. The table shows the medians of reported dropped and total frames. A separate pass sampled the player’s pixels. Distinct hashes confirm that the image changed. They cannot establish color accuracy or the number of frames that reached a monitor. See the [trial data and SHA-256 digests](benchmarks/media-0.5.0-beta.1.json).
+
+| Resolution | Codec | Windows dropped / total | Windows distinct hashes | Linux dropped / total | Linux distinct hashes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | AV1 | 0 / 60 | 14 | 1 / 60 | 12 |
+| 1920×1080 | H.265 | 0 / 60 | 14 | 0 / 60 | 14 |
+| 1920×1080 | H.266 | 0 / 60 | 14 | 0 / 60 | 13 |
+| 3840×2160 | AV1 | 0 / 48 | 13 | 13 / 48 | 11 |
+| 3840×2160 | H.265 | 0 / 48 | 13 | 0 / 48 | 11 |
+| 3840×2160 | H.266 | 0 / 48 | 11 | 16 / 48 | 6 |
+
+A separate [six-run comparison per decoder](benchmarks/vvc-0.5.0-beta.1-linux.json) alternated the decoder order on Linux with four virtual CPUs and an 896 × 504 player. At 4K, VVdeC handled a median of 28.5 of 48 frames without a reported drop, compared with 6 for libav’s `avdec_h266`. At 1080p these figures were 58 and 54 of 60. Both decoders lost frames under load. Long videos and physical GPUs need separate testing.
+
 ## Check this computer
 
 Play a video in a regular window, then expand **Installed decoders** at `rub://about`. The latest video output shows the last decoder to produce a first frame, its GStreamer hardware classification, and pixel format. Reopen the list to refresh it. This covers HTML video and MSE in the same process. It excludes incognito windows, separate processes, and WebCodecs. It cannot indicate GPU utilization or current playback in a particular tab.

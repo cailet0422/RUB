@@ -15,7 +15,7 @@ The same Rust code handles navigation history, find in page, saving, screenshots
 | F12 | Open a read-only inspector to search and refresh elements, dimensions, positions, attributes, and computed styles in the original document. |
 | Shift+Esc | View tab status and memory and CPU use by RUB processes. |
 
-Find skips editable regions, hidden elements, and inaccessible cross-origin frames. It counts every match and displays up to 1,000 around the current result. Servo 0.9 reports the whole text node’s bounds even for partial selections. RUB temporarily wraps matches in `mark` elements and restores the original nodes when you close Find, preserving intervening page edits.
+Find skips editable regions, hidden elements, and inaccessible cross-origin frames. It counts every match and displays up to 1,000 around the current result. RUB temporarily wraps matches in `mark` elements and restores the original nodes when you close Find, preserving intervening page edits.
 
 On Linux, HTML and PDF save dialogs use the XDG desktop portal or Zenity. If you omit the extension, RUB appends the default and stops if the resulting file already exists. Include the extension explicitly to overwrite a file.
 

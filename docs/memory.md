@@ -2,9 +2,44 @@
 
 Measurements include every process the browser starts. An empty window, one tab, several tabs, and a window after closing tabs use different amounts of memory. The tables report measurements after pages loaded.
 
-## Windows x64
+## Release comparison · v0.4.7 and v0.5.0-beta.1
 
-The [Windows comparison tool](../tests/tools/windows_memory.py) runs the official v0.4.6 executable and the single-file beta on the same system. Separate Windows Job Objects capture WebView2 child processes and the engine started by the launcher. The tool reports private committed memory separately from the summed working sets. Private commit measures virtual memory charged to a process. Some of it may be outside physical RAM. Avoid direct comparisons with Linux PSS.
+We compared the published [stable binaries](https://github.com/cailet0422/RUB/releases/tag/v0.4.7) against the [beta binaries](https://github.com/cailet0422/RUB/releases/tag/v0.5.0-beta.1) built from [5e5f663](https://github.com/cailet0422/RUB/tree/5e5f663ae34659f1eadfbf244556e0825a8493b5). Each run used a new profile and separate URLs for the same local page with 100 articles. The harness confirmed page loads, then took the median of five readings per phase. Rows with three runs show the median across runs. Changes use the unrounded stable value as the baseline.
+
+### Windows x64 · private commit
+
+The [Windows Server 2022 runner](https://github.com/cailet0422/RUB/actions/runs/50580597501) used WebView2 131.0.2903.86. The [Windows measurements](benchmarks/release-0.5.0-beta.1-windows.json) include private commit, working sets, process counts and binary hashes. Private commit measures memory charged to the browser and its children. It can include pages outside physical RAM.
+
+| Phase | Runs | Stable WebView2 (MiB) | Beta Servo (MiB) | Change | Processes (Stable → Beta) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 tab | 3 | 153.7 | 121.6 | -20.9% | 9 → 1 |
+| 5 tabs | 3 | 275.9 | 172.7 | -37.4% | 13 → 1 |
+| 20 tabs | 3 | 712.9 | 349.2 | -51.0% | 28 → 1 |
+| After sleep timer | 1 | 702.7 | 360.0 | -48.8% | 28 → 1 |
+| After discard timer | 1 | 205.5 | 200.6 | -2.4% | 9 → 1 |
+| Restored session | 3 | 158.9 | 136.3 | -14.2% | 9 → 1 |
+
+### Linux x64 · proportional set size (PSS)
+
+The [Linux measurements](benchmarks/release-0.5.0-beta.1-linux.json) include PSS, RSS, process counts and binary hashes. PSS divides shared resident pages among the processes using them. The beta used less memory with 20 tabs open. It retained more memory just after closing 19 tabs and after the discard timer in the single timed trial.
+
+| Phase | Runs | Stable WebKitGTK (MiB) | Beta Servo (MiB) | Change | Processes (Stable → Beta) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 tab | 3 | 244.5 | 232.4 | -4.9% | 5 → 1 |
+| 5 tabs | 3 | 356.8 | 261.5 | -26.7% | 9 → 1 |
+| 20 tabs | 3 | 744.2 | 373.5 | -49.8% | 24 → 1 |
+| After closing 19 tabs | 3 | 252.6 | 268.4 | +6.3% | 5 → 1 |
+| Back to 20 tabs | 3 | 742.7 | 393.1 | -47.1% | 24 → 1 |
+| Restored session | 3 | 242.3 | 225.0 | -7.1% | 5 → 1 |
+| After sleep timer | 1 | 735.8 | 403.0 | -45.2% | 24 → 1 |
+| After discard timer | 1 | 252.8 | 291.7 | +15.4% | 5 → 1 |
+| Reactivate first tab | 1 | 284.6 | 287.3 | +0.9% | 6 → 1 |
+
+Both tests used a one-minute sleep timer and a two-minute discard timer, then allowed an extra policy polling interval. Elapsed time alone cannot confirm each tab’s sleep state. Sharing a process reduces isolation between pages. The two systems use different metrics. Results depend on the site, hardware, runtime and extensions.
+
+## Earlier measurements · Windows x64
+
+The [Windows comparison tool](../tests/tools/windows_memory.py) runs the stable executable and the single-file beta on the same system. Separate Windows Job Objects capture WebView2 child processes and the engine started by the launcher. The tool reports private committed memory separately from the summed working sets. Private commit measures virtual memory charged to a process. Some of it may be outside physical RAM. Avoid direct comparisons with Linux PSS.
 
 We compared official v0.4.6 with a [development beta](https://github.com/cailet0422/RUB/tree/ceae9b968f216691d297be5c901fc9b55a0e8afa) on the [same Windows Server 2022 x64 runner](https://github.com/cailet0422/RUB/actions/runs/50498058379) using WebView2 131.0.2903.86. Both opened the same local article list in fresh profiles. Each value is the median private commit from five samples 250 ms apart after a four-second wait per stage. The [raw JSON](benchmarks/windows-x64.json) includes binary SHA-256 hashes, samples, process lists, and working sets.
 
@@ -25,7 +60,7 @@ To reproduce locally, keep the filenames `rub.exe` and `rub-beta.exe` and instal
 python -B tests/tools/windows_memory.py baseline/rub.exe beta/rub-beta.exe
 ```
 
-## Linux x64
+## Earlier measurements · Linux x64
 
 We compared locally built 0.4.6 and an optimized development build of 0.5.0-beta.1. Different URLs served the same list of 100 article paragraphs. At each stage, we waited three seconds and took the median of five PSS measurements across the entire process tree. The table shows medians across three runs per build with fresh profiles. The [raw JSON](benchmarks/linux-x64.json) includes executable SHA-256 hashes, profile settings, PSS, RSS, and process counts by stage.
 

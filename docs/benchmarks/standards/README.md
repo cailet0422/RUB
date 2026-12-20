@@ -8,6 +8,7 @@ These runs use identical inputs and methods. We selected cases to measure the im
 
 | Area | Common sample | RUB | Chrome 159 | Results |
 |---|---|---:|---:|---|
+| CSS Typed OM and related tests · Linux | 12,370 assertions | 11,468 (92.71%) | 11,742 (94.92%) | [C20](trend-release-typed.json) |
 | Font matching | 9 image pairs | 8 (88.89%) | 7 (77.78%) | [131](trend-html-font-matching-R131.json) |
 | Font matching | 122 assertions | 115 (94.26%) | 113 (92.62%) | [131](trend-html-font-matching-R131.json) |
 | CSS custom functions | 461 assertions | 461 (100%) | 443 (96.10%) | [131](trend-func-R131.json) |
@@ -653,7 +654,7 @@ We reran 152 pairs in batches of 128. The same 40 pairs differed in both browser
 
 ### CSS conditionals · 122
 
-The three runs passed 29, 268 and 282 of the 306 checks across 11 documents, respectively. The remaining 24 failures involve local substitution inside CSS custom functions.
+Of 306 checks across 11 documents, RUB build 119 passed 29, build 121 passed 268 and build 122 passed 282. Chrome 159 passed 297. The 24 failures in build 122 involved local substitution inside CSS custom functions.
 
 [Paired results](trend-ifcss-R122.json)
 
@@ -920,3 +921,19 @@ We reran the same sample after changing CSS function declaration precedence and 
 RUB now respects the declared width and weight ranges for variable fonts and compares slant more precisely. Font matching improved from 5 to 8 matching image pairs. Differences remain in one image pair and 7 script assertions.
 
 [Paired results](trend-html-font-matching-R131.json)
+
+### Font matching · Repeated runs of a local optimized build
+
+We built release candidate `5e5f663` with optimizations on Linux and ran the same executable three times, each time with a fresh profile. Out of 122 script assertions, RUB passed 114, 115 and 116 in successive runs. Chrome 159 passed 113 in a single run. Two font slant selection results varied between RUB runs.
+
+RUB matched 8/9 image pairs in every run. Chrome matched 7/9. RUB’s mismatch involved font coverage for a nonbreaking space. No files were missing and the test runner reported no errors.
+
+[Paired results](trend-font-matching-release-local.json)
+
+### v0.5.0-beta.1 release · CSS Typed OM and related tests
+
+We tested the Linux x64 release binary (C20) and Chrome 159 on 355 pages. Of 12,370 script assertions paired by name and occurrence, RUB passed 11,468 (92.71%) and Chrome passed 11,742 (94.92%). Only RUB passed 207 assertions, and only Chrome passed 481. We found large differences in style maps for `marker`, `font-synthesis` and grid properties.
+
+The sample included 12,344 CSS Typed OM assertions, 24 container query assertions and 2 anchor positioning assertions. Excluding pages with missing files or test runner errors left 346 pages. RUB passed 11,394/12,295 (92.67%) and Chrome passed 11,673/12,295 (94.94%).
+
+[Paired results](trend-release-typed.json)

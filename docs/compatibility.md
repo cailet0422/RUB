@@ -2,6 +2,14 @@
 
 Beta uses customized versions of Servo, Stylo, Taffy, and WebRender on Windows and Linux. Tests open real pages and check the DOM, styles, input, click targets, and rendered output. The table describes test coverage. Complex sites may look or behave differently across browsers.
 
+## v0.5.0-beta.1 release binaries
+
+The [Windows](https://github.com/cailet0422/RUB/actions/runs/50580597501) and [Linux](https://github.com/cailet0422/RUB/actions/runs/50580597485) binaries each passed 2,441 checks in 14 RUB regression suites. A separate Linux run reproduced every count. The [results](benchmarks/rendering-0.5.0-beta.1.json) list the SHA-256 digests and individual suites. See the [WPT comparisons](https://github.com/cailet0422/RUB/blob/rust-webview/docs/benchmarks/standards/README.md) for a broader sample and known failures.
+
+In a fresh Linux profile we also inspected the first screen of the Rust homepage, the Korean Wikipedia article on HTML, MDN’s Korean CSS Grid guide, W3C’s CSS 2.1 specification, NAVER, GitHub Releases and example.com. All displayed content. NAVER showed a browser update prompt over part of the page. Sign-in, checkout and other interactions were outside this check.
+
+## Coverage by area
+
 | Area | What we tested | Known limitations |
 | --- | --- | --- |
 | [Responsive layout](../tests/compat/render/README.md) | Nested containers and size units, scroll states, anchors and position fallbacks, multicolumn layout, automatic direction detection, and offscreen content | Recalculation is bounded when size and position depend on each other. Nested column breaks, complex anchor dependencies, and interactions between selection and layout can differ. |
