@@ -728,81 +728,35 @@ impl ShapedTextSlice {
         Arc::new(result)
     }
 
-    fn split_off_count(&mut self, trimmed_glyph_count: usize) -> Arc<Self> {
-        let glyph_range = if self.shaped_text.is_rtl {
-            self.glyph_range.start + trimmed_glyph_count..self.glyph_range.end
-        } else {
-            self.glyph_range.start..self.glyph_range.end - trimmed_glyph_count
-        };
-
-        let split_glyph_range = if self.shaped_text.is_rtl {
-            self.glyph_range.start..glyph_range.start
-        } else {
-            glyph_range.end..self.glyph_range.end
-        };
-
-        let mut trimmed_characters = Utf32CodeUnits(0);
-        let mut trimmed_word_separators = 0;
-        let mut trimmed_advance = Au::zero();
-        let iterator = self.shaped_text.glyph_slice(split_glyph_range.clone());
-        for glyph in iterator {
-            trimmed_characters += glyph.character_count();
-            trimmed_advance += glyph.advance();
-            if glyph.char_is_word_separator() {
-                trimmed_word_separators += 1;
-            }
+    /// Trim the removable glyphs from the logical end of the slice. A line
+    /// commonly ends with a word with no trailing spaces. Reuse that slice,
+    /// and never allocate another slice for the discarded glyphs.
+    pub fn trim_removable_white_space(self: &mut Arc<Self>) {
+        let count = self.trailing_white_space.removable.count;
+        if count == 0 && self.hangable_advance() >= Au::zero() {
+            return;
         }
 
-        self.glyph_range = glyph_range;
-        self.character_count -= trimmed_characters;
-        self.total_word_separators -= trimmed_word_separators;
-        self.total_advance -= trimmed_advance;
+        // The shaped run can also back other lines or a future reflow.
+        let slice = Arc::make_mut(self);
+        let removed = if slice.is_rtl() {
+            let start = slice.glyph_range.start;
+            slice.glyph_range.start += count;
+            start..slice.glyph_range.start
+        } else {
+            let end = slice.glyph_range.end;
+            slice.glyph_range.end -= count;
+            slice.glyph_range.end..end
+        };
 
-        let GlyphCountAndAdvance {
-            count: removable_glyphs,
-            advance: removable_advance,
-        } = self.trailing_white_space.removable;
-
-        let removable_glyphs_to_trim = trimmed_glyph_count.min(removable_glyphs);
-        let removable_advance_to_trim = trimmed_advance.min(removable_advance);
-        let hangable_glyphs_to_trim = trimmed_glyph_count - removable_glyphs_to_trim;
-        let hangable_advance_to_trim =
-            (trimmed_advance - removable_advance_to_trim).min(self.hangable_advance());
-
-        self.trailing_white_space.removable.count -= removable_glyphs_to_trim;
-        self.trailing_white_space.removable.advance -= removable_advance_to_trim;
-        self.trailing_white_space.hangable.count -= hangable_glyphs_to_trim;
-        self.trailing_white_space.hangable.advance -= hangable_advance_to_trim;
-
-        Arc::new(Self {
-            shaped_text: self.shaped_text.clone(),
-            glyph_range: split_glyph_range,
-            total_advance: trimmed_advance,
-            character_count: trimmed_characters,
-            total_word_separators: trimmed_word_separators,
-            trailing_white_space: TrailingWhiteSpace {
-                hangable: GlyphCountAndAdvance::new(
-                    hangable_glyphs_to_trim,
-                    hangable_advance_to_trim,
-                ),
-                removable: GlyphCountAndAdvance::new(
-                    removable_glyphs_to_trim,
-                    removable_advance_to_trim,
-                ),
-            },
-            // TODO: This is only correct because this function only splits off removable
-            // white space. Once that changes this should be calculated based on what is
-            // split off.
-            all_white_space: true,
-        })
-    }
-
-    /// Produce a new [`ShapedTextSlice`] that includes all of the glyphs that `self`
-    /// does except for the removable portion of the slice.
-    pub fn without_removable_white_space(&self) -> Arc<Self> {
-        let mut new = self.clone();
-        new.split_off_count(self.trailing_white_space.removable.count);
-        Arc::new(new)
+        for glyph in slice.shaped_text.glyph_slice(removed) {
+            slice.character_count -= glyph.character_count();
+            slice.total_word_separators -= usize::from(glyph.char_is_word_separator());
+        }
+        slice.total_advance -= slice.trailing_white_space.removable.advance;
+        slice.trailing_white_space.removable = GlyphCountAndAdvance::new(0, Au::zero());
+        // Negative letter spacing must not turn hanging into an added advance.
+        slice.trailing_white_space.hangable.advance = slice.hangable_advance().max(Au::zero());
     }
 }
 
@@ -928,5 +882,72 @@ impl ShapedTextSlicer {
             },
             all_white_space,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(rtl: bool, removable: bool, space_width: i32) -> Arc<ShapedTextSlice> {
+        let mut text = ShapedText::new(4, rtl);
+        let content = [('x', 15), (' ', 12), ('\u{2003}', 18), (' ', space_width)];
+        for i in 0..content.len() {
+            let pos = if rtl { content.len() - 1 - i } else { i };
+            let (character, width) = content[pos];
+            text.add_glyph(
+                character,
+                &ShapedGlyph {
+                    glyph_id: pos as u32,
+                    string_byte_offset: pos,
+                    advance: Au(width),
+                    offset: None,
+                },
+            );
+        }
+        ShapedTextSlicer::new(Arc::new(text))
+            .slice_until_character_offset(
+                Utf32CodeUnits(4),
+                TrailingWhiteSpace {
+                    hangable: Utf32CodeUnits(if removable { 1 } else { 2 }),
+                    removable: Utf32CodeUnits(if removable { 1 } else { 0 }),
+                },
+                false,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn trailing_space_preserves_shared_slices_and_hanging_glyphs() {
+        for rtl in [false, true] {
+            for width in [-5, 0, 10] {
+                let retained = sample(rtl, true, width);
+                let mut line = retained.clone();
+                line.trim_removable_white_space();
+                assert_eq!(line.character_count(), Utf32CodeUnits(3));
+                assert_eq!(line.total_advance(), Au(45));
+                assert_eq!(line.total_word_separators(), 1);
+                assert_eq!(line.removable_advance(), Au(0));
+                assert_eq!(line.hangable_advance(), Au(18));
+                assert!(line.glyphs().all(|glyph| glyph.id() != 3));
+                assert_eq!(retained.glyph_count(), 4);
+                assert_eq!(retained.total_advance(), Au(45 + width));
+                assert_eq!(retained.total_word_separators(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn reuse_unchanged_and_uniquely_owned_slices() {
+        let original = sample(false, false, 6);
+        let mut shared = original.clone();
+        shared.trim_removable_white_space();
+        assert!(Arc::ptr_eq(&shared, &original));
+
+        let mut line = sample(true, true, 6);
+        let ptr = Arc::as_ptr(&line);
+        line.trim_removable_white_space();
+        assert_eq!(Arc::as_ptr(&line), ptr);
+        assert_eq!(line.glyph_count(), 3);
     }
 }

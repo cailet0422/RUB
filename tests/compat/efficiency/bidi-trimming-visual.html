@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Removing trailing spaces at soft and hard breaks in both directions</title>
+<style>
+div { font:20px/25px monospace; text-align:center; width:12ch }
+</style>
+<div>first   <br>ABC DEF GHI   <br><span>پایان </span> </div>
+<div dir="rtl">אבג דה  <br>سطر عربي  <br>01  <br><span>ABC </span> </div>
+<div style="white-space:pre-line">ABC DEF GHI JKL&#32;
+abc&#32;&#32;&#32;
+אב
+xyz </div>

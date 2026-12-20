@@ -851,7 +851,7 @@ impl TextRunLineItem {
                 self.text.pop();
                 continue;
             }
-            *last = last.without_removable_white_space();
+            last.trim_removable_white_space();
             break;
         }
     }

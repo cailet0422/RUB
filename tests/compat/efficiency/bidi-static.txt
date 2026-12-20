@@ -4,3 +4,5 @@ bidi-static-visual.html bidi-static-visual-ref.html
 bidi-runs.html
 bidi-plaintext.html
 bidi-plaintext-visual.html bidi-plaintext-visual-ref.html
+bidi-trimming.html
+bidi-trimming-visual.html bidi-trimming-visual-ref.html

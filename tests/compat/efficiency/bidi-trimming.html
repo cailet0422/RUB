@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preserving a shaped text run across changes to line width</title>
+<style>
+div { font:20px/26px monospace; text-align:center }
+</style>
+<div><span></span></div>
+<script>
+"use strict";
+const box = document.querySelector("div"), span = box.firstElementChild;
+const rows = [];
+function snapshot(width) {
+    box.style.width = width + "px";
+    const rect = span.getBoundingClientRect();
+    return [rect.left, rect.width, rect.height, box.offsetHeight];
+}
+for (const [dir, text] of [["ltr", "ABC 😀 DEF"], ["rtl", "אבג דהו"], ["rtl", "نص عربي"]]) {
+    box.dir = dir;
+    for (const whiteSpace of ["normal", "nowrap", "pre-line", "pre", "pre-wrap", "break-spaces"]) {
+        box.style.whiteSpace = whiteSpace;
+        for (const spacing of ["0px", "-1ch", "-1.25ch"]) {
+            box.style.wordSpacing = spacing;
+            const label = [dir, text, whiteSpace, spacing].join(" ");
+            span.textContent = text + "  ";
+            const wide = snapshot(220), narrow = snapshot(52);
+            const again = snapshot(220), wrapped = snapshot(52);
+            const same = (a, b) => a.every((value, index) => value === b[index]);
+            const stable = same(wide, again) && same(narrow, wrapped);
+            rows.push([label + " after wrap", stable ? 0 : 1, stable ? "" : [wide, again, narrow, wrapped].join(" / ")]);
+            if (["normal", "nowrap", "pre-line"].includes(whiteSpace)) {
+                span.textContent = text;
+                const plain = snapshot(220), ok = same(wide, plain);
+                rows.push([label + " trimmed", ok ? 0 : 1, ok ? "" : [wide, plain].join(" / ")]);
+            }
+        }
+    }
+}
+parent.postMessage({rubWpt:{type:"script", status:0, rows}}, location.origin);
+</script>

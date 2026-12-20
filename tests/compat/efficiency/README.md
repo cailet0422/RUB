@@ -341,3 +341,14 @@ and an isolate before the first strong character. The separate
 `wpt-bidi-plaintext-ref.txt` selects 20 unmodified reference pairs from
 the pinned base and extra suites. Use a WPT checkout or fixture database
 containing both suites for those pairs.
+
+Line-end trimming checks resize the same text between wide and narrow
+columns. The cases exercise negative word spacing, preserved and
+collapsed spaces, emoji, Hebrew and Arabic. The exact pair compares
+lines that have removable spaces with their explicitly trimmed forms.
+
+Use the separate `bidi-lines-benchmark.txt` for repeated width changes.
+It reports raw layout timings in milliseconds for 240 paragraphs of
+wrapping text and 240 groups of short labels with explicit breaks. Check
+height assertions before comparing timings. Timing differences do not
+affect pass or fail.

@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repeated layout of mixed text after resizing two columns</title>
+<style>
+main { font:16px/20px sans-serif }
+aside { white-space:pre-line }
+</style>
+<main></main><main></main>
+<script>
+"use strict";
+const [article, labels] = document.querySelectorAll("main");
+for (let i = 0; i < 240; i++) {
+    const paragraph = article.appendChild(document.createElement("div"));
+    paragraph.textContent = "Editing an article should keep words and characters in the correct " +
+        "order while changing how they are wrapped at the edge. " +
+        (i % 4 ? "The next paragraph starts below. " : "السطر التالي يبدأ هنا. ") + i;
+    const note = labels.appendChild(document.createElement("aside"));
+    note.textContent = "A short heading " + i + "\nStatus\n" +
+        (i % 4 ? "Language" : "العربية") + "\nRegion\nSize";
+}
+const rows = [], timings = {};
+function layout(box, width) {
+    box.style.width = width + "px";
+    return box.offsetHeight;
+}
+for (const [box, name] of [[article, "wrapped"], [labels, "labels"]]) {
+    const widths = [270, 435], heights = widths.map(w => layout(box, w));
+    rows.push([name + " height", heights[0] > 0 && (box === labels ?
+        heights[0] === heights[1] : heights[0] > heights[1]) ? 0 : 1, heights.join(",")]);
+    const times = [];
+    for (let i = 0; i < 8; i++) {
+        const start = performance.now();
+        const height = layout(box, widths[i % 2]);
+        times.push(performance.now() - start);
+        rows.push([name + " reflow " + i, height === heights[i % 2] ? 0 : 1, String(height)]);
+    }
+    timings[name] = times;
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows,timings}},location.origin);
+</script>
