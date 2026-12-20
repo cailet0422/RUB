@@ -102,25 +102,141 @@ impl Cells {
         Self { entries, columns }
     }
 
-    fn visible(&self, column: bool, line: usize, track: usize, visibility: RuleVisibility) -> bool {
+    fn sides(&self, column: bool, line: (usize, usize), track: usize) -> (u8, u8) {
+        let item = |n| {
+            if column {
+                self.entries[track * self.columns + n]
+            } else {
+                self.entries[n * self.columns + track]
+            }
+        };
+        (item(line.0), item(line.1))
+    }
+
+    /// A pair of spanning items, one on each side of a rule, leaves
+    /// no perpendicular gap. Keep such a rule in one piece.
+    fn flanked(&self, column: bool, line: (usize, usize), after: usize) -> bool {
+        if self.entries.is_empty() {
+            return false;
+        }
+        let (left, right) = self.sides(column, line, after);
+        let mask = if column {
+            Self::CROSS_ROW
+        } else {
+            Self::CROSS_COLUMN
+        };
+        left & right & mask != 0
+    }
+
+    fn visible(
+        &self,
+        column: bool,
+        line: (usize, usize),
+        track: usize,
+        visibility: RuleVisibility,
+        through: bool,
+    ) -> bool {
         if self.entries.is_empty() {
             return !matches!(visibility, RuleVisibility::Between | RuleVisibility::Around);
         }
-        let (i, delta, bit) = if column {
-            (track * self.columns + line, 1, Self::CROSS_COLUMN)
+        let (before, after) = self.sides(column, line, track);
+        let bit = if column {
+            Self::CROSS_COLUMN
         } else {
-            (line * self.columns + track, self.columns, Self::CROSS_ROW)
+            Self::CROSS_ROW
         };
-        if self.entries[i] & bit != 0 {
+        if !through && after & bit != 0 {
             return false;
         }
-        let before = self.entries[i - delta] & Self::USED != 0;
-        let after = self.entries[i] & Self::USED != 0;
         match visibility {
-            RuleVisibility::Between => before && after,
-            RuleVisibility::Around => before || after,
+            RuleVisibility::Between => before & after & Self::USED != 0,
+            RuleVisibility::Around => (before | after) & Self::USED != 0,
             _ => true,
         }
+    }
+}
+
+/// Taffy lists tracks in CSS order but reports physical, border-relative
+/// positions. Remove auto-fit's collapsed tracks before matching cyclic pens.
+/// The usual grid borrows the native lists without allocating an index.
+struct GridAxis<'a> {
+    positions: &'a [::taffy::Line<f32>],
+    indices: Option<Vec<usize>>,
+    offset: Au,
+    reversed: bool,
+}
+
+impl<'a> GridAxis<'a> {
+    fn new(
+        positions: &'a [::taffy::Line<f32>],
+        collapsed: &[std::ops::Range<usize>],
+        offset: Au,
+        reversed: bool,
+    ) -> Self {
+        let indices = (!collapsed.is_empty()).then(|| {
+            let mut indices = Vec::new();
+            let mut start = 0;
+            for span in collapsed {
+                indices.extend(start..span.start);
+                start = span.end;
+            }
+            indices.extend(start..positions.len());
+            indices
+        });
+        Self {
+            positions,
+            indices,
+            offset,
+            reversed,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.indices.as_ref().map_or(self.positions.len(), Vec::len)
+    }
+
+    fn index(&self, n: usize) -> usize {
+        self.indices.as_ref().map_or(n, |indices| indices[n])
+    }
+
+    fn track(&self, n: usize) -> (Au, Au) {
+        let track = &self.positions[self.index(n)];
+        let (a, b) = (Au::from_f32_px(track.start), Au::from_f32_px(track.end));
+        if self.reversed {
+            (self.offset - b, self.offset - a)
+        } else {
+            (a - self.offset, b - self.offset)
+        }
+    }
+}
+
+/// Yield the union of the spaces between items in two adjacent lines. A
+/// crossing gap that meets both sides of the rule makes one junction even
+/// if the items on the two sides do not line up.
+fn flex_junctions(first: &[(Au, Au)], second: &[(Au, Au)], mut emit: impl FnMut(Au, Au)) {
+    let mut left = first.iter().copied().peekable();
+    let mut right = second.iter().copied().peekable();
+    let mut current: Option<(Au, Au)> = None;
+    loop {
+        let pair = match (left.peek(), right.peek()) {
+            (Some(a), Some(b)) if a.0 <= b.0 => left.next(),
+            (Some(_), Some(_)) | (None, Some(_)) => right.next(),
+            (Some(_), None) => left.next(),
+            (None, None) => break,
+        };
+        let Some((a, b)) = pair else { break };
+        let b = a.max(b);
+        match &mut current {
+            Some((_, end)) if *end >= a => *end = (*end).max(b),
+            _ => {
+                if let Some((from, to)) = current.replace((a, b)) {
+                    emit(from, to);
+                }
+            }
+        }
+    }
+    if let Some((a, b)) = current {
+        emit(a, b);
     }
 }
 
@@ -349,38 +465,53 @@ impl BuilderForBoxFragment<'_> {
                 }
                 SpecificLayoutInfo::Grid(grid) => {
                     let g = &grid.info;
-                    let (tracks, cross) = if column {
-                        (&g.columns.positions, &g.rows.positions)
-                    } else {
-                        (&g.rows.positions, &g.columns.positions)
-                    };
                     let padding = LogicalSides::from_physical(
                         &(self.fragment.border() + self.fragment.padding()),
                         mode,
                     );
-                    let (offset, other_offset) = if column {
-                        (padding.inline_start, padding.block_start)
+                    let rtl = !mode.is_bidi_ltr();
+                    let inline = GridAxis::new(
+                        &g.columns.positions,
+                        &g.columns.collapsed_tracks,
+                        if rtl {
+                            size.inline + padding.inline_end
+                        } else {
+                            padding.inline_start
+                        },
+                        rtl,
+                    );
+                    let block = GridAxis::new(
+                        &g.rows.positions,
+                        &g.rows.collapsed_tracks,
+                        padding.block_start,
+                        false,
+                    );
+                    let (tracks, cross) = if column {
+                        (inline, block)
                     } else {
-                        (padding.block_start, padding.inline_start)
+                        (block, inline)
                     };
                     let split = matches!(breaks, RuleBreak::Intersection);
+                    // Content alignment can leave space between the grid and
+                    // its container. A rule only spans the tracks themselves.
+                    let (first, last) = if cross.len() == 0 {
+                        (Au(0), extent)
+                    } else {
+                        (cross.track(0).0, cross.track(cross.len() - 1).1)
+                    };
+                    let through = matches!(breaks, RuleBreak::None);
                     let continuous = !split
-                        && cells.entries.is_empty()
+                        && (through || cells.entries.is_empty())
                         && !matches!(visibility, RuleVisibility::Between | RuleVisibility::Around);
                     let mut budget = MAX_CELLS * 2;
                     let count = tracks.len().saturating_sub(1);
-                    for (n, (pair, pen)) in tracks
-                        .windows(2)
-                        .zip(pens(count))
-                        .take(MAX_RULES)
-                        .enumerate()
-                    {
+                    for (n, pen) in pens(count).take(MAX_RULES).enumerate() {
                         if pen.is_none() {
                             continue;
                         }
-                        let mid = Au::from_f32_px((pair[0].end + pair[1].start) * 0.5) - offset;
-                        if continuous || cross.is_empty() {
-                            stroke(pen, mid, End::cap(Au(0)), End::cap(extent));
+                        let mid = (tracks.track(n).1 + tracks.track(n + 1).0) / 2;
+                        if continuous || cross.len() == 0 {
+                            stroke(pen, mid, End::cap(first), End::cap(last));
                             continue;
                         }
                         if budget < cross.len() {
@@ -389,20 +520,23 @@ impl BuilderForBoxFragment<'_> {
                         budget -= cross.len();
                         let edge = |i: usize, start: bool| {
                             if i == 0 {
-                                return End::cap(Au(0));
+                                return End::cap(first);
                             }
                             if i == cross.len() {
-                                return End::cap(extent);
+                                return End::cap(last);
                             }
-                            let a = Au::from_f32_px(cross[i - 1].end) - other_offset;
-                            let b = Au::from_f32_px(cross[i].start) - other_offset;
+                            let a = cross.track(i - 1).1;
+                            let b = cross.track(i).0;
                             End::junction(if start { b } else { a }, b - a)
                         };
                         let mut begin = None;
+                        let line = (tracks.index(n), tracks.index(n + 1));
                         for i in 0..cross.len() {
-                            if cells.visible(column, n + 1, i, visibility) {
+                            if cells.visible(column, line, cross.index(i), visibility, through) {
                                 begin.get_or_insert(i);
-                                if split || i + 1 == cross.len() {
+                                if i + 1 == cross.len()
+                                    || (split && !cells.flanked(column, line, cross.index(i + 1)))
+                                {
                                     if let Some(s) = begin.take() {
                                         stroke(pen, mid, edge(s, true), edge(i + 1, false))
                                     }
@@ -432,12 +566,26 @@ impl BuilderForBoxFragment<'_> {
                         let line = &lines[i];
                         if column != line.column_gaps {
                             if let Some(next) = lines.get(i + 1) {
-                                stroke(
-                                    cross_pens.next().flatten(),
-                                    (line.cross_end + next.cross_start) / 2,
-                                    End::cap(Au(0)),
-                                    End::cap(extent),
-                                );
+                                let pen = cross_pens.next().flatten();
+                                let mid = (line.cross_end + next.cross_start) / 2;
+                                if !matches!(breaks, RuleBreak::Intersection) {
+                                    stroke(pen, mid, End::cap(Au(0)), End::cap(extent));
+                                    continue;
+                                }
+                                let mut begin = End::cap(Au(0));
+                                flex_junctions(&line.gaps, &next.gaps, |a, b| {
+                                    if budget > 0 {
+                                        stroke(pen, mid, begin, End::junction(a, b - a));
+                                        begin = End::junction(b, b - a);
+                                        budget -= 1;
+                                    }
+                                });
+                                if budget > 0 {
+                                    stroke(pen, mid, begin, End::cap(extent));
+                                    budget -= 1;
+                                } else {
+                                    break;
+                                }
                             }
                             continue;
                         }

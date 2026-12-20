@@ -153,11 +153,13 @@ def inspect(browser, steps, report):
                         for (u, v), bit in zip(points, mask, strict=True)
                     ]
                 for index, (kind, points) in enumerate([
-                    ("grid", [(26, 8, BLUE), (8, 26, RED), (26, 26, BLUE if changed else RED)]),
-                    ("inset", [(26, 3, BG), (26, 10, BLUE), (26, 26, BG), (42, 26, RED)]),
+                    ("grid", [(42, 16, BLUE), (24, 34, RED), (42, 34, BLUE), (42, 4, BG), (6, 34, BG)]
+                     if changed else [(26, 8, BLUE), (8, 26, RED), (26, 26, RED), (26, 56, BG), (60, 26, BG)]),
+                    ("inset", [(26, 3, BG), (26, 10, BLUE), (26, 26, BLUE if changed else BG),
+                               (42, 26, BG if changed else RED)]),
                     ("flex-row", [(26, 8, BLUE), (26, 44, BLUE), (8, 26, RED)]),
                     ("flex-column", [(8, 26, RED), (44, 26, RED), (26, 8, BLUE)]),
-                    ("rtl", [(48, 26, BG), (4, 26, RED), (26, 8, BLUE)]),
+                    ("rtl", [(48, 26, BG), (4, 26, RED), (26, 8, BLUE), (26, 44, BLUE if changed else BG)]),
                     ("occupied", [(26, 8, BLUE), (26, 44, BLUE if changed else BG)]),
                 ]):
                     groups["gaps-" + kind] = [(24 + 76 * index + x, 470 + y, color)

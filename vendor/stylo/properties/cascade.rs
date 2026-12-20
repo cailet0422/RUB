@@ -179,11 +179,8 @@ fn supports_flow_direction_change<E: TElement>(
     // without circular intrinsic sizing.
     let fixed = definite(style.get_width()) && definite(style.get_height());
     element.is_html_element()
-        && (matches!(*style.get_display(), Display::Block | Display::FlowRoot)
-            || (fixed && matches!(
-                *style.get_display(),
-                Display::InlineBlock | Display::Flex | Display::InlineFlex
-            )))
+        && (matches!(*style.get_display(), Display::Block | Display::FlowRoot | Display::InlineBlock)
+            || (fixed && matches!(*style.get_display(), Display::Flex | Display::InlineFlex)))
         // Floats and atomic inlines use the same independent layout path.
         // A horizontal grid passes its resolved physical area to the item.
         // A positioned child is out of flow and contributes no intrinsic
@@ -246,9 +243,18 @@ fn supports_orthogonal_auto_size<E: TElement>(
         inline,
         computed::Size::MinContent | computed::Size::MaxContent | computed::Size::FitContent
     );
+    // Positioned boxes resolve anchor-size() on their private layout
+    // style before orthogonal layout. Their original CSSOM value can
+    // still be a function here.
+    let supported_axis = |size: &computed::Size| {
+        supported(size) || (absolute && matches!(
+            size,
+            computed::Size::AnchorSizeFunction(_) | computed::Size::AnchorContainingCalcFunction(_)
+        ))
+    };
     supported_parent
-        && (supported(inline) || intrinsic_inline)
-        && supported(block)
+        && (supported_axis(inline) || intrinsic_inline)
+        && supported_axis(block)
         && style.get_min_width().is_auto()
         && style.get_min_height().is_auto()
         && style.get_aspect_ratio() == &AspectRatio::auto()

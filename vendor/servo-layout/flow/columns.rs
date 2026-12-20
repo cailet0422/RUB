@@ -362,10 +362,18 @@ pub(super) fn layout(
             let units = units(items, mode, owners.is_some());
             let remaining =
                 desired.or_else(|| cb.block_size().map(|size| (size - offset).max(Au(0))));
+            // A definite max-block-size constrains column filling without
+            // forcing a short run to grow to the size of its container.
+            let cap = remaining.or_else(|| match cb.size.maybe_quirky_block_size {
+                crate::sizing::SizeConstraint::MinMax(min, Some(max)) => {
+                    Some((max.max(min) - offset).max(Au(0)))
+                }
+                _ => None,
+            });
             let auto = c.column_fill == ColumnFill::Auto;
-            let limit = match (auto, remaining) {
+            let limit = match (auto, cap) {
                 (true, Some(size)) => size,
-                _ => balance(&units, columns.count, full, remaining),
+                _ => balance(&units, columns.count, full, cap),
             };
             let step = remaining.unwrap_or(limit) + row_gap;
             let mut split_items: Option<Vec<FragmentAndLogicalRect>> = None;
@@ -422,8 +430,8 @@ pub(super) fn layout(
             }
             let height = if used == 1 { full } else { measured };
             let extra_rows = if wrap { (used - 1) / columns.count } else { 0 };
-            let last = remaining.map_or(height, |max| {
-                if auto || desired.is_some() || extra_rows > 0 {
+            let last = cap.map_or(height, |max| {
+                if (auto && remaining.is_some()) || desired.is_some() || extra_rows > 0 {
                     max
                 } else {
                     height.min(max)

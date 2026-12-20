@@ -349,11 +349,26 @@ function gapRules(stage, changed) {
       byId("board").appendChild(box);
     }
     box.style.ruleOverlap = changed ? "column-over-row" : "row-over-column";
-    if (i === 5) {
+    if (i === 0) {
+      // Rules must end at the outer tracks, including after alignment.
+      box.style.width = "68px";
+      box.style.height = "60px";
+      box.style.placeContent = changed ? "end" : "start";
+    } else if (i === 1) {
+      // With both sides spanning, no horizontal gutter meets the column.
+      for (const [j, cell] of Array.from(box.children).entries()) {
+        cell.style.display = changed && j >= 2 ? "none" : "";
+        cell.style.gridRow = changed ? "span 2" : "auto";
+      }
+    } else if (i === 4) {
+      box.lastChild.style.display = "none";
+      box.children[2].style.gridColumn = "1 / -1";
+      box.style.columnRuleBreak = changed ? "none" : "normal";
+    } else if (i === 5) {
       box.style.columnRuleVisibilityItems = changed ? "around" : "between";
     }
     if (!i) {
-      sample("gap.layout-" + stage, [[0,0,20,20],[32,32,20,20]], () =>
+      sample("gap.layout-" + stage, changed ? [[16,8,20,20],[48,40,20,20]] : [[0,0,20,20],[32,32,20,20]], () =>
         [metrics(box.firstChild),metrics(box.lastChild)]);
     }
   }
@@ -463,11 +478,48 @@ function columnSlices() {
     parts(fixture("columns:3;column-fill:balance", "", "block-size:90px")));
   sample("columns.split-remainder", [[0,12,28,8],[38,0,28,20],[76,0,28,4]], () =>
     parts(fixture("", '<div style="block-size:12px"></div>', "block-size:32px")));
+  sample("columns.split-short-auto", [[0,12,28,8],[38,0,28,10]], () =>
+    parts(fixture("", '<div style="block-size:12px"></div>', "block-size:18px")));
+  sample("columns.split-whole-balance", [[38,10,28,20]], () =>
+    parts(fixture("columns:2;column-fill:balance;width:66px", '<div style="height:20px"></div>'.repeat(2),
+      "block-size:20px")));
+  sample("columns.max-height-one", [[[0,0,28,40]],40], () => {
+    const el = fixture("columns:3;max-height:70px", "", "block-size:40px");
+    return [parts(el),h(el)];
+  });
+  sample("columns.max-height-many", [[[0,0,28,35],[38,0,28,35],[76,0,28,15]],35], () => {
+    const el = fixture("columns:3;max-height:35px");
+    return [parts(el),h(el)];
+  });
   sample("columns.split-avoid", [[38,0,28,18]], () =>
     parts(fixture("", '<div style="block-size:12px"></div>', "block-size:18px;break-inside:avoid-column")));
 }
 
+function perpendicularAnchors() {
+  const parent = box("position:relative;display:flow-root;width:200px;height:100px",
+    '<div style="width:20px;height:15px;margin:10px;anchor-name:--pin"></div>' +
+    '<div style="position:absolute;left:anchor(--pin right,3px);top:anchor(--pin bottom,5px);' +
+      'right:16px;bottom:11px"></div>');
+  const pin = parent.firstChild, child = parent.lastChild;
+  for (const axis of ["vertical-lr", "vertical-rl"]) {
+    for (const dir of ["ltr","rtl"]) {
+      child.style.writingMode = axis;
+      child.dir = dir;
+      sample("anchor.stretch-" + axis + "-" + dir, [30,25,154,64], () => metrics(child));
+    }
+  }
+  pin.style.width = "45px";
+  sample("anchor.stretch-resize", [55,25,129,64], () => metrics(child));
+  child.style.width = "anchor-size(--pin width, 8px)";
+  sample("anchor.stretch-inline-size", [55,25,45,64], () => metrics(child));
+  pin.style.anchorName = "none";
+  sample("anchor.stretch-size-fallback", [3,5,8,84], () => metrics(child));
+  child.style.width = "auto";
+  sample("anchor.stretch-fallback", [3,5,181,84], () => metrics(child));
+}
+
 function extended() {
+  perpendicularAnchors();
   motionPaths();
   columnSlices();
   columnRows();

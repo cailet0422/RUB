@@ -480,9 +480,12 @@ impl IndependentFormattingContext {
 
     /// Resolve auto dimensions on the child's own axes. For orthogonal
     /// blocks these are the opposite of the containing block's axes.
-    fn auto_size_axes(&self, parent: &ContainingBlock) -> LogicalVec2<bool> {
+    fn auto_size_axes(parent: &ContainingBlock, subject: &ContainingBlock) -> LogicalVec2<bool> {
         use style::values::specified::align::AlignFlags;
-        let style = self.style();
+        // The subject carries the actual insets and dimensions chosen for
+        // this positioning attempt. The CSSOM style can still contain
+        // unresolved anchor() queries, which look like auto at this point.
+        let style = subject.style;
         let mut auto = LogicalVec2::from_physical_size(
             &crate::geom::PhysicalSize::new(style.get_width().is_auto(), style.get_height().is_auto()),
             style.writing_mode,
@@ -563,7 +566,8 @@ impl IndependentFormattingContext {
                 let outer_inline = containing_block_for_children.inline_size();
                 let outer_block = containing_block_for_children.block_size().unwrap();
                 // Measure the child block extent once using its own BFC.
-                let auto_block = self.auto_size_axes(containing_block).block;
+                let auto = Self::auto_size_axes(containing_block, containing_block_for_children);
+                let auto_block = auto.block;
                 let (constraint, lazy_inner_block) = if auto_block {
                     (SizeConstraint::default(), LazySize::intrinsic())
                 } else {
@@ -589,7 +593,7 @@ impl IndependentFormattingContext {
                 // their inline extents. Use the already placed children, never
                 // a second recursive layout of the same subtree.
                 result.content_block_size = outer_block;
-                if self.auto_size_axes(containing_block).inline && !result.fragments.is_empty() {
+                if auto.inline && !result.fragments.is_empty() {
                     let vertical = self.style().writing_mode.is_vertical();
                     let extent = result.fragments.fragments().try_fold(Au(0), |max, child| {
                         let crate::fragment_tree::Fragment::Box(child) = child else {
@@ -684,8 +688,9 @@ impl IndependentFormattingContext {
                 FragmentFlags::IS_ROOT_ELEMENT | FragmentFlags::IS_BODY_ELEMENT_OF_HTML_ELEMENT_ROOT,
             );
         let intrinsic = orthogonal.then(|| {
-            let size = if vertical { self.style().get_height() } else { self.style().get_width() };
-            (size, self.auto_size_axes(containing_block))
+            let subject = containing_block_for_children;
+            let size = if vertical { subject.style.get_height() } else { subject.style.get_width() };
+            (size, Self::auto_size_axes(containing_block, subject))
         }).filter(|(size, auto)| {
             auto.inline ||
                 matches!(size, StyleSize::MinContent | StyleSize::MaxContent | StyleSize::FitContent)
