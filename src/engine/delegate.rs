@@ -109,7 +109,12 @@ impl Delegate {
 
 impl WebViewDelegate for Delegate {
     fn screen_geometry(&self, _view: View) -> Option<servo::ScreenGeometry> {
-        self.layer()?.screen_geometry()
+        // The builder requests viewport metrics before attaching its
+        // layer. Use the window itself for that first device-size query.
+        match self.layer.get() {
+            Some(layer) => layer.upgrade()?.owner.screen_geometry(),
+            None => super::compositor(self.parent).ok()?.screen_geometry(),
+        }
     }
 
     fn notify_new_frame_ready(&self, _view: View) {

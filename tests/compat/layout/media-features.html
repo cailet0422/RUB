@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Screen and frame media queries</title>
+<body>
+<script>
+"use strict";
+const rows = [];
+function check(name, actual, expected) {
+  rows.push([name, actual === expected ? 0 : 1, JSON.stringify({actual, expected})]);
+}
+function testFeature(query, expected = true) {
+  check(query, matchMedia(query).matches, expected);
+}
+const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function run() {
+  check("positive screen dimensions", screen.width > 0 && screen.height > 0, true);
+  for (const feature of [
+    "device-width: " + screen.width + "px", "device-height: " + screen.height + "px",
+    "device-aspect-ratio: " + screen.width + "/" + screen.height,
+    "min-color: 8", "color-index: 0", "monochrome: 0", "grid: 0", "color-gamut: srgb",
+    "dynamic-range: standard", "video-dynamic-range: standard", "forced-colors: none",
+    "overflow-inline: scroll", "overflow-block: scroll", "update: fast"
+  ]) testFeature("(" + feature + ")");
+  for (const feature of ["color-index","monochrome","grid","forced-colors","overflow-block: paged",
+                         "overflow-inline: none","update: none","update: slow","dynamic-range: none"]) {
+    testFeature("(" + feature + ")", false);
+  }
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "display:block;width:110px;height:130px;border:none";
+  await new Promise(resolve => {
+    frame.onload = resolve;
+    document.body.append(frame);
+  });
+  const view = frame.contentWindow;
+  check("device dimensions propagate into child frame", view.matchMedia("(device-width:" + screen.width + "px)").matches, true);
+  const queries = ["(width:110px)", "(height:130px)", "(max-width:120px)", "(orientation:portrait)", "(aspect-ratio:11/13)"]
+    .map(q => view.matchMedia(q));
+  const changes = [];
+  queries[0].addEventListener("change", e => changes.push(e.matches));
+  for (const q of queries) check("before " + q.media, q.matches, true);
+  await tick();
+  await tick();
+  check("no initial change", changes.length, 0);
+  frame.style.width = "245px";
+  frame.style.height = "145px";
+  for (const q of queries) check("after " + q.media, q.matches, false);
+  check("repeated reads leave event queued", queries[0].matches, false);
+  for (let j = 0; j < 8 && changes.length === 0; j++) await tick();
+  check("first resize dispatched once", changes.join(","), "false");
+  frame.style.width = "110px";
+  check("width restored synchronously", queries[0].matches, true);
+  for (let j = 0; j < 8 && changes.length < 2; j++) await tick();
+  check("second resize dispatched once", changes.join(","), "false,true");
+  frame.remove();
+}
+run().catch(err => rows.push(["unexpected exception",1,String(err)])).finally(() =>
+  parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin));
+</script>

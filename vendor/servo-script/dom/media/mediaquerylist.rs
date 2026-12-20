@@ -80,6 +80,10 @@ impl MediaQueryList {
         result
     }
 
+    pub(crate) fn last_event_match(&self) -> bool {
+        self.last_match_state.get().unwrap_or_else(|| self.evaluate())
+    }
+
     pub(crate) fn evaluate(&self) -> bool {
         let quirks_mode = self.document.quirks_mode();
         self.media_query_list.evaluate(
@@ -97,11 +101,11 @@ impl MediaQueryListMethods<crate::DomTypeHolder> for MediaQueryList {
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-mediaquerylist-matches>
-    fn Matches(&self) -> bool {
-        match self.last_match_state.get() {
-            None => self.evaluate(),
-            Some(state) => state,
-        }
+    fn Matches(&self, cx: &mut JSContext) -> bool {
+        // A parent style change can resize a frame synchronously. Leave
+        // the last dispatched state intact for the next change event.
+        self.document.window().flush_ancestor_layouts_if_necessary(cx);
+        self.evaluate()
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-mediaquerylist-addlistener>

@@ -237,6 +237,22 @@ impl Compositor {
         self.window.scale_factor()
     }
 
+    pub(super) fn screen_geometry(&self) -> Option<ScreenGeometry> {
+        let window = &self.window;
+        let screen = window.current_monitor()?.size();
+        let size = DeviceIntSize::new(screen.width as i32, screen.height as i32);
+        let outer = window.outer_size();
+        let position = window.outer_position().unwrap_or_default();
+        Some(ScreenGeometry {
+            size,
+            available_size: size,
+            window_rect: DeviceIntRect::from_origin_and_size(
+                DeviceIntPoint::new(position.x, position.y),
+                DeviceIntSize::new(outer.width as i32, outer.height as i32),
+            ),
+        })
+    }
+
     pub(super) fn surface(&self, src: Src, bounds: Rect) -> Result<Surface, String> {
         let tab = matches!(src, Src::Tab(_));
         let existing = tab.then(|| self.tab_target.borrow().upgrade()).flatten();
@@ -577,22 +593,6 @@ impl Layer {
                 .as_ref()
                 .map(SoftwareImage::capture),
         }
-    }
-
-    pub(super) fn screen_geometry(&self) -> Option<ScreenGeometry> {
-        let window = &self.owner.window;
-        let screen = window.current_monitor()?.size();
-        let size = DeviceIntSize::new(screen.width as i32, screen.height as i32);
-        let outer = window.outer_size();
-        let position = window.outer_position().unwrap_or_default();
-        Some(ScreenGeometry {
-            size,
-            available_size: size,
-            window_rect: DeviceIntRect::from_origin_and_size(
-                DeviceIntPoint::new(position.x, position.y),
-                DeviceIntSize::new(outer.width as i32, outer.height as i32),
-            ),
-        })
     }
 }
 

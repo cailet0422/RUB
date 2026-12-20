@@ -12,6 +12,9 @@ use crate::queries::values::{
 };
 use crate::values::computed::{CSSPixelLength, Context, Ratio, Resolution};
 use std::fmt::Debug;
+use std::sync::LazyLock;
+use crate::media_queries::MediaType;
+use crate::values::specified::color::ForcedColors;
 
 /// https://drafts.csswg.org/mediaqueries-4/#width
 fn eval_width(context: &Context) -> CSSPixelLength {
@@ -198,8 +201,46 @@ fn eval_aspect_ratio(context: &Context) -> Ratio {
     Ratio::new(size.width.0 as f32, size.height.0 as f32)
 }
 
-/// A list with all the media features that Servo supports.
-pub static MEDIA_FEATURES: [QueryFeatureDescription; 20] = [
+// Desktop compositing targets are continuous, true-color sRGB surfaces.
+// HTML video also goes through this compositor. Decoding a high bit depth
+// source does not imply that the output supports HDR.
+macro_rules! discrete_feature {
+    ($ty:ident { $($variant:ident),+ }, $evaluator:ident, $ctx:ident, $value:expr, $boolean:expr) => {
+        #[derive(Clone, Copy, Debug, FromPrimitive, Parse, PartialEq, ToCss)]
+        #[repr(u8)]
+        enum $ty { $($variant),+ }
+
+        fn $evaluator($ctx: &Context, query: Option<$ty>) -> bool {
+            let actual = $value;
+            query.map_or_else(|| ($boolean)(actual), |expected| expected == actual)
+        }
+    };
+}
+
+discrete_feature!(ColorGamut { Srgb, P3, Rec2020 }, eval_gamut, _cx,
+    ColorGamut::Srgb, |_| true);
+discrete_feature!(DynamicRange { Standard, High }, eval_range, _cx,
+    DynamicRange::Standard, |_| true);
+discrete_feature!(InvertedColors { None, Inverted }, eval_inverted, _cx,
+    InvertedColors::None, |v| v != InvertedColors::None);
+discrete_feature!(OverflowBlock { None, Scroll, Paged }, eval_block, cx,
+    if cx.device().media_type() == MediaType::print() { OverflowBlock::Paged } else { OverflowBlock::Scroll },
+    |v| v != OverflowBlock::None);
+discrete_feature!(OverflowInline { None, Scroll }, eval_inline, cx,
+    if cx.device().media_type() == MediaType::print() { OverflowInline::None } else { OverflowInline::Scroll },
+    |v| v != OverflowInline::None);
+discrete_feature!(Update { None, Slow, Fast }, eval_update, cx,
+    if cx.device().media_type() == MediaType::print() { Update::None } else { Update::Fast },
+    |v| v != Update::None);
+
+fn eval_forced_colors(cx: &Context, query: Option<ForcedColors>) -> bool {
+    let forced = cx.device().forced_colors();
+    query.map_or(forced != ForcedColors::None, |expected| expected == forced)
+}
+
+/// Intern additional names when the first media expression is parsed.
+/// Existing names keep their static atoms and stable feature indices.
+pub static MEDIA_FEATURES: LazyLock<[QueryFeatureDescription; 31]> = LazyLock::new(|| [
     // Servo composites into true-color RGBA8 / BGRA8 surfaces.
     feature!(
         atom!("color"),
@@ -324,4 +365,70 @@ pub static MEDIA_FEATURES: [QueryFeatureDescription; 20] = [
         ),
         FeatureFlags::empty(),
     ),
-];
+    feature!(
+        crate::Atom::from("color-index"),
+        AllowsRanges::Yes,
+        Evaluator::Integer(|_| 0),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("monochrome"),
+        AllowsRanges::Yes,
+        Evaluator::Integer(|_| 0),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("grid"),
+        AllowsRanges::No,
+        Evaluator::BoolInteger(|_| false),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("color-gamut"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_gamut, ColorGamut),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("dynamic-range"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_range, DynamicRange),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("video-dynamic-range"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_range, DynamicRange),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("forced-colors"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_forced_colors, ForcedColors),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("inverted-colors"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_inverted, InvertedColors),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("overflow-block"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_block, OverflowBlock),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("overflow-inline"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_inline, OverflowInline),
+        FeatureFlags::empty(),
+    ),
+    feature!(
+        crate::Atom::from("update"),
+        AllowsRanges::No,
+        keyword_evaluator!(eval_update, Update),
+        FeatureFlags::empty(),
+    ),
+]);

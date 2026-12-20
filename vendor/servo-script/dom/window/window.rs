@@ -2377,6 +2377,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         let media_query_list = MediaList::parse_media_list(&query.str(), self);
         let document = self.Document();
         let mql = MediaQueryList::new(cx, &document, media_query_list);
+        // Capture the initial state before any change listeners are added.
+        self.flush_ancestor_layouts_if_necessary(cx);
+        let _ = mql.evaluate_changes();
         self.media_query_lists.track(&*mql);
         mql
     }
@@ -3254,7 +3257,7 @@ impl Window {
         self.layout_blocker.get().layout_blocked()
     }
 
-    fn flush_ancestor_layouts_if_necessary(&self, cx: &mut JSContext) {
+    pub(crate) fn flush_ancestor_layouts_if_necessary(&self, cx: &mut JSContext) {
         let Some(parent_pipeline_id) = self.parent_info else {
             return;
         };
@@ -4071,7 +4074,7 @@ impl Window {
                 false,
                 false,
                 mql.Media(),
-                mql.Matches(),
+                mql.last_event_match(),
             );
             event
                 .upcast::<Event>()
