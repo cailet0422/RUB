@@ -25,10 +25,12 @@ EXTRA = {
     "html/syntax/charset/resources/bogus-charset-http.py",
 }
 BODIES = {
+    "xhtml": (78856, "1276afb900e221e9e84d5dabaf2320e93d57133786c447addb2f7debeb90b477"),
     False: (65662, "0c55b510554679a4e10d544630488b54fbf1e6320595e519340a809d78e14c91"),
     True: (65686, "3457dbf5daf2aad9bcce88b0ebd52038395febe712f6c0ea32fd496d764e5e10"),
 }
 SUITES = {
+    "xhtml": (9019, "4b20590192e5f9ff15dc57671212bf86c498893c6bc02fca683d9394008d9292"),
     "cases": (6596, "0dbe0d06a7f96fee6f83caca135020509a184c653080aee360538266b40e2772"),
     "typed": (355, "c21d88914c7322cc2562736169fe29148fe18855343c7d6f08427285d6018632"),
     "extra-ref": (9150, "294df26d0c272393d2b86e52f77533ed351cc98c31c92a0800bc2092fd6029f3"),
@@ -37,6 +39,8 @@ SUITES = {
 
 
 def allowed(path, size, plus):
+    if plus == "xhtml" and size < 900000 and path.startswith(("css/", "dom/")) and path.endswith(".xht"):
+        return True
     if size < 900000 and path.partition("/")[0] in FOLDERS and path.rsplit(".", 1)[-1] in EXT:
         return True
     return size < 2**21 and (path in EXTRA or (
@@ -53,22 +57,23 @@ def fingerprint(db):
 
 
 def pack():
-    """Keep a single, verified data-only snapshot for all three jobs."""
+    """Keep a single, verified data-only snapshot for all jobs."""
     prefix = f"wpt-{REVISION}/"
-    checks = {False: {}, True: {}}
+    checks = {group: {} for group in BODIES}
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar, \
             tarfile.open("wpt.tar.gz", "w:gz", compresslevel=3) as out:
         for item in tar:
             if not item.isfile() or not item.name.startswith(prefix):
                 continue
             name = item.name[len(prefix):]
-            if not allowed(name, item.size, True):
+            if not allowed(name, item.size, "xhtml"):
                 continue
             import io
             body = tar.extractfile(item).read()
-            checks[True][name] = sha256(body).digest()
-            if allowed(name, item.size, False):
-                checks[False][name] = checks[True][name]
+            digest = sha256(body).digest()
+            for group in checks:
+                if allowed(name, item.size, group):
+                    checks[group][name] = digest
             out.addfile(item, io.BytesIO(body))
     for plus, files in checks.items():
         h = sha256()
@@ -112,7 +117,7 @@ def run(suites):
 
     assert driver.REVISION == REVISION
     assert all(n in SUITES for n in suites)
-    plus = "cases" not in suites
+    plus = "xhtml" if suites == ["xhtml"] else "cases" not in suites
     assert plus or suites == ["cases"]
     store = Path(os.environ["RUNNER_TEMP"]) / "verified.sqlite"
     prepare(store.with_name("wpt.tar.gz"), store, plus)
@@ -173,7 +178,7 @@ def run(suites):
                         "--batch-size", "128", "--continue-on-error"]
             if chrome:
                 sys.argv.append("--chromium")
-            if name in ("cases", "extra-ref"):
+            if name in ("cases", "extra-ref", "xhtml"):
                 captures = Path("pairs") / name
                 sys.argv.extend(["--save", str(captures)])
             try:
@@ -189,7 +194,7 @@ def run(suites):
             assert (len(data["cases"]), data["suiteSha256"]) == SUITES[name]
             assert data["wpt"] == REVISION and data["capture"] == "marked-pair-80ms-v4"
             print(name, data["summary"], flush=True)
-            if name in ("cases", "extra-ref"):
+            if name in ("cases", "extra-ref", "xhtml"):
                 # Keep only the WPT rectangles whose hashes are in the JSON.
                 # No full-desktop or stalled-capture images are published.
                 from PIL import Image
@@ -212,7 +217,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--pack"]:
         pack()
     elif len(sys.argv) == 3 and sys.argv[1] == "--group":
-        groups = {"cases": ["cases"], "visual": ["extra-ref"], "script": ["typed", "extra-script"]}
+        groups = {"xhtml": ["xhtml"], "cases": ["cases"], "visual": ["extra-ref"], "script": ["typed", "extra-script"]}
         run(groups[sys.argv[2]])
     else:
-        raise SystemExit("Expected --pack or --group cases|visual|script")
+        raise SystemExit("Expected --pack or --group cases|visual|script|xhtml")

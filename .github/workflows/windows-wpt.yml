@@ -1,4 +1,4 @@
-name: Check Windows Chrome for Testing 159 on the pinned Web Platform Tests
+name: Check Windows Chrome for Testing 159 on 9019 XHTML reference pages
 on:
   push:
     branches: [release/rub-stage]
@@ -11,14 +11,39 @@ permissions:
   actions: read
 
 jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Read the pinned WPT tree once without executing external code
+        shell: bash
+        run: |
+          set -euo pipefail
+          wpt=985fa51c79f7b1faa7f6140e8b6f7d9fbbc73a0d
+          git init --bare "$RUNNER_TEMP/wpt.git"
+          git -C "$RUNNER_TEMP/wpt.git" fetch --no-tags --depth=1 https://github.com/web-platform-tests/wpt.git "$wpt"
+          test "$(git -C "$RUNNER_TEMP/wpt.git" rev-parse FETCH_HEAD)" = "$wpt"
+          git -C "$RUNNER_TEMP/wpt.git" archive --prefix="wpt-$wpt/" "$wpt" | python3 -B .github/wpt-replay.py --pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rub-wpt-verified
+          path: wpt.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
   pages:
+    needs: inputs
     runs-on: windows-2022
     timeout-minutes: 160
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        part: [cases, visual, script]
+        part: [xhtml]
     env:
       CFT_BINARY_SHA: "4b1329067f1aff5e187ddee67383f26281951f6435569cd5129659b7b429d521"
       PYTHONUTF8: "1"
@@ -31,18 +56,16 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: "6d5acc121015094f55fcef5ff2a0930917df430b"
+          ref: "e0d9b4388e3337feeebee58c4e4967362a6ad6b7"
           path: source
           sparse-checkout: tests
           persist-credentials: false
       - name: Verify Chrome for Testing and the pinned test runner
         shell: pwsh
         run: |
-          if ((git -C source rev-parse HEAD) -ne "6d5acc121015094f55fcef5ff2a0930917df430b") { throw 'Wrong tests' }
-          git -C source apply --check ../staging/.github/cft-job.patch
-          if ($LASTEXITCODE -ne 0) { throw 'Unexpected window helper' }
-          git -C source apply ../staging/.github/cft-job.patch
-          if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare window helper' }
+          if ((git -C source rev-parse HEAD) -ne "e0d9b4388e3337feeebee58c4e4967362a6ad6b7") { throw 'Wrong tests' }
+          git -C source apply --reverse --check ../staging/.github/cft-job.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Missing Chrome window selection in the pinned helper' }
           curl.exe --proto '=https' --proto-redir '=https' -fsSL --retry 3 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip' -o chrome.zip
           if ($LASTEXITCODE -ne 0) { throw 'Chrome download failed' }
           if ((Get-FileHash chrome.zip -Algorithm SHA256).Hash -ne '15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31') { throw 'Wrong archive' }
@@ -66,8 +89,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: rub-wpt-verified
-          run-id: 50552327727
-          github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Verify the input fingerprint and capture the Windows results
         shell: pwsh
@@ -83,6 +104,5 @@ jobs:
           path: |
             reports/*.json
             reports/*.zip
-            pairs/*/stall-*.png
           retention-days: 7
           if-no-files-found: warn
