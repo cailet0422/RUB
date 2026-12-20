@@ -15,7 +15,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 24
     env:
-      RUB_BINARY_SHA: "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
+      RUB_BINARY_SHA: "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d"
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: "5e5f663ae34659f1eadfbf244556e0825a8493b5"
+          ref: "4e0746933ff073576390d6ed7ea30b2dc8984d13"
           path: source
           sparse-checkout: |
             tests
@@ -35,15 +35,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: rub-beta-windows
-          run-id: 50580597501
+          run-id: 50587920278
           path: beta
           github-token: ${{ github.token }}
       - name: Verify the executable and the pinned test suite
         shell: pwsh
         run: |
-          $expected = "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
+          $expected = "bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d"
           if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong beta' }
-          if ((git -C source rev-parse HEAD) -ne "5e5f663ae34659f1eadfbf244556e0825a8493b5") { throw 'Wrong tests' }
+          if ((git -C source rev-parse HEAD) -ne "4e0746933ff073576390d6ed7ea30b2dc8984d13") { throw 'Wrong tests' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

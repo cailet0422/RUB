@@ -1,0 +1,96 @@
+name: Compare RUB beta.2 with stable 0.4.8 on Windows
+
+on:
+  push:
+    branches: [release/rub-stage]
+    paths: ['.github/workflows/windows-memory-current.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      BETA_SHA: '4e0746933ff073576390d6ed7ea30b2dc8984d13'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '4e0746933ff073576390d6ed7ea30b2dc8984d13'
+          sparse-checkout: tests
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-beta-windows
+          run-id: 50587920278
+          github-token: ${{ github.token }}
+          path: beta
+      - name: Fetch the current Windows release and verify both executable hashes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.4.8 --repo cailet0422/RUB --pattern rub.exe --dir baseline
+          if ($LASTEXITCODE -ne 0) { throw "Missing original RUB release" }
+          $original = 'dd44a87e74eb85aa0272a65c3799a8213c3b32a1f6a10fa10eb2731b8273bb4a'
+          if ((Get-FileHash baseline/rub.exe -Algorithm SHA256).Hash -ne $original) {
+            throw "Unexpected v0.4.8 rub.exe"
+          }
+          if ((git rev-parse HEAD) -ne $env:BETA_SHA) { throw "Unexpected source commit" }
+          if ((Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne 'bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d') { throw "Unexpected beta" }
+          $checks = @(Select-String -LiteralPath beta/SHA256SUMS-windows.txt -Pattern '^([a-fA-F0-9]{64})  rub-beta\.exe$')
+          if ($checks.Count -ne 1 -or (Get-FileHash beta/rub-beta.exe -Algorithm SHA256).Hash -ne $checks[0].Matches[0].Groups[1].Value) {
+            throw "Unexpected rub-beta.exe"
+          }
+      - name: Locate WebView2 or install Microsoft's signed Evergreen runtime on this runner
+        shell: pwsh
+        run: |
+          function Get-RubWebViewRuntime {
+            $base = [Environment]::GetFolderPath('ProgramFilesX86')
+            Get-ChildItem -Path "$base\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -File -ErrorAction SilentlyContinue |
+              Sort-Object -Property { [version]$_.Directory.Name } -Descending | Select-Object -First 1
+          }
+          $runtime = Get-RubWebViewRuntime
+          if (-not $runtime) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature -FilePath $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation(,|$)') {
+              throw "Invalid WebView2 bootstrapper signature"
+            }
+            $process = Start-Process -FilePath $installer -ArgumentList @('/silent','/install') -PassThru -Wait
+            $runtime = Get-RubWebViewRuntime
+            if (-not $runtime) { throw "WebView2 unavailable after setup exit $($process.ExitCode)" }
+          }
+          "WEBVIEW2_VERSION=$($runtime.Directory.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install pinned x64 Windows measurement tools
+        shell: pwsh
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP 'memory-requirements.txt'
+          @(
+            'psutil==7.2.2 --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988'
+            'pywin32==311 --hash=sha256:b8c095edad5c211ff31c05223658e71bf7116daa0ecf3ad85f3201ea3190d067'
+          ) | Set-Content -LiteralPath $requirements -Encoding ascii
+          python -m pip install --only-binary ':all:' --require-hashes --requirement $requirements
+      - name: Compare 1, 5 and 20 tabs, idle timers and restored sessions
+        shell: pwsh
+        run: |
+          python -B tests/tools/windows_memory.py baseline/rub.exe beta/rub-beta.exe
+          if ($LASTEXITCODE -ne 0) { throw "Full memory comparison failed" }
+          # Repeat the foreground workload with clean profiles on the same host.
+          foreach ($trial in 2..3) {
+            python -B tests/tools/windows_memory.py baseline/rub.exe beta/rub-beta.exe --quick --output "windows-memory-$trial.json"
+            if ($LASTEXITCODE -ne 0) { throw "Memory trial $trial failed" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rub-memory-current
+          path: windows-memory*.json
+          if-no-files-found: error
+          retention-days: 14
