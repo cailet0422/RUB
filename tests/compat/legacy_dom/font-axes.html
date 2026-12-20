@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Variable font descriptors constrain automatic weight and width axes</title>
+<body>
+<script>
+"use strict";
+// Original variable rectangle X, advance in 1000 units per em:
+// 500 + (wght - 400) / 2 + 2 * (wdth - 100).
+const src = "url(data:font/woff;base64,d09GRgABAAAAAAQYAA4AAAAABWQAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABIVkFSAAADDAAAADoAAABunhUA+k9TLzIAAAG0AAAALgAAAGBFAEPoU1RBVAAAA0gAAAAkAAAAJPDV3PZjbWFwAAAB7AAAADEAAAA8AKIARWZ2YXIAAANsAAAANwAAADj1tN7/Z2x5ZgAAAigAAAAaAAAAGime8gZndmFyAAADpAAAAHMAAAC81o91HmhlYWQAAAFEAAAANgAAADYYq/dqaGhlYQAAAXwAAAAgAAAAJAUWAWBobXR4AAAB5AAAAAgAAAAIAfQAMmxvY2EAAAIgAAAACAAAAAgAAAANbWF4cAAAAZwAAAAYAAAAIAAFAAZuYW1lAAACRAAAALYAAAGDhQTHBHBvc3QAAAL8AAAAEAAAACgACAA7AAEAAAABAABdjO44Xw889QADA+gAAAAA29DaAAAAAADb0NoAADIAAAHCAooAAAADAAIAAAAAAAB4nGNgZGBgVvhvwcDA+IXBiMGI8RADUAQFMAIAV9MDenicY2BkYGBgZmBhANEMDEwMaAAAAS0ADHicY2Bm/MI4gYGVgYWBMGBE5tgDAZBSYIhgVvhvwcDArMBwAk29AgMDAPhJBW0AAAH0AAAAAAAyeJxjYGBgYmBgYAZiESDJCKZZGDSANBuQZgTKKjBE/P8P5IPp/w//rwKrAgIAjqgI4QAAAAAAAAAAAAANAAEAMgAAAcICigADAAAzESERMgGQAor9dgAAAHiclY47CsJAFEXPaFQU0U47cQNxFVY2QgJJPeKQDIyF+VTuwz24IhfgRnyTTCUi+Io75x5uMcCcOwp/imWX/gZMpPUcsWYVeCwc96x82wdWjDgwREVTMRuOgQcsuASO2HELPBZ+9Kz8H56BFTNema6sPjmTXltdmToxRet09WG333UcdG5sUTa5PTclGZoKK3nCYUi50nbOUJNIFtJdZ35vt3+t4491Ls1KL2mELWd5yzdIwkUoAAB4nGNgYsAPmMHYGgAAzwBEeJxjYGQAAREgzmSAAZAYD5h0YGBiYDnAcIABARyAEBlgkWVkYGZgYYDQTP+zGH4xnJgD5gIASTcIqQAAAAEAAQAIAAIAAAAUAAAAAAAAAAJ3Z2h0AQAAAHdkdGgBAQABeJxjYGRgYBBgYAJCESCLpzw9o4QhhYGBcQIDA3MLUISBkaE8pSSDwQjIBIoznACLMQIAplsGhAB4nJWLsRHDIBAEF5Clca5x5EAFqAiUuRaqABS4CYpxSE0k+KRRA/qZ37v/ucMAlkF84zhm1b7ED3jZ30WIAzOjUqMaD4xUT99D2qOniZTTVvFudlJ2Uva5GCnOGmvj1kMPOW40Wia5UtT66q7UzB/7ICfaAA==)";
+const rows = [];
+const check = (name, ok, detail = "") => rows.push([name, ok ? 0 : 1, String(detail)]);
+const rules = document.createElement("style");
+for (const [family, descriptors] of [
+    ["Axes", "font-weight:300 700;font-stretch:75% 150%"],
+    ["ReverseAxes", "font-weight:700 300;font-stretch:150% 75%"],
+    ["FixedAxes", "font-weight:600;font-stretch:125%"],
+    ["FreeAxes", ""],
+    ["DeclaredAxes", "font-weight:300 700;font-stretch:75% 150%;font-variation-settings:'wght' 800,'wdth' 200"]
+]) {
+    rules.textContent += "@font-face{font-family:" + family + ";src:" + src + ";" + descriptors + "}";
+}
+document.head.append(rules);
+const tests = [];
+function sample(name, family, weight, width, expected, overrides) {
+    const span = document.createElement("span");
+    span.textContent = "X";
+    span.style.cssText = "display:inline-block;font-size:100px;font-family:" + family +
+        ";font-weight:" + weight + ";font-stretch:" + width + "%";
+    if (overrides) span.style.fontVariationSettings = overrides;
+    document.body.append(span);
+    tests.push({name, span, expected});
+}
+sample("free", "FreeAxes", 900, 200, 95);
+sample("inside", "Axes", 400, 100, 50);
+sample("max weight", "Axes", 900, 100, 65);
+sample("min weight", "Axes", 100, 100, 45);
+sample("max width", "Axes", 400, 200, 60);
+sample("min width", "Axes", 400, 50, 45);
+sample("two limits", "Axes", 900, 50, 60);
+sample("reversed ranges", "ReverseAxes", 100, 200, 55);
+sample("fixed", "FixedAxes", 100, 50, 65);
+sample("low-level property", "Axes", 900, 200, 25, "'wght' 100, 'wdth' 50");
+sample("low-level descriptor", "DeclaredAxes", 100, 50, 90);
+sample("property beats descriptor", "DeclaredAxes", 400, 100, 60, "'wght' 200");
+(async () => {
+    try {
+        void document.body.offsetWidth;
+        await document.fonts.ready;
+        for (const {name, span, expected} of tests) {
+            const width = span.getBoundingClientRect().width;
+            check(name, Math.abs(width - expected) < 0.15, width);
+        }
+    } catch (e) {
+        check("setup", false, e);
+    }
+    parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+})();
+</script>

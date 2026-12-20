@@ -1498,15 +1498,33 @@ fn compute_variations(
     //
     // If the selected font is defined in an @font-face rule, then the values applied at this step should be clamped
     // to the value of the font-weight, font-width, and font-style descriptors in that @font-face rule.
-    // TODO: Clamp weight/width to the descriptors from the @font-face rule, if any
+    // Only explicit face ranges limit these property-derived values.
+    // A missing or auto descriptor lets the font expose its entire axis.
+    // Higher-priority font-variation-settings were already applied above.
+    let requested_weight = descriptor.weight.value();
+    let weight = font_face_rule
+        .as_ref()
+        .and_then(|rule| rule.descriptors.font_weight.as_ref())
+        .and_then(|range| range.compute())
+        .map_or(requested_weight, |range| {
+            requested_weight.clamp(range.0.value(), range.1.value())
+        });
     add_variation(FontVariation {
         tag: WGHT.to_u32(),
-        value: descriptor.weight.value(),
+        value: weight,
     });
 
+    let requested_width = descriptor.width.0.to_float();
+    let width = font_face_rule
+        .as_ref()
+        .and_then(|rule| rule.descriptors.font_width.as_ref())
+        .and_then(|range| range.compute())
+        .map_or(requested_width, |range| {
+            requested_width.clamp(range.0.0.to_float(), range.1.0.to_float())
+        });
     add_variation(FontVariation {
         tag: WDTH.to_u32(),
-        value: descriptor.width.0.to_float(),
+        value: width,
     });
 
     if variation_axes.intersects(VariationAxes::ITAL | VariationAxes::SLNT) {
