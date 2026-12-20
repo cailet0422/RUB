@@ -88,6 +88,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `system-fonts.html` | CSS 시스템 글꼴 키워드 6종을 Canvas와 OffscreenCanvas, FontFaceSet으로 검사합니다. RUB는 플랫폼의 system-ui 글꼴과 설정한 기본 글자 크기를 사용합니다. 기본 크기에 대해 small-caption은 x-small, 그 외 키워드는 small을 적용합니다. OS 테마의 세부 크기와 차이가 날 수 있습니다. |
 | `column-edges.html` | 다단 레이아웃에서 블록, 플렉스, 그리드의 테두리와 안쪽 여백, 쓰기 방향, 분할 회피, 장식 복제에 따른 각 조각의 위치와 크기를 확인합니다. |
 | `column-children.html` | 여러 단에 걸쳐 배치된 자식 블록과 플렉스 및 그리드 항목의 위치와 크기, 클릭 대상, 단 높이와 항목 순서 변경 후의 갱신을 확인합니다. |
+| `column-forced.html` | 높이가 자동인 컨테이너 안에서 블록 또는 플렉스 및 그리드 행의 강제 단 나눔, 회피와의 우선순위, 속성을 지운 후의 배치를 확인합니다. |
 | `font-load.html` | 내장 시험 글꼴과 손상된 데이터로 확인하는 CSS 글꼴의 로드 결과와 이벤트, 삭제와 재삽입 |
 | `font-cycle.html` | 빈 문서의 초기 준비와 글꼴 로딩을 구분하고 CSS와 스크립트가 글꼴을 동시에 요청했을 때 발생하는 이벤트를 확인합니다. |
 | `font-face-order.html` | 스타일시트와 개별 규칙을 추가하거나 제거할 때 CSS에 연결된 글꼴이 문서 순서로 먼저 나오고 스크립트가 추가한 글꼴의 삽입 순서가 유지되는지 확인합니다. |

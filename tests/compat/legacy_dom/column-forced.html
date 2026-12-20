@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Nested column breaks and sibling positions</title>
+<style>
+body { margin:0 }
+main { width:300px; height:100px; columns:3; column-fill:auto; column-gap:0 }
+section { width:100px }
+div { height:35px; background:green }
+.flex { display:flex; flex-flow:column }
+.row { display:flex; flex-flow:row wrap }
+.grid { display:grid; grid-template-columns: 50px 50px }
+.row > div, .grid > div { width:50px }
+</style>
+<main><section></section></main>
+<script>
+"use strict";
+const rows = [];
+const section = document.querySelector("section");
+function eq(name, element, answer) {
+    const actual = Array.from(element.getClientRects(), r => [r.x,r.y,r.width,r.height].join(",")).join(" ");
+    rows.push([name, answer === actual ? 0 : 1, actual]);
+}
+for (const mode of ["block","flex","row","grid"]) {
+    const pair = mode === "grid" || mode === "row";
+    section.className = mode;
+    section.replaceChildren(...Array.from({length:pair?4:2}, () => document.createElement("div")));
+    const first = section.firstElementChild;
+    const second = section.lastElementChild;
+    const last = pair ? "150,0,50,35" : "100,0,100,35";
+    second.style.breakBefore = "column";
+    eq(mode + " before", section, "0,0,100,100 100,0,100,35");
+    eq(mode + " moved item", second, last);
+    if (pair) {
+        second.previousElementSibling.style.breakBefore = "avoid";
+        eq(mode + " force wins", second.previousElementSibling, "100,0,50,35");
+        second.previousElementSibling.style.breakBefore = "";
+    }
+    second.style.breakBefore = "auto";
+    eq(mode + " remove", section, "0,0,100,70");
+    first.style.breakAfter = "column";
+    eq(mode + " after", section, "0,0,100,100 100,0,100,35");
+    eq(mode + " following item", second, last);
+    first.style.breakAfter = "auto";
+    eq(mode + " restore", second, pair ? "50,35,50,35" : "0,35,100,35");
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows}},location.origin);
+</script>

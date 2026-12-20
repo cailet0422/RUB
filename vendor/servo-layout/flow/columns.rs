@@ -86,7 +86,64 @@ struct Unit {
     end: Au,
     forced: bool,
     edges: Option<Edges>,
-    leaves: Box<[Leaf]>,
+    nested: Option<Box<Children>>,
+}
+
+fn forces_column(value: BreakBetween) -> bool {
+    matches!(value, BreakBetween::Column | BreakBetween::Always)
+}
+
+/// Store break positions only for nested flows. Ordinary empty boxes
+/// require neither a child scan nor additional allocations.
+struct Children {
+    leaves: Vec<Leaf>,
+    cuts: Vec<Au>,
+}
+
+impl Children {
+    fn new(
+        owner: &BlockLevelBox,
+        container: &BoxFragment,
+        size: LogicalVec2<Au>,
+        mode: WritingMode,
+        block_edges: Au,
+    ) -> Option<Box<Self>> {
+        let mut leaves = Vec::new();
+        let mut hints = Vec::new();
+        for (index, fragment) in container.children.iter().enumerate() {
+            leaves.push(Leaf::new(owner, index, fragment, size, mode, &mut hints)?);
+        }
+
+        let mut cuts = Vec::new();
+        if !hints.is_empty() {
+            // A forced break expands an automatic parent to the end of
+            // this column. Definite sizes can produce parallel overflow.
+            if block_edges != Au(0) || !container.style().box_size(mode).block.is_initial() {
+                return None;
+            }
+            // A forced break wins over avoidance at the same boundary.
+            // Do not split items that extend across a requested row break.
+            hints.sort_unstable_by_key(|&(offset, force)| (offset, !force));
+            hints.dedup_by_key(|hint| hint.0);
+            for (offset, force) in hints {
+                if !force || offset == Au(0) || offset == size.block {
+                    return None;
+                }
+                cuts.push(offset);
+            }
+            for leaf in &leaves {
+                let top = leaf.rect.start_corner.block;
+                let next = cuts.partition_point(|cut| *cut <= top);
+                if cuts
+                    .get(next)
+                    .is_some_and(|cut| *cut < top + leaf.rect.size.block)
+                {
+                    return None;
+                }
+            }
+        }
+        Some(Box::new(Self { leaves, cuts }))
+    }
 }
 
 impl BlockContainer {
@@ -115,6 +172,7 @@ impl Leaf {
         fragment: &Fragment,
         size: LogicalVec2<Au>,
         mode: WritingMode,
+        hints: &mut Vec<(Au, bool)>,
     ) -> Option<Self> {
         use style::values::computed::BreakWithin;
         let Fragment::Box(child) = fragment else {
@@ -134,8 +192,6 @@ impl Leaf {
                 style.get_break_inside(),
                 BreakWithin::Auto | BreakWithin::AvoidPage
             )
-            || *style.get_break_before() != BreakBetween::Auto
-            || *style.get_break_after() != BreakBetween::Auto
             || style.establishes_scroll_container(child.base.flags)
         {
             return None;
@@ -149,6 +205,15 @@ impl Leaf {
             || rect.start_corner.block + rect.size.block > size.block
         {
             return None;
+        }
+        let start = rect.start_corner.block;
+        for (position, value) in [
+            (start, *style.get_break_before()),
+            (start + rect.size.block, *style.get_break_after()),
+        ] {
+            if !matches!(value, BreakBetween::Auto | BreakBetween::AvoidPage) {
+                hints.push((position, forces_column(value)));
+            }
         }
         let owner = match owner {
             BlockLevelBox::SameFormattingContextBlock(block) => {
@@ -234,12 +299,24 @@ impl Edges {
 }
 
 impl Unit {
+    fn leaves(&self) -> &[Leaf] {
+        self.nested
+            .as_ref()
+            .map_or(&[], |children| children.leaves.as_slice())
+    }
+
+    fn cuts(&self) -> &[Au] {
+        self.nested
+            .as_ref()
+            .map_or(&[], |children| children.cuts.as_slice())
+    }
+
     fn children_for_part(&self, mode: WritingMode, piece: Piece) -> FragmentChildren {
         let Some(edges) = self.edges else {
             return FragmentChildren::default();
         };
         FragmentChildren::Logical(
-            self.leaves
+            self.leaves()
                 .iter()
                 .filter_map(|leaf| {
                     leaf.slice(
@@ -266,12 +343,11 @@ fn units(
     owners: Option<&[ArcRefCell<BlockLevelBox>]>,
 ) -> Vec<Unit> {
     let mut break_after = false;
-    let force = |b: BreakBetween| matches!(b, BreakBetween::Column | BreakBetween::Always);
     items
         .iter()
         .enumerate()
         .map(|(i, item)| {
-            let mut leaves = Box::default();
+            let mut nested = None;
             let mut start = item.logical_rect.start_corner.block;
             let mut end = start + item.logical_rect.size.block;
             let mut forced = std::mem::take(&mut break_after);
@@ -281,8 +357,8 @@ fn units(
                 start -= sides.block_start;
                 end += sides.block_end;
                 let style = b.style();
-                forced |= force(*style.get_break_before());
-                break_after = force(*style.get_break_after());
+                forced |= forces_column(*style.get_break_before());
+                break_after = forces_column(*style.get_break_after());
                 // Containers with multiple tracks or children need
                 // their own continuation layout.
                 use style::values::computed::BreakWithin;
@@ -335,17 +411,9 @@ fn units(
                         let owner = owners[i].borrow();
                         // Reject the entire run if any fragment needs a
                         // fresh layout, or the box order does not match.
-                        leaves = b
-                            .children
-                            .iter()
-                            .enumerate()
-                            .map(|(index, child)| {
-                                Leaf::new(&owner, index, child, item.logical_rect.size, mode)
-                            })
-                            .collect::<Option<Box<[_]>>>()
-                            .unwrap_or_default();
+                        nested = Children::new(&owner, &b, item.logical_rect.size, mode, total);
                     }
-                    if b.children.is_empty() || !leaves.is_empty() {
+                    if b.children.is_empty() || nested.is_some() {
                         edges = Some(decoration);
                     }
                 }
@@ -355,7 +423,7 @@ fn units(
                 end,
                 forced,
                 edges,
-                leaves,
+                nested,
             }
         })
         .collect()
@@ -370,6 +438,7 @@ struct Piece {
     column_start: Au,
     start: Au,
     end: Au,
+    fill: Au,
 }
 
 /// Probe and commit use the same break calculations. Computing the number of
@@ -381,73 +450,95 @@ fn distribute(units: &[Unit], limit: Au, mut place: Option<impl FnMut(usize, Pie
     let mut has_content = false;
     let mut budget = MAX_SLICES;
     for (index, item) in units.iter().enumerate() {
-        // Keep avoid boxes together unless the entire column is too
-        // small. In that case drop avoidance before overflowing content.
-        // Charge each copied child too. The same budget bounds
-        // both fragment count and work for wide rows of leaf boxes.
-        let cost = 1 + item.leaves.len() as i32;
-        let split = item.edges.filter(|edges| {
-            budget >= cost
-                && item.start >= column_start
-                && item.end - item.start > edges.after
-                && limit > edges.before
-                && limit >= edges.after
-                && (!edges.avoid || item.end - item.start > limit)
-        });
-        if has_content
-            && (item.forced
-                || (item.end - column_start > limit
-                    && split.is_none_or(|e| item.start - column_start + e.before >= limit)))
-        {
-            column_start = item.start;
-            column += 1;
-            has_content = false;
+        // Charge each copied child, including fragments at forced
+        // breaks. Budgeting before emission bounds both work and memory.
+        let cost = 1 + item.leaves().len() as i32;
+        let mut cuts = item.cuts();
+        let charge = cuts.len() as i32 * cost;
+        if charge > budget {
+            cuts = &[];
+        } else {
+            budget -= charge;
         }
-        let mut start = item.start;
-        if let Some(edges) = split
-            && item.end - column_start > limit
+        let mut previous = item.start;
+        for end in cuts
+            .iter()
+            .map(|cut| item.start + *cut)
+            .chain(std::iter::once(item.end))
         {
-            // Successive cuts advance by the usable space. Reserve the
-            // final border and padding together if the last cut is close.
-            let stride = limit - edges.repeated;
-            let capacity = (item.end - column_start - limit).0;
-            let extra = (1 + (capacity - 1) / stride.0).min(budget / cost);
-            let last_cut = item.end - edges.after;
-            if let Some(emit) = place.as_mut() {
-                for _ in 0..extra {
-                    let next = (column_start + stride).min(last_cut);
-                    emit(
-                        index,
-                        Piece {
-                            column,
-                            column_start,
-                            start,
-                            end: next + edges.repeated,
-                        },
-                    );
-                    column += 1;
-                    start = next;
-                    column_start = next;
-                }
-            } else {
-                column += extra;
-                column_start = (column_start + stride * extra).min(last_cut);
+            let from = std::mem::replace(&mut previous, end);
+            let forced = from != item.start || item.forced;
+            // Keep avoid boxes together unless the entire column is too
+            // small. Drop avoidance before overflowing the content.
+            let split = item.edges.filter(|edges| {
+                budget >= cost
+                    && from >= column_start
+                    && end - from > edges.after
+                    && limit > edges.before
+                    && limit >= edges.after
+                    && (!edges.avoid || end - from > limit)
+            });
+            if has_content
+                && (forced
+                    || (end - column_start > limit
+                        && split.is_none_or(|e| from - column_start + e.before >= limit)))
+            {
+                column_start = from;
+                column += 1;
+                has_content = false;
             }
-            budget -= cost * extra;
-            max_height = max_height.max(limit);
-        }
-        max_height = max_height.max(item.end - column_start);
-        has_content |= item.end > item.start;
-        if let Some(emit) = place.as_mut() {
-            emit(
-                index,
-                Piece {
-                    column,
-                    column_start,
-                    start,
-                    end: item.end,
-                },
-            );
+            let mut start = from;
+            if let Some(edges) = split
+                && end - column_start > limit
+            {
+                // Successive cuts advance by the usable space. Reserve the
+                // final border and padding together if the last cut is close.
+                let stride = limit - edges.repeated;
+                let capacity = (end - column_start - limit).0;
+                let extra = (1 + (capacity - 1) / stride.0).min(budget / cost);
+                let last_cut = end - edges.after;
+                if let Some(emit) = place.as_mut() {
+                    for _ in 0..extra {
+                        let next = (column_start + stride).min(last_cut);
+                        emit(
+                            index,
+                            Piece {
+                                column,
+                                column_start,
+                                start,
+                                end: next + edges.repeated,
+                                fill: Au(0),
+                            },
+                        );
+                        column += 1;
+                        start = next;
+                        column_start = next;
+                    }
+                } else {
+                    column += extra;
+                    column_start = (column_start + stride * extra).min(last_cut);
+                }
+                budget -= cost * extra;
+                max_height = max_height.max(limit);
+            }
+            max_height = max_height.max(end - column_start);
+            has_content |= end > from;
+            if let Some(emit) = place.as_mut() {
+                emit(
+                    index,
+                    Piece {
+                        column,
+                        column_start,
+                        start,
+                        end,
+                        fill: if end < item.end {
+                            (column_start + limit - end).max(Au(0))
+                        } else {
+                            Au(0)
+                        },
+                    },
+                );
+            }
         }
     }
     (column + 1, max_height)
@@ -686,7 +777,7 @@ pub(super) fn layout(
                         let mut rect = items[i].logical_rect;
                         rect.start_corner.block = part.start;
                         rect.start_corner += shift;
-                        rect.size.block = part.end - part.start;
+                        rect.size.block = part.end - part.start + part.fill;
                         let new = slice_box(
                             source,
                             rect,
@@ -703,7 +794,7 @@ pub(super) fn layout(
                         });
                         out.push(new);
                     } else {
-                        for leaf in &units[i].leaves {
+                        for leaf in units[i].leaves() {
                             leaf.restore();
                         }
                         items[i].logical_rect.start_corner += shift;
