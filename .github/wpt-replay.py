@@ -117,7 +117,14 @@ def run(suites):
     store = Path(os.environ["RUNNER_TEMP"]) / "verified.sqlite"
     prepare(store.with_name("wpt.tar.gz"), store, plus)
     chrome = bool(os.environ.get("CFT_BINARY_SHA"))
-    exe = Path("chrome-win64/chrome.exe" if chrome else "beta/rub-beta.exe")
+    exe = Path("beta/rub-beta.exe")
+    if chrome:
+        # The Actions checkout is on a separate drive. Use a fresh native
+        # per-user install root so Chrome's sandbox can load its services.
+        import shutil
+        import tempfile
+        install = Path(tempfile.mkdtemp(prefix="rub-cft-", dir=os.environ["LOCALAPPDATA"]))
+        exe = shutil.copytree("chrome-win64", install / "Application") / "chrome.exe"
     with exe.open("rb") as stream:
         expected = hashlib.file_digest(stream, "sha256").hexdigest()
     if expected != os.environ["CFT_BINARY_SHA" if chrome else "RUB_BINARY_SHA"]:
@@ -153,14 +160,15 @@ def run(suites):
         driver.Site.do_GET = check_get
         chrome_log = Path(os.environ["RUNNER_TEMP"]) / "cft-session.log"
         def hosted_chrome(profile, url):
-            args = chromium_options(profile, url)
+            temp_profile = Path(tempfile.mkdtemp(prefix="profile-", dir=install))
+            args = chromium_options(temp_profile, url)
             # The runner is a virtual desktop. Keep rAF ticking when the
             # Windows desktop compositor marks the app window as occluded.
             flags = [a + ",CalculateNativeWinOcclusion" if a.startswith("--disable-features=") else a
                      for a in args[:-1] if not a.startswith("--window-size=")]
             return flags + ["--disable-backgrounding-occluded-windows", "--disable-search-engine-choice-screen",
                             "--window-size=1300,900", "--enable-logging", "--log-file=" + str(chrome_log),
-                            "--no-proxy-server", url]
+                            "--no-proxy-server", args[-1]]
         harness.chromium_options = hosted_chrome
         check = windows_desktop.Browser.alive
         def diagnose(browser):
@@ -175,6 +183,9 @@ def run(suites):
                     print("Test processes", len(windows_desktop.jobs.members(browser.job)), flush=True)
                     if chrome_log.is_file():
                         text = chrome_log.read_text(encoding="utf8", errors="ignore")
+                        for line in text.splitlines()[:12]:
+                            if "sandbox_win.cc" in line or "network_service_instance_impl.cc" in line:
+                                print(re.sub(r"[^a-zA-Z0-9 :.,_()\\-]", " ",line)[:230], flush=True)
                         # Record only the subsystem and error codes from Chrome.
                         print("Startup errors", re.findall(r"ERROR:([a-zA-Z0-9_.\\/()]+)", text)[:16], flush=True)
                         print("Codes", re.findall(r"\b(?:ERR_[A-Z_]+|0x[a-fA-F0-9]{8})\b", text)[:16], flush=True)
