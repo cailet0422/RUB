@@ -1,4 +1,4 @@
-name: Check public Windows stable update
+name: Check public Windows stable and opt-in beta automatic updates
 on:
   push:
     branches: [release/rub-stage]
@@ -81,3 +81,86 @@ jobs:
               Write-Host "New stable probe is healthy"
             }
           }
+      - name: Verify the published beta auto update and stable default
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = 'cailet0422/RUB'
+          $version = "0.5.0-beta.1"
+          $hash = "e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372"
+          $size = 78432942
+          $stable = gh api repos/$repo/releases/latest | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $stable.tag_name -ne "v0.4.7" -or $stable.prerelease) {
+            throw "Unexpected latest stable tag"
+          }
+          $beta = gh api repos/$repo/releases/tags/v$version | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $beta.draft -or !$beta.prerelease -or $beta.tag_name -ne "v$version") {
+            throw "Unexpected prerelease"
+          }
+          $entry = @($beta.assets | Where-Object { $_.name -eq "rub-beta.exe" })
+          if ($entry.Count -ne 1 -or $entry[0].size -ne $size -or $entry[0].digest -ne "sha256:$hash") {
+            throw "Unexpected beta digest"
+          }
+          Remove-Item Env:GH_TOKEN
+          $dir = Join-Path $env:RUNNER_TEMP "rub-verify-beta"
+          $env:RUB_DATA_DIR = Join-Path $dir 'profile'
+          $env:LOCALAPPDATA = Join-Path $dir 'local'
+          $runtime = Join-Path $env:LOCALAPPDATA 'RUB-runtime'
+          New-Item -ItemType Directory -Path $env:RUB_DATA_DIR, $env:LOCALAPPDATA -Force | Out-Null
+          $settings = Join-Path $env:RUB_DATA_DIR "settings.json"
+          '{"language":"en","default_asked":true,"auto_update":true,"update_channel":"beta","hw_accel":false,"ad_blocking":false,"search_suggest":false,"proxy_mode":"direct"}' | Set-Content $settings -Encoding utf8
+          $exe = Join-Path $dir "rub.exe"
+          Invoke-WebRequest -Uri "https://github.com/$repo/releases/download/v$version/rub-beta.exe" -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $hash) { throw "Unexpected beta binary" }
+          $env:RUB_UPDATE_TEST="1"
+          $env:RUB_FAKE_VERSION="0.5.0-beta.0"
+          $env:RUB_LOG="1"
+          function Get-RubFileId([string]$path) {
+            $id = python -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' $path
+            if ($LASTEXITCODE -ne 0 -or -not $id -or $id -eq '0') { throw "File ID missing" }
+            return $id
+          }
+          $oldId = Get-RubFileId $exe
+          $launcher = Start-Process -FilePath $exe -WorkingDirectory $dir -ArgumentList 'rub://settings#system' -PassThru
+          if (-not $launcher.WaitForExit(90000) -or $launcher.ExitCode -ne 0) {
+            throw "Beta launcher failed"
+          }
+          $filter = "ParentProcessId=$($launcher.Id) AND Name='rub-engine.exe'"
+          $children = @(Get-CimInstance Win32_Process -Filter $filter | Where-Object {
+            $_.ExecutablePath -and [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($_.ExecutablePath)) -ieq $runtime
+          })
+          if ($children.Count -ne 1) { throw "Expected one private RUB engine" }
+          $app = Get-Process -Id $children[0].ProcessId
+          $null = $app.Handle
+          if ($app.Path -ine $children[0].ExecutablePath) { throw "Engine changed" }
+          try {
+            $end = [DateTime]::UtcNow.AddSeconds(200)
+            do {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "Beta exited unexpectedly" }
+              $ready = @(Get-ChildItem $dir -Directory -Force -Filter '.rub-update-*' |
+                ForEach-Object { Get-Item (Join-Path $_.FullName 'rub.exe') -ErrorAction SilentlyContinue } |
+                Where-Object { $_.Length -eq $size -and (Get-FileHash $_.FullName -Algorithm SHA256).Hash -eq $hash })
+            } until ($ready.Count -eq 1 -or [DateTime]::UtcNow -ge $end)
+            if ($ready.Count -ne 1) { throw "Missing verified beta download" }
+            $stageId = Get-RubFileId $ready[0].FullName
+            if ($stageId -eq $oldId) { throw "Staged binary is not a fresh copy" }
+            # Wait for the downloaded bundle's private runtime probe.
+            Start-Sleep -Seconds 15
+            Write-Host "Verified opt-in beta download, $hash"
+          } finally {
+            if (!$app.HasExited) {
+              [void]$app.CloseMainWindow()
+              if (!$app.WaitForExit(40000)) { $app.Kill(); throw "Browser did not close" }
+            }
+          }
+          if ((Get-RubFileId $exe) -ne $stageId -or (Get-FileHash $exe -Algorithm SHA256).Hash -ne $hash) {
+            throw "Beta did not install the verified download"
+          }
+          if ((Get-Content $settings -Raw | ConvertFrom-Json).update_channel -ne 'beta') { throw "Channel changed" }
+          $probe = Start-Process -FilePath $exe -ArgumentList @('--rub-update-probe',$version) -PassThru -Wait
+          if ($probe.ExitCode -ne 73) { throw "Updated beta probe failed" }
+          Write-Host "Verified beta replacement on exit and runtime probe. Latest stays at v0.4.7."
