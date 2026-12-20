@@ -11,6 +11,7 @@ mod document_rule;
 mod font_face_rule;
 pub mod font_feature_values_rule;
 pub mod font_palette_values_rule;
+pub mod function_rule;
 pub mod import_rule;
 pub mod keyframes_rule;
 pub mod layer_rule;

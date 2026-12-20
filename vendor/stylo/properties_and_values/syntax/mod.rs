@@ -72,18 +72,7 @@ impl Descriptor {
         }
 
         loop {
-            let name = Self::try_parse_component_name(input).map_err(|err| {
-                StyleParseError::custom(StyleParseErrorKind::PropertySyntaxField(err))
-            })?;
-
-            let multiplier = if name.is_pre_multiplied() {
-                None
-            } else {
-                Self::try_parse_multiplier(input)
-            };
-
-            let component = Component { multiplier, name };
-            components.push(component);
+            components.push(Self::parse_component(input)?);
             let Ok(delim) = input.next() else { break };
 
             if delim != &Token::Delim('|') {
@@ -97,6 +86,27 @@ impl Descriptor {
 
         Ok(Self {
             components,
+            specified: None,
+        })
+    }
+
+    /// Parse exactly one CSS Values component, stopping before the next delimiter.
+    fn parse_component(input: &mut CSSParser) -> Result<Component, StyleParseError> {
+        let name = Self::try_parse_component_name(input).map_err(|err| {
+            StyleParseError::custom(StyleParseErrorKind::PropertySyntaxField(err))
+        })?;
+        let multiplier = if name.is_pre_multiplied() {
+            None
+        } else {
+            Self::try_parse_multiplier(input)
+        };
+        Ok(Component { name, multiplier })
+    }
+
+    /// A bare <syntax-component> in a CSS function signature (no strings or pipes).
+    pub(crate) fn single_component(input: &mut CSSParser) -> Result<Self, StyleParseError> {
+        Ok(Self {
+            components: vec![Self::parse_component(input)?],
             specified: None,
         })
     }
