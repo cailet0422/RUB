@@ -1,0 +1,172 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Font registration, removal and re-adding loaded faces</title>
+<body>
+<script>
+"use strict";
+// Original test fonts. Their X advances are 0.6em and 0.9em.
+const narrow = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBETGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHwAAACQFegHEaG10eAAAAZQAAAAIAAAACAJYADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhyR+Bl8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwBTBYMRgxKTGABRBAYwAPTECRAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZopgnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQC/+wTSAAACWAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const wide = "url(data:font/woff;base64,d09GRgABAAAAAAKIAAoAAAAAAyAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBFeGNtYXAAAAGcAAAAMQAAADwAogBFZ2x5ZgAAAdgAAAAaAAAAGo2e8mpoZWFkAAAA9AAAADYAAAA2GQ/3amhoZWEAAAEsAAAAHgAAACQFegQcaG10eAAAAZQAAAAIAAAACAOEADJsb2NhAAAB0AAAAAgAAAAIAAAADW1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAfQAAACCAAABBRsJ3gNwb3N0AAACeAAAABAAAAAoAAgAOwABAAAAAQAAhMx2/l8PPPUAAwPoAAAAANvQ2gAAAAAA29DaAAAyAAACJgKKAAAAAwACAAAAAAAAeJxjYGRgYFb4bwEkWxiMGOOY1BiAIiiAEQBFSQKeAAB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZm5hnMDAysDCQBgwInPsgQBIKTBEMCv8t2BgYFZgOIGmXoGBAQDQVQT/AAADhAAAAAAAMnicY2BgYGJgYGAGYhEgyQimWRg0gDQbkGYEyiowRPz/D+SD6f8P/68CqwICAI6oCOEAAAAAAAAAAAAADQABADIAAAImAooAAwAAMxEhETIB9AKK/XYAAAB4nI2Kuw6CQBBFz+IGHwWJxg8gwZbSj7AFEustVhoaFrby5x1wEmOg4CYzc+bkAgdeGKYYTvOekrCX78uWC2flVLhgh7FHMVfuygkZD2XLjadyKvyu++iCb/wwVr6NnQs/kS9MqYaanogj4GlkBkYqua3YbvZrjXxDp/zvfACMTizqAAB4nGNgYsAPmMHYGgAAzwBE)";
+const rows = [];
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+async function check(label, fn) {
+  try {
+    await fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  }
+}
+function sample(doc, family) {
+  const run = doc.createElement("span");
+  run.style.font = "100px " + family + ", serif";
+  run.textContent = "X";
+  doc.body.appendChild(run);
+  return () => Math.round(run.getBoundingClientRect().width);
+}
+const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+async function run() {
+  const fonts = document.fonts;
+  await check("Deletion restores fallback and a loaded face survives renderer cleanup", async () => {
+    const family = "RubRegisteredURL";
+    const width = sample(document, family);
+    const baseline = width();
+    const face = await new FontFace(family, wide).load();
+    equal(width(), baseline);
+    fonts.add(face).add(face);
+    equal(width(), 90);
+    await tick();
+    equal(fonts.delete(face), true);
+    equal(fonts.delete(face), false);
+    equal(width(), baseline);
+    await tick();
+    fonts.add(face);
+    equal(width(), 90);
+    fonts.delete(face);
+  });
+  await check("A removed pending URL does not activate after completion", async () => {
+    const family = "RubPendingURL";
+    const width = sample(document, family);
+    const baseline = width();
+    const face = new FontFace(family, narrow);
+    fonts.add(face);
+    const promise = face.load();
+    fonts.delete(face);
+    equal(await promise, face);
+    equal(fonts.has(face), false);
+    equal(width(), baseline);
+    fonts.add(face);
+    equal(width(), 60);
+    fonts.delete(face);
+  });
+  await check("Independent FontFace objects using one source and family", async () => {
+    const family = "RubSharedURL";
+    const width = sample(document, family);
+    const baseline = width();
+    const a = new FontFace(family, wide);
+    const b = new FontFace(family, wide);
+    await Promise.all([a.load(), b.load()]);
+    fonts.add(a).add(b);
+    equal(width(), 90);
+    fonts.delete(a);
+    equal(width(), 90);
+    fonts.delete(b);
+    equal(width(), baseline);
+  });
+  await check("ArrayBuffer re-add after clear preserves the original sanitized font", async () => {
+    const family = "RubBinary";
+    const width = sample(document, family);
+    const baseline = width();
+    const data = atob(narrow.split(",")[1].slice(0, -1));
+    const bytes = Uint8Array.from(data, ch => ch.charCodeAt(0));
+    const face = new FontFace(family, bytes.buffer);
+    await face.loaded;
+    bytes.fill(0);
+    fonts.add(face);
+    equal(width(), 60);
+    await tick();
+    fonts.clear();
+    equal(width(), baseline);
+    await tick();
+    fonts.add(face);
+    equal(width(), 60);
+    fonts.delete(face);
+  });
+  await check("A CSS face remains active when an identical script face is cleared", async () => {
+    const family = "RubCSSRegistered";
+    const width = sample(document, family);
+    const baseline = width();
+    const style = document.createElement("style");
+    style.textContent = "@font-face{font-family:" + family + ";src:" + narrow + "}";
+    document.head.appendChild(style);
+    const [rule] = await fonts.load("100px " + family, "X");
+    const other = await new FontFace(family, narrow).load();
+    fonts.add(other);
+    fonts.clear();
+    equal(fonts.has(rule), true);
+    equal(fonts.has(other), false);
+    equal(width(), 60);
+    style.remove();
+    equal(width(), baseline);
+    await tick();
+    fonts.add(rule);
+    equal(width(), 60);
+    equal(fonts.delete(rule), true);
+    equal(width(), baseline);
+  });
+  await check("A CSS rule removed from a shared URL leaves script registration intact", async () => {
+    const family = "RubRegisteredCSS";
+    const width = sample(document, family);
+    const baseline = width();
+    const face = await new FontFace(family, wide).load();
+    fonts.add(face);
+    const style = document.createElement("style");
+    style.textContent = "@font-face{font-family:" + family + ";src:" + wide + "}";
+    document.head.appendChild(style);
+    await fonts.load("100px " + family, "X");
+    style.remove();
+    equal(width(), 90);
+    fonts.clear();
+    equal(width(), baseline);
+  });
+  await check("One pending face serves two documents with independent membership", async () => {
+    const family = "RubFrames";
+    const frame = document.createElement("iframe");
+    const ready = new Promise(resolve => frame.onload = resolve);
+    frame.srcdoc = "<!doctype html><body>";
+    document.body.appendChild(frame);
+    await ready;
+    const child = frame.contentDocument;
+    const childWidth = sample(child, family);
+    const width = sample(document, family);
+    const baseline = width();
+    const childBaseline = childWidth();
+    const face = new FontFace(family, wide);
+    fonts.add(face);
+    child.fonts.add(face);
+    await face.load();
+    equal(width(), 90);
+    equal(childWidth(), 90);
+    fonts.delete(face);
+    equal(width(), baseline);
+    equal(childWidth(), 90);
+    fonts.add(face);
+    child.fonts.clear();
+    equal(childWidth(), childBaseline);
+    equal(width(), 90);
+    child.fonts.add(face);
+    equal(childWidth(), 90);
+    frame.remove();
+    fonts.delete(face);
+    equal(width(), baseline);
+    fonts.add(face);
+    equal(width(), 90);
+    fonts.clear();
+  });
+}
+run().catch(error => rows.push(["unexpected", 1, String(error)])).finally(() => {
+  parent.postMessage({rubWpt: {type:"script", status:0, rows}}, location.origin);
+});
+</script>

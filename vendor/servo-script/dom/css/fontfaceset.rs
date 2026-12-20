@@ -3,10 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use cssparser::{Parser, UnicodeRange};
 use dom_struct::dom_struct;
-use fonts::FontFaceRuleInfo;
+use fonts::{FontFaceRuleInfo, ScriptFont};
 use js::context::JSContext;
 use js::rust::HandleObject;
 use layout_api::{QueryMsg, ReflowGoal};
@@ -15,7 +16,7 @@ use script_bindings::codegen::GenericBindings::FontFaceBinding::{
     FontFaceLoadStatus, FontFaceMethods,
 };
 use script_bindings::like::Setlike;
-use script_bindings::reflector::reflect_dom_object_with_proto;
+use script_bindings::reflector::reflect_weak_referenceable_dom_object_with_proto;
 use servo_arc::Arc as ServoArc;
 use style::font_face::FamilyName;
 use style::properties::shorthands::font;
@@ -91,9 +92,9 @@ impl FontFaceSet {
         proto: Option<HandleObject>,
     ) -> DomRoot<Self> {
         let promise = Promise::new(cx, global);
-        reflect_dom_object_with_proto(
+        reflect_weak_referenceable_dom_object_with_proto(
             cx,
-            Box::new(FontFaceSet::new_inherited(&promise)),
+            Rc::new(FontFaceSet::new_inherited(&promise)),
             global,
             proto,
         )
@@ -125,13 +126,11 @@ impl FontFaceSet {
                         .push(Dom::from_ref(font_face));
                 }
 
-                let (family_name, template) = font_face
+                let template = font_face
                     .template()
                     .expect("A loaded web font should have a template");
                 let global = self.global();
-                global
-                    .font_context()
-                    .add_template_to_font_context(family_name, template);
+                global.font_context().register_script_font(&template);
                 match global.downcast::<Window>() {
                     Some(window) => window.Document().dirty_all_nodes(cx.no_gc()),
                     None => self.maybe_switch_worker_set_to_loaded(cx),
@@ -268,6 +267,15 @@ impl FontFaceSet {
 
     pub(crate) fn waiting_to_fullfill_promise(&self) -> bool {
         !self.promise.borrow().is_fulfilled()
+    }
+
+    fn unregister_fonts(&self, cx: &mut JSContext, fonts: &[ScriptFont]) {
+        let global = self.global();
+        if global.font_context().unregister_script_fonts(fonts) &&
+            let Some(window) = global.downcast::<Window>()
+        {
+            window.Document().dirty_all_nodes(cx.no_gc());
+        }
     }
 
     fn contains_face(&self, target: &FontFace) -> bool {
@@ -514,7 +522,7 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
         self.set_entries
             .safe_borrow_mut(cx.no_gc())
             .push(Dom::from_ref(font_face));
-        font_face.set_associated_font_face_set(self);
+        font_face.associate_with(self);
 
         // Step 4. If font’s status attribute is "loading":
         // Step 4.1 If the FontFaceSet’s [[LoadingFonts]] list is empty, switch the FontFaceSet to loading.
@@ -533,7 +541,12 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
         }
 
         // Step 2. Let deleted be the result of removing font from the FontFaceSet’s set entries.
-        let deleted = self.delete_face(to_delete);
+        if !self.delete_face(to_delete) {
+            return false;
+        }
+        if let Some(template) = to_delete.disassociate_from(self) {
+            self.unregister_fonts(cx, &[template]);
+        }
 
         // Step 3. If font is present in the FontFaceSet’s [[LoadedFonts]], or [[FailedFonts]] lists, remove it.
         self.loaded_fonts
@@ -552,7 +565,7 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
         }
 
         // Step 5. Return deleted.
-        deleted
+        true
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontfaceset-clear>
@@ -561,7 +574,18 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
 
         // Step 1. Remove all non-CSS-connected items from the FontFaceSet’s set entries,
         // its [[LoadedFonts]] list, and its [[FailedFonts]] list.
-        for list in [&self.set_entries, &self.loaded_fonts, &self.failed_fonts] {
+        let mut removed = Vec::new();
+        self.set_entries.safe_borrow_mut(cx.no_gc()).retain(|face| {
+            if face.is_css_connected() {
+                return true;
+            }
+            if let Some(template) = face.disassociate_from(self) {
+                removed.push(template);
+            }
+            false
+        });
+        self.unregister_fonts(cx, &removed);
+        for list in [&self.loaded_fonts, &self.failed_fonts] {
             list.safe_borrow_mut(cx.no_gc())
                 .retain(|face| face.is_css_connected());
         }

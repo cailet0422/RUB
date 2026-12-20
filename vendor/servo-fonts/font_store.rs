@@ -176,7 +176,11 @@ impl FontTemplates {
         for existing_template in &self.templates {
             let existing_template = existing_template.borrow();
             if *existing_template.identifier() == new_template.identifier &&
-                existing_template.descriptor == new_template.descriptor
+                existing_template.descriptor == new_template.descriptor &&
+                match &new_template.font_face_rule {
+                    Some(rule) => existing_template.is_defined_by_font_face_rule(rule),
+                    None => existing_template.font_face_rule.is_none(),
+                }
             {
                 return;
             }
@@ -185,6 +189,32 @@ impl FontTemplates {
         let new_template = FontTemplateRef::new(new_template);
         self.templates.push(new_template.clone());
         self.update_simple_family(new_template);
+    }
+
+    /// Each script FontFace has its own lifetime, even if two faces share
+    /// the same source and descriptors. Registration shares the face's Arc.
+    pub(crate) fn add_script_template(&mut self, template: &FontTemplateRef) {
+        if self.templates.iter().any(|entry| Arc::ptr_eq(entry, template)) {
+            return;
+        }
+        self.templates.push(template.clone());
+        self.update_simple_family(template.clone());
+    }
+
+    pub(crate) fn remove_script_template(&mut self, template: &FontTemplateRef) -> bool {
+        let Some(index) = self.templates.iter().position(|entry| Arc::ptr_eq(entry, template)) else {
+            return false;
+        };
+        self.templates.remove(index);
+        // A simple family is small. Rebuild its four slots only if it had
+        // been using this shortcut, avoiding any stale references.
+        if self.simple_family.is_some() {
+            self.simple_family = Some(SimpleFamily::default());
+            for i in 0..self.templates.len() {
+                self.update_simple_family(self.templates[i].clone());
+            }
+        }
+        true
     }
 
     fn update_simple_family(&mut self, added_template: FontTemplateRef) {

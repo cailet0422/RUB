@@ -126,6 +126,31 @@ struct WebFontData {
     baselines: Option<BaselineCoordinates>,
 }
 
+/// A standalone FontFace owns its template and sanitized bytes independently
+/// of registration in any one document or of the lifetime of renderer keys.
+#[derive(Clone, MallocSizeOf)]
+pub struct ScriptFont {
+    family_name: LowercaseFontFamilyName,
+    template: FontTemplateRef,
+    data: Option<WebFontData>,
+}
+
+impl ScriptFont {
+    fn new(
+        family_name: LowercaseFontFamilyName,
+        mut template: FontTemplate,
+        data: Option<WebFontData>,
+    ) -> Self {
+        // A previously CSS-connected face can be re-added by script.
+        template.font_face_rule = None;
+        Self {
+            family_name,
+            template: FontTemplateRef::new(template),
+            data,
+        }
+    }
+}
+
 impl WebFontData {
     fn sanitize(source: &[u8]) -> Result<Self, fontsan::Error> {
         let mut bytes = fontsan::process(source)?;
@@ -520,7 +545,7 @@ impl FontContext {
             ),
             FontIdentifier::Web(_) | FontIdentifier::ArrayBuffer(_) => self
                 .create_web_font_instance(
-                    font.template.clone(),
+                    font,
                     font.descriptor.pt_size,
                     font.webrender_font_instance_flags(),
                     font.webrender_font_instance_platform_options(),
@@ -532,26 +557,28 @@ impl FontContext {
 
     fn create_web_font_instance(
         &self,
-        font_template: FontTemplateRef,
+        font: &Font,
         pt_size: Au,
         flags: FontInstanceFlags,
         platform_options: FontInstancePlatformOptions,
         variations: Vec<FontVariation>,
         painter_id: PainterId,
     ) -> FontInstanceKey {
-        let identifier = font_template.identifier();
-        let font_data = self
-            .get_font_data(&identifier)
-            .expect("Web font should have associated font data");
+        let identifier = font.template.identifier();
         let font_key = *self
             .webrender_font_keys
             .write()
             .entry(identifier.clone())
             .or_insert_with(|| {
+                // Registration can end before an existing font is painted.
+                // Successful web font construction always retains its own data.
+                let font_data = font
+                    .font_data_and_index()
+                    .expect("Web fonts are constructed with sanitized data");
                 let font_key = self.system_font_service_proxy.generate_font_key(painter_id);
                 self.paint_api.lock().add_font(
                     font_key,
-                    font_data.data.as_ipc_shared_memory(),
+                    font_data.data.clone().as_ipc_shared_memory(),
                     identifier.index(),
                 );
                 font_key
@@ -666,15 +693,20 @@ impl FontContext {
         );
 
         let identifier = FontIdentifier::Web(url);
-        let Some(skrifa_font) = self.skrifa_font_cache().get(&identifier, || {
-            SkrifaFont::new(Blob::Shared(Arc::new(font_data.data.clone())), 0)
-        }) else {
+        let decode = || SkrifaFont::new(Blob::Shared(Arc::new(font_data.data.clone())), 0);
+        let decoded = if download_states.iter().any(|state| state.initiator.font_face_rule().is_some()) {
+            self.skrifa_font_cache().get(&identifier, decode)
+        } else {
+            // A script load without a FontFaceSet registration belongs solely
+            // to its FontFace, which may be dropped without ever being added.
+            decode()
+        };
+        let Some(skrifa_font) = decoded else {
             // A decoder failure after sanitization still has waiting subscribers.
             self.retry_web_font_sources(download_states);
             return false;
         };
 
-        self.font_data.write().insert(identifier.clone(), font_data);
         let descriptor = FontTemplateDescriptor::from_skrifa_font(&skrifa_font);
         for download_state in download_states {
             let mut descriptor = descriptor.clone();
@@ -688,7 +720,7 @@ impl FontContext {
                 download_state.initiator.font_face_rule().cloned(),
             );
 
-            download_state.handle_web_font_load_success(new_template);
+            download_state.handle_web_font_load_success(new_template, Some(&font_data));
         }
 
         true
@@ -802,7 +834,7 @@ impl WebFontDownloadState {
         }
     }
 
-    pub(crate) fn handle_web_font_load_success(self, new_template: FontTemplate) {
+    fn handle_web_font_load_success(self, new_template: FontTemplate, data: Option<&WebFontData>) {
         let family_name = self.css_font_face_descriptors.family_name.clone();
         match self.initiator {
             WebFontLoadInitiator::Stylesheet(initiator) => {
@@ -821,10 +853,17 @@ impl WebFontDownloadState {
                     return;
                 }
 
-                self.font_context
-                    .web_fonts
-                    .write()
-                    .add_new_template(family_name.clone(), new_template.clone());
+                // Publish data and its template together, ordered as in
+                // register_script_font and collect_unused_webrender_resources.
+                let mut web_fonts = self.font_context.web_fonts.write();
+                if let Some(data) = data {
+                    self.font_context.font_data.write().insert(
+                        new_template.identifier.clone(),
+                        data.clone(),
+                    );
+                }
+                web_fonts.add_new_template(family_name.clone(), new_template.clone());
+                drop(web_fonts);
                 self.font_context
                     .invalidate_font_groups_after_web_font_load();
                 self.font_context.record_stylesheet_font_completion(
@@ -839,14 +878,13 @@ impl WebFontDownloadState {
             },
             WebFontLoadInitiator::Script(callback) => {
                 self.font_context.decrement_count_of_loading_fonts_by_one();
-                callback(family_name, Some(new_template));
+                callback(Some(ScriptFont::new(family_name, new_template, data.cloned())));
             },
         }
     }
 
     /// Called when we've tried all available sources and none were usable.
     pub(crate) fn handle_web_font_load_failure(self) {
-        let family_name = self.css_font_face_descriptors.family_name.clone();
         match self.initiator {
             WebFontLoadInitiator::Stylesheet(initiator) => {
                 self.font_context
@@ -857,7 +895,7 @@ impl WebFontDownloadState {
             },
             WebFontLoadInitiator::Script(callback) => {
                 self.font_context.decrement_count_of_loading_fonts_by_one();
-                callback(family_name, None);
+                callback(None);
             },
         }
     }
@@ -1111,22 +1149,90 @@ impl FontContext {
         true
     }
 
-    pub fn add_template_to_font_context(
+    /// Retain the usable face if script keeps the FontFace after its rule is removed.
+    pub fn standalone_font_from_rule(
         &self,
         family_name: LowercaseFontFamilyName,
-        new_template: FontTemplate,
-    ) {
-        self.web_fonts
-            .write()
-            .add_new_template(family_name, new_template);
+        template: FontTemplate,
+    ) -> ScriptFont {
+        let data = self.get_font_data(&template.identifier);
+        ScriptFont::new(family_name, template, data)
+    }
+
+    pub fn register_script_font(&self, font: &ScriptFont) {
+        // Use the same lock order as collect_unused_webrender_resources.
+        let mut web_fonts = self.web_fonts.write();
+        let identifier = font.template.identifier();
+        if let Some(data) = &font.data {
+            self.font_data.write().entry(identifier.clone()).or_insert_with(|| data.clone());
+        } else if !matches!(*identifier, FontIdentifier::Local(_)) {
+            // Never expose a template without data to the renderer.
+            return;
+        }
+        web_fonts
+            .families
+            .entry(font.family_name.clone())
+            .or_default()
+            .add_script_template(&font.template);
+        drop(web_fonts);
         self.invalidate_font_groups_after_web_font_load();
+    }
+
+    /// Remove exactly the script registrations in this batch. A CSS rule or
+    /// another script face can still be using the same physical font.
+    pub fn unregister_script_fonts(&self, fonts: &[ScriptFont]) -> bool {
+        if fonts.is_empty() {
+            return false;
+        }
+        let mut removed = FxHashSet::default();
+        let mut web_fonts = self.web_fonts.write();
+        for font in fonts {
+            let Some(family) = web_fonts.families.get_mut(&font.family_name) else {
+                continue;
+            };
+            if family.remove_script_template(&font.template) {
+                removed.insert(font.template.identifier().clone());
+                if family.templates.is_empty() {
+                    web_fonts.families.remove(&font.family_name);
+                }
+            }
+        }
+        if removed.is_empty() {
+            return false;
+        }
+        self.fonts.write().retain(|key, _| {
+            key.face_rule.is_some() || !removed.contains(&key.font_identifier)
+        });
+        // A never-painted script face may have no renderer key to collect.
+        // Evict its context data as soon as the last registration goes away.
+        for family in web_fonts.families.values() {
+            family.for_all_identifiers(|id| {
+                removed.remove(id);
+            });
+            if removed.is_empty() {
+                break;
+            }
+        }
+        if !removed.is_empty() {
+            let mut data = self.font_data.write();
+            let mut cache = self.skrifa_font_cache.web_fonts.write();
+            for id in &removed {
+                data.remove(id);
+                cache.remove(id);
+            }
+            drop(cache);
+            drop(data);
+            self.have_removed_web_fonts.store(true, Ordering::Relaxed);
+        }
+        self.resolved_font_groups.write().clear();
+        true
     }
 
     pub fn construct_web_font_from_data(
         &self,
         data: &[u8],
         descriptors: CSSFontFaceDescriptors,
-    ) -> Option<(LowercaseFontFamilyName, FontTemplate)> {
+    ) -> Option<ScriptFont> {
         let font_data = WebFontData::sanitize(data)
             .inspect_err(|error| {
                 debug!(
@@ -1137,15 +1243,10 @@ impl FontContext {
             .ok()?;
 
         let identifier = FontIdentifier::ArrayBuffer(Uuid::new_v4());
-        let skrifa_font = self.skrifa_font_cache().get(&identifier, || {
-            SkrifaFont::new(Blob::Shared(Arc::new(font_data.data.clone())), 0)
-        })?;
-
+        let skrifa_font = SkrifaFont::new(Blob::Shared(Arc::new(font_data.data.clone())), 0)?;
         let descriptor = FontTemplateDescriptor::from_skrifa_font(&skrifa_font);
-        let new_template = FontTemplate::new(identifier.clone(), descriptor, None);
-        self.font_data.write().insert(identifier, font_data);
-
-        Some((descriptors.family_name, new_template))
+        let template = FontTemplate::new(identifier, descriptor, None);
+        Some(ScriptFont::new(descriptors.family_name, template, Some(font_data)))
     }
 
     fn start_loading_one_web_font(
@@ -1225,7 +1326,7 @@ impl FontContext {
                         &state.css_font_face_descriptors,
                         state.initiator.font_face_rule().cloned(),
                     ) {
-                        state.handle_web_font_load_success(template);
+                        state.handle_web_font_load_success(template, None);
                         return;
                     }
                 },
@@ -1393,7 +1494,7 @@ impl FontContext {
 }
 
 pub(crate) type ScriptWebFontLoadFinishedCallback =
-    Box<dyn FnOnce(LowercaseFontFamilyName, Option<FontTemplate>) + Send>;
+    Box<dyn FnOnce(Option<ScriptFont>) + Send>;
 
 #[derive(MallocSizeOf)]
 pub(crate) struct FontFaceRuleInitiator {

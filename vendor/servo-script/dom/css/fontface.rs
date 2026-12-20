@@ -8,12 +8,14 @@ use cssparser::Parser;
 use dom_struct::dom_struct;
 use fonts::{
     FontContext, FontContextWebFontMethods, FontFaceRuleInfo, FontTemplate, LowercaseFontFamilyName,
+    ScriptFont,
 };
 use js::context::JSContext;
 use js::rust::HandleObject;
 use script_bindings::cell::DomRefCell;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::reflector::{Reflector, reflect_dom_object_with_proto};
+use script_bindings::weakref::WeakRef;
 use servo_arc::Arc as ServoArc;
 use style::error_reporting::ParseErrorReporter;
 use style::font_face::SourceList;
@@ -33,7 +35,7 @@ use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::Trusted;
 use crate::dom::bindings::reflector::DomGlobal;
-use crate::dom::bindings::root::{DomRoot, MutNullableDom};
+use crate::dom::bindings::root::DomRoot;
 use crate::dom::bindings::str::DOMString;
 use crate::dom::css::fontfaceset::FontFaceSet;
 use crate::dom::globalscope::GlobalScope;
@@ -50,19 +52,13 @@ pub struct FontFace {
     #[no_trace = "Does not contain managed objects"]
     descriptors: DomRefCell<FontFaceDescriptors>,
 
-    /// A reference to the [`FontFaceSet`] that this `FontFace` is a member of, if it has been
-    /// added to one. `None` otherwise. The spec suggests that a `FontFace` can be a member of
-    /// multiple `FontFaceSet`s, but this doesn't seem to be the case in practice, as the
-    /// `FontFaceSet` constructor is not exposed on the global scope.
-    font_face_set: MutNullableDom<FontFaceSet>,
+    /// A face may be shared with another same-origin document. A retained
+    /// face must not keep a detached frame or its font set alive.
+    associated_sets: DomRefCell<Vec<WeakRef<FontFaceSet>>>,
 
-    /// This holds the [`FontTemplate`] resulting from loading this `FontFace`, to be used when the
-    /// `FontFace` is added to the global `FontFaceSet` and thus the `[FontContext]`.
-    //
-    // TODO: This could potentially share the `FontTemplateRef` created by `FontContext`, rather
-    // than having its own copy of the template.
+    /// Keep the sanitized font available for subsequent script registration.
     #[no_trace = "Does not contain managed objects"]
-    template: RefCell<Option<(LowercaseFontFamilyName, FontTemplate)>>,
+    template: RefCell<Option<ScriptFont>>,
 
     #[no_trace = "Does not contain managed objects"]
     /// <https://drafts.csswg.org/css-font-loading/#m-fontface-urls-slot>
@@ -252,7 +248,7 @@ impl FontFace {
             cx,
             Box::new(Self {
                 reflector: Reflector::new(),
-                font_face_set: MutNullableDom::default(),
+                associated_sets: DomRefCell::default(),
                 font_status_promise: font_status_promise.to_traced(),
                 family_name: DomRefCell::default(),
                 urls: Default::default(),
@@ -293,7 +289,7 @@ impl FontFace {
             // Set font face’s corresponding attributes to the serialization of the parsed values.
             descriptors: DomRefCell::new(serialize_parsed_descriptors(descriptors)),
 
-            font_face_set: MutNullableDom::default(),
+            associated_sets: DomRefCell::default(),
             family_name: DomRefCell::new(family_name.traced()),
             urls: DomRefCell::new(urls),
             template: RefCell::default(),
@@ -337,7 +333,7 @@ impl FontFace {
             reflector: Reflector::new(),
             status: Cell::new(FontFaceLoadStatus::Loading),
             descriptors: DomRefCell::new(descriptors),
-            font_face_set: MutNullableDom::default(),
+            associated_sets: DomRefCell::default(),
             family_name: DomRefCell::new(family_name.traced()),
             urls: DomRefCell::new(src),
             template: RefCell::default(),
@@ -407,11 +403,10 @@ impl FontFace {
         if self.status.get() != FontFaceLoadStatus::Loading || !self.is_css_connected() {
             return;
         }
-        if let Some((family, mut template)) = result {
-            // The standalone template is used only if script re-adds this
-            // face after its rule is removed.
-            template.font_face_rule = None;
-            *self.template.borrow_mut() = Some((family, template));
+        if let Some((family, template)) = result {
+            *self.template.borrow_mut() = Some(
+                self.global().font_context().standalone_font_from_rule(family, template),
+            );
             self.status.set(FontFaceLoadStatus::Loaded);
             self.font_status_promise.resolve_native(cx, &self);
         } else {
@@ -451,9 +446,7 @@ impl FontFace {
         self.status.set(FontFaceLoadStatus::Loading);
 
         // Step 3.2 For each FontFaceSet font face is in:
-        if let Some(font_face_set) = self.font_face_set.get() {
-            font_face_set.handle_font_face_status_changed(cx, self);
-        }
+        self.notify_associated_sets(cx);
 
         // Asynchronously, attempt to parse the data in it as a font. When this is completed,
         // successfully or not, queue a task to run the following steps synchronously:
@@ -475,13 +468,7 @@ impl FontFace {
             *self.template.borrow_mut() = Some(template);
 
             // For each FontFaceSet font face is in:
-            if let Some(font_face_set) = self.font_face_set.get() {
-                // Add font face to the FontFaceSet’s [[LoadedFonts]] list.
-                // Remove font face from the FontFaceSet’s [[LoadingFonts]] list.
-                // If font was the last item in that list (and so the list is now empty),
-                // switch the FontFaceSet to loaded.
-                font_face_set.handle_font_face_status_changed(cx, self);
-            }
+            self.notify_associated_sets(cx);
         } else {
             // Step 2. Otherwise, reject font face’s [[FontStatusPromise]] with a DOMException named "SyntaxError"
             // and set font face’s status attribute to "error".
@@ -490,26 +477,34 @@ impl FontFace {
             self.status.set(FontFaceLoadStatus::Error);
 
             // For each FontFaceSet font face is in:
-            if let Some(font_face_set) = self.font_face_set.get() {
-                // Add font face to the FontFaceSet’s [[FailedFonts]] list.
-                // Remove font face from the FontFaceSet’s [[LoadingFonts]] list.
-                // If font was the last item in that list (and so the list is now empty),
-                // switch the FontFaceSet to loaded.
-                font_face_set.handle_font_face_status_changed(cx, self);
-            }
+            self.notify_associated_sets(cx);
         }
     }
 
-    pub(super) fn set_associated_font_face_set(&self, font_face_set: &FontFaceSet) {
-        self.font_face_set.set(Some(font_face_set));
+    fn notify_associated_sets(&self, cx: &mut JSContext) {
+        // Root only the live associations for this status change and release
+        // the borrow before touching promises or dispatching event tasks.
+        let sets: Vec<_> = self.associated_sets.borrow().iter().filter_map(WeakRef::root).collect();
+        for set in sets {
+            set.handle_font_face_status_changed(cx, self);
+        }
     }
 
-    pub(super) fn template(&self) -> Option<(LowercaseFontFamilyName, FontTemplate)> {
+    pub(super) fn associate_with(&self, set: &FontFaceSet) {
+        let mut sets = self.associated_sets.borrow_mut();
+        sets.retain(WeakRef::is_alive);
+        sets.push(WeakRef::new(set));
+    }
+
+    pub(super) fn disassociate_from(&self, set: &FontFaceSet) -> Option<ScriptFont> {
+        self.associated_sets.borrow_mut().retain(|entry| entry.is_alive() && entry != set);
+        self.template()
+    }
+
+    pub(super) fn template(&self) -> Option<ScriptFont> {
         self.template.borrow().clone()
     }
 
-    /// Implements the body of the setter for the descriptor attributes of the [`FontFace`] interface.
-    ///
     /// <https://drafts.csswg.org/css-font-loading/#fontface-interface>:
     /// On setting, parse the string according to the grammar for the corresponding @font-face
     /// descriptor. If it does not match the grammar, throw a SyntaxError; otherwise, set the attribute
@@ -703,7 +698,7 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
             .to_sendable();
 
         let finished_callback = Box::new(
-            move |family_name: LowercaseFontFamilyName, load_result: Option<_>| {
+            move |load_result: Option<ScriptFont>| {
                 let trusted = trusted.clone();
 
                 // Step 5. When the load operation completes, successfully or not, queue a task to
@@ -724,20 +719,13 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
                             // fulfill font face’s [[FontStatusPromise]] with font face and set
                             // font face’s status attribute to "loaded".
                             font_face.status.set(FontFaceLoadStatus::Loaded);
-                            let old_template = font_face.template.borrow_mut().replace((family_name, template));
+                            let old_template = font_face.template.borrow_mut().replace(template);
                             debug_assert!(old_template.is_none(), "FontFace's template must be intialized only once");
                             font_face.font_status_promise.resolve_native(cx, &font_face);
                         }
                     }
 
-                    if let Some(font_face_set) = font_face.font_face_set.get() {
-                        // For each FontFaceSet font face is in: ...
-                        //
-                        // This implements steps 5.1.1, 5.1.2, 5.2.1 and 5.2.2 - these
-                        // take care of changing the status of the `FontFaceSet` in which this
-                        // `FontFace` is a member, for both failed and successful load.
-                        font_face_set.handle_font_face_status_changed(cx, &font_face);
-                    }
+                    font_face.notify_associated_sets(cx);
                 }));
             },
         );
@@ -768,9 +756,7 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
         // See <https://github.com/w3c/csswg-drafts/issues/13235>:
         // All browsers switch the FontFaceSet to loading, but this is currently missing
         // from the specification.
-        if let Some(font_face_set) = self.font_face_set.get() {
-            font_face_set.handle_font_face_status_changed(cx, self);
-        }
+        self.notify_associated_sets(cx);
 
         self.font_status_promise.root(cx)
     }
