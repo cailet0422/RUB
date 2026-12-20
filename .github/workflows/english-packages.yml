@@ -14,27 +14,31 @@ jobs:
         include:
           - os: ubuntu-24.04
             artifact: rub-servo-linux
-            build: 50580597485
+            build: 50587920226
           - os: windows-2022
             artifact: rub-beta-windows
-            build: 50580597501
+            build: 50587920278
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '9268b634d5fd55c5fb090ecde7e8b59e2553bac0'
+          ref: '013abb0a2dfc918b7aff5fb74856383609721e24'
           persist-credentials: false
-          fetch-depth: 3
-      - name: Check the source and ensure only documentation and test pages changed
+          fetch-depth: 7
+      - name: Check engine sources and verify test and documentation changes
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "9268b634d5fd55c5fb090ecde7e8b59e2553bac0"
-          test "$(git rev-parse HEAD~2)" = "5e5f663ae34659f1eadfbf244556e0825a8493b5"
-          git diff --name-only 5e5f663ae34659f1eadfbf244556e0825a8493b5 HEAD > "$RUNNER_TEMP/changed-paths"
-          if grep -Ev '^(RELEASING\.md|README\.md|packaging/RUB-portable\.txt|docs/.*\.(md|json|html)|tests/.*(README\.md|\.html)|vendor/[^/]+/RUB-PATCH\.md)$' "$RUNNER_TEMP/changed-paths"; then exit 1; fi
-          git diff --exit-code 5e5f663ae34659f1eadfbf244556e0825a8493b5 HEAD -- docs/yuv-license.md docs/render-licenses.md docs/dav1d-licenses.md
+          test "$(git rev-parse HEAD)" = "013abb0a2dfc918b7aff5fb74856383609721e24"
+          test "$(git rev-parse HEAD~6)" = "4e0746933ff073576390d6ed7ea30b2dc8984d13"
+          git diff --name-only 4e0746933ff073576390d6ed7ea30b2dc8984d13 HEAD > "$RUNNER_TEMP/changed-paths"
+          git diff --exit-code 4e0746933ff073576390d6ed7ea30b2dc8984d13 HEAD -- Cargo.lock Cargo.toml build.rs src ui vendor assets .github packaging/windows packaging/media
+          test "$(git show HEAD:tests/compat/hangul_coverage.py | sha256sum | cut -d' ' -f1)" = "74a2d0b36c4843ba5a21b15c4ab651933b815c3edfd5d88016a86ac31f789bc8"
+          test "$(git show HEAD:tests/compat/layout/layout.js | sha256sum | cut -d' ' -f1)" = "3dbf0e755e803eae55ddec1c2ea4547116e0eaf50b696ba6ecf4faf86bd3fe5f"
+          test "$(git show HEAD:packaging/linux/package.sh | sha256sum | cut -d' ' -f1)" = "7fea054b46db22b7dcb6afa83104023aab5769473ea643a28d5a0b44f273f5a9"
+          if grep -Ev '^(tests/compat/hangul_coverage\.py|tests/compat/layout/layout\.js|packaging/linux/package\.sh|RELEASING\.md|README\.md|packaging/RUB-portable\.txt|docs/.*\.(md|json|html)|tests/.*(README\.md|\.html)|vendor/[^/]+/RUB-PATCH\.md)$' "$RUNNER_TEMP/changed-paths"; then exit 1; fi
+          git diff --exit-code 4e0746933ff073576390d6ed7ea30b2dc8984d13 HEAD -- docs/yuv-license.md docs/render-licenses.md docs/dav1d-licenses.md docs/hangul-license.md
           grep -q '^# RUB Beta' README.md
           grep -q '^RUB portable mode' packaging/RUB-portable.txt
       - uses: actions/download-artifact@v4
@@ -48,7 +52,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $digest = 'e8001962ca57816a906caed7c426028136da35cef8fb421f5edb2504c99f2372'
+          $digest = 'bc064b657b5b6ba8687bb301b20801c242e3bf7269e5af862a60385ecadb2b5d'
           if ((Get-FileHash verified/rub-beta.exe -Algorithm SHA256).Hash -ne $digest) { throw "Source binary changed" }
           New-Item -ItemType Directory -Path target/release -Force | Out-Null
           Copy-Item verified/rub-beta.exe target/release/rub-beta.exe
@@ -62,7 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo 'e10f919550623ffaffe34b98945904aad586a1e5ec3252ae917c44ccbc4edb69  verified/rub-beta-linux-x64' | sha256sum -c -
+          echo 'f381deabb927435668b1e62c51af9e55a3cda93f82eaf33bacc1fa3c33060112  verified/rub-beta-linux-x64' | sha256sum -c -
           install -D -m 755 verified/rub-beta-linux-x64 target/release/rub
           GITHUB_SHA=$(git rev-parse HEAD) bash packaging/linux/package.sh
           cmp dist/rub-beta-linux-x64 verified/rub-beta-linux-x64
