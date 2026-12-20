@@ -101,7 +101,7 @@ impl SharedAxis {
         lines: impl ExactSizeIterator<Item = &'a [Atom]>,
         axis: AbstractAxis,
         style: &ComputedValues,
-        parent: &ComputedValues,
+        reverse: bool,
         remaining: &mut usize,
     ) -> Option<Self> {
         let count = sizes.len();
@@ -125,9 +125,7 @@ impl SharedAxis {
             tracks.push(Track { size, gap_after });
         }
         let mut lines: Vec<_> = lines.collect();
-        if axis == AbstractAxis::Inline
-            && style.writing_mode.is_bidi_ltr() != parent.writing_mode.is_bidi_ltr()
-        {
+        if reverse {
             lines.reverse();
             tracks.reverse();
             for i in 0..count {

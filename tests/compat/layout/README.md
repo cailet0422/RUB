@@ -196,3 +196,21 @@ fall back. Exclusions use the outermost contour extent within a strip,
 so cancelling subpaths and self-intersections may differ from exact
 fill-rule evaluation. The float parser does not enable additional `clip-path`
 or `offset-path` syntax.
+
+### Grid and media queries
+
+Run `python3 -B tests/compat/wpt/run.py BINARY --root tests/compat/layout --suite tests/compat/layout/local.txt --json /tmp/logical.json`.
+The `logical` group is included in `tests/compat/check.py`. It checks physical
+coordinates, borders, padding, gaps and text measurement in grids with mixed
+writing directions. A nested grid inherits the track names in the same
+physical locations, including when its first row starts on the right.
+The media page compares the device size with the screen and exercises a
+live MediaQueryList across two synchronous frame resizes and queued events.
+
+For the paired WPT runs use the same driver with the WPT checkout as
+`--root` and either `wpt-grid-logical.txt` (234 documents) or `wpt-media.txt`
+(38 documents) in this directory as the suite. Use `--batch-size 128` on
+both sides, add `--chromium` for Chrome, and retain the two JSON reports.
+The five tentative navigator.preferences pages have harness errors on
+both sides. The comparison reports both the full intersection of
+assertions and a second count excluding pages with run or request errors.

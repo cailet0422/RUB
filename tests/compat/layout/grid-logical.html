@@ -60,5 +60,42 @@ for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl"
     check(id + "auto block extent", outer, [auto.width, auto.height]);
   }
 }
+// The text advances along a grid row when the item uses a perpendicular
+// writing mode. Compare its dimensions to the same line outside the grid.
+const host = document.createElement("div");
+const text = document.createElement("div");
+const reference = document.createElement("div");
+host.style.cssText = "display:grid; grid:180px / 180px; place-items:start";
+text.style.cssText = "font:16px/23px monospace;white-space:nowrap;padding:3px 6px;border:2px solid";
+text.textContent = "Example";
+reference.style.cssText = text.style.cssText + ";position:absolute;left:-400px;top:0";
+reference.textContent = text.textContent;
+host.append(text);
+document.body.append(host,reference);
+for (const mode of ["horizontal-tb","vertical-rl","vertical-lr"]) {
+  host.style.writingMode = mode;
+  for (const itemMode of ["horizontal-tb","vertical-rl","vertical-lr"]) {
+    text.style.writingMode = reference.style.writingMode = itemMode;
+    const a = text.getBoundingClientRect();
+    const b = reference.getBoundingClientRect();
+    check(mode + " with " + itemMode + " text", [b.width,b.height], [a.width,a.height]);
+  }
+}
+// Test line order as well as propagation of non-uniform shared track sizes.
+host.style.cssText = "display:grid; grid:60px / [edge] 28px [middle] 50px [end];column-gap:7px;width:85px";
+text.style.cssText = "display:grid;grid-area:1 / 1 / 2 / 3;grid-template-rows:subgrid;grid-template-columns:60px";
+text.replaceChildren();
+const leaf = document.createElement("div");
+text.append(leaf);
+for (const mode of ["vertical-lr","vertical-rl"]) {
+  text.style.writingMode = mode;
+  for (const line of ["1","2", "middle / end"]) {
+    leaf.style.gridRow = line;
+    const r = leaf.getBoundingClientRect();
+    const left = line === "middle / end" ? false : (line === "1") === (mode === "vertical-lr");
+    check(mode + " shared row " + line, left ? [0,28] : [35,50],
+          [r.left-host.getBoundingClientRect().left,r.width]);
+  }
+}
 parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
 </script>

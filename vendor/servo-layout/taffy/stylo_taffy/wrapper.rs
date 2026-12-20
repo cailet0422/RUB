@@ -479,7 +479,13 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridItemStyle for TaffyStyloStyle
         {
             return taffy::Size { width: false, height: false };
         }
-        taffy::Size { width, height }
+        let axes = taffy::Size { width, height };
+        // Taffy asks which tracks of the *parent* to pass to this item.
+        if self.axes.0.is_vertical() != self.style.writing_mode.is_vertical() {
+            axes.transpose()
+        } else {
+            axes
+        }
     }
 
     #[inline]

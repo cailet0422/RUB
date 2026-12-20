@@ -30,6 +30,15 @@ impl GridAxes {
         }
     }
 
+    /// Whether the start line is at the physical right or bottom edge.
+    #[inline]
+    pub(super) fn reversed(self, axis: taffy::AbstractAxis) -> bool {
+        match axis {
+            taffy::AbstractAxis::Inline => self.direction() == Direction::Rtl,
+            taffy::AbstractAxis::Block => self.0.is_vertical_rl(),
+        }
+    }
+
     #[inline]
     pub(super) fn size<T>(self, size: Size<T>) -> Size<T> {
         if self.0.is_horizontal() {

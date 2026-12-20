@@ -156,6 +156,8 @@ impl taffy::LayoutPartialTree for TaffyContainerContext<'_> {
     ) -> taffy::LayoutOutput {
         let mut child = (*self.source_child_nodes[usize::from(node_id)]).borrow_mut();
         let child = &mut *child;
+        let perpendicular =
+            child.style.writing_mode.is_vertical() != self.style.writing_mode.is_vertical();
 
         let output = with_independent_formatting_context(
             &mut child.taffy_level_box,
@@ -174,13 +176,44 @@ impl taffy::LayoutPartialTree for TaffyContainerContext<'_> {
 
                 // Adjust known_dimensions from border box to content box
                 let ContentBoxSizesAndPBM {
-                    content_box_sizes,
+                    mut content_box_sizes,
                     pbm,
                     ..
                 } = independent_context
                     .layout_style()
                     .content_box_sizes_and_padding_border_margin(&child_containing_block);
-                let pb_sum = pbm.padding_border_sums.map(|v| v.to_f32_px());
+
+                // Resolve box edges against the grid first (percentage padding
+                // still refers to the grid's inline axis). Then measure *and*
+                // lay out the item's contents in its own axes. E.g. a single
+                // vertical word contributes a line's thickness to the column
+                // and its advance to the row. Don't rotate the BFC a second
+                // time inside IndependentFormattingContext::layout.
+                let mut padding_border = pbm.padding_border_sums;
+                let item_space;
+                let (inputs, containing_block) = if perpendicular {
+                    std::mem::swap(&mut content_box_sizes.inline, &mut content_box_sizes.block);
+                    std::mem::swap(&mut padding_border.inline, &mut padding_border.block);
+                    let inputs = inputs.transpose();
+                    let inline = inputs.parent_size.width.map(Au::from_f32_px)
+                        .or_else(|| containing_block.block_size())
+                        .unwrap_or_else(|| {
+                            let viewport = self.layout_context.style_context.stylist.device().au_viewport_size();
+                            if style.writing_mode.is_vertical() { viewport.height } else { viewport.width }
+                        });
+                    item_space = ContainingBlock {
+                        size: ContainingBlockSize::new(
+                            inline,
+                            SizeConstraint::Definite(inputs.parent_size.height.map(Au::from_f32_px)
+                                .unwrap_or_else(|| containing_block.inline_size())),
+                        ),
+                        style,
+                    };
+                    (inputs, &item_space)
+                } else {
+                    (inputs, containing_block)
+                };
+                let pb_sum = padding_border.map(|v| v.to_f32_px());
                 let content_box_known_dimensions = taffy::Size {
                     width: inputs
                         .known_dimensions
@@ -192,7 +225,7 @@ impl taffy::LayoutPartialTree for TaffyContainerContext<'_> {
                         .map(|height| height - pb_sum.block),
                 };
                 let preferred_aspect_ratio =
-                    independent_context.preferred_aspect_ratio(&pbm.padding_border_sums);
+                    independent_context.preferred_aspect_ratio(&padding_border);
 
                 // TODO: pass min- and max- size
                 let tentative_block_size = content_box_known_dimensions
@@ -332,6 +365,8 @@ impl taffy::LayoutPartialTree for TaffyContainerContext<'_> {
                 }
             },
         );
+        // A perpendicular baseline cannot align with a grid row.
+        let output = if perpendicular { output.transpose() } else { output };
         child.taffy_baselines = output.baselines;
         output
     }
@@ -386,10 +421,18 @@ impl taffy::LayoutGridContainer for TaffyContainerContext<'_> {
         };
         let mut child = child.borrow_mut();
         if let TaffyItemBoxInner::InFlowBox(context) = &mut child.taffy_level_box {
+            let child_axes = GridAxes(context.style().writing_mode);
+            let parent_axes = GridAxes(self.style.writing_mode);
+            let child_axis = if child_axes.0.is_vertical() != parent_axes.0.is_vertical() {
+                axis.other()
+            } else {
+                axis
+            };
+            let reverse = child_axes.reversed(child_axis) != parent_axes.reversed(axis);
             let inherited = SharedAxis::new(
-                tracks, lines, axis, context.style(), self.style, &mut self.share_budget,
+                tracks, lines, child_axis, context.style(), reverse, &mut self.share_budget,
             );
-            context.set_subgrid_axis(axis, inherited);
+            context.set_subgrid_axis(child_axis, inherited);
         }
     }
 
