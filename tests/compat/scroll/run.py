@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -60,7 +60,8 @@ def inspect(browser, messages, args):
         y, x = divmod(offset // 3, image.width)
         return x, y
 
-    path, data = messages.get(timeout=100 if args.smooth or args.measure or args.range else 60 if args.lookup else 30)
+    timed = args.smooth or args.measure or args.range or args.hits
+    path, data = messages.get(timeout=100 if timed else 60 if args.lookup else 30)
     if any(getattr(args, mode) for mode in DIRECT_MODES):
         if path != "/results" or not isinstance(data, list) or not data:
             raise RuntimeError(data)
@@ -123,6 +124,7 @@ def main():
     modes.add_argument("--history", action="store_true", help="check same-document history and scroll restoration")
     modes.add_argument("--range-extended", action="store_true", help="also probe orthogonal inline blocks, bidi overrides and sideways text")
     modes.add_argument("--range", action="store_true", help="check DOM range geometry and caret positions")
+    modes.add_argument("--hits", action="store_true", help="check point queries and table hit testing")
     modes.add_argument("--anchor", action="store_true", help="check scroll anchoring and its suppression")
     modes.add_argument("--geometry", action="store_true", help="check offset parents and CSSOM geometry")
     modes.add_argument("--measure", action="store_true", help="time anchoring and inline offset queries")

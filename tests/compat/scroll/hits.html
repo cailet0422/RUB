@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSSOM View hit testing</title>
+<style>
+  body { margin:0; min-height:100vh }
+  #host { position:absolute; left:40px; top:60px; width:600px; height:420px }
+  table { border-spacing:16px; background:#efefef }
+  td { width:88px; height:72px; background:#eee; padding:0 }
+  tbody, tr, col, thead, tfoot { background:#654321 }
+  #grid { width:480px; font-size:0; line-height:0 }
+  i { display:inline-block; width:10px; height:8px; vertical-align:top }
+  .round i { border-radius:2px 25% 40% 2px }
+</style>
+<div id="host"></div>
+<script>
+"use strict";
+const rows=[];
+const host=document.getElementById("host");
+function check(id, actual, expected) {
+  rows.push({id, actual, expected, ok:actual===expected});
+}
+function at(id, x, y, sequence) {
+  const list=document.elementsFromPoint(x,y);
+  check(id + ".stack", list.map(el=>el.id||el.localName).join("/"), sequence);
+  const first=document.elementFromPoint(x,y);
+  check(id + ".first", first.id||first.localName, sequence.split("/")[0]);
+}
+function tableCase(name, css, cellCss="") {
+  host.innerHTML='<table style="'+css+'"><colgroup><col><col></colgroup>' +
+    '<thead><tr><td style="'+cellCss+'"></td><td></td></tr></thead>' +
+    '<tbody><tr><td></td><td></td></tr></tbody>' +
+    '<tfoot><tr><td></td><td></td></tr></tfoot></table>';
+  const cells=[...host.querySelectorAll("td")];
+  for (const [i,cell] of cells.entries()) {
+    const box=cell.getBoundingClientRect();
+    at(name+".cell"+i,box.left+7,box.top+24, (i===0&&cellCss?"":"td/")+"table/host/body/html");
+    if (!css.includes("collapse")) {
+      at(name+".gap"+i,box.left-6,box.top+32,"table/host/body/html");
+    }
+  }
+}
+function time(name,size,rounded=false) {
+  host.innerHTML='<div id="grid" class="'+(rounded?"round":"")+'">'+'<i></i>'.repeat(size)+'</div>';
+  const grid=host.firstChild;
+  const box=grid.getBoundingClientRect();
+  const targets=[...grid.children].slice(0,Math.min(192,size));
+  const iterations=50;
+  let hits=0;
+  const begin=performance.now();
+  for(let i=0;i<iterations;i++){
+    const n=(37*i)%targets.length;
+    const x=box.left+10*(n%48)+5;
+    const y=box.top+8*Math.floor(n/48)+4;
+    if (document.elementFromPoint(x,y)===targets[n]) hits++;
+  }
+  const ms=performance.now()-begin;
+  rows.push({id:name,iterations,ms,actual:hits,expected:iterations,ok:hits===iterations});
+}
+function controls() {
+  host.innerHTML='<div id="under" style="width:150px;height:150px"></div>'+
+    '<div id="target" style="position:absolute;left:0;top:0;width:120px;height:120px;border-radius:50%"></div>';
+  const target=host.lastChild;
+  const top="target/under/host/body/html";
+  const base="under/host/body/html";
+  at("round.center",100,125,top);
+  at("round.clip",43,63,base);
+  target.style.transform="translateX(80px)";
+  at("translated.out",88,125,base);
+  at("translated.in",146,125,top);
+  target.style.transform="scale(0)";
+  at("scale.singular",100,125,base);
+  target.style.transform="rotateY(180deg)";
+  target.style.backfaceVisibility="hidden";
+  at("backface.hidden",100,125,base);
+  target.style.transform="none";
+  target.style.pointerEvents="none";
+  at("pointer.none",100,125,base);
+  target.style.pointerEvents="";
+  target.style.visibility="hidden";
+  at("visibility.hidden",100,125,base);
+  target.style.visibility="";
+  target.inert=true;
+  at("inert",100,125,base);
+  target.inert=false;
+  target.style.clipPath="inset(0 50% 0 0)";
+  at("inset.in",85,125,top);
+  at("inset.out",115,125,base);
+  target.style.clipPath="";
+  target.style.borderRadius="";
+  target.style.overflow="hidden";
+  target.innerHTML='<div id="child" style="margin-left:80px;width:100px;height:100px"></div>';
+  at("overflow.in",145,125,"child/"+top);
+  at("overflow.out",177,125,base);
+  target.scrollLeft=50;
+  at("overflow.scrolled",93,125,"child/"+top);
+  target.remove();
+  at("removed",100,125,base);
+}
+function run(){
+  controls();
+  tableCase("table","");
+  tableCase("rtl","direction:rtl");
+  tableCase("collapse","border-collapse:collapse");
+  tableCase("pointer","","pointer-events:none");
+  for(const size of [48,1536]) {
+    time("grid."+size,size);
+    time("round."+size,size,true);
+  }
+}
+window.onload=()=>{
+  try{run();}catch(e){check("exception",String(e),"none");}
+  fetch("/results",{method:"POST",body:JSON.stringify(rows)});
+};
+</script>
