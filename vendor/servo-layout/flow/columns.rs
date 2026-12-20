@@ -80,9 +80,10 @@ struct Unit {
     start: Au,
     end: Au,
     forced: bool,
+    splittable: bool,
 }
 
-fn units(items: &[FragmentAndLogicalRect], mode: WritingMode) -> Vec<Unit> {
+fn units(items: &[FragmentAndLogicalRect], mode: WritingMode, can_slice: bool) -> Vec<Unit> {
     let mut break_after = false;
     let force = |b: BreakBetween| matches!(b, BreakBetween::Column | BreakBetween::Always);
     items
@@ -91,6 +92,7 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode) -> Vec<Unit> {
             let mut start = item.logical_rect.start_corner.block;
             let mut end = start + item.logical_rect.size.block;
             let mut forced = std::mem::take(&mut break_after);
+            let mut splittable = false;
             if let Some(b) = item.fragment.retrieve_box_fragment() {
                 let sides = LogicalSides::from_physical(&(b.padding() + b.border()), mode);
                 start -= sides.block_start;
@@ -98,40 +100,151 @@ fn units(items: &[FragmentAndLogicalRect], mode: WritingMode) -> Vec<Unit> {
                 let style = b.style();
                 forced |= force(*style.get_break_before());
                 break_after = force(*style.get_break_after());
+                // A plain, in-flow block can occupy any remaining space in the
+                // column. Atomic boxes and unsliced child trees move as a unit.
+                use style::values::computed::BreakWithin;
+                splittable = can_slice
+                    && matches!(item.fragment, Fragment::Box(_))
+                    && matches!(*style.get_display(), Display::Block | Display::FlowRoot)
+                    && matches!(
+                        style.get_break_inside(),
+                        BreakWithin::Auto | BreakWithin::AvoidPage
+                    )
+                    && !b
+                        .base
+                        .flags
+                        .intersects(FragmentFlags::IS_REPLACED | FragmentFlags::IS_WIDGET)
+                    && !style.establishes_scroll_container(b.base.flags)
+                    && b.children.is_empty()
+                    && b.specific_layout_info().is_none()
+                    && style.writing_mode.is_vertical() == mode.is_vertical()
+                    && sides.block_start == Au(0)
+                    && sides.block_end == Au(0);
             }
-            Unit { start, end, forced }
+            Unit {
+                start,
+                end,
+                forced,
+                splittable,
+            }
         })
         .collect()
 }
 
-/// Record a break only before a subsequent item. An oversized first item
-/// overflows a nonempty column and never generates a string of empty columns.
-fn distribute(units: &[Unit], limit: Au, mut place: impl FnMut(usize, i32, Au)) -> (i32, Au) {
-    let mut start = Au(0);
+// This cap is for additional fragments, never for existing DOM nodes.
+const MAX_SLICES: i32 = 4096;
+
+#[derive(Clone, Copy)]
+struct Piece {
+    column: i32,
+    column_start: Au,
+    start: Au,
+    end: Au,
+}
+
+/// Probe and commit use the same break calculations. Computing the number of
+/// whole intermediate columns is O(1) even in a binary-search balance probe.
+fn distribute(units: &[Unit], limit: Au, mut place: Option<impl FnMut(usize, Piece)>) -> (i32, Au) {
+    let mut column_start = Au(0);
     let mut column = 0;
     let mut max_height = Au(0);
     let mut has_content = false;
+    let mut budget = MAX_SLICES;
     for (index, item) in units.iter().enumerate() {
-        if has_content && (item.forced || item.end - start > limit) {
-            start = item.start;
+        let split = item.splittable
+            && limit > Au(0)
+            && budget > 0
+            && item.start >= column_start
+            && item.end > item.start;
+        if has_content
+            && (item.forced
+                || (item.end - column_start > limit
+                    && (!split || item.start - column_start >= limit)))
+        {
+            column_start = item.start;
             column += 1;
             has_content = false;
         }
-        max_height = max_height.max(item.end - start);
+        let mut start = item.start;
+        if split && item.end - column_start > limit {
+            // An exact multiple of limit ends in the preceding column.
+            let extra = ((item.end - column_start).0.saturating_sub(1) / limit.0).min(budget);
+            if let Some(emit) = place.as_mut() {
+                for _ in 0..extra {
+                    let end = column_start + limit;
+                    emit(
+                        index,
+                        Piece {
+                            column,
+                            column_start,
+                            start,
+                            end,
+                        },
+                    );
+                    column += 1;
+                    start = end;
+                    column_start = end;
+                }
+            } else {
+                column += extra;
+                column_start += limit * extra;
+            }
+            budget -= extra;
+            max_height = max_height.max(limit);
+        }
+        max_height = max_height.max(item.end - column_start);
         has_content |= item.end > item.start;
-        place(index, column, start);
+        if let Some(emit) = place.as_mut() {
+            emit(
+                index,
+                Piece {
+                    column,
+                    column_start,
+                    start,
+                    end: item.end,
+                },
+            );
+        }
     }
     (column + 1, max_height)
 }
 
+/// Give every slice its own physical rect and retain the common DOM tag for
+/// getClientRects, painting and hit testing. Never modify the cached original.
+fn slice_box(source: &BoxFragment, logical_rect: LogicalRect<Au>) -> FragmentAndLogicalRect {
+    let style = source.style().clone();
+    let content = PhysicalRect::new(
+        PhysicalPoint::zero(),
+        logical_rect.size.to_physical_size(style.writing_mode),
+    );
+    let mut part = BoxFragment::new(
+        BaseFragmentInfo {
+            tag: source.base.tag,
+            flags: source.base.flags,
+        },
+        style,
+        FragmentChildren::default(),
+        content,
+        PhysicalBoxSides {
+            padding: source.padding(),
+            border: source.border(),
+            margin: source.margin(),
+        },
+        None,
+    );
+    part.position_hidden = source.position_hidden;
+    part.background_mode = source.background_mode.clone();
+    FragmentAndLogicalRect::new(Fragment::Box(Arc::new(part)), logical_rect)
+}
+
 fn balance(units: &[Unit], count: i32, full: Au, cap: Option<Au>) -> Au {
     let mut high = cap.unwrap_or(full).min(full).max(Au(0));
-    if count == 1 || units.len() <= 1 {
+    if count == 1 || units.is_empty() || (units.len() == 1 && !units[0].splittable) {
         return high;
     }
     let mut low = units
         .iter()
-        .map(|u| u.end - u.start)
+        .map(|u| if u.splittable { Au(1) } else { u.end - u.start })
         .max()
         .unwrap_or_default()
         .max(Au(0))
@@ -139,7 +252,7 @@ fn balance(units: &[Unit], count: i32, full: Au, cap: Option<Au>) -> Au {
     // Probe just the break positions. Neither style nor layout is repeated.
     while low < high {
         let mid = low + (high - low) / 2;
-        if distribute(units, mid, |_, _, _| {}).0 > count {
+        if distribute(units, mid, None::<fn(usize, Piece)>).0 > count {
             low = mid + Au(1);
         } else {
             high = mid;
@@ -206,6 +319,10 @@ pub(super) fn layout(
         let before = positioned.len();
         let collapse = CollapsibleWithParentStartMargin(false);
         let ignore = LogicalSides1D::new(false, false);
+        let blocks = match &run {
+            Run::Blocks(boxes) => Some(*boxes),
+            _ => None,
+        };
         let mut result = match run {
             Run::Blocks(boxes) => layout_block_level_children(
                 layout,
@@ -241,7 +358,8 @@ pub(super) fn layout(
             }
             (1, full)
         } else {
-            let units = units(items, mode);
+            let owners = blocks.filter(|v| v.len() == items.len());
+            let units = units(items, mode, owners.is_some());
             let remaining =
                 desired.or_else(|| cb.block_size().map(|size| (size - offset).max(Au(0))));
             let auto = c.column_fill == ColumnFill::Auto;
@@ -250,22 +368,58 @@ pub(super) fn layout(
                 _ => balance(&units, columns.count, full, remaining),
             };
             let step = remaining.unwrap_or(limit) + row_gap;
-            let (used, measured) = distribute(&units, limit, |i, col, start| {
-                let (row, slot) = if wrap {
-                    (col / columns.count, col % columns.count)
-                } else {
-                    (0, col)
-                };
-                let shift = LogicalVec2 {
-                    inline: stride.scale_by(slot as f32),
-                    block: offset + step.scale_by(row as f32) - start,
-                };
-                if before != positioned.len() && start != last_start {
-                    starts.push((start, shift));
-                }
-                last_start = start;
-                items[i].logical_rect.start_corner += shift;
-            });
+            let mut split_items: Option<Vec<FragmentAndLogicalRect>> = None;
+            let (used, measured) = distribute(
+                &units,
+                limit,
+                Some(|i: usize, part: Piece| {
+                    let col = part.column;
+                    let start = part.column_start;
+                    let (row, slot) = if wrap {
+                        (col / columns.count, col % columns.count)
+                    } else {
+                        (0, col)
+                    };
+                    let shift = LogicalVec2 {
+                        inline: stride.scale_by(slot as f32),
+                        block: offset + step.scale_by(row as f32) - start,
+                    };
+                    if before != positioned.len() && start != last_start {
+                        starts.push((start, shift));
+                    }
+                    last_start = start;
+                    if (part.start != units[i].start || part.end != units[i].end)
+                        && let Some(owners) = owners
+                        && let Fragment::Box(source) = &items[i].fragment
+                    {
+                        let out = split_items.get_or_insert_with(|| {
+                            let mut out = Vec::with_capacity(items.len());
+                            out.extend_from_slice(&items[..i]);
+                            out
+                        });
+                        let mut rect = items[i].logical_rect;
+                        rect.start_corner.block = part.start;
+                        rect.start_corner += shift;
+                        rect.size.block = part.end - part.start;
+                        let new = slice_box(source, rect);
+                        owners[i].borrow().with_base(|base| {
+                            if part.start == units[i].start {
+                                base.clear_fragments();
+                            }
+                            base.add_fragment(new.fragment.clone());
+                        });
+                        out.push(new);
+                    } else {
+                        items[i].logical_rect.start_corner += shift;
+                        if let Some(out) = split_items.as_mut() {
+                            out.push(items[i].clone());
+                        }
+                    }
+                }),
+            );
+            if let Some(split) = split_items {
+                *items = split;
+            }
             let height = if used == 1 { full } else { measured };
             let extra_rows = if wrap { (used - 1) / columns.count } else { 0 };
             let last = remaining.map_or(height, |max| {

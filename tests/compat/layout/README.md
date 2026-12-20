@@ -13,9 +13,10 @@ python3 -B tests/compat/layout/run.py target/release/rub --extended --json /tmp/
 ```
 
 The default suite has 130 checks. Pass `--extended` to either browser to
-include 251 more geometry, hit and mutation checks and 102 more screenshot checks.
+include 264 more geometry, hit and mutation checks and 107 more screenshot checks.
 Multi-column checks cover column height, automatic and explicit wrap, overflow
-in the inline direction, writing modes, row decorations and dynamic resizing.
+in the inline direction, writing modes, row decorations, dynamic resizing and
+splitting a single in-flow block into several clickable client rectangles.
 Gap decorations cover grid intersections, overlap order, insets, visibility
 around spanning cells, right-to-left placement and wrapped flex lines. List
 checks compare fixed and automatic repeats, reversed placement and a billion

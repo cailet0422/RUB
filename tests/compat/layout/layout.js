@@ -435,8 +435,41 @@ function columnRows() {
     ["3 / -1px","2 2 / 1em","/ 2px","2 / 25%"].map(v => CSS.supports("columns", v)));
 }
 
+function columnSlices() {
+  const fixture = (extra = "", prefix = "", style = "") =>
+    box("width:104px;columns:3 / 20px;column-fill:auto;gap:12px 10px;" + extra,
+      prefix + '<div style="block-size:85px;' + style + '"></div>');
+  const parts = el => {
+    const parent = rect(el);
+    return Array.from(el.lastChild.getClientRects(), r =>
+      [r.left - parent.left, r.top - parent.top, r.width, r.height]);
+  };
+  const flat = [[0,0,28,20],[38,0,28,20],[76,0,28,20],[0,32,28,20],[38,32,28,5]];
+  sample("columns.split-height", flat, () => parts(fixture()));
+  sample("columns.split-rtl", flat.map(([x,y,w,h]) => [76-x,y,w,h]), () =>
+    parts(fixture("direction:rtl")));
+  sample("columns.split-vertical", flat.map(([x,y,w,h]) => [y,x,h,w]), () =>
+    parts(fixture("writing-mode:vertical-lr;width:auto;height:104px")));
+  sample("columns.split-inline-overflow", [[0,0,28,20],[38,0,28,20],[76,0,28,20],[114,0,28,20],[152,0,28,5]],
+    () => parts(fixture("column-wrap:nowrap")));
+  sample("columns.split-dynamic", [[[0,0,28,16]],flat], () => {
+    const el = fixture();
+    el.lastChild.style.blockSize = "16px";
+    const first = parts(el);
+    el.lastChild.style.blockSize = "85px";
+    return [first, parts(el)];
+  });
+  sample("columns.split-balance", [[0,0,28,30],[38,0,28,30],[76,0,28,30]], () =>
+    parts(fixture("columns:3;column-fill:balance", "", "block-size:90px")));
+  sample("columns.split-remainder", [[0,12,28,8],[38,0,28,20],[76,0,28,4]], () =>
+    parts(fixture("", '<div style="block-size:12px"></div>', "block-size:32px")));
+  sample("columns.split-avoid", [[38,0,28,18]], () =>
+    parts(fixture("", '<div style="block-size:12px"></div>', "block-size:18px;break-inside:avoid-column")));
+}
+
 function extended() {
   motionPaths();
+  columnSlices();
   columnRows();
   const single = "display:grid;grid-template-columns:subgrid;grid-column:1/-1;";
   const tracks = "display:grid;width:96px;grid-template-columns:20px 40px 30px;gap:3px";
@@ -1032,6 +1065,17 @@ async function stage(name) {
         byId("board").appendChild(columns);
       }
       columns.style.rowRuleBreak = changed ? "intersection" : "none";
+      let slices = byId("splitPaint");
+      if (!slices) {
+        slices = document.createElement("div");
+        slices.id = "splitPaint";
+        slices.style.cssText = "top:509px;left:600px;width:88px;height:28px;columns:3 / 10px;gap:8px;column-fill:auto";
+        slices.innerHTML = '<div style="background:#18b875"></div>';
+        byId("board").appendChild(slices);
+      }
+      slices.firstChild.style.height = changed ? "24px" : "50px";
+      sample("columns.split-hit-" + name, true, () =>
+        document.elementFromPoint(640, 530) === (changed ? slices : slices.firstChild));
     }
     byId("edgeGrid").firstChild.firstChild.style.gridColumn = changed ? "-15" : "17";
     byId("flow").style.writingMode = changed ? "vertical-lr" : "vertical-rl";
