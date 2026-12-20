@@ -76,7 +76,52 @@ function shadow(mode) {
   const range = document.caretRangeFromPoint(x,y);
   check(mode + ".legacy", range?.startContainer === host, true);
 }
+function controls() {
+  const width = geometry(field("ABCD"), 0, 4).width / 4;
+  const textarea = document.createElement("textarea");
+  host.replaceChildren(textarea);
+  const box = () => textarea.getBoundingClientRect();
+  const at = (x, y) => document.caretPositionFromPoint(box().left + x, box().top + y);
+  for (const value of ["ABCDE", "かきくけこ", "ab😀c", "foo\nbar", "foo\n", ""]) {
+    textarea.value = value;
+    const p = at(10, 77);
+    check("blank." + value + ".node", p?.offsetNode === textarea, true);
+    check("blank." + value + ".end", p?.offset, value.length);
+  }
+  const flex = document.createElement("section");
+  flex.style.cssText = "display:flex;flex-direction:column;width:220px";
+  host.replaceChildren(flex);
+  for (const vertical of [false, true]) {
+    if (vertical) flex.style.cssText += ";writing-mode:vertical-rl;height:220px";
+    for (const [index, text] of ["first", "second"].entries()) {
+      const child = document.createElement("section");
+      child.style.cssText = "pointer-events:none;block-size:" + (index ? 150 : 28) + "px";
+      child.textContent = text;
+      flex.append(child);
+    }
+    for (const [index, child] of Array.from(flex.children).entries()) {
+      const r = child.getBoundingClientRect();
+      const find = (inline, block) => document.caretPositionFromPoint(
+        vertical ? r.right - block : r.left + inline,
+        vertical ? r.top + inline : r.top + block);
+      const id = (vertical ? "vertical." : "horizontal.") + index;
+      const before = find(width * 2, 14);
+      const past = find(200, 14);
+      check(id + ".node", before?.offsetNode === child.firstChild, true);
+      check(id + ".offset", before?.offset, 2);
+      check(id + ".pastNode", past?.offsetNode === child.firstChild, true);
+      check(id + ".pastEnd", past?.offset, child.textContent.length);
+      if (index) {
+        const deep = find(10, 100);
+        check(id + ".deep", deep?.offsetNode === child.firstChild, true);
+        check(id + ".deepEnd", deep?.offset, child.textContent.length);
+      }
+    }
+    flex.replaceChildren();
+  }
+}
 function run() {
+  controls();
   check("position", typeof document.caretPositionFromPoint, "function");
   check("legacy", typeof document.caretRangeFromPoint, "function");
   if (!document.caretPositionFromPoint || !document.caretRangeFromPoint) return;

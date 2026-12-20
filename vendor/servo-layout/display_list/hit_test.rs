@@ -441,24 +441,36 @@ pub(crate) struct ClosestFragment {
     fragment: Arc<TextFragment>,
     node: OpaqueNode,
     point_in_fragment: Point2D<Au, CSSPixel>,
-    distance: Au,
-    point_in_vertical_bounds: bool,
+    distance_squared: f64,
+    within_line: bool,
 }
 
 impl ClosestFragment {
-    fn should_replace(&self, new_distance: Au, point_in_vertical_bounds: bool) -> bool {
-        if point_in_vertical_bounds && !self.point_in_vertical_bounds {
-            return true;
+    fn should_replace(&self, new_distance_squared: f64, within_line: bool) -> bool {
+        if self.within_line != within_line {
+            return within_line;
         }
-        if self.point_in_vertical_bounds && !point_in_vertical_bounds {
-            return false;
-        }
-        new_distance <= self.distance
+        new_distance_squared <= self.distance_squared
     }
 
-    pub(crate) fn dom_position(&self) -> Option<(OpaqueNode, Utf32CodeUnits)> {
-        let character_offset = self.fragment.character_offset(self.point_in_fragment)?;
-        Some((self.node, character_offset))
+    fn dom_position(self) -> (OpaqueNode, Utf32CodeUnits) {
+        // An indirect hit beyond the last line still has a valid caret.
+        // Preserve control editors' fallback to the end of the entire
+        // value, including any trailing line breaks without a glyph.
+        let character_offset = self
+            .fragment
+            .character_offset(self.point_in_fragment)
+            .unwrap_or_else(|| {
+                let run = &self.fragment.run_data;
+                if run.needs_caret_placeholder {
+                    run.map_transformed_ifc_offset_to_dom_offset(run.character_range_in_ifc_text.end)
+                } else {
+                    run.map_transformed_offset_to_dom_offset(
+                        self.fragment.character_range_in_dom_node.end,
+                    )
+                }
+            });
+        (self.node, character_offset)
     }
 }
 
@@ -469,7 +481,7 @@ pub(crate) struct ClosestFragmentSearch {
 
 impl ClosestFragmentSearch {
     pub(crate) fn into_dom_position(self) -> Option<(OpaqueNode, Utf32CodeUnits)> {
-        self.closest?.dom_position()
+        self.closest.map(ClosestFragment::dom_position)
     }
 
     fn maybe_update(&mut self, fragment: &Fragment, point_in_fragment: Point2D<Au, CSSPixel>) {
@@ -477,25 +489,21 @@ impl ClosestFragmentSearch {
             return;
         };
 
-        let (distance, point_in_vertical_bounds) = {
-            (
-                text_fragment.distance_to_point_for_glyph_offset(point_in_fragment),
-                text_fragment.point_is_within_vertical_boundaries(point_in_fragment),
-            )
-        };
+        let (distance_squared, within_line) =
+            text_fragment.distance_to_point_for_glyph_offset(point_in_fragment);
 
         if let Some(tag) = text_fragment.base.tag.as_ref() &&
             tag.pseudo_element_chain.is_empty() &&
             self.closest.as_ref().is_none_or(|closest_fragment| {
-                closest_fragment.should_replace(distance, point_in_vertical_bounds)
+                closest_fragment.should_replace(distance_squared, within_line)
             })
         {
             self.closest = Some(ClosestFragment {
                 fragment: text_fragment.clone(),
                 node: tag.node,
                 point_in_fragment,
-                distance,
-                point_in_vertical_bounds,
+                distance_squared,
+                within_line,
             });
         }
     }

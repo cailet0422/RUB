@@ -501,35 +501,25 @@ impl TextFragment {
         ));
     }
 
-    /// Whether or not the given point is within the vertical boundaries of this
-    /// [`TextFragment`].
-    pub(crate) fn point_is_within_vertical_boundaries(
-        &self,
-        point_in_fragment: Point2D<Au, CSSPixel>,
-    ) -> bool {
-        let rect = &self.base.rect();
-        rect.min_y() <= point_in_fragment.y && rect.max_y() >= point_in_fragment.y
-    }
-
-    /// Find the distance between for point relative to a [`TextFragment`] for the
-    /// purposes of finding a glyph offset. This is used to identify the most relevant
-    /// fragment for glyph offset queries during click handling.
+    /// Rank a nearby insertion point by squared physical distance, preferring
+    /// the line whose block-axis interval contains it. Both coordinates are
+    /// already relative to this fragment, including in vertical writing.
     pub(crate) fn distance_to_point_for_glyph_offset(
         &self,
-        point_in_fragment: Point2D<Au, CSSPixel>,
-    ) -> Au {
-        // point_in_fragment is alerady in a coordinate space where the fragment origin is (0, 0)
-        let rect = Rect::new(Point2D::origin(), self.base.rect().size);
-
-        // This is the distance between the closest point on the edge of the rectangle and
-        // the point. From <https://stackoverflow.com/a/18157551>.
-        let dx = (rect.min_x() - point_in_fragment.x)
-            .max(Au::zero())
-            .max(point_in_fragment.x - rect.max_x());
-        let dy = (rect.min_y() - point_in_fragment.y)
-            .max(Au::zero())
-            .max(point_in_fragment.y - rect.max_y());
-        Au::from_f64_px(dx.to_f64_px().hypot(dy.to_f64_px()))
+        point: Point2D<Au, CSSPixel>,
+    ) -> (f64, bool) {
+        let size = self.base.rect().size;
+        let dx = (-point.x).max(Au::zero()).max(point.x - size.width);
+        let dy = (-point.y).max(Au::zero()).max(point.y - size.height);
+        let within_line = if dx.is_zero() == dy.is_zero() {
+            dx.is_zero()
+        } else if self.style().writing_mode.is_vertical() {
+            dx.is_zero()
+        } else {
+            dy.is_zero()
+        };
+        let (dx, dy) = (f64::from(dx.0), f64::from(dy.0));
+        (dx * dx + dy * dy, within_line)
     }
 
     /// Given a point relative to this [`TextFragment`], find the most appropriate
