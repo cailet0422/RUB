@@ -17,23 +17,39 @@ use crate::ArcRefCell;
 use crate::containing_block::{ConstraintSpace, ContainingBlock};
 use crate::context::LayoutContext;
 use crate::flow::IndependentFloatOrAtomicLayoutResult;
+use crate::flow::inline::InlineItem;
 use crate::formatting_contexts::{Baselines, IndependentFormattingContext};
 use crate::fragment_tree::{
     CollapsedBlockMargins, Fragment, FragmentAndLogicalRect, FragmentChildren, FragmentFlags,
     SpecificLayoutInfo, WithLogicalRect,
 };
-use crate::geom::LogicalVec2;
+use crate::geom::{LogicalRect, LogicalVec2};
 use crate::layout_box_base::IndependentFormattingContextLayoutResult;
-use crate::positioned::{PositioningContext, PositioningContextLength, relative_adjustement};
+use crate::positioned::{
+    AbsolutelyPositionedBox, PositioningContext, PositioningContextLength, StaticPositionRect,
+    relative_adjustement,
+};
 use crate::sizing::InlineContentSizesResult;
 use crate::style_ext::ComputedValuesExt;
 
 pub(crate) struct MathFraction<'a> {
-    pub children: [&'a ArcRefCell<IndependentFormattingContext>; 2],
-    pub rule: &'a LengthPercentage,
+    items: &'a [InlineItem],
+    children: [&'a ArcRefCell<IndependentFormattingContext>; 2],
+    rule: &'a LengthPercentage,
 }
 
-impl MathFraction<'_> {
+impl<'a> MathFraction<'a> {
+    /// Exactly two in-flow operands are required. Other structures
+    /// remain in ordinary row layout.
+    pub fn new(items: &'a [InlineItem], rule: &'a LengthPercentage) -> Option<Self> {
+        let mut operands = items.iter().filter(|item| {
+            !matches!(item, InlineItem::OutOfFlowAbsolutelyPositionedBox(..))
+        });
+        let InlineItem::Atomic(num, ..) = operands.next()? else { return None };
+        let InlineItem::Atomic(den, ..) = operands.next()? else { return None };
+        operands.next().is_none().then_some(Self { items, children: [num, den], rule })
+    }
+
     pub fn inline_content_sizes(
         &self,
         context: &LayoutContext,
@@ -90,10 +106,35 @@ impl MathFraction<'_> {
 
         let depends_on_block_constraints =
             num.depends_on_block_constraints || den.depends_on_block_constraints;
-        let numerator = num.place(positioning, containing_block, ascent - up);
-        let denominator = den.place(positioning, containing_block, ascent + down);
+        let mut operands = [(num, ascent - up), (den, ascent + down)].into_iter();
+        let mut fragments = Vec::with_capacity(self.items.len());
+        for item in self.items {
+            if let InlineItem::OutOfFlowAbsolutelyPositionedBox(child, _) = item {
+                // Position from the fraction's content edge. Retain the
+                // placeholder in source order without affecting either row.
+                let mode = containing_block.style.writing_mode;
+                let rect = LogicalRect {
+                    start_corner: LogicalVec2::zero(),
+                    size: LogicalVec2 { inline: containing_block.inline_size(), block: Au(0) },
+                };
+                let child = AbsolutelyPositionedBox::to_hoisted(
+                    child.clone(),
+                    StaticPositionRect::new(rect, mode),
+                    None,
+                    mode,
+                );
+                fragments.push(WithLogicalRect::new(
+                    Fragment::AbsoluteOrFixedPositionedPlaceholder(child.fragment.clone()),
+                    LogicalRect::zero(),
+                ));
+                positioning.push(child);
+            } else {
+                let (operand, baseline) = operands.next().expect("validated pair of operands");
+                fragments.push(operand.place(positioning, containing_block, baseline));
+            }
+        }
         IndependentFormattingContextLayoutResult {
-            fragments: FragmentChildren::Logical(vec![numerator, denominator]),
+            fragments: FragmentChildren::Logical(fragments),
             content_block_size: (ascent + descent).max(Au(0)),
             collapsible_margins_in_children: CollapsedBlockMargins::zero(),
             content_inline_size_for_table: None,

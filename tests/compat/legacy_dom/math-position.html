@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Only in-flow MathML children are fraction operands</title>
+<body>
+<math>
+    <mfrac style="position:relative">
+        <mspace width="30px" height="12px"></mspace>
+        <mspace width="50px" height="24px"></mspace>
+    </mfrac>
+</math>
+<script>
+"use strict";
+const rows = [];
+function near(label, actual, expected) {
+    rows.push([label, Math.abs(actual - expected) < .2 ? 0 : 1, "expected " + expected + ", got " + actual]);
+}
+const box = el => el.getBoundingClientRect();
+const fraction = document.querySelector("mfrac");
+const [a, b] = fraction.children;
+const old = [fraction, a, b].map(box);
+function check(label) {
+    for (const [i, el] of [fraction, a, b].entries()) {
+        near(label + " width " + i, box(el).width, old[i].width);
+        near(label + " height " + i, box(el).height, old[i].height);
+        near(label + " x " + i, box(el).x, old[i].x);
+        near(label + " y " + i, box(el).y, old[i].y);
+    }
+}
+const abs = a.cloneNode();
+abs.style.cssText = "position:absolute;left:3px;top:6px";
+fraction.prepend(abs);
+const fixed = b.cloneNode();
+fixed.style.cssText = "position:fixed;left:13px;top:16px";
+b.before(fixed);
+const tail = b.cloneNode();
+tail.style.cssText = "position:absolute";
+fraction.append(tail);
+check("out of flow");
+near("absolute x", box(abs).left - box(fraction).left, 3);
+near("absolute y", box(abs).top - box(fraction).top, 6);
+near("absolute width", box(abs).width, 30);
+near("fixed x", box(fixed).left, 13);
+near("fixed y", box(fixed).top, 16);
+near("static x", box(tail).left - box(fraction).left, 1);
+near("static y", box(tail).top - box(fraction).top, 0);
+tail.style.position = "static";
+near("third in-flow operand makes a row", box(fraction).width, 132);
+tail.remove();
+check("restored");
+parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin);
+</script>

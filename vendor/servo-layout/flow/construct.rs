@@ -652,8 +652,12 @@ impl<'dom> BlockContainerBuilder<'dom, '_> {
         // If it was block-level, we don't want to break an existing inline formatting context,
         // so push it there (`LineItemLayout::layout_absolute` can handle this well). But if
         // there is no inline formatting context, then we can avoid creating one.
+        // Keep positioned children of math rows with the in-flow
+        // operands even when a blockified placeholder comes first.
         let needs_inline_builder =
-            info.style.get_box().original_display.outside() == StyloDisplayOutside::Inline;
+            info.style.get_box().original_display.outside() == StyloDisplayOutside::Inline ||
+            self.info.style.get_box().display.inside() ==
+                style::values::specified::box_::DisplayInside::Math;
         if needs_inline_builder {
             self.ensure_inline_formatting_context_builder();
         }

@@ -90,8 +90,7 @@ pub(crate) struct MathLayout {
 impl MathLayout {
     fn fraction<'a>(&'a self, flow: &'a BlockFormattingContext) -> Option<MathFraction<'a>> {
         let rule = self.fraction_rule.as_ref()?;
-        let children = flow.inline_formatting_context()?.math_pair()?;
-        Some(MathFraction { children, rule })
+        MathFraction::new(flow.inline_formatting_context()?.math_items(), rule)
     }
 }
 

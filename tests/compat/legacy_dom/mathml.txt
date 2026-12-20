@@ -7,3 +7,4 @@ math-display.html
 math-operator.html
 math-row.html
 math-fraction.html
+math-position.html

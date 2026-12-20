@@ -101,6 +101,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `math-operator.html` | 연산자의 앞뒤 간격과 여백, 반대 방향의 행, 중첩된 그룹과 첨자, 글꼴 크기와 속성 변경 |
 | `math-row.html` | 수식의 중첩된 행과 공백 크기의 동적 변경, 일반 텍스트의 줄 높이 |
 | `math-fraction.html` | 직접 만든 OpenType MATH 글꼴로 확인하는 분수선과 분자 및 분모의 기준선, 속성과 표시 모드 변경, 잘못된 자식 수 |
+| `math-position.html` | 분수 안의 절대 위치 또는 고정 위치 요소가 분자와 분모의 개수와 배치에 영향을 주는지 확인합니다. |
 | `svg-paint.html` | SVG 선형 및 방사형 그라데이션, 패턴의 길이·단위·반복 속성, 애니메이션 값의 읽기 전용 동작 |
 | `xpath-sorting.html` | 순서가 바뀐 형제 노드와 아이디 목록의 XPath 정렬, 네임스페이스 접두사, 문서에서 분리한 목록 |
 | `font-registry.html` | 자바스크립트에서 불러온 글꼴의 삭제와 재등록, 로드 중 삭제, 같은 글꼴을 가리키는 여러 규칙과 프레임별 등록 상태 |
