@@ -138,13 +138,29 @@ def run(suites):
     if chrome:
         import harness
         chromium_options = harness.chromium_options
+        launch = windows_desktop.jobs.launch
+        def hosted_launch(job, binary, args, env, directory):
+            # Use the actual local profile root for the Windows runtime.
+            # Chrome still gets a new temporary --user-data-dir per batch.
+            env["LOCALAPPDATA"] = os.environ["LOCALAPPDATA"]
+            return launch(job, binary, args, env, str(binary.parent))
+        windows_desktop.jobs.launch = hosted_launch
+        get = driver.Site.do_GET
+        def check_get(self):
+            if self.path in ("/_rub_/", "/_rub_/queue"):
+                print("Runner received", self.path, flush=True)
+            return get(self)
+        driver.Site.do_GET = check_get
+        chrome_log = Path(os.environ["RUNNER_TEMP"]) / "cft-session.log"
         def hosted_chrome(profile, url):
             args = chromium_options(profile, url)
             # The runner is a virtual desktop. Keep rAF ticking when the
             # Windows desktop compositor marks the app window as occluded.
-            return [a + ",CalculateNativeWinOcclusion" if a.startswith("--disable-features=") else a
-                    for a in args[:-1]] + ["--disable-backgrounding-occluded-windows",
-                                          "--disable-search-engine-choice-screen", args[-1]]
+            flags = [a + ",CalculateNativeWinOcclusion" if a.startswith("--disable-features=") else a
+                     for a in args[:-1] if not a.startswith("--window-size=")]
+            return flags + ["--disable-backgrounding-occluded-windows", "--disable-search-engine-choice-screen",
+                            "--window-size=1300,900", "--enable-logging", "--log-file=" + str(chrome_log),
+                            "--no-proxy-server", url]
         harness.chromium_options = hosted_chrome
         check = windows_desktop.Browser.alive
         def diagnose(browser):
@@ -156,6 +172,12 @@ def run(suites):
                     Path("reports").mkdir(exist_ok=True)
                     windows_desktop.capture_window().save("reports/first-frame.png")
                     print("First app frame captured", flush=True)
+                    print("Test processes", len(windows_desktop.jobs.members(browser.job)), flush=True)
+                    if chrome_log.is_file():
+                        text = chrome_log.read_text(encoding="utf8", errors="ignore")
+                        # Record only the subsystem and error codes from Chrome.
+                        print("Startup errors", re.findall(r"ERROR:([a-zA-Z0-9_.\\/()]+)", text)[:16], flush=True)
+                        print("Codes", re.findall(r"\b(?:ERR_[A-Z_]+|0x[a-fA-F0-9]{8})\b", text)[:16], flush=True)
                 browser.diagnose_at = float("inf")
             return check(browser)
         windows_desktop.Browser.alive = diagnose
