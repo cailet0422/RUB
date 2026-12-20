@@ -576,10 +576,8 @@ impl TextRun {
         let text_run_text =
             &formatting_context_text[Utf8CodeUnits::to_usize_range(&self.text_range)];
         let char_iterator = TwoCharsAtATimeIterator::new(text_run_text.chars());
-        use icu_properties::props::VerticalOrientation;
         let mode = parent_style.writing_mode;
-        let orientations = (mode.is_vertical() && !mode.is_sideways() && !mode.is_upright())
-            .then(icu_properties::CodePointMapData::<VerticalOrientation>::new);
+        let mixed = mode.is_vertical() && !mode.is_sideways() && !mode.is_upright();
 
         // The next bytes index of the character within the entire inline formatting context's text.
         let mut next_byte_index = self.text_range.start;
@@ -647,11 +645,12 @@ impl TextRun {
 
             // UAX #50. Combining marks and joiners follow their base. For
             // transformed characters use the prescribed fallback orientation.
-            let upright_glyphs = mode.is_upright() || orientations.as_ref().is_some_and(|map| {
+            let upright_glyphs = mode.is_upright() || (mixed && {
                 if inherited && let Some(segment) = current.as_ref() {
-                    return segment.info.upright_glyphs;
+                    segment.info.upright_glyphs
+                } else {
+                    ShapedText::upright_in_mixed_text(character)
                 }
-                matches!(map.get(character), VerticalOrientation::Upright | VerticalOrientation::TransformedUpright)
             });
             // If the existing segment is compatible with the character, just merge the character into it.
             if let Some(current) = current.as_mut() &&

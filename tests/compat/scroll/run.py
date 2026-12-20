@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -130,6 +130,7 @@ def main():
     modes.add_argument("--caret", action="store_true", help="check document caret queries and shadow boundaries")
     modes.add_argument("--maps", action="store_true", help="check image map queries and trusted mouse targets")
     modes.add_argument("--svg-hits", action="store_true", help="check inline SVG queries and trusted mouse targets")
+    modes.add_argument("--svg-text", action="store_true", help="check SVG text metrics and character geometry")
     modes.add_argument("--svg", action="store_true", help="check SVG fill and stroke containment")
     modes.add_argument("--wrapping", action="store_true", help="check emergency text wrapping and measure reflow")
     modes.add_argument("--anchor", action="store_true", help="check scroll anchoring and its suppression")

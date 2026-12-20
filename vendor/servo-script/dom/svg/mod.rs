@@ -7,6 +7,7 @@ mod coordinates;
 mod geometry;
 mod hit_test;
 mod targets;
+mod text_metrics;
 pub(crate) use self::targets::SVGHitCache;
 pub(crate) mod svglength;
 pub(crate) mod svganimatedlength {

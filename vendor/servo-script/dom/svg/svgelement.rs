@@ -156,6 +156,15 @@ impl VirtualMethods for SVGElement {
                 &local_name!("stroke-opacity") |
                 &local_name!("display") |
                 &local_name!("visibility") |
+                &local_name!("font-size") |
+                &local_name!("font-family") |
+                &local_name!("font-weight") |
+                &local_name!("font-style") |
+                &local_name!("letter-spacing") |
+                &local_name!("word-spacing") |
+                &local_name!("writing-mode") |
+                &local_name!("direction") |
+                &local_name!("text-anchor") |
                 &local_name!("pointer-events") |
                 &local_name!("opacity") |
                 &local_name!("cx") |
@@ -409,6 +418,60 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
             &parser_context,
             "display",
             longhands::display::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "font-size",
+            longhands::font_size::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "font-family",
+            longhands::font_family::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "font-weight",
+            longhands::font_weight::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "font-style",
+            longhands::font_style::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "letter-spacing",
+            longhands::letter_spacing::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "word-spacing",
+            longhands::word_spacing::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "writing-mode",
+            longhands::writing_mode::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "direction",
+            longhands::direction::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "text-anchor",
+            longhands::text_anchor::parse_declared,
             push,
         );
         self.parse_svg_attribute(

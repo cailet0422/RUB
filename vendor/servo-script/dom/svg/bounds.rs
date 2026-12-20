@@ -155,8 +155,18 @@ impl BoundsQuery<'_> {
                     }
                 }
             }
-            "text" | "tspan" if node.children_count() == 0 || hidden(element) => {}
-            // Unsupported text metrics, viewport mappings and paint effects
+            "text" | "tspan" => {
+                if node.children_count() != 0 && !hidden(element) && self.options.fill {
+                    let text = element.downcast::<super::svgtextcontentelement::SVGTextContentElement>()?;
+                    node.owner_window().layout_reflow(cx, layout_api::QueryMsg::StyleQuery);
+                    let metrics = text.metrics_after_layout();
+                    self.segments = self.segments.checked_sub(metrics.count)?;
+                    for cell in &metrics.cells {
+                        self.include(transform.transform_rect_bbox(cell.bounds))?;
+                    }
+                }
+            }
+            // Unsupported viewport mappings and paint effects
             // cannot be approximated by CSS layout boxes in screen pixels.
             _ => return None,
         }

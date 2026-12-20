@@ -2,8 +2,23 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::dom::bindings::codegen::Bindings::DOMPointBinding::DOMPointInit;
+use crate::dom::bindings::codegen::Bindings::SVGTextContentElementBinding::SVGTextContentElementMethods;
+use crate::dom::bindings::error::{Error, Fallible};
+use crate::dom::bindings::num::Finite;
+use crate::dom::bindings::reflector::DomGlobal;
+use crate::dom::bindings::root::DomRoot;
+use crate::dom::dompoint::DOMPoint;
+use crate::dom::domrect::DOMRect;
+use crate::dom::element::Element;
+use crate::dom::node::{Node, NodeTraits};
+use crate::dom::svg::text_metrics::Metrics;
+use crate::dom::window::LayoutValue;
 use dom_struct::dom_struct;
 use html5ever::{LocalName, Prefix};
+use js::context::JSContext;
+use script_bindings::cell::DomRefCell;
+use std::rc::Rc;
 use stylo_dom::ElementState;
 
 use crate::dom::bindings::inheritance::Castable;
@@ -11,9 +26,18 @@ use crate::dom::document::Document;
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
 
+#[derive(MallocSizeOf)]
+struct CachedMetrics {
+    version: LayoutValue<u64>,
+    #[conditional_malloc_size_of]
+    data: Rc<Metrics>,
+}
+
 #[dom_struct]
 pub(crate) struct SVGTextContentElement {
     svggraphicselement: SVGGraphicsElement,
+    #[no_trace]
+    metrics: DomRefCell<Option<Box<CachedMetrics>>>,
 }
 
 impl SVGTextContentElement {
@@ -37,10 +61,104 @@ impl SVGTextContentElement {
         document: &Document,
     ) -> SVGTextContentElement {
         SVGTextContentElement {
+            metrics: Default::default(),
             svggraphicselement: SVGGraphicsElement::new_inherited_with_state(
                 state, tag_name, prefix, document,
             ),
         }
+    }
+}
+
+impl SVGTextContentElement {
+    fn text_metrics(&self, cx: &mut JSContext) -> Rc<Metrics> {
+        let node = self.upcast::<Node>();
+        if !node.is_connected() {
+            return Rc::default();
+        }
+        node.owner_window()
+            .layout_reflow(cx, layout_api::QueryMsg::StyleQuery);
+        self.metrics_after_layout()
+    }
+
+    pub(super) fn metrics_after_layout(&self) -> Rc<Metrics> {
+        let node = self.upcast::<Node>();
+        let version = node.inclusive_descendants_version();
+        if let Some(cache) = self.metrics.borrow().as_ref()
+            && cache.version.get() == Ok(version)
+        {
+            return cache.data.clone();
+        }
+        let metrics = Rc::new(Metrics::new(self.upcast::<Element>()));
+        // Keep tiny labels hot without retaining large path or paragraph data.
+        let cached = (metrics.count <= 512).then(|| {
+            Box::new(CachedMetrics {
+                version: node.owner_window().cache_layout_value(version),
+                data: metrics.clone(),
+            })
+        });
+        *self.metrics.borrow_mut() = cached;
+        metrics
+    }
+}
+
+impl SVGTextContentElementMethods<crate::DomTypeHolder> for SVGTextContentElement {
+    fn GetNumberOfChars(&self, cx: &mut JSContext) -> i32 {
+        self.text_metrics(cx).count as i32
+    }
+
+    fn GetComputedTextLength(&self, cx: &mut JSContext) -> Finite<f32> {
+        let metrics = self.text_metrics(cx);
+        metrics.length(0..metrics.count)
+    }
+
+    fn GetSubStringLength(
+        &self,
+        cx: &mut JSContext,
+        start: u32,
+        count: u32,
+    ) -> Fallible<Finite<f32>> {
+        let metrics = self.text_metrics(cx);
+        let start = start as usize;
+        if start >= metrics.count {
+            return Err(Error::IndexSize(None));
+        }
+        Ok(metrics.length(start..start.saturating_add(count as usize)))
+    }
+    fn GetStartPositionOfChar(
+        &self,
+        cx: &mut JSContext,
+        index: u32,
+    ) -> Fallible<DomRoot<DOMPoint>> {
+        let p = self.text_metrics(cx).cell(index)?.start;
+        Ok(DOMPoint::new(cx, &self.global(), p.x, p.y, 0., 1.))
+    }
+    fn GetEndPositionOfChar(&self, cx: &mut JSContext, index: u32) -> Fallible<DomRoot<DOMPoint>> {
+        let p = self.text_metrics(cx).cell(index)?.end;
+        Ok(DOMPoint::new(cx, &self.global(), p.x, p.y, 0., 1.))
+    }
+    fn GetExtentOfChar(&self, cx: &mut JSContext, index: u32) -> Fallible<DomRoot<DOMRect>> {
+        let r = self.text_metrics(cx).cell(index)?.bounds;
+        Ok(DOMRect::new(
+            cx,
+            &self.global(),
+            r.x0,
+            r.y0,
+            r.width(),
+            r.height(),
+        ))
+    }
+    fn GetRotationOfChar(&self, cx: &mut JSContext, index: u32) -> Fallible<Finite<f32>> {
+        let angle = self.text_metrics(cx).cell(index)?.angle;
+        Ok(Finite::new(angle as f32).unwrap_or_default())
+    }
+    fn GetCharNumAtPosition(&self, cx: &mut JSContext, point: &DOMPointInit) -> i32 {
+        let p = kurbo::Point::new(point.x, point.y);
+        self.text_metrics(cx)
+            .cells
+            .iter()
+            .rev()
+            .find(|cell| cell.bounds.contains(p))
+            .map_or(-1, |cell| cell.units.start as i32)
     }
 }
 

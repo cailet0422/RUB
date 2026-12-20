@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>SVG text measurement and addressable character queries</title>
+<style>
+  html, body {margin:0}
+  svg text, #ref {font:20px/1 monospace; font-variant-ligatures:none; font-kerning:none}
+  #ref {position:absolute; visibility:hidden}
+  #spacing {letter-spacing:3px}
+  #word {word-spacing:5px}
+</style>
+<div id="ref">ABCDEFGHIJ</div>
+<svg width="700" height="500">
+  <text id="base" x="36" y="54">ABCD</text>
+  <text id="nested" x="40" y="90">A<tspan id="inside" dx="10">BC</tspan>D</text>
+  <text id="spaces" x="40" y="120">   A    BC
+  D    </text>
+  <text id="spacing" x="40" y="150">ABCD</text>
+  <text id="word" x="40" y="180">AB D</text>
+  <text id="abs" x="80 200 150" y="200">ABC</text>
+  <text id="scaled" x="30" y="240" lengthAdjust="spacingAndGlyphs" textLength="160">ABCD</text>
+  <text id="vertical" x="430" y="100" style="writing-mode:vertical-rl">ABCD</text>
+  <text id="rtl" x="400" y="60" direction="rtl">שלום</text>
+  <text id="angles" x="40" y="290" rotate="0 90 45">ABCD</text>
+  <text id="preserve" x="10" y="310" xml:space="preserve">  AB  </text>
+  <text id="pre" x="10" y="325" style="white-space:pre">  AB  </text>
+  <text id="hidden" display="none">XYZ</text>
+  <text id="empty"></text>
+  <text id="mark" x="40" y="355">áá</text>
+  <text id="middle" x="290" y="390" text-anchor="middle">ABCD</text>
+  <text id="end" x="330" y="420" text-anchor="end">ABCD</text>
+</svg>
+<script>
+"use strict";
+const rows=[];
+const el=id=>document.getElementById(id);
+function check(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:expected===actual});
+}
+function near(id,actual,expected) {
+  rows.push({id,actual:actual??null,expected,ok:Number.isFinite(actual)&&Math.abs(actual-expected)<0.6});
+}
+function run() {
+  const cell=el("ref").getBoundingClientRect().width/10;
+  const t=el("base");
+  check("vertical.style",getComputedStyle(el("vertical")).writingMode,"vertical-rl");
+  for(const method of ["getNumberOfChars","getComputedTextLength","getSubStringLength",
+     "getStartPositionOfChar","getEndPositionOfChar","getExtentOfChar","getRotationOfChar","getCharNumAtPosition"]) {
+    check(method,typeof t[method],"function");
+  }
+  if(!t.getNumberOfChars)return;
+  check("count",t.getNumberOfChars(),4);
+  near("total",t.getComputedTextLength(),4*cell);
+  near("prefix",t.getSubStringLength(0,3),3*cell);
+  near("middle.length",t.getSubStringLength(1,2),2*cell);
+  near("clamp",t.getSubStringLength(2,9000),2*cell);
+  near("zero",t.getSubStringLength(1,0),0);
+  for (let i=0;i<4;i++) {
+    const start=t.getStartPositionOfChar(i);
+    const end=t.getEndPositionOfChar(i);
+    const rect=t.getExtentOfChar(i);
+    // SVG 2 specifies DOMPoint and DOMRect. Legacy engines can return
+    // SVGPoint or SVGRect. Require independent coordinates in both cases.
+    check("point."+i,start!==t.getStartPositionOfChar(i) && Number.isFinite(start.y),true);
+    check("rect."+i,rect!==t.getExtentOfChar(i) && rect.height>0,true);
+    near("start.x."+i,start.x,36+i*cell);
+    near("start.y."+i,start.y,54);
+    near("end.x."+i,end.x,36+(i+1)*cell);
+    near("rect.width."+i,rect.width,cell);
+    near("rect.x."+i,rect.x,start.x);
+    check("inside."+i,t.getCharNumAtPosition({x:start.x+cell/2,y:54}),i);
+  }
+  check("outside",t.getCharNumAtPosition({x:5,y:8}),-1);
+  for(const method of ["getSubStringLength","getStartPositionOfChar","getEndPositionOfChar","getExtentOfChar","getRotationOfChar"]) {
+    for(const i of [4,-1]){
+      let actual="none";
+      try{t[method](i,1)}catch(e){actual=e.name;}
+      check(method+"."+i,actual,"IndexSizeError");
+    }
+  }
+  for(const id of ["hidden","empty"]){
+    check("count."+id,el(id).getNumberOfChars(),0);
+    near("width."+id,el(id).getComputedTextLength(),0);
+  }
+  check("preserved",el("preserve").getNumberOfChars(),6);
+  check("pre",el("pre").getNumberOfChars(),6);
+  check("spaces",el("spaces").getNumberOfChars(),6);
+  check("nested",el("nested").getNumberOfChars(),4);
+  check("inside",el("inside").getNumberOfChars(),2);
+  near("tspan.start",el("inside").getStartPositionOfChar(0).x,50+cell);
+  near("tspan.end",el("nested").getEndPositionOfChar(3).x,50+4*cell);
+  near("positioned",el("abs").getStartPositionOfChar(2).x,150);
+  near("letter",el("spacing").getComputedTextLength(),4*(cell+3));
+  near("word",el("word").getComputedTextLength(),4*cell+5);
+  near("scale",el("scaled").getComputedTextLength(),160);
+  near("scale.start",el("scaled").getStartPositionOfChar(2).x,110);
+  near("scale.end",el("scaled").getEndPositionOfChar(3).x,190);
+  near("middle",el("middle").getStartPositionOfChar(0).x,290-2*cell);
+  near("end",el("end").getEndPositionOfChar(3).x,330);
+  near("vertical.advance",el("vertical").getStartPositionOfChar(2).y,100+2*cell);
+  near("vertical.angle",el("vertical").getRotationOfChar(2),90);
+  for(const [i,angle] of [0,90,45,45].entries()) near("rotation."+i,el("angles").getRotationOfChar(i),angle);
+  check("rtl",el("rtl").getStartPositionOfChar(0).x>el("rtl").getStartPositionOfChar(2).x,true);
+  check("marks.count",el("mark").getNumberOfChars(),4);
+  near("marks.advance",el("mark").getComputedTextLength(),cell*2);
+  t.setAttribute("x","88");
+  near("mutation.x",t.getStartPositionOfChar(0).x,88);
+  t.style.fontSize="40px";
+  near("mutation.font",t.getComputedTextLength(),8*cell);
+  t.textContent="X";
+  check("mutation.count",t.getNumberOfChars(),1);
+  near("mutation.advance",t.getComputedTextLength(),2*cell);
+  t.style.display="none";
+  check("mutation.hidden",t.getNumberOfChars(),0);
+  t.style.display="";
+  const before=performance.now();
+  let actual=0;
+  for(let i=0;i<300;++i) actual+=t.getNumberOfChars();
+  rows.push({id:"repeated",actual,expected:300,ok:actual===300,iterations:300,ms:performance.now()-before});
+}
+window.onload=()=>{
+ try{run()}catch(e){check("exception",String(e),"none")}
+ fetch("/results",{method:"POST",body:JSON.stringify(rows)});
+};
+</script>

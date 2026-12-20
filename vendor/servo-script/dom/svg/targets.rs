@@ -50,11 +50,17 @@ struct Target {
     bbox: bool,
     fill: Option<(Outline, bool)>,
     stroke: Option<StrokeOutline>,
+    text: Option<std::rc::Rc<super::text_metrics::Metrics>>,
 }
 
 impl MallocSizeOf for Target {
-    fn size_of(&self, _: &mut MallocSizeOfOps) -> usize {
-        self.path_elements() * std::mem::size_of::<PathEl>()
+    fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
+        let text = self
+            .text
+            .as_ref()
+            .filter(|rc| std::rc::Rc::strong_count(rc) == 1)
+            .map_or(0, |metrics| metrics.as_ref().size_of(ops));
+        self.path_elements() * std::mem::size_of::<PathEl>() + text
     }
 }
 
@@ -72,6 +78,9 @@ impl Target {
         let local = self.inverse * p;
         if self.bounds.inflate(1e-7, 1e-7).contains(local)
             && (self.bbox
+                || self.text.as_ref().is_some_and(|metrics| {
+                    metrics.cells.iter().any(|cell| cell.bounds.contains(local))
+                })
                 || self
                     .fill
                     .as_ref()
@@ -144,7 +153,9 @@ impl Builder {
         let tag: &str = element.local_name();
         let node = element.upcast::<Node>();
         let geometry = element.downcast::<SVGGeometryElement>();
-        if geometry.is_none() && !matches!(tag, "svg" | "g" | "a" | "image" | "foreignObject") {
+        if geometry.is_none()
+            && !matches!(tag, "svg" | "g" | "a" | "text" | "image" | "foreignObject")
+        {
             return None;
         }
         let style = resolve_style(element)?;
@@ -162,6 +173,7 @@ impl Builder {
             return None;
         }
 
+        let mut text = None;
         let mut fill = None;
         let mut stroke = None;
         let mut bbox = policy.bbox;
@@ -188,6 +200,16 @@ impl Builder {
                 ));
             }
             bounds
+        } else if tag == "text" {
+            let label =
+                element.downcast::<super::svgtextcontentelement::SVGTextContentElement>()?;
+            let metrics = label.metrics_after_layout();
+            self.segments = self.segments.saturating_sub(metrics.count);
+            let bounds = metrics.bounds()?;
+            if policy.fill || policy.stroke {
+                text = Some(metrics);
+            }
+            bounds
         } else if matches!(tag, "image" | "foreignObject") {
             bbox |= policy.fill || policy.stroke;
             let x = length(element, "x")?.unwrap_or(0.);
@@ -204,11 +226,12 @@ impl Builder {
         if !bounds.is_finite() {
             return None;
         }
-        if bbox || fill.is_some() || stroke.is_some() {
+        if bbox || fill.is_some() || stroke.is_some() || text.is_some() {
             let shape = Target {
                 inverse,
                 bounds,
                 bbox,
+                text,
                 fill,
                 stroke,
             };

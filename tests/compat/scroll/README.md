@@ -180,6 +180,20 @@ python3 tests/compat/scroll/run.py target/debug/rub --svg-hits --json /tmp/rub-s
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg-hits --json /tmp/chromium-svg-hits.json
 ```
 
+## SVG text geometry
+
+`--svg-text` compares the character count, advance widths, positions,
+rotations, extents and point lookup against independent text measurements.
+The fixture covers whitespace, combining marks, nested spans, bidirectional
+and vertical text, explicit offsets, `textLength`, font and content edits,
+and out-of-range indexes. Geometry checks use coordinates, allowing
+legacy engines to return SVGPoint and SVGRect.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-text --json /tmp/rub-svg-text.json
+python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg-text --json /tmp/chromium-svg-text.json
+```
+
 ## Emergency line breaking
 
 `--wrapping` checks unbroken words, explicit newlines, combining marks,
@@ -241,7 +255,7 @@ The second command covers five overscroll parsing and logical-axis pages,
 57 scroll anchoring pages, 17 CSSOM View offset geometry pages,
 42 history and navigation pages, 35 range and rectangle pages,
 30 more point query pages, 11 caret pages, 8 image map pages,
-2 SVG stroke geometry pages, 13 text wrapping pages and
-11 SVG hit testing pages.
+2 SVG stroke geometry pages, 13 text wrapping pages,
+11 SVG hit testing pages and 40 SVG text measurement pages.
 The local input fixture exercises real wheel and keyboard effects that the
 script-only harness cannot synthesize.

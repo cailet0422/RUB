@@ -240,6 +240,18 @@ pub struct ShapedText {
 }
 
 impl ShapedText {
+    /// UAX #50 fallback orientation for `text-orientation: mixed`. The caller
+    /// keeps combining marks and joiners with the orientation of their base.
+    #[inline]
+    pub fn upright_in_mixed_text(character: char) -> bool {
+        use icu_properties::props::VerticalOrientation;
+        let map = icu_properties::CodePointMapData::<VerticalOrientation>::new();
+        matches!(
+            map.get(character),
+            VerticalOrientation::Upright | VerticalOrientation::TransformedUpright
+        )
+    }
+
     /// Initializes the glyph store with the given capacity, but doesn't actually add any glyphs.
     ///
     /// Use the `add_*` methods to store glyph data.

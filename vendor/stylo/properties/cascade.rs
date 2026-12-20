@@ -164,6 +164,16 @@ fn supports_flow_direction_change<E: TElement>(
     parent: &ComputedValues,
 ) -> bool {
     use crate::properties::longhands::display::computed_value::T as Display;
+    // SVG text has its own inline progression inside a replaced image.
+    // It contributes no orthogonal HTML boxes to the containing block.
+    if element.is_svg_element()
+        && matches!(&**element.local_name(), "text" | "tspan")
+        && element.traversal_parent().is_some_and(|p| {
+            p.is_svg_element() && &**p.local_name() != "foreignObject"
+        })
+    {
+        return true;
+    }
     if element.is_root()
         || (parent.flags.contains(ComputedValueFlags::IS_ROOT_ELEMENT_STYLE)
             && element.is_html_element()
