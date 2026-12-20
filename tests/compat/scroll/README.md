@@ -252,6 +252,16 @@ ancestor, so its run reports that row separately.
 python3 tests/compat/scroll/run.py target/debug/rub --svg-range --json /tmp/rub-svg-range.json
 ```
 
+## SVG viewport writing modes
+
+`--svg-root` changes the writing mode and text orientation of a
+fixed-size SVG viewport. The letters must follow those changes while
+the physical image size and position of the next block stay fixed.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-root --json /tmp/rub-svg-root.json
+```
+
 ## SVG text geometry
 
 `--svg-text` compares the character count, advance widths, positions,

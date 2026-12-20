@@ -200,6 +200,20 @@ fn supports_flow_direction_change<E: TElement>(
     // constraint on both axes. Their inner layout can use their own axes
     // without circular intrinsic sizing.
     let fixed = definite(style.get_width()) && definite(style.get_height());
+    // A fixed-size outer SVG remains a replaced box. Its descendants
+    // inherit this writing mode for SVG text positioning and orientation.
+    if fixed && element.is_svg_element() && &**element.local_name() == "svg"
+        && element.traversal_parent().is_some_and(|p| !p.is_svg_element())
+        && matches!(*style.get_display(), Display::Inline | Display::Block | Display::InlineBlock)
+        && !parent.get_display().is_item_container()
+        && !style.get_float().is_floating()
+        && (style.get_min_width().is_auto() || definite(style.get_min_width()))
+        && (style.get_min_height().is_auto() || definite(style.get_min_height()))
+        && matches!(style.get_max_width(), computed::MaxSize::None)
+        && matches!(style.get_max_height(), computed::MaxSize::None)
+    {
+        return true;
+    }
     element.is_html_element()
         && (matches!(*style.get_display(), Display::Block | Display::FlowRoot | Display::InlineBlock)
             || (fixed && matches!(*style.get_display(), Display::Flex | Display::InlineFlex)))

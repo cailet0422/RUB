@@ -587,7 +587,7 @@ slot {
    to definite, independent flow boxes until intrinsic sizing is supported. */
 body:not(html:root > body:first-of-type),
 :not(:root):is(input, textarea, select, button, optgroup, option, fieldset, legend, progress,
-    meter, img, picture, iframe, embed, object, canvas, video, audio, svg, math,
+    meter, img, picture, iframe, embed, object, canvas, video, audio, math,
     table, caption, col, colgroup, thead, tbody, tfoot, tr, th, td),
 ::before,
 ::after,

@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>SVG viewport keeps physical size when text axes change</title>
+<style>
+html,body {margin:0}
+svg {display:block}
+text {font:18px monospace}
+</style>
+<svg width="270" height="140" id="outer">
+<text id="label" x="80" y="70">A月B</text>
+</svg>
+<div id="after" style="height:1px"></div>
+<script>
+const rows=[], outer=document.getElementById("outer"), label=document.getElementById("label");
+function test(id,actual,expected){rows.push({id,actual,expected,ok:actual===expected})}
+async function run(){
+ await document.fonts.ready;
+ for(const [mode,latin,cjk] of [["horizontal-tb",0,0],["vertical-rl",90,0],["vertical-lr",90,0],["sideways-rl",90,90],["sideways-lr",270,270]]) {
+  outer.style.writingMode=mode;
+  outer.style.textOrientation="mixed";
+  let rect=outer.getBoundingClientRect();
+  test(mode+".width",rect.width,270);
+  test(mode+".height",rect.height,140);
+  test(mode+".after",document.getElementById("after").getBoundingClientRect().top,140);
+  test(mode+".style",getComputedStyle(outer).writingMode,mode);
+  test(mode+".inherit",getComputedStyle(label).writingMode,mode);
+  test(mode+".latin",(360+label.getRotationOfChar(0))%360,latin);
+  test(mode+".cjk",(360+label.getRotationOfChar(1))%360,cjk);
+  outer.style.textOrientation="upright";
+  test(mode+".upright",(360+label.getRotationOfChar(2))%360,cjk);
+ }
+}
+run().catch(e=>rows.push({id:"error",actual:String(e),expected:"done",ok:false})).finally(()=>fetch("/results",{method:"POST",body:JSON.stringify(rows)}));
+</script>
