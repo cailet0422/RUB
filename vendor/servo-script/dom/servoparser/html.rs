@@ -38,6 +38,7 @@ use crate::dom::node::Node;
 use crate::dom::processinginstruction::ProcessingInstruction;
 use crate::dom::servoparser::{ParsingAlgorithm, Sink};
 use crate::dom::shadowroot::shadowroot::ShadowRoot;
+use crate::dom::svg::paint_style::SvgPaint;
 
 #[derive(JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -129,7 +130,11 @@ impl Tokenizer {
 }
 
 /// <https://html.spec.whatwg.org/multipage/#html-fragment-serialisation-algorithm>
-fn start_element<S: Serializer>(element: &Element, serializer: &mut S) -> io::Result<()> {
+fn start_element<S: Serializer>(
+    element: &Element,
+    serializer: &mut S,
+    paint: Option<&mut SvgPaint>,
+) -> io::Result<()> {
     let name = QualName::new(
         None,
         element.namespace().clone(),
@@ -154,6 +159,10 @@ fn start_element<S: Serializer>(element: &Element, serializer: &mut S) -> io::Re
         let value = attr.value().clone();
         (qname, value)
     }));
+
+    if let Some(paint) = paint {
+        paint.open(element, &mut attributes);
+    }
 
     let attr_refs = attributes.iter().map(|(qname, value)| {
         let ar: AttrRef = (qname, &**value);
@@ -294,12 +303,23 @@ pub(crate) fn serialize_html_fragment<S: Serializer>(
         shadow_roots,
     );
 
+    serialize_fragment(iter, serializer, None)
+}
+
+fn serialize_fragment<S: Serializer>(
+    iter: SerializationIterator,
+    serializer: &mut S,
+    mut paint: Option<SvgPaint>,
+) -> io::Result<()> {
     for cmd in iter {
         match cmd {
             SerializationCommand::OpenElement(n) => {
-                start_element(&n, serializer)?;
+                start_element(&n, serializer, paint.as_mut())?;
             },
             SerializationCommand::CloseElement(name) => {
+                if let Some(paint) = &mut paint {
+                    paint.close();
+                }
                 serializer.end_elem(name)?;
             },
             SerializationCommand::SerializeNonelement(n) => match n.type_id() {
@@ -369,11 +389,16 @@ pub(crate) fn serialize_html_fragment<S: Serializer>(
 
 pub(crate) struct HtmlSerialize<'a> {
     node: &'a Node,
+    for_paint: bool,
 }
 
 impl<'a> HtmlSerialize<'a> {
     pub(crate) fn new(node: &'a Node) -> HtmlSerialize<'a> {
-        HtmlSerialize { node }
+        HtmlSerialize { node, for_paint: false }
+    }
+
+    pub(crate) fn for_svg_paint(node: &'a Node) -> HtmlSerialize<'a> {
+        HtmlSerialize { node, for_paint: true }
     }
 }
 
@@ -386,6 +411,7 @@ impl Serialize for HtmlSerialize<'_> {
         // TODO: https://github.com/servo/servo/issues/42839
         let mut cx = unsafe { temp_cx() };
         let cx = &mut cx;
-        serialize_html_fragment(cx, self.node, serializer, traversal_scope, false, vec![])
+        let iter = SerializationIterator::new(cx, self.node, traversal_scope != IncludeNode, false, vec![]);
+        serialize_fragment(iter, serializer, self.for_paint.then(SvgPaint::default))
     }
 }

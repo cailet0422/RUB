@@ -21,6 +21,9 @@ class Site(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/image-only.ttf":
+            self.server.image_font_requested.set()
+            return self.send_error(404)
         if self.path == "/":
             page = (HERE / self.server.page).read_bytes()
             content_type = "text/html; charset=utf-8"
@@ -76,9 +79,50 @@ def inspect(browser, messages, args):
         return data
     if path != "/ready":
         raise RuntimeError(data)
-    target = ("the SVG shape" if args.svg_hits else "the image map" if args.maps else
+    target = ("the SVG shape" if args.svg_hits or args.svg_paint else "the image map" if args.maps else
               "the fragment link" if args.history else "the wheel scroller")
     x, y = wait_until(marker, target)
+    if args.svg_paint:
+        rows = []
+        for step in range(2):
+            if path != "/ready" or data.get("step") != step:
+                raise RuntimeError(data)
+            for name in ("unchanged", "fontScope"):
+                rows.append(dict(id=f"{step}.{name}", actual=data[name], expected=True, ok=data[name] is True))
+            if step:
+                def changed():
+                    image = capture()
+                    return image if bytes(image.getpixel((x + 8, y + 8))).hex() == "0899d5" else None
+                image = wait_until(changed, "the updated chart")
+            else:
+                image = capture()
+
+            def check(name, px, py, expected):
+                actual = bytes(image.getpixel((x + px, y + py))).hex()
+                close = all(abs(a - b) <= 1 for a, b in zip(bytes.fromhex(actual), bytes.fromhex(expected)))
+                rows.append(dict(id=f"{step}.{name}", actual=actual, expected=expected, ok=close))
+
+            check("control", 70, 20, "e2a215")
+            check("class", 120, 20, "7c35ba" if step else "c44427")
+            check("currentColor", 170, 20, "1769ca")
+            check("group", 220, 20, "c44427" if step else "a22ed5")
+            check("explicit", 270, 20, "e2a215")
+            check("display", 320, 20, "e2a215" if step else "ffffff")
+            check("visibility", 370, 20, "e2a215" if step else "ffffff")
+            check("opacity", 420, 20, "808080")
+            check("gradient", 470, 20, "00a184")
+            check("stroke", 55, 62, "15803b")
+            check("inline", 60, 230, "00a184")
+            check("image.isolated", 410, 150, "1769ca")
+            for key, top, color, low, high in [
+                    ("glyphs", 75, "1769ca" if step else "b02048", 65 if step else 650, 630 if step else 4000),
+                    ("text.control", 135, "12804a", 650, 4000)]:
+                ink = image.crop((x, y + top, x + 250, y + top + 50)).tobytes().count(bytes.fromhex(color))
+                rows.append(dict(id=f"{step}.{key}", actual=ink, expected=[low, high], ok=low <= ink <= high))
+            if step == 0:
+                pointer(browser, x + 20, y + 20)
+                path, data = messages.get(timeout=45)
+        return rows
     if args.maps or args.history or args.svg_hits:
         pointer(browser, x + 20, y + 20)
         path, data = messages.get(timeout=45)
@@ -134,6 +178,7 @@ def main():
     modes.add_argument("--hits", action="store_true", help="check point queries and table hit testing")
     modes.add_argument("--caret", action="store_true", help="check document caret queries and shadow boundaries")
     modes.add_argument("--maps", action="store_true", help="check image map queries and trusted mouse targets")
+    modes.add_argument("--svg-paint", action="store_true", help="check inline SVG raster colors and glyph sizes after a real click")
     modes.add_argument("--svg-hits", action="store_true", help="check inline SVG queries and trusted mouse targets")
     modes.add_argument("--svg-box", action="store_true", help="check inline SVG client rectangles and caret placement")
     modes.add_argument("--svg-bench", action="store_true", help="check chart hits and report cold and repeated hit costs")
@@ -151,8 +196,9 @@ def main():
     isolated_display(parser)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         server.origin = f"http://127.0.0.1:{server.server_port}"
-        server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain", "history", "maps", "svg_hits")
+        server.page = next((name + ".html" for name in (*DIRECT_MODES, "chain", "history", "maps", "svg_hits", "svg_paint")
                             if getattr(args, name)), "index.html")
+        server.image_font_requested = threading.Event()
         server.messages = queue.Queue()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -163,6 +209,9 @@ def main():
         finally:
             server.shutdown()
             worker.join()
+    if args.svg_paint:
+        fetched = server.image_font_requested.is_set()
+        cases.append(dict(id="font.network", actual=fetched, expected=False, ok=not fetched))
     failed = [row for row in cases if not row["ok"]]
     report = dict(binary=str(args.binary), cases=cases, passed=len(cases) - len(failed), failed=len(failed))
     if args.json:

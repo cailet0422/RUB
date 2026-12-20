@@ -7,6 +7,7 @@ mod coordinates;
 mod font_demand;
 mod geometry;
 mod hit_test;
+pub(crate) mod paint_style;
 mod targets;
 mod text_metrics;
 mod text_path;

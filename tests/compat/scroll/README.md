@@ -180,6 +180,21 @@ python3 tests/compat/scroll/run.py target/debug/rub --svg-hits --json /tmp/rub-s
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg-hits --json /tmp/chromium-svg-hits.json
 ```
 
+## Inline SVG paint
+
+`--svg-paint` samples the pixels of a chart before and after a real
+click changes the chart class. Checks include group inheritance,
+`currentColor`, visibility, alpha, stroke width, text size, a local
+gradient and unchanged inline styles. The font check counts solid ink
+inside separate label regions, allowing for system font differences.
+A family name with XML punctuation checks escaping. A separate image
+must keep its own colors without fetching the page's test font. The
+fixture verifies that no computed attributes appear in DOM or XML output.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --svg-paint --json /tmp/rub-svg-paint.json
+```
+
 ## SVG client rectangles and repeated queries
 
 `--svg-box` checks screen-space geometry for rendered and hidden SVG elements,

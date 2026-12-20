@@ -45,10 +45,10 @@ impl Write for SvgXml {
 }
 
 impl SvgXml {
-    fn append(&mut self, node: &Node) -> Option<()> {
+    fn append(&mut self, source: HtmlSerialize<'_>) -> Option<()> {
         serialize(
             self,
-            &HtmlSerialize::new(node),
+            &source,
             SerializeOpts {
                 traversal_scope: TraversalScope::IncludeNode,
             },
@@ -123,7 +123,7 @@ impl SVGSVGElement {
             bytes: Vec::new(),
             limit: MAX_SOURCE,
         };
-        xml.append(root)?;
+        xml.append(HtmlSerialize::for_svg_paint(root))?;
         // Do not cross a shadow boundary when resolving same-document IDs.
         let in_shadow = root.containing_shadow_root().is_some();
         let mut refs = References::default();
@@ -186,7 +186,7 @@ impl SVGSVGElement {
                     .ok()?;
             }
             let before = extra.bytes.len();
-            if extra.append(node).is_none() {
+            if extra.append(HtmlSerialize::new(node)).is_none() {
                 extra.bytes.truncate(before);
                 break;
             }

@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use app_units::Au;
 use fonts::{
-    FallbackFontSelectionOptions, FontContext, FontDescriptor, FontFamilyDescriptor,
+    FallbackFontSelectionOptions, FontContext, FontDescriptor, FontFamilyDescriptor, FontRef,
     FontSearchScope, fallback_font_families,
 };
 use icu_locale_core::subtags::Language;
@@ -23,12 +23,43 @@ use style::values::computed::{
 };
 use webrender_api::FontVariation;
 
+/// usvg starts each tree with a copy-on-write font database. A numeric
+/// face ID is local to that database and can alias a different font in
+/// another tree. Match its original binary source, even across COW clones,
+/// without extending the lifetime of any font data.
+#[derive(MallocSizeOf)]
+struct CachedFace {
+    id: fontdb::ID,
+    #[ignore_malloc_size_of = "Weak reference to the tree's source"]
+    source: Weak<dyn AsRef<[u8]> + Send + Sync>,
+}
+
+impl CachedFace {
+    fn load(font: &FontRef, database: &mut Arc<fontdb::Database>) -> Option<Self> {
+        let data = font.font_data_and_index().ok()?;
+        let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(data.data.clone());
+        let source = Arc::downgrade(&bytes);
+        let ids = Arc::make_mut(database).load_font_source(fontdb::Source::Binary(bytes));
+        Some(Self {
+            id: *ids.get(data.index as usize)?,
+            source,
+        })
+    }
+
+    fn matches(&self, database: &fontdb::Database) -> bool {
+        database.face(self.id).is_some_and(|face| {
+            matches!(&face.source, fontdb::Source::Binary(data)
+                if Weak::ptr_eq(&self.source, &Arc::downgrade(data)))
+        })
+    }
+}
+
 /// Used to dynamically query fonts used in SVGs and insert them into the fontDB used when rasterizing.
 #[derive(MallocSizeOf)]
 pub struct SvgFontResolver {
     /// Cache for Font to ID
-    font_id_cache: Mutex<FxHashMap<Font, fontdb::ID>>,
-    fallback_id_cache: Mutex<FxHashMap<char, Vec<fontdb::ID>>>,
+    font_id_cache: Mutex<FxHashMap<Font, CachedFace>>,
+    fallback_id_cache: Mutex<FxHashMap<char, Vec<CachedFace>>>,
     #[conditional_malloc_size_of]
     context: Arc<FontContext>,
 }
@@ -58,7 +89,7 @@ impl SvgFontResolver {
 
             let Some(font_template) = self
                 .context
-                .matching_templates(&font_descriptor, &family_descriptor)
+                .resolved_templates(&font_descriptor, &family_descriptor)
                 .into_iter()
                 .next()
             else {
@@ -72,17 +103,16 @@ impl SvgFontResolver {
                 continue;
             };
 
-            let Ok(data_and_index) = font_ref.font_data_and_index() else {
+            let Some(face) = CachedFace::load(&font_ref, database) else {
                 continue;
             };
-            let ids = Arc::make_mut(database).load_font_source(fontdb::Source::Binary(Arc::new(
-                data_and_index.data.clone(),
-            )));
-
-            if let Some(id) = ids.get(data_and_index.index as usize).copied() {
-                self.font_id_cache.lock().unwrap().insert(font.clone(), id);
-                return Some(id);
+            let id = face.id;
+            let mut cache = self.font_id_cache.lock().unwrap();
+            if cache.len() >= 256 {
+                cache.clear();
             }
+            cache.insert(font.clone(), face);
+            return Some(id);
         }
 
         None
@@ -160,8 +190,8 @@ impl FontResolver for SvgFontResolver {
     fn resolve(&self, font: &Font, database: &mut Arc<fontdb::Database>) -> Option<fontdb::ID> {
         {
             let id_cache = self.font_id_cache.lock().unwrap();
-            if let Some(font_id) = id_cache.get(font) {
-                return Some(*font_id);
+            if let Some(face) = id_cache.get(font).filter(|face| face.matches(database)) {
+                return Some(face.id);
             }
         }
         self.insert_into_database(font, database)
@@ -175,11 +205,12 @@ impl FontResolver for SvgFontResolver {
     ) -> Option<fontdb::ID> {
         {
             let id_cache = self.fallback_id_cache.lock().unwrap();
-            if let Some(font_id) = id_cache
-                .get(&character)
-                .and_then(|font_ids| font_ids.iter().find(|font_id| !excluded.contains(font_id)))
-            {
-                return Some(*font_id);
+            if let Some(face) = id_cache.get(&character).and_then(|faces| {
+                faces
+                    .iter()
+                    .find(|face| !excluded.contains(&face.id) && face.matches(database))
+            }) {
+                return Some(face.id);
             }
         }
         let fallback_options =
@@ -197,7 +228,7 @@ impl FontResolver for SvgFontResolver {
 
             let font_templates = self
                 .context
-                .matching_templates(&fallback_descriptor, &family);
+                .resolved_templates(&fallback_descriptor, &family);
 
             for font_template in font_templates {
                 let Some(font_ref) = self.context.font(font_template, &fallback_descriptor) else {
@@ -207,29 +238,23 @@ impl FontResolver for SvgFontResolver {
                     continue;
                 }
 
-                let Ok(data_and_index) = font_ref.font_data_and_index() else {
+                let Some(face) = CachedFace::load(&font_ref, database) else {
                     continue;
                 };
-
-                let ids = Arc::make_mut(database).load_font_source(fontdb::Source::Binary(
-                    Arc::new(data_and_index.data.clone()),
-                ));
-
-                let Some(id) = ids.get(data_and_index.index as usize) else {
-                    continue;
-                };
-
-                if excluded.contains(id) {
+                let id = face.id;
+                if excluded.contains(&id) {
                     continue;
                 }
-
-                self.fallback_id_cache
-                    .lock()
-                    .unwrap()
-                    .entry(character)
-                    .or_default()
-                    .push(*id);
-                return Some(*id);
+                let mut cache = self.fallback_id_cache.lock().unwrap();
+                if cache.len() >= 2048 {
+                    cache.clear();
+                }
+                let faces = cache.entry(character).or_default();
+                faces.retain(|face| face.matches(database));
+                if faces.len() < 16 {
+                    faces.push(face);
+                }
+                return Some(id);
             }
         }
         None

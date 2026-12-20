@@ -592,7 +592,9 @@ impl FontContext {
         self.resolved_templates(descriptor_to_match, family_descriptor)
     }
 
-    pub(crate) fn resolved_templates(
+    /// Look up available faces without requesting more stylesheet sources.
+    /// Inline SVG has already requested the ranges matching its characters.
+    pub fn resolved_templates(
         &self,
         descriptor_to_match: &FontDescriptor,
         family_descriptor: &FontFamilyDescriptor,
