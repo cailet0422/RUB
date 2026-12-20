@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ordered list values and nested scopes</title>
+<style>
+body { font: 18px/1.4 sans-serif }
+ol { margin: 0; padding: 0; list-style-position: inside }
+ol ol { padding-inline-start: 2em; list-style-type: lower-roman }
+</style>
+<ol start="9">
+  <li>nine</li>
+  <li>ten<ol><li>inner one</li><li>inner two</li></ol></li>
+  <li>eleven</li>
+  <li value="-4">minus four</li>
+  <li>minus three</li>
+</ol>
+<ol reversed>
+  <li>three</li>
+  <li>two</li>
+  <li>one</li>
+</ol>
+<ol reversed start="-2"><li>minus two</li><li>minus three</li></ol>

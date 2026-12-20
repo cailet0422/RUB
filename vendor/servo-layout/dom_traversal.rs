@@ -20,7 +20,7 @@ use style::values::specified::Quotes;
 use crate::context::LayoutContext;
 use crate::dom::{BoxSlot, LayoutBox, NodeExt};
 use crate::flow::inline::SharedInlineStyles;
-use crate::lists::generate_counter_representation;
+use crate::lists::counter_text;
 use crate::quotes::quotes_for_lang;
 use crate::replaced::ReplacedContents;
 use crate::style_ext::{
@@ -390,7 +390,8 @@ pub(crate) fn generate_pseudo_element_content(
             items
                 .items
                 .iter()
-                .filter_map(|item| {
+                .enumerate()
+                .filter_map(|(index, item)| {
                     match item {
                         ContentItem::String(s) => {
                             Some(PseudoElementContentItem::Text(s.to_string()))
@@ -423,11 +424,17 @@ pub(crate) fn generate_pseudo_element_content(
                             };
                             maybe_quote.map(PseudoElementContentItem::Text)
                         },
-                        ContentItem::Counter(_, style) | ContentItem::Counters(_, _, style) => {
-                            // TODO: Add support for counters, this assumes a value of 0.
-                            Some(PseudoElementContentItem::Text(
-                                generate_counter_representation(style).to_string(),
-                            ))
+                        ContentItem::Counter(_, style) => Some(PseudoElementContentItem::Text(
+                            counter_text(context, pseudo_element_info, index, style, None),
+                        )),
+                        ContentItem::Counters(_, separator, style) => {
+                            Some(PseudoElementContentItem::Text(counter_text(
+                                context,
+                                pseudo_element_info,
+                                index,
+                                style,
+                                Some(separator),
+                            )))
                         },
                         ContentItem::NoOpenQuote | ContentItem::NoCloseQuote => None,
                     }

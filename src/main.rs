@@ -78,6 +78,7 @@ fn main() {
     stylo_static_prefs::set_pref!("layout.css.style-queries.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.scroll-state.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.contain.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.counters.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.columns.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.anchor-positioning.enabled", true);

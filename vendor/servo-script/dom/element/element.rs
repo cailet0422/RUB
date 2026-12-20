@@ -1551,6 +1551,40 @@ impl<'dom> LayoutDom<'dom, Element> {
             ))));
         }
 
+        // Ordered list attributes participate in the normal cascade. The
+        // first item increments after the reset, while li[value] sets the
+        // counter after its increment.
+        if self.is_html_element() &&
+            matches!(self.local_name(), &local_name!("ol") | &local_name!("li"))
+        {
+            use style::values::CustomIdent;
+            use style::values::generics::counters::CounterPair;
+
+            let ordered = self.local_name() == &local_name!("ol");
+            let attribute = if ordered { local_name!("start") } else { local_name!("value") };
+            if let Some(value) = self.get_attr_for_layout(&ns!(), &attribute)
+                .and_then(|text| style::attr::parse_integer(text.chars()).ok())
+            {
+                let reversed = ordered &&
+                    self.get_attr_for_layout(&ns!(), &local_name!("reversed")).is_some();
+                let initial = match (ordered, reversed) {
+                    (true, true) => value.saturating_add(1),
+                    (true, false) => value.saturating_sub(1),
+                    (false, _) => value,
+                };
+                let pair = CounterPair {
+                    name: CustomIdent(Atom::from("list-item")),
+                    value: specified::Integer::new(initial),
+                    is_reversed: reversed,
+                };
+                push(if ordered {
+                    PropertyDeclaration::CounterReset(specified::CounterReset::new(vec![pair]))
+                } else {
+                    PropertyDeclaration::CounterSet(specified::CounterSet::new(vec![pair]))
+                });
+            }
+        }
+
         let bgcolor = if let Some(this) = self.downcast::<HTMLBodyElement>() {
             this.get_background_color()
         } else if let Some(this) = self.downcast::<HTMLTableElement>() {
@@ -5618,6 +5652,15 @@ impl VirtualMethods for Element {
             && matches!(
                 self.local_name(),
                 &local_name!("a") | &local_name!("area") | &local_name!("link")
+            )
+        {
+            return true;
+        }
+        if attr.namespace() == &ns!() && self.is_html_element() &&
+            matches!(
+                (self.local_name(), attr.local_name()),
+                (&local_name!("ol"), &local_name!("start") | &local_name!("reversed")) |
+                (&local_name!("li"), &local_name!("value"))
             )
         {
             return true;

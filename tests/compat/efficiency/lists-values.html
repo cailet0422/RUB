@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Counter representations and anonymous symbols</title>
+<style>
+body { font: 18px/1.4 sans-serif }
+span { display:inline-block; width:72px }
+span:nth-child(1)::before { content:counter(item) }
+span:nth-child(2)::before { content:counter(item, upper-alpha) }
+span:nth-child(3)::before { content:counter(item, lower-roman) }
+span:nth-child(4)::before { content:counter(item, decimal-leading-zero) }
+span:nth-child(5)::before { content:counter(item, symbols(numeric "0" "1")) }
+span:nth-child(6)::before { content:counter(item, symbols(cyclic "one" "two" "three")) }
+span:nth-child(7)::before { content:counter(item, symbols(fixed "a" "b")) }
+</style>
+<body>
+<script>
+for (const value of [-1, 0, 1, 2, 9, 27, 49]) {
+    const line = document.createElement("div");
+    line.style.counterReset = "item " + value;
+    for (let i = 0; i < 7; ++i) line.appendChild(document.createElement("span"));
+    document.body.appendChild(line);
+}
+</script>

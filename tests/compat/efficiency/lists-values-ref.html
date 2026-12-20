@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Counter representations and anonymous symbols reference</title>
+<style>
+body { font: 18px/1.4 sans-serif }
+span { display:inline-block; width:72px }
+</style>
+<body>
+<script>
+for (const values of [
+    "-1 -1 -1 -1 -1 two -1",
+    "0 0 0 00 0 three 0",
+    "1 A i 01 1 one a",
+    "2 B ii 02 10 two b",
+    "9 I ix 09 1001 three 9",
+    "27 AA xxvii 27 11011 three 27",
+    "49 AW xlix 49 110001 one 49"
+]) {
+    const line = document.createElement("div");
+    for (const value of values.split(" ")) {
+        const span = document.createElement("span");
+        span.textContent = value;
+        line.appendChild(span);
+    }
+    document.body.appendChild(line);
+}
+</script>

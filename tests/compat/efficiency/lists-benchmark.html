@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>List construction and mutation timings</title>
+<style>
+main { width:440px; font:16px/20px sans-serif }
+ol, ul, section { padding:0; margin:0; list-style-position:inside }
+.generated { counter-reset:line }
+.generated div { counter-increment:line }
+.generated div::before { content:counter(line,decimal-leading-zero) ". " }
+</style>
+<main></main>
+<script>
+"use strict";
+const target = document.querySelector("main");
+const rows = [], timings = {};
+const count = 192;
+function test(kind) {
+    const list = document.createElement(kind === "ol" || kind === "ul" ? kind : "section");
+    list.className = kind;
+    const child = list.tagName === "SECTION" ? "div" : "li";
+    const item = i => {
+        const node = document.createElement(child);
+        node.textContent = "Item " + i + " with a short label";
+        return node;
+    };
+    function measure(name, operation, expected) {
+        const start = performance.now();
+        operation();
+        const height = target.offsetHeight;
+        (timings[kind+" "+name] ||= []).push(performance.now() - start);
+        rows.push([kind+" "+name+" row height", height === expected*20 ? 0 : 1, String(height)]);
+    }
+    target.replaceChildren();
+    void target.offsetHeight;
+    measure("construct", () => {
+        for (let i=0; i<count; ++i) list.append(item(i));
+        target.append(list);
+    }, count);
+    measure("paint", () => list.lastChild.style.color = "green", count);
+    measure("append", () => list.append(item(count)), count + 1);
+    measure("prepend", () => list.prepend(item(-1)), count + 2);
+    measure("remove", () => list.firstChild.remove(), count + 1);
+}
+for (let i=0; i<3; ++i) {
+    for (const kind of ["plain", "ul", "ol", "generated"]) test(kind);
+}
+parent.postMessage({rubWpt:{type:"script",status:0,rows,timings}}, location.origin);
+</script>

@@ -1,0 +1,313 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use layout_api::{LayoutDamage, LayoutElement, LayoutNode, PseudoElementChain};
+use script::layout_dom::ServoLayoutNode;
+use smallvec::SmallVec;
+use style::computed_values::contain::T as Contain;
+use style::counter_style::CounterStyle;
+use style::data::ElementData;
+use style::dom::{NodeInfo, OpaqueNode};
+use style::selector_parser::PseudoElement;
+use style::values::computed::ContentVisibility;
+use style::values::generics::counters::{Content, ContentItem};
+use stylo_atoms::Atom;
+
+use super::scope::{Counters, Scope, Snapshot};
+use crate::context::LayoutContext;
+use crate::dom_traversal::NodeAndStyleInfo;
+
+/// Box construction is parallel, but counter changes depend on tree
+/// order. Compute the values after style and before parallel layout,
+/// while the entire flat tree is available for a single ordered read.
+/// Never retain DOM references or dereference addresses from an old tree.
+#[derive(Default)]
+pub(crate) struct CounterIndex {
+    needed: AtomicBool,
+    box_damage: AtomicBool,
+    entries: OnceLock<Arc<Entries>>,
+}
+
+#[derive(Default)]
+pub(crate) struct PreviousCounters(RefCell<Option<Arc<Entries>>>);
+
+type Key = (OpaqueNode, PseudoElementChain);
+
+#[derive(Default, PartialEq)]
+struct Entries {
+    markers: HashMap<Key, Snapshot>,
+    generated: HashMap<(Key, usize), Snapshot>,
+    history: Vec<Snapshot>,
+}
+
+fn key(info: &NodeAndStyleInfo) -> Key {
+    (info.node.opaque(), info.pseudo_element_chain())
+}
+
+impl CounterIndex {
+    /// Called during the existing style traversal. Most pages only need
+    /// to check display and the presence of eager pseudo-elements.
+    pub fn observe(&self, data: &ElementData) {
+        if !self.box_damage.load(Ordering::Relaxed)
+            && LayoutDamage::from(data.damage).intersects(LayoutDamage::BoxDamage)
+        {
+            self.box_damage.store(true, Ordering::Relaxed);
+        }
+        if self.needed.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(style) = data.styles.primary.as_ref() else {
+            return;
+        };
+        let list = style.get_box().display.is_list_item();
+        if list
+            || data
+                .styles
+                .pseudos
+                .as_optional_array()
+                .is_some_and(|styles| {
+                    styles.iter().flatten().any(|style| {
+                        style.get_box().display.is_list_item()
+                            || matches!(&style.get_counters().content, Content::Items(items)
+                        if items.items.iter().any(|item| matches!(item,
+                            ContentItem::Counter(..) | ContentItem::Counters(..))))
+                    })
+                })
+        {
+            self.needed.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Reuse immutable values for repaint-only changes. A CSS counter may
+    /// change a following sibling outside the dirty subtree, so a changed
+    /// value also requires rebuilding those boxes.
+    pub fn prepare(
+        &self,
+        context: &LayoutContext,
+        previous: &PreviousCounters,
+        root: ServoLayoutNode<'_>,
+        stylesheets_changed: bool,
+    ) -> bool {
+        let mut previous = previous.0.borrow_mut();
+        if previous.is_none() && !self.needed.load(Ordering::Relaxed) {
+            return false;
+        }
+        let mut changed = false;
+        if previous.is_none() || self.box_damage.load(Ordering::Relaxed) || stylesheets_changed {
+            let entries = Entries::collect(context, root);
+            if let Some(old) = previous.as_ref() {
+                // New and removed boxes get normal damage. Only a changed
+                // existing label can require a rebuild outside the dirty
+                // subtree, e.g. inserting an item before a following sibling.
+                let history_changed = old.history != entries.history;
+                changed = entries.markers.iter().any(|(key, current)| {
+                    old.markers.get(key).is_some_and(|prior| prior != current)
+                }) || entries.generated.iter().any(|(key, current)| {
+                    old.generated
+                        .get(key)
+                        .is_some_and(|prior| prior != current || history_changed)
+                });
+            }
+            if entries.markers.is_empty() && entries.generated.is_empty() {
+                *previous = None;
+                return changed;
+            }
+            *previous = Some(Arc::new(entries));
+        }
+        if let Some(entries) = previous.as_ref() {
+            let _ = self.entries.set(Arc::clone(entries));
+        }
+        changed
+    }
+
+    pub fn marker(&self, info: &NodeAndStyleInfo) -> i32 {
+        self.entries
+            .get()
+            .and_then(|entries| entries.markers.get(&key(info)).map(|entry| entry.value))
+            .unwrap_or(0)
+    }
+
+    pub fn values(&self, info: &NodeAndStyleInfo, index: usize, all: bool) -> SmallVec<[i32; 1]> {
+        let Some(entries) = self.entries.get() else {
+            return SmallVec::from_buf([0]);
+        };
+        let snapshot = entries
+            .generated
+            .get(&(key(info), index))
+            .copied()
+            .unwrap_or_default();
+        if !all {
+            return SmallVec::from_buf([snapshot.value]);
+        }
+        let mut output: SmallVec<[i32; 1]> = snapshot.ancestors(&entries.history).collect();
+        output.reverse();
+        output
+    }
+}
+
+enum Step<'dom> {
+    Element(ServoLayoutNode<'dom>, usize),
+    Pseudo(ServoLayoutNode<'dom>, PseudoElement, usize),
+    Leave(Scope),
+}
+
+impl Entries {
+    fn collect(context: &LayoutContext, root: ServoLayoutNode<'_>) -> Self {
+        let mut result = Self::default();
+        let mut counters = Counters::default();
+        let mut steps = vec![Step::Element(root, 0)];
+        let list_item = Atom::from("list-item");
+        while let Some(step) = steps.pop() {
+            let (info, depth, pseudo, has_pseudos) = match step {
+                Step::Leave(scope) => {
+                    counters.leave_children(scope);
+                    continue;
+                }
+                Step::Element(node, depth) => {
+                    let Some(element) = node.as_element() else {
+                        continue;
+                    };
+                    if element.style_data().is_none() {
+                        continue;
+                    }
+                    let data = element.element_data();
+                    let Some(style) = data.styles.primary.as_ref() else {
+                        continue;
+                    };
+                    let info = NodeAndStyleInfo::new(node, style.clone());
+                    (info, depth, false, !data.styles.pseudos.is_empty())
+                }
+                Step::Pseudo(node, pseudo, depth) => {
+                    let Some(element) = node.as_element().and_then(|e| e.with_pseudo(pseudo))
+                    else {
+                        continue;
+                    };
+                    let style = element.style(&context.style_context);
+                    if style.ineffective_content_property() {
+                        continue;
+                    }
+                    (
+                        NodeAndStyleInfo::new(element.as_node(), style),
+                        depth,
+                        true,
+                        false,
+                    )
+                }
+            };
+            let box_style = info.style.get_box();
+            let display = box_style.display;
+            if display.is_none() {
+                continue;
+            }
+            if !display.is_contents() {
+                apply_changes(&info, depth, &mut counters, &list_item);
+            }
+            if pseudo {
+                result.generated_values(&info, depth, &mut counters);
+            }
+            let visibility = *box_style.get_content_visibility();
+            if visibility == ContentVisibility::Hidden {
+                continue;
+            }
+            let isolated = !display.is_contents()
+                && (box_style.get_contain().contains(Contain::STYLE)
+                    || visibility == ContentVisibility::Auto
+                    || box_style.get_container_type().is_size_container_type());
+            let child_depth = depth + 1;
+            let scope = counters.enter_children(child_depth, isolated);
+            if display.is_list_item()
+                && let Some(marker) = info.with_pseudo_element(context, PseudoElement::Marker)
+            {
+                let style = &marker.style.get_list().list_style_type.0;
+                if matches!(marker.style.get_counters().content, Content::Normal)
+                    && !style.is_bullet()
+                    && !matches!(style, CounterStyle::None | CounterStyle::String(_))
+                {
+                    result
+                        .markers
+                        .insert(key(&info), counters.snapshot(&list_item, depth));
+                }
+                result.generated_values(&marker, child_depth, &mut counters);
+            }
+            if pseudo {
+                counters.leave_children(scope);
+                continue;
+            }
+            steps.push(Step::Leave(scope));
+            if has_pseudos {
+                steps.push(Step::Pseudo(info.node, PseudoElement::After, child_depth));
+            }
+            let start = steps.len();
+            steps.extend(
+                info.node
+                    .flat_tree_children()
+                    .filter(|node| node.is_element())
+                    .map(|node| Step::Element(node, child_depth)),
+            );
+            steps[start..].reverse();
+            if has_pseudos {
+                steps.push(Step::Pseudo(info.node, PseudoElement::Before, child_depth));
+            }
+        }
+        counters.resolve(
+            result
+                .markers
+                .values_mut()
+                .chain(result.generated.values_mut()),
+        );
+        if !result.generated.is_empty() {
+            result.history = counters.history;
+        }
+        result
+    }
+
+    fn generated_values(&mut self, info: &NodeAndStyleInfo, depth: usize, counters: &mut Counters) {
+        let Content::Items(items) = &info.style.get_counters().content else {
+            return;
+        };
+        for (index, item) in items.items.iter().enumerate() {
+            let values = match item {
+                ContentItem::Counter(name, _) | ContentItem::Counters(name, _, _) => {
+                    counters.snapshot(&name.0, depth)
+                }
+                _ => continue,
+            };
+            self.generated.insert((key(info), index), values);
+        }
+    }
+}
+
+fn apply_changes(info: &NodeAndStyleInfo, depth: usize, counters: &mut Counters, list_item: &Atom) {
+    let style = info.style.get_counters();
+    let is_list_item = info.style.get_box().display.is_list_item();
+    let mut automatic_increment = is_list_item;
+    if !is_list_item
+        && style.counter_reset.is_empty()
+        && style.counter_increment.is_empty()
+        && style.counter_set.is_empty()
+    {
+        return;
+    }
+    counters.begin_element();
+    for pair in style.counter_reset.iter() {
+        counters.reset(&pair.name.0, depth, pair.value, pair.is_reversed);
+    }
+    for pair in style.counter_increment.iter() {
+        if &pair.name.0 == list_item {
+            automatic_increment = false;
+        }
+        counters.increment(&pair.name.0, depth, Some(pair.value));
+    }
+    if automatic_increment {
+        counters.increment(list_item, depth, None);
+    }
+    for pair in style.counter_set.iter() {
+        counters.set(&pair.name.0, depth, pair.value);
+    }
+}

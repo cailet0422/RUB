@@ -146,6 +146,7 @@ pub struct LayoutThread {
     /// The URL of the pipeline that we belong to.
     url: ServoUrl,
     svg_references: crate::svg_paths::References,
+    previous_counters: crate::lists::PreviousCounters,
 
     /// Performs CSS selector matching and style resolution.
     stylist: Stylist,
@@ -947,6 +948,7 @@ impl LayoutThread {
             webview_id: config.webview_id,
             url: config.url,
             svg_references: Default::default(),
+            previous_counters: Default::default(),
             is_iframe: config.is_iframe,
             time_profiler_chan: config.time_profiler_chan,
             embedder_chan: config.embedder_chan.clone(),
@@ -1659,6 +1661,7 @@ impl LayoutThread {
         let anchor_index = crate::anchor::AnchorIndex::new(dangerous_root_element);
         let layout_context = LayoutContext {
             anchor_tree: crate::anchor::AnchorTree::new(&anchor_index),
+            counters: Default::default(),
             style_context: self.build_shared_style_context(
                 guards,
                 &snapshot_map,
@@ -1724,7 +1727,15 @@ impl LayoutThread {
         }
 
         let root_node = root_element.as_node();
-        let damage_from_environment = if device_has_changed {
+        let counters_changed = layout_context.counters.prepare(
+            &layout_context,
+            &self.previous_counters,
+            root_node,
+            reflow_request.stylesheets_changed(),
+        );
+        let damage_from_environment = if counters_changed {
+            LayoutDamage::BoxDamage | LayoutDamage::Relayout
+        } else if device_has_changed {
             LayoutDamage::Relayout
         } else {
             LayoutDamage::empty()
@@ -1738,7 +1749,7 @@ impl LayoutThread {
                 compute_damage_and_rebuild_box_tree(
                     box_tree,
                     &layout_context,
-                    dirty_root.layout_node(),
+                    if counters_changed { root_node } else { dirty_root.layout_node() },
                     root_node,
                     damage_from_environment,
                     &mut layout_roots,

@@ -220,3 +220,32 @@ Compare the `labels` batches with `distinct`, which cycles through more
 labels than the cache can hold, and `lines`, which exercises long text.
 The `canvas.py --text --fonts` checks include changing fonts and anchors,
 reusing labels after eviction, and adding and removing a web font.
+
+## CSS list counters
+
+Run the local script assertions and visual pairs with the same viewport
+and fonts for each browser. The script checks insertions, removals,
+changes to ordered list attributes, nested scopes, generated content and
+style containment. The reference pages use literal marker values.
+
+```sh
+d=tests/compat/efficiency
+python3 -B tests/compat/wpt/run.py target/release/rub --root "$d" \
+  --suite "$d/lists-local.txt" --json /tmp/rub-lists.json
+python3 -B tests/compat/wpt/run.py target/release/rub --root "$d" \
+  --suite "$d/lists-benchmark.txt" --json /tmp/rub-lists-time.json
+```
+
+The benchmark creates 192 rows for each of four cases, then changes a
+color, appends a row, prepends a row and removes it. Each step includes
+a synchronous height read. The three timing samples in milliseconds for
+each step are under `cases[0].result.timings`. Compare medians and spread
+with the same build profile. A leading insertion or removal changes the
+visible value of all later numeric markers.
+
+The `wpt-lists-ref.txt` and `wpt-lists-script.txt` manifests select
+525 reference pairs and 16 script pages from the pinned extra suites
+described in [the WPT runner guide](../wpt/README.md). For these lists
+use the pinned WPT checkout or its fixture database as `--root` and
+include `--batch-size 128 --continue-on-error`. Verify missing assets
+and incomplete pages separately.

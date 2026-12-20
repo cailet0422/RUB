@@ -37,6 +37,9 @@ pub(crate) struct LayoutContext<'a> {
     /// A lazy, layout-local index for CSS anchor names and fallback rules.
     pub anchor_tree: crate::anchor::AnchorTree<'a>,
 
+    /// Counter values are evaluated once in flat-tree order, if needed.
+    pub counters: crate::lists::CounterIndex,
+
     /// Bits shared by the layout and style system.
     pub style_context: SharedStyleContext<'a>,
 
