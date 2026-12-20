@@ -1242,10 +1242,13 @@ async function run() {
   sample("clip.hit-test", false, () => byId("clip").contains(document.elementFromPoint(298,62)));
   sample("stack.hit-test", true, () => document.elementFromPoint(254,162) === byId("stack").firstChild);
   if (location.hash === "#extended") {
-    // Give the document system focus before testing ::selection colors.
+    // The driver can dispatch the click before the browser delivers it.
+    // A late click clears the range created by the first ::selection test.
+    const focused = new Promise(resolve => addEventListener("click", resolve, {once:true}));
     byId("phase").style.background = "#ad19e2";
     await fetch("/results", {method:"POST",
       body:JSON.stringify({stage:"focus", paint:"ad19e2"})});
+    await Promise.race([focused, wait(3000).then(() => { throw Error("Focus click not delivered"); })]);
   }
   await stage("initial");
   for (const name of ["narrow","wide","zoom","reset"]) {
