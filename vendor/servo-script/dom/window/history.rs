@@ -186,6 +186,7 @@ impl History {
             return;
         }
         self.remember_position();
+        document.cancel_initial_fragment_scroll();
         let saved = self.positions.borrow_mut().remove(&state_id);
         self.manual_restoration
             .set(saved.is_some_and(|(manual, _)| manual));

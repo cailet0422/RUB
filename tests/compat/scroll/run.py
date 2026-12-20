@@ -134,7 +134,7 @@ def main():
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            url = server.origin + ("/#extended" if args.extended else "/")
+            url = server.origin + ("/#extended" if args.extended else "/#initial" if args.history else "/")
             with launch(args.binary, url, chromium=args.chromium) as browser:
                 cases = inspect(browser, server.messages, args)
         finally:

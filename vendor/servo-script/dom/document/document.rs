@@ -631,6 +631,9 @@ pub(crate) struct Document {
     delayed_tasks: DomRefCell<VecDeque<Box<dyn NonSendTaskBox>>>,
     /// <https://html.spec.whatwg.org/multipage/#completely-loaded>
     completely_loaded: Cell<bool>,
+    /// History traversal can finish before the loader. Never overwrite a
+    /// restored position with an obsolete initial fragment scroll.
+    pending_initial_fragment_scroll: Cell<bool>,
     /// Set of shadow roots connected to the document tree.
     shadow_roots: DomRefCell<FxHashSet<Dom<ShadowRoot>>>,
     /// Whether any of the shadow roots need the stylesheets flushed.
@@ -2710,6 +2713,20 @@ impl Document {
                     return;
                 }
 
+                // Retry after parsing so a late anchor is available, but do
+                // this before load and pageshow handlers can move the viewport.
+                if document.pending_initial_fragment_scroll.replace(false) &&
+                    let Some(fragment) = document.url().fragment()
+                {
+                    document.scroll_to_the_fragment(cx, fragment);
+                    // Focusing the target can run script and detach this frame.
+                    if !window.is_alive() || document.window_detached() ||
+                        document.loader().aborted() || document.browsing_context().is_none()
+                    {
+                        return;
+                    }
+                }
+
                 // Step 9.4. Set the Document's load timing info's load event start time to the current high resolution time given window.
                 update_with_current_instant(&document.navigation_timing.load_event_start);
 
@@ -2760,10 +2777,6 @@ impl Document {
 
                 // Step 9.13. Queue the navigation timing entry for the Document.
                 document.global().performance(cx).queue_navigation_entry();
-
-                if let Some(fragment) = document.url().fragment() {
-                    document.scroll_to_the_fragment(cx, fragment);
-                }
             }));
 
         // Step 9.
@@ -2784,6 +2797,10 @@ impl Document {
         if pref!(dom_webxr_sessionavailable) && self.window.is_top_level() {
             self.window.Navigator(cx).Xr(cx).dispatch_sessionavailable();
         }
+    }
+
+    pub(crate) fn cancel_initial_fragment_scroll(&self) {
+        self.pending_initial_fragment_scroll.set(false);
     }
 
     pub(crate) fn completely_loaded(&self) -> bool {
@@ -4637,6 +4654,7 @@ impl Document {
             navigation_timing: Default::default(),
             resource_fetch_timing: RefCell::new(None),
             completely_loaded: Cell::new(false),
+            pending_initial_fragment_scroll: Cell::new(true),
             script_and_layout_blockers: Cell::new(0),
             delayed_tasks: Default::default(),
             shadow_roots: Default::default(),

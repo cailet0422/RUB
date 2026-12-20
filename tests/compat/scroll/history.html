@@ -126,6 +126,14 @@ async function run() {
   check("constructor", new PopStateEvent("popstate", {hasUAVisualTransition:true}).hasUAVisualTransition, true);
 }
 window.onload = () => {
-  run().catch(e => check("exception", String(e), "none")).finally(() => send("results", rows));
+  check("initial.fragment", scrollY, 480);
+  scrollTo(0, 110);
 };
+window.addEventListener("pageshow", async () => {
+  await frame();
+  await frame();
+  check("initial.loadPosition", scrollY, 110);
+  run().catch(e => check("exception", String(e), "none")).finally(() => send("results", rows));
+}, {once:true});
 </script>
+<div id="initial" style="position:absolute;top:480px;left:15px">Initial fragment</div>
