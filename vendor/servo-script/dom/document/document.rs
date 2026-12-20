@@ -3060,6 +3060,44 @@ impl Document {
         }
     }
 
+    /// A fast document can reach its load event without an initial render.
+    /// When sheets have not yet reached layout, check only their rule kinds.
+    /// Group and import rules can contain fonts. Selector rules cannot.
+    fn pending_sheets_contain_fonts(&self) -> bool {
+        use style::stylesheets::CssRule;
+
+        let sheets = self.stylesheets.borrow();
+        if !sheets.has_changed() {
+            return false;
+        }
+        let guard = self.style_shared_author_lock().read();
+        for (entry, _) in sheets.iter() {
+            if entry.sheet.disabled() {
+                continue;
+            }
+            let mut rules = entry.sheet.contents.read_with(&guard).rules(&guard).iter();
+            let mut parents = Vec::new();
+            loop {
+                match rules.next() {
+                    Some(CssRule::FontFace(_)) => return true,
+                    Some(CssRule::Style(_)) => continue,
+                    Some(rule) => {
+                        let children = rule.children(&guard);
+                        if !children.is_empty() {
+                            parents.push(rules);
+                            rules = children.iter();
+                        }
+                    },
+                    None => match parents.pop() {
+                        Some(parent) => rules = parent,
+                        None => break,
+                    },
+                }
+            }
+        }
+        false
+    }
+
     /// Step 8 of <https://html.spec.whatwg.org/multipage/#the-end>
     pub(crate) fn wait_until_load_blockers_have_resolved(&self, cx: &mut JSContext) {
         if self.current_the_end_loading_phase.get() !=
@@ -3093,6 +3131,21 @@ impl Document {
         // step, using the same one-shot guard as the other document loads.
         if self.has_browsing_context && self.is_fully_active() {
             let context = self.window().font_context();
+            if self.restyle_reason(cx.no_gc()).needs_restyle() &&
+                (context.has_stylesheet_font_faces() || self.pending_sheets_contain_fonts())
+            {
+                // Run normal selection without waiting for a frame or forcing
+                // unused declarations to load. The query may discover images
+                // or otherwise install new blockers, so check the loader again.
+                self.window().reflow_for_non_flushing_update_the_rendering_queries(cx);
+                let loader = self.loader.borrow();
+                if loader.is_blocked() || loader.events_inhibited() ||
+                    self.current_the_end_loading_phase.get() !=
+                        TheEndLoadingPhase::WaitingForLoadEventBlockers
+                {
+                    return;
+                }
+            }
             if context.has_pending_font_requests() {
                 self.Fonts(cx).start_requested_stylesheet_loads(cx);
             }

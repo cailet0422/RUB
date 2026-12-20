@@ -85,6 +85,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `font-load.html` | 내장 시험 글꼴과 손상된 데이터로 확인하는 CSS 글꼴의 로드 결과와 이벤트, 삭제와 재삽입 |
 | `font-demand.html` | CSS 글꼴을 선택한 문자 범위와 글꼴 이름에 맞춰 불러오는지 확인합니다. 직접 요청, 캔버스, 규칙 삭제와 추가도 검사합니다. |
 | `font-onload.html` | 문서의 load 이벤트가 사용된 CSS 글꼴의 완료나 실패를 기다리고, 삭제된 규칙과 쓰지 않는 글꼴은 기다리지 않는지 확인합니다. |
+| `font-cold.html` | 중첩된 조건부 스타일시트의 글꼴을 미리 조회하지 않아도 첫 load 이벤트에서 실제 글꼴 너비가 적용되는지 확인합니다. |
 | `math-style.html` | HTML, SVG, MathML의 인라인 스타일과 Typed OM 객체의 동일성 및 변경 반영 |
 | `font-query.html` | `document.fonts.check()`와 `load()`의 글꼴 이름과 유니코드 범위 일치 여부, 선택되지 않은 글꼴과 실패한 글꼴의 처리 |
 | `radio-groups.html` | 같은 ID를 다시 설정했을 때의 폼 소유권, 변경 관찰자 및 반복된 이름, 연결되지 않은 트리와 문서에 삽입한 뒤의 라디오 그룹 |

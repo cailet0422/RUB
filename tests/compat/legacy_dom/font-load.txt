@@ -4,3 +4,4 @@ font-sources.html
 font-registry.html
 font-demand.html
 font-onload.html
+font-cold.html
