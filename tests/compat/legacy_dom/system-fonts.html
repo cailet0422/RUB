@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>System UI fonts across CSS, Canvas and FontFaceSet</title>
+<body>
+<div id="sample">Menu</div>
+<canvas id="screen"></canvas>
+<script>
+"use strict";
+const rows = [];
+function check(message, ok, detail = "") {
+    rows.push([message, ok ? 0 : 1, String(detail)]);
+}
+async function run() {
+    const node = document.getElementById("sample");
+    const ctx = document.getElementById("screen").getContext("2d");
+    const off = new OffscreenCanvas(64, 24).getContext("2d");
+    for (const keyword of ["caption","icon","menu","message-box","small-caption","status-bar"]) {
+        const test = (label, ok, value) => check(keyword + " " + label, ok, value);
+        node.style.font = "italic bold 80px / 90px monospace";
+        node.style.font = keyword.toUpperCase();
+        const style = getComputedStyle(node);
+        test("valid as a complete shorthand", CSS.supports("font", keyword));
+        test("invalid mixed with longhands", !CSS.supports("font", "bold " + keyword));
+        test("resets longhands", style.fontStyle === "normal" && style.fontWeight === "400" &&
+             style.lineHeight === "normal", style.font);
+        test("computed size", parseFloat(style.fontSize) > 0 && style.fontSize !== "80px", style.fontSize);
+        for (const [name, context] of [["canvas",ctx],["offscreen",off]]) {
+            context.font = "80px monospace";
+            context.font = keyword;
+            const width = context.measureText("MMM").width;
+            const result = context.font;
+            context.font = style.fontSize + " " + style.fontFamily;
+            const expected = context.measureText("MMM").width;
+            test(name + " matches resolved font", Math.abs(width - expected) < .05 &&
+                width > 0, [result, context.font, width, expected]);
+        }
+        try {
+            test("no web font required", document.fonts.check(keyword, "A"));
+            test("load with system shorthand", (await document.fonts.load(keyword, "A")).length === 0);
+        } catch (error) {
+            test("font queries", false, error);
+        }
+    }
+}
+run().catch(error => check("unexpected exception", false, error))
+    .finally(() => parent.postMessage({rubWpt:{type:"script",status:0,rows}}, location.origin));
+</script>

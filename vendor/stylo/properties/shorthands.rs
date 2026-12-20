@@ -2641,7 +2641,7 @@ pub mod font {
         let mut variant_caps = None;
         let mut weight = None;
         let mut width = None;
-        if let Ok(sys) = input.try_parse(|i| SystemFont::parse(context, i)) {
+        if let Ok(sys) = input.try_parse(|i| <SystemFont as Parse>::parse(context, i)) {
             return Ok(Longhands {
                 font_family: font_family::SpecifiedValue::system_font(sys),
                 font_size: font_size::SpecifiedValue::system_font(sys),

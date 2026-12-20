@@ -81,6 +81,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `dataset-lookup.html` | 키 변환, 대소문자, 여러 종류의 하이픈과 문자가 섞인 이름, 수정 직후 재조회, 256개 속성의 뒤쪽에 있는 키와 누락된 키를 반복 조회하는 비용 |
 | `aria-defaults.html` | 사용자 정의 요소의 기본 역할과 ARIA 문자열, 작성자의 속성 덮어쓰기, 선택자와 변경 관찰자, 복제 후 독립성과 사용자 정의 상태 |
 | `mathml.html` | MathML 네임스페이스의 요소 인터페이스, 데이터 속성, 포커스와 이벤트, 색상과 글자 크기 등 표시 속성 |
+| `system-fonts.html` | CSS 시스템 글꼴 키워드 6종을 Canvas와 OffscreenCanvas, FontFaceSet으로 검사합니다. RUB는 플랫폼의 system-ui 글꼴과 설정한 기본 글자 크기를 사용합니다. 기본 크기에 대해 small-caption은 x-small, 그 외 키워드는 small을 적용합니다. OS 테마의 세부 크기와 차이가 날 수 있습니다. |
 | `font-load.html` | 내장 시험 글꼴과 손상된 데이터로 확인하는 CSS 글꼴의 로드 결과와 이벤트, 삭제와 재삽입 |
 | `font-demand.html` | CSS 글꼴을 선택한 문자 범위와 글꼴 이름에 맞춰 불러오는지 확인합니다. 직접 요청, 캔버스, 규칙 삭제와 추가도 검사합니다. |
 | `font-onload.html` | 문서의 load 이벤트가 사용된 CSS 글꼴의 완료나 실패를 기다리고, 삭제된 규칙과 쓰지 않는 글꼴은 기다리지 않는지 확인합니다. |

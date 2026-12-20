@@ -3160,21 +3160,21 @@ fn resolve_offscreen_font(base_url: ServoUrl, font: &str) -> Option<ServoArc<Fon
         return None;
     };
 
-    let font_families = match font_shorthand.font_family {
-        specified_font::FontFamily::Values(family_list) => family_list,
-        specified_font::FontFamily::System(_) => return None,
+    let family = match font_shorthand.font_family {
+        specified_font::FontFamily::Values(families) => computed_font::FontFamily {
+            families,
+            is_system_font: false,
+            is_initial: false,
+        },
+        specified_font::FontFamily::System(role) => role.font_family(),
     };
 
     let mut font = Font::initial_values();
 
     // Monospace has a different default of 13px not 16px.
-    let font_generic = font_families.single_generic();
+    let font_generic = family.families.single_generic();
 
-    font.set_font_family(computed_font::FontFamily {
-        families: font_families,
-        is_system_font: false,
-        is_initial: false,
-    });
+    font.set_font_family(family);
     font.set_font_size(calculate_derived_offscreen_font_size(
         font_shorthand.font_size,
         font_generic,
@@ -3184,7 +3184,7 @@ fn resolve_offscreen_font(base_url: ServoUrl, font: &str) -> Option<ServoArc<Fon
         specified_font::FontWeight::Absolute(w) => w.compute()?,
         specified_font::FontWeight::Bolder => computed_font::FontWeight::NORMAL.bolder(),
         specified_font::FontWeight::Lighter => computed_font::FontWeight::NORMAL.lighter(),
-        specified_font::FontWeight::System(_) => return None,
+        specified_font::FontWeight::System(_) => computed_font::FontWeight::NORMAL,
     });
 
     font.set_font_style(match font_shorthand.font_style {
@@ -3194,7 +3194,7 @@ fn resolve_offscreen_font(base_url: ServoUrl, font: &str) -> Option<ServoArc<Fon
             },
             style::values::generics::font::FontStyle::Italic => computed_font::FontStyle::ITALIC,
         },
-        specified_font::FontStyle::System(_) => return None,
+        specified_font::FontStyle::System(_) => computed_font::FontStyle::NORMAL,
     });
 
     font.set_font_width(match font_shorthand.font_width {
@@ -3202,7 +3202,7 @@ fn resolve_offscreen_font(base_url: ServoUrl, font: &str) -> Option<ServoArc<Fon
             computed_font::FontWidth::from_percentage(non_negative.0.resolve()?)
         },
         specified_font::FontWidth::Keyword(font_width_keyword) => font_width_keyword.compute(),
-        specified_font::FontWidth::System(_) => return None,
+        specified_font::FontWidth::System(_) => computed_font::FontWidth::NORMAL,
     });
 
     font.set_font_variant_caps(font_shorthand.font_variant_caps);
@@ -3276,7 +3276,12 @@ fn calculate_derived_offscreen_font_size(
 
             (computed_size, None)
         },
-        specified_font::FontSize::System(_) => return None,
+        specified_font::FontSize::System(role) => {
+            let size = role
+                .size_keyword()
+                .to_length_without_context(QuirksMode::NoQuirks, medium_size);
+            (size.0, None)
+        },
     };
 
     let size = NonNegativeLength::new(size.px());

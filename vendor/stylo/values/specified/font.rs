@@ -46,7 +46,7 @@ macro_rules! system_font_methods {
             }
             #[cfg(feature = "servo")]
             {
-                unreachable!()
+                self.get_system().expect("expected a system font").$field()
             }
         }
     };
@@ -104,26 +104,51 @@ pub enum SystemFont {
     End, // Just for indexing purposes.
 }
 
-// We don't parse system fonts in servo, but in the interest of not
-// littering a lot of code with `if engine == "gecko"` conditionals,
-// we have a dummy system font module that does nothing
-
+/// Desktop system fonts. Keep the keyword intact while serializing the
+/// shorthand. The platform font service resolves system-ui to the native face.
+#[cfg(feature = "servo")]
 #[derive(
-    Clone, Copy, Debug, Eq, Hash, MallocSizeOf, PartialEq, SpecifiedValueInfo, ToCss, ToShmem,
+    Clone, Copy, Debug, Eq, Hash, MallocSizeOf, Parse, PartialEq, SpecifiedValueInfo, ToCss, ToShmem,
 )]
 #[allow(missing_docs)]
-#[cfg(feature = "servo")]
-/// Dummy struct for system font, can never be constructed.
-pub struct SystemFont {
-    #[css(skip)]
-    _forbid_construction: (),
+pub enum SystemFont {
+    Caption,
+    Icon,
+    Menu,
+    MessageBox,
+    SmallCaption,
+    StatusBar,
 }
 
-#[allow(missing_docs)]
 #[cfg(feature = "servo")]
 impl SystemFont {
-    pub fn parse(_context: &ParserContext, _input: &mut Parser) -> Result<Self, ()> {
-        Err(())
+    /// Use RUB's UI size roles against the user's configured default size.
+    /// There is no synchronous native desktop theme API on layout workers.
+    pub fn size_keyword(self) -> FontSizeKeyword {
+        match self {
+            Self::SmallCaption => FontSizeKeyword::XSmall,
+            _ => FontSizeKeyword::Small,
+        }
+    }
+
+    /// The system UI stack is static and shared across all sizes and roles.
+    pub fn font_family(self) -> computed::FontFamily {
+        let mut family =
+            computed::FontFamily::generic(computed::GenericFontFamily::SystemUi).clone();
+        family.is_system_font = true;
+        family
+    }
+
+    fn font_style(self) -> computed::FontStyle {
+        computed::FontStyle::NORMAL
+    }
+
+    fn font_weight(self) -> computed::FontWeight {
+        computed::FontWeight::NORMAL
+    }
+
+    fn font_width(self) -> computed::FontWidth {
+        computed::FontWidth::NORMAL
     }
 }
 
@@ -1015,10 +1040,18 @@ impl FontSize {
                         line_height_base,
                     )
                 },
-                FontSize::System(_) => {
+                FontSize::System(_role) => {
                     #[cfg(feature = "servo")]
                     {
-                        unreachable!()
+                        let base = context
+                            .device()
+                            .base_size_for_generic(computed::GenericFontFamily::SystemUi);
+                        let size = _role
+                            .size_keyword()
+                            .to_length_without_context(context.quirks_mode, base);
+                        context
+                            .maybe_zoom_text(size.0)
+                            .zoom(context.builder.effective_zoom)
                     }
                     #[cfg(feature = "gecko")]
                     {

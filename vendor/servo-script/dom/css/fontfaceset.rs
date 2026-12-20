@@ -777,7 +777,7 @@ impl FontQueryParameters {
 
         match font_shorthand.font_family {
             specified_font::FontFamily::Values(family_list) => font_family = family_list,
-            specified_font::FontFamily::System(_) => return Err(FontQuerySyntaxError),
+            specified_font::FontFamily::System(role) => font_family = role.font_family().families,
         }
 
         Ok(Self {
