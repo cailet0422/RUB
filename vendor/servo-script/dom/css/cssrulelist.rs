@@ -28,7 +28,6 @@ use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::cssgroupingrule::CSSGroupingRule;
-use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::window::Window;
 
 unsafe_no_jsmanaged_fields!(RulesSource);
@@ -136,7 +135,7 @@ impl CSSRuleList {
         let owner = self
             .parent_stylesheet
             .owner_node()
-            .and_then(DomRoot::downcast::<HTMLElement>);
+            .filter(|element| element.as_stylesheet_owner().is_some());
         let loader = owner
             .as_ref()
             .map(|element| ElementStylesheetLoader::new(element));

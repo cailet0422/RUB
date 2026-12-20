@@ -52,6 +52,7 @@ pub(crate) mod fontfaceset;
 pub(crate) mod fontfacesetloadevent;
 pub(crate) mod stylepropertymapreadonly;
 pub(crate) mod stylesheet;
+pub(crate) mod inlinestyle;
 pub(crate) mod stylesheetcontentscache;
 pub(crate) mod stylesheetlist;
 
