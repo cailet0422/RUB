@@ -51,7 +51,7 @@ class Files:
         return None
 
 
-def cases(path, files, match, limit):
+def cases(path, files, match, limit, timeout_multiplier=1):
     result = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#"):
@@ -62,13 +62,20 @@ def cases(path, files, match, limit):
         if len(names) not in (1, 2) or not all(files.get(name) is not None for name in names):
             raise ValueError(f"Unknown WPT path or reference in {line}")
         body = files.get(names[0])
-        item = {"url": "/" + names[0], "timeout": 65000 if b'content="long"' in body else 14000}
+        # Keep each page under the host's independent 90-second watchdog.
+        # The effective timeout is fingerprinted for comparisons and resume.
+        timeout = 65000 if b'content="long"' in body else min(65000, 14000 * timeout_multiplier)
+        item = {"url": "/" + names[0], "timeout": timeout}
         if len(names) == 2:
             item["ref"] = "/" + names[1]
         result.append(item)
     if not result:
         raise ValueError("No matching tests")
     return result[:limit]
+
+
+def suite_fingerprint(items):
+    return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()
 
 
 def frame_pixels(marker):
@@ -260,7 +267,7 @@ def run(args, files, items):
     revision = REVISION if files.get("resources/testharness.js") is not None else "local"
     report = {"wpt": revision, "capture": "marked-pair-80ms-v4", "engine": "chromium" if args.chromium else "rub",
               "cases": events, "planned": len(items), "batchSize": args.batch_size,
-              "suiteSha256": hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()}
+              "suiteSha256": suite_fingerprint(items)}
     with args.binary.open("rb") as binary:
         report["binarySha256"] = hashlib.file_digest(binary, "sha256").hexdigest()
     args.json.parent.mkdir(parents=True, exist_ok=True)
@@ -334,6 +341,8 @@ def main():
     parser.add_argument("--save", type=Path, help="Write side-by-side pairs on visual mismatch")
     parser.add_argument("--match", default=".")
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--timeout-multiplier", type=int, choices=(1, 2, 3, 4), default=1,
+                        help="Scale short page timeouts on slower hosts. Changes the suite fingerprint.")
     parser.add_argument("--chromium", action="store_true")
     parser.add_argument("--batch-size", type=int, default=160, help="Pages per fresh profile")
     parser.add_argument("--continue-on-error", action="store_true",
@@ -343,7 +352,7 @@ def main():
         parser.error("Batch size must be positive")
     isolated_display(parser)
     files = Files(args.root)
-    items = cases(args.suite, files, args.match, args.limit)
+    items = cases(args.suite, files, args.match, args.limit, args.timeout_multiplier)
     run(args, files, items)
 
 

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from report import combine, compare
+from run import Files, cases, suite_fingerprint
 from trend import trend
 
 
@@ -36,6 +37,18 @@ class CombinedReport(unittest.TestCase):
         self.assertNotIn("driver_interrupted", joined["summary"])
         paired = compare(joined, joined)["total"]["paired"]
         self.assertEqual(paired, {"bothPass": 1, "neitherPasses": 1, "bothMatch": 1})
+
+    def test_different_effective_deadlines_get_distinct_fingerprints(self):
+        suite = self.root / "cases.txt"
+        suite.write_text("short.html\nlong.html\n")
+        (self.root / "short.html").write_text("<p>short")
+        (self.root / "long.html").write_text('<meta name="timeout" content="long">')
+        defaults = cases(suite, Files(self.root), ".", None)
+        extended = cases(suite, Files(self.root), ".", None, 4)
+        self.assertEqual([item["timeout"] for item in defaults], [14000, 65000])
+        self.assertEqual([item["timeout"] for item in extended], [56000, 65000])
+        self.assertNotEqual(suite_fingerprint(defaults), suite_fingerprint(extended))
+        self.assertEqual(suite_fingerprint(defaults[1:]), suite_fingerprint(extended[1:]))
 
     def test_inconsistent_inputs(self):
         start = self.run_file("first", [self.visual])
