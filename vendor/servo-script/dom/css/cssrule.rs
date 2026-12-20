@@ -278,7 +278,9 @@ impl CSSRule {
                     rule.update_rule(s.clone());
                 }
             },
-            StyleCssRule::FontFeatureValues(_) => unimplemented!(),
+            // StylesheetContents::deep_clone retains the immutable
+            // FontFeatureValuesRule Arc, including its existing maps.
+            StyleCssRule::FontFeatureValues(_) => {},
             StyleCssRule::CounterStyle(s) => {
                 if let Some(rule) = self.downcast::<CSSCounterStyleRule>() {
                     rule.update_rule(s.clone());

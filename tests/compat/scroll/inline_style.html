@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inline stylesheet ownership and media</title>
+<style id="a">#sample {color:rgb(13, 32, 50)}</style>
+<style id="b" media="not all">#sample {color:rgb(77, 82, 90)}</style>
+<style id="disabled" type="text/plain">#sample {color:yellow}</style>
+<style id="external">@import url("/style-import.css");</style>
+<div id="sample">CSS</div>
+<div id="host"></div>
+<script>
+const el=id=>document.getElementById(id), sample=el("sample"), rows=[];
+function check(id,actual,expected){rows.push({id,actual:actual??null,expected,ok:actual===expected})}
+const color=()=>getComputedStyle(sample).color;
+const initial="rgb(13, 32, 50)";
+async function run(){
+  const a=el("a"), b=el("b"), owner=a.sheet;
+  check("interface",a instanceof HTMLStyleElement,true);
+  check("import.active",getComputedStyle(sample).paddingTop,"18px");
+  check("owner",owner.ownerNode===a,true);
+  check("same",a.sheet===owner,true);
+  check("in.list",Array.from(document.styleSheets).includes(owner),true);
+  check("type.invalid",el("disabled").sheet,null);
+  check("initial",color(),initial);
+  b.media="all";
+  check("media",color(),"rgb(77, 82, 90)");
+  b.disabled=true;
+  check("disabled",color(),initial);
+  b.disabled=false;
+  b.media="not all";
+  check("media.restore",color(),initial);
+  const style=document.createElement("style");
+  style.textContent=a.textContent;
+  document.head.append(style);
+  const second=style.sheet, held=second.cssRules[0], declaration=held.style;
+  second.insertRule("#sample{color:rgb(70,80,90)}",1);
+  check("insert",color(),"rgb(70, 80, 90)");
+  check("unshared",a.sheet.cssRules.length,1);
+  check("retained.owner",second.ownerNode===style,true);
+  check("retained.sheet",style.sheet===second,true);
+  check("retained.rule",held===second.cssRules[0],true);
+  check("retained.declaration",held.style===declaration,true);
+  second.deleteRule(1);
+  check("delete",color(),initial);
+  declaration.color="rgb(77, 82, 90)";
+  check("declaration.target",color(),"rgb(77, 82, 90)");
+  check("declaration.independent",owner.cssRules[0].style.color,initial);
+  style.textContent="#sample {color:rgb(9,10,11)}";
+  check("old.owner",second.ownerNode,null);
+  check("replaced",second!==style.sheet,true);
+  check("updated",color(),"rgb(9, 10, 11)");
+  style.remove();
+  check("removed.sheet",style.sheet,null);
+  check("removed.style",color(),initial);
+  const shadow=el("host").attachShadow({mode:"open"});
+  const shadowSample=sample.cloneNode(true);
+  shadow.append(style,shadowSample);
+  check("shadow.list",shadow.styleSheets.length,1);
+  check("shadow.style",getComputedStyle(shadowSample).color,"rgb(9, 10, 11)");
+  check("shadow.isolated",color(),initial);
+  document.head.append(style);
+  check("move.document",color(),"rgb(9, 10, 11)");
+  check("move.shadow",shadow.styleSheets.length,0);
+  style.type="text/plain";
+  check("move.type",color(),initial);
+  style.type="text/css";
+  check("move.back",color(),"rgb(9, 10, 11)");
+  const feature=document.createElement("style");
+  feature.textContent="@font-feature-values Test { @styleset { alt: 2 } }";
+  const clone=feature.cloneNode(true);
+  document.head.append(feature,clone);
+  const rule=clone.sheet.cssRules[0];
+  check("feature.family",rule.fontFamily,"Test");
+  clone.sheet.insertRule("#sample { opacity: .7 }",1);
+  check("feature.retained",rule===clone.sheet.cssRules[0],true);
+  check("feature.owner",rule.parentStyleSheet===clone.sheet,true);
+  check("feature.unshared",feature.sheet.cssRules.length,1);
+}
+window.onload=()=>run().catch(e=>check("error",String(e),"done")).finally(()=>
+ fetch("/results",{method:"POST",body:JSON.stringify(rows)}));
+</script>

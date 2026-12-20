@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-DIRECT_MODES = ("svg_scroll", "svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
+DIRECT_MODES = ("inline_style", "svg_scroll", "svg_path", "svg_range", "svg_box", "svg_bench", "svg_text", "wrapping", "svg", "caret", "hits", "range", "anchor", "geometry", "lookup", "measure", "smooth")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from harness import isolated_display, launch, capture_window, pointer, wait_until
@@ -27,6 +27,9 @@ class Site(BaseHTTPRequestHandler):
         if self.path == "/":
             page = (HERE / self.server.page).read_bytes()
             content_type = "text/html; charset=utf-8"
+        elif self.path == "/style-import.css":
+            page = b"#sample { padding-top:18px }"
+            content_type = "text/css"
         elif self.path in ("/metrics.ttf", "/water.ttf", "/hidden.ttf") and self.server.page == "svg_range.html":
             page = (HERE.parent / "layout" / "metrics.ttf").read_bytes()
             content_type = "font/ttf"
@@ -181,6 +184,7 @@ def main():
     modes.add_argument("--svg-paint", action="store_true", help="check inline SVG raster colors and glyph sizes after a real click")
     modes.add_argument("--svg-hits", action="store_true", help="check inline SVG queries and trusted mouse targets")
     modes.add_argument("--svg-scroll", action="store_true", help="check SVG targets in nested scroll containers")
+    modes.add_argument("--inline-style", action="store_true", help="check style element ownership, imports and CSSOM")
     modes.add_argument("--svg-box", action="store_true", help="check inline SVG client rectangles and caret placement")
     modes.add_argument("--svg-bench", action="store_true", help="check chart hits and report cold and repeated hit costs")
     modes.add_argument("--svg-range", action="store_true", help="check SVG font demand and rendered text ranges")

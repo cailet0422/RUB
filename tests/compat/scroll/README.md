@@ -180,6 +180,17 @@ python3 tests/compat/scroll/run.py target/debug/rub --svg-hits --json /tmp/rub-s
 python3 tests/compat/scroll/run.py /usr/bin/chromium --chromium --svg-hits --json /tmp/chromium-svg-hits.json
 ```
 
+## Inline stylesheets
+
+`--inline-style` checks parser and script-created styles, an imported
+sheet, media and type changes, moving a sheet between document and
+shadow trees and the identity of retained CSSOM rules. Two initially
+identical sheets must remain independent after a CSSOM mutation.
+
+```sh
+python3 tests/compat/scroll/run.py target/debug/rub --inline-style --json /tmp/rub-inline-style.json
+```
+
 ## Inline SVG paint
 
 `--svg-paint` samples the pixels of a chart before and after a real

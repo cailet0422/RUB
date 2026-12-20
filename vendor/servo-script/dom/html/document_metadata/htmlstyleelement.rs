@@ -231,7 +231,10 @@ impl HTMLStyleElement {
 
     pub(crate) fn will_modify_stylesheet(&self, no_gc: &NoGC) {
         if let Some(stylesheet_with_owned_contents) = self.create_owned_contents_stylesheet(no_gc) {
-            self.remove_stylesheet(no_gc);
+            // Keep the live CSSOM wrapper attached. The pending mutation
+            // must target the private rules, leaving other users of the
+            // shared contents unchanged.
+            self.remove_from_stylesheet_list(no_gc);
             if let Some(cssom_stylesheet) = self.cssom_stylesheet.get() {
                 let guard = stylesheet_with_owned_contents.shared_lock.read();
                 cssom_stylesheet.update_style_stylesheet(&stylesheet_with_owned_contents, &guard);
@@ -312,6 +315,10 @@ impl HTMLStyleElement {
 
     fn remove_stylesheet(&self, no_gc: &NoGC) {
         self.clean_stylesheet_ownership(no_gc);
+        self.remove_from_stylesheet_list(no_gc);
+    }
+
+    fn remove_from_stylesheet_list(&self, no_gc: &NoGC) {
         if let Some(s) = self.stylesheet.safe_borrow_mut(no_gc).take() {
             self.stylesheet_list_owner()
                 .remove_stylesheet(StylesheetSource::Element(Dom::from_ref(self.upcast())), &s);
