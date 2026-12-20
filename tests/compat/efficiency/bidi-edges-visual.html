@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Split bidi inlines carry their two outer visual edges</title>
+<style>
+div { width:430px; font:18px/26px monospace; white-space:pre }
+span { color:green; border:solid; padding:0 3px; margin:0 5px }
+.left { border-right:none; margin-right:0; padding-right:0 }
+.middle { border-left:none; border-right:none; padding:0; margin:0 }
+.right { border-left:none; margin-left:0; padding-left:0 }
+</style>
+<div style="text-align:left">a&#x202e;l&#x202d;<span>c&#x202e;j&#x202d;e&#x202e;</span>h&#x202d;g&#x202c;f<span>&#x202c;i&#x202c;d&#x202c;k&#x202c;b</span>&#x202c;m</div>
+<div style="text-align:center">a&#x202e;l&#x202d;<span>c&#x202e;j&#x202d;e&#x202e;</span>h&#x202d;g&#x202c;f<span>&#x202c;i&#x202c;d&#x202c;k&#x202c;b</span>&#x202c;m</div>
+<div style="text-align:right">a&#x202e;l&#x202d;<span>c&#x202e;j&#x202d;e&#x202e;</span>h&#x202d;g&#x202c;f<span>&#x202c;i&#x202c;d&#x202c;k&#x202c;b</span>&#x202c;m</div>

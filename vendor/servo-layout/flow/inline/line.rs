@@ -11,6 +11,7 @@ use bitflags::bitflags;
 use fonts::{ShapedTextSlice, TrailingWhiteSpace};
 use itertools::Either;
 use servo_base::text::Utf32CodeUnits;
+use smallvec::SmallVec;
 use style::Zero;
 use style::computed_values::position::T as Position;
 use style::values::computed::BaselineShift;
@@ -257,7 +258,8 @@ impl LineItemLayout<'_, '_> {
                     absolute.bidi_level.unwrap_or(last_level)
                 },
                 LineItem::Tab { bidi_level, .. } => *bidi_level,
-                // TODO: Resolve padding/borders from inserted inline controls.
+                // Keep markers neutral for L2. Resolve their physical edges
+                // once the content permutation is known.
                 LineItem::InlineStartBoxPaddingBorderMargin(_) |
                 LineItem::InlineEndBoxPaddingBorderMargin(_) |
                 LineItem::Float(..) |
@@ -283,7 +285,9 @@ impl LineItemLayout<'_, '_> {
         if levels.iter().all(|&level| level == levels[0]) {
             return iterator(line_items, levels[0].is_rtl());
         }
-        sort_by_indices_in_place(&mut line_items, BidiInfo::reorder_visual(levels));
+        let mut order = BidiInfo::reorder_visual(levels);
+        place_bidi_inline_edges(&line_items, &mut order, line_is_rtl);
+        sort_by_indices_in_place(&mut line_items, order);
         iterator(line_items, false)
     }
 
@@ -967,6 +971,97 @@ pub(super) struct FloatLineItem {
     /// This is used to adjust their static positioning rect once the final
     /// position of this float is known.
     pub range: Range<PositioningContextLength>,
+}
+
+/// An inline split by bidi gets one set of inline edges on the line.
+/// Attach those edges to the outermost visual fragments, not necessarily
+/// to the fragments containing the first and last logical characters.
+/// <https://drafts.csswg.org/css-break-3/#break-decoration>
+fn place_bidi_inline_edges(items: &[LineItem], order: &mut [usize], line_is_rtl: bool) {
+    if !items.iter().any(|item| match item {
+        LineItem::InlineStartBoxPaddingBorderMargin(state) |
+        LineItem::InlineEndBoxPaddingBorderMargin(state) => {
+            state.has_pbm_inline_start() || state.has_pbm_inline_end()
+        },
+        _ => false,
+    }) {
+        return;
+    }
+
+    // The permutation is still in physical left-to-right order. Group edges
+    // with their visual content, visiting ancestors first on the left and
+    // descendants first on the right. Content never changes relative order.
+    #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+    enum Side {
+        Left,
+        Content,
+        Right,
+    }
+    type VisualKey = (usize, Side, u32);
+    let mut keys = SmallVec::<[VisualKey; 24]>::new();
+    keys.resize(items.len(), (0, Side::Content, 0));
+    for (visual, &logical) in order.iter().enumerate() {
+        keys[logical].0 = visual;
+    }
+
+    let empty = items.len()..0;
+    let mut extent = empty.clone();
+    let mut stack = SmallVec::<[(usize, Range<usize>); 4]>::new();
+    let close = |keys: &mut [VisualKey],
+                 start: Option<usize>,
+                 end: Option<usize>,
+                 extent: &mut Range<usize>| {
+        // An empty inline has no content to anchor to. Preserve its original
+        // place and include it in the visual extent of its parent.
+        let empty = extent.start >= extent.end;
+        for index in [start, end].into_iter().flatten() {
+            if empty {
+                extent.start = extent.start.min(keys[index].0);
+                extent.end = extent.end.max(keys[index].0 + 1);
+                continue;
+            }
+            let (state, is_end) = match &items[index] {
+                LineItem::InlineStartBoxPaddingBorderMargin(state) => (state, false),
+                LineItem::InlineEndBoxPaddingBorderMargin(state) => (state, true),
+                _ => unreachable!(),
+            };
+            let id = state.identifier.index_in_inline_boxes;
+            keys[index] = if is_end ^ line_is_rtl ^ state.writing_direction_reversed {
+                (extent.end - 1, Side::Right, !id)
+            } else {
+                (extent.start, Side::Left, id)
+            };
+        }
+    };
+
+    // A wrapped line may begin or end inside an inline, so either edge can
+    // be absent. Fold each visual extent into the parent as we leave it.
+    for (index, item) in items.iter().enumerate() {
+        match item {
+            LineItem::InlineStartBoxPaddingBorderMargin(_) => {
+                stack.push((index, extent));
+                extent = empty.clone();
+            },
+            LineItem::InlineEndBoxPaddingBorderMargin(_) => {
+                let (start, outer) = stack.pop().unzip();
+                close(&mut keys, start, Some(index), &mut extent);
+                if let Some(outer) = outer {
+                    extent.start = extent.start.min(outer.start);
+                    extent.end = extent.end.max(outer.end);
+                }
+            },
+            _ => {
+                extent.start = extent.start.min(keys[index].0);
+                extent.end = extent.end.max(keys[index].0 + 1);
+            },
+        }
+    }
+    for (start, outer) in stack.into_iter().rev() {
+        close(&mut keys, Some(start), None, &mut extent);
+        extent.start = extent.start.min(outer.start);
+        extent.end = extent.end.max(outer.end);
+    }
+    order.sort_unstable_by_key(|&i| keys[i]);
 }
 
 /// Sort a mutable slice by the given indices array in place, reording the slice so that final

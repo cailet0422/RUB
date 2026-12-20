@@ -360,3 +360,11 @@ layout timings, `bidi-paths-benchmark.txt` resizes a stream alternating
 448 spans and unwrapped text nodes, then 448 adjacent spans grouped into
 shorter blocks. Compare the two groups separately and verify the reported
 heights match.
+
+The split-inline edge cases compare margins, borders and padding around
+several interleaved runs with independent fragments in physical order.
+The visual control uses separate shaping runs for the Latin letters
+that straddle directional controls. The XHTML manifest
+`wpt-bidi-edges-ref.txt` selects 24 unmodified CSS2 pairs. Run it
+with the pinned checkout or XHTML fixture database and report unsettled
+pairs separately from visual differences.

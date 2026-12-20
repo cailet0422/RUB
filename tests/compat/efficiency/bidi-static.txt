@@ -8,3 +8,5 @@ bidi-trimming.html
 bidi-trimming-visual.html bidi-trimming-visual-ref.html
 bidi-paths.html
 bidi-paths-visual.html bidi-paths-visual-ref.html
+bidi-edges.html
+bidi-edges-visual.html bidi-edges-visual-ref.html
