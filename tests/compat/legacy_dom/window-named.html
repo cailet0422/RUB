@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window named objects across document namespaces</title>
+<main></main>
+<script>
+"use strict";
+const rows = [];
+const root = document.querySelector("main");
+const svg = "http://www.w3.org/2000/svg";
+const math = "http://www.w3.org/1998/Math/MathML";
+function check(label, fn) {
+  try {
+    fn();
+    rows.push([label, 0, ""]);
+  } catch (error) {
+    rows.push([label, 1, String(error)]);
+  } finally {
+    root.replaceChildren();
+  }
+}
+function equal(actual, expected) {
+  if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+}
+function append(namespace, tag, id) {
+  const node = document.createElementNS(namespace, tag);
+  node.id = id;
+  root.appendChild(node);
+  return node;
+}
+check("An image matching by both id and name is a single named object", () => {
+  const image = document.createElement("img");
+  image.name = image.id = "rubDualImage";
+  root.appendChild(image);
+  equal(window.rubDualImage, image);
+  image.removeAttribute("id");
+  equal(window.rubDualImage, image);
+  image.removeAttribute("name");
+  equal("rubDualImage" in window, false);
+});
+check("Named objects retain document order and identity through mutations", () => {
+  const key = "rubMixedNames";
+  const form = document.createElement("form");
+  form.name = form.id = key;
+  root.appendChild(form);
+  const g = append(svg, "g", key);
+  const mi = append(math, "mi", key);
+  const list = window[key];
+  equal(list instanceof HTMLCollection, true);
+  equal(list.length, 3);
+  equal(list[0], form);
+  equal(list[1], g);
+  equal(list[2], mi);
+  root.insertBefore(mi, form);
+  equal(list[0], mi);
+  form.removeAttribute("id");
+  equal(list[1], form);
+  mi.remove();
+  g.id = "rubOtherName";
+  equal(list.length, 1);
+  equal(window[key], form);
+  equal(window.rubOtherName, g);
+  form.name = "";
+  equal(list.length, 0);
+  equal(key in window, false);
+});
+for (const namespace of [svg, math, "urn:rub:fixture", null]) {
+  check("Only id matches an img outside HTML in " + namespace, () => {
+    const key = "rubForeignImage";
+    const element = append(namespace, "img", key);
+    equal(window.rubForeignImage, element);
+    element.setAttribute("name", key);
+    element.id = "";
+    equal(key in window, false);
+  });
+}
+check("A MathML id can be resolved through the global lexical environment", () => {
+  const mi = append(math, "mi", "rubFormulaIdentifier");
+  equal(rubFormulaIdentifier, mi);
+  mi.id = "rubRenamedIdentifier";
+  equal(typeof rubFormulaIdentifier, "undefined");
+  equal(rubRenamedIdentifier, mi);
+});
+check("Moving an element into a shadow tree removes its global name", () => {
+  const shadow = root.attachShadow({mode: "open"});
+  const node = append(svg, "g", "rubGlobalId");
+  equal(window.rubGlobalId, node);
+  shadow.appendChild(node);
+  equal("rubGlobalId" in window, false);
+  root.appendChild(node);
+  equal(window.rubGlobalId, node);
+});
+parent.postMessage({rubWpt: {type: "script", status: 0, rows}}, location.origin);
+</script>

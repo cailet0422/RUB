@@ -1,0 +1,17 @@
+html/browsers/the-window-object/named-access-on-the-window-object/basics.html
+html/browsers/the-window-object/named-access-on-the-window-object/changing.html
+html/browsers/the-window-object/named-access-on-the-window-object/cross-global-npo.html
+html/browsers/the-window-object/named-access-on-the-window-object/doc-no-window.html
+html/browsers/the-window-object/named-access-on-the-window-object/existing-prop.html
+html/browsers/the-window-object/named-access-on-the-window-object/id-non-html-elements.html
+html/browsers/the-window-object/named-access-on-the-window-object/live-collection.html
+html/browsers/the-window-object/named-access-on-the-window-object/multi-match.html
+html/browsers/the-window-object/named-access-on-the-window-object/name-attribute-elements.html
+html/browsers/the-window-object/named-access-on-the-window-object/named-objects.html
+html/browsers/the-window-object/named-access-on-the-window-object/nested-context.html
+html/browsers/the-window-object/named-access-on-the-window-object/prototype.html
+html/browsers/the-window-object/named-access-on-the-window-object/removing.html
+html/browsers/the-window-object/named-access-on-the-window-object/scoped-to-associated-document.html
+html/browsers/the-window-object/named-access-on-the-window-object/strict-mode-redefine-readonly-property.html
+html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html
+html/browsers/the-window-object/named-access-on-the-window-object/window-null-names.html

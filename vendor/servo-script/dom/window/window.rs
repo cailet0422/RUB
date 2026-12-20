@@ -167,7 +167,6 @@ use crate::dom::geolocation::Geolocation;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::history::History;
 use crate::dom::html::htmlcollection::{CollectionFilter, HTMLCollection};
-use crate::dom::html::htmliframeelement::HTMLIFrameElement;
 use crate::dom::idbfactory::IDBFactory;
 use crate::dom::inputevent::HitTestResult;
 use crate::dom::location::Location;
@@ -2456,22 +2455,18 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         let document = self.Document();
 
         // https://html.spec.whatwg.org/multipage/#document-tree-child-browsing-context-name-property-set
-        let iframes: Vec<_> = document
-            .iframes()
-            .iter()
-            .filter(|iframe| {
-                if let Some(window) = iframe.GetContentWindow() {
-                    return window.get_name() == name;
-                }
-                false
-            })
-            .collect();
-
-        let iframe_iter = iframes.iter().map(|iframe| iframe.upcast::<Element>());
+        // A child navigable takes priority over the document's elements.
+        // Return its proxy without materializing a second list of iframes.
+        for iframe in document.iframes().iter() {
+            if let Some(window) = iframe.GetContentWindow() &&
+                window.get_name() == name
+            {
+                return Some(NamedPropertyValue::WindowProxy(window));
+            }
+        }
 
         let name = Atom::from(name);
 
-        // Step 1.
         let elements_with_name = document.get_elements_with_name(cx, &name);
         let name_iter = elements_with_name
             .iter()
@@ -2479,26 +2474,15 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             .filter(|elem| is_named_element_with_name_attribute(elem));
 
         let elements_with_id = document.get_elements_with_id(cx, &name);
-        let id_iter = elements_with_id
-            .iter()
-            .map(|element| &**element)
-            .filter(|elem| is_named_element_with_id_attribute(elem));
-
-        // Step 2.
-        for elem in iframe_iter.clone() {
-            if let Some(nested_window_proxy) = elem
-                .downcast::<HTMLIFrameElement>()
-                .and_then(|iframe| iframe.GetContentWindow())
-            {
-                return Some(NamedPropertyValue::WindowProxy(nested_window_proxy));
-            }
-        }
-
-        let mut elements = iframe_iter.chain(name_iter).chain(id_iter);
-
+        // Any element in this document tree can match by ID, including
+        // SVG, MathML, and elements in application-defined namespaces.
+        let id_iter = elements_with_id.iter().map(|element| &**element);
+        let mut elements = name_iter.chain(id_iter);
         let first = elements.next()?;
 
-        if elements.next().is_none() {
+        // A single element can appear in both indexes. Only allocate a live
+        // HTMLCollection when there is a second, distinct named object.
+        if elements.all(|element| element == first) {
             // Step 3.
             return Some(NamedPropertyValue::Element(DomRoot::from_ref(first)));
         }
@@ -2511,22 +2495,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         }
         impl CollectionFilter for WindowNamedGetter {
             fn filter(&self, elem: &Element, _root: &Node) -> bool {
-                let type_ = match elem.upcast::<Node>().type_id() {
-                    NodeTypeId::Element(ElementTypeId::HTMLElement(type_)) => type_,
-                    _ => return false,
-                };
-                if elem.get_id().as_ref() == Some(&self.name) {
-                    return true;
-                }
-                match type_ {
-                    HTMLElementTypeId::HTMLEmbedElement |
-                    HTMLElementTypeId::HTMLFormElement |
-                    HTMLElementTypeId::HTMLImageElement |
-                    HTMLElementTypeId::HTMLObjectElement => {
-                        elem.get_name().as_ref() == Some(&self.name)
-                    },
-                    _ => false,
-                }
+                elem.get_id().as_ref() == Some(&self.name) ||
+                    (is_named_element_with_name_attribute(elem) &&
+                        elem.get_name().as_ref() == Some(&self.name))
             }
         }
         let collection = HTMLCollection::create(
@@ -4788,10 +4759,6 @@ fn is_named_element_with_name_attribute(elem: &Element) -> bool {
             HTMLElementTypeId::HTMLImageElement |
             HTMLElementTypeId::HTMLObjectElement
     )
-}
-
-fn is_named_element_with_id_attribute(elem: &Element) -> bool {
-    elem.is_html_element() || elem.is_svg_element()
 }
 
 #[expect(unsafe_code)]

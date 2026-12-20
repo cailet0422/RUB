@@ -49,6 +49,9 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 python3 -B tests/compat/wpt/run.py target/release/rub \
   --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/order.txt \
   --json /tmp/legacy-order.json
+python3 -B tests/compat/wpt/run.py target/release/rub \
+  --root tests/compat/legacy_dom --suite tests/compat/legacy_dom/window-named.txt \
+  --json /tmp/legacy-window-named.json
 ```
 
 | 파일 | 확인하는 내용 |
@@ -83,6 +86,7 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 | `math-presentation.html` | MathML의 표시 방식과 첨자 수준, 분수와 근호에서의 상속, 수학 기호의 이탤릭체 표시, 주석과 오류 요소의 기본 스타일 |
 | `language.html` | HTML·SVG에서 CSS가 적용하는 언어와 XPath의 xml:lang 규칙, XML의 상속과 속성 노드 |
 | `order.html` | 연결되지 않은 노드와 속성의 문서 순서, 형제 노드 이동과 XPath 조회. 시간 측정값은 합격 기준에 포함하지 않습니다. |
+| `window-named.html` | HTML의 이름 속성, SVG와 MathML 등 여러 네임스페이스의 아이디, 삽입과 삭제에 따른 실시간 목록 갱신 |
 
 로컬 검사는 WPT 실행기의 출력 형식만 공유합니다. 공식 WPT 통계와 별도로 집계합니다. JSON의 `summary`에서 하위 검사 실패와 페이지 오류를 확인하고 화면 비교 결과는 `cases`의 `visual` 항목에서 확인합니다. 화면이 다르면 `--save` 디렉터리에 두 화면이 나란히 저장됩니다.
 
@@ -112,10 +116,12 @@ python3 -B tests/compat/wpt/run.py target/release/rub \
 
 `order-wpt.txt`는 [DOM 노드의 상대 위치](https://dom.spec.whatwg.org/#dom-node-comparedocumentposition)를 확인합니다. `order-large-wpt.txt`는 1만 개가 넘는 노드를 포함한 XPath 정렬 검사로 별도로 실행합니다.
 
+`window-named-wpt.txt`는 [Window의 이름 접근](https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object)에서 여러 요소의 일치와 이름 변경을 확인합니다.
+
 실행기의 `REVISION`에 맞춘 WPT 체크아웃 또는 정적 파일 DB 경로를 `WPT_ROOT`로 지정합니다.
 
 ```sh
-for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt; do
+for suite in wpt collections dataset named-access reactions editing-wpt drag-wpt forms-wpt aria-wpt mathml-wpt font-load-wpt math-style-wpt pi-wpt pi-html-wpt language-wpt order-wpt window-named-wpt; do
   python3 -B tests/compat/wpt/run.py target/release/rub \
     --root "$WPT_ROOT" --suite "tests/compat/legacy_dom/$suite.txt" \
     --json "/tmp/legacy-dom-$suite.json"
