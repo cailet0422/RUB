@@ -19,8 +19,9 @@ use style::stylesheets::Origin;
 use style::values::computed::ContentVisibility;
 use style::values::generics::counters::{Content, ContentItem};
 use stylo_atoms::Atom;
+use web_atoms::local_name;
 
-use super::scope::{Counters, Scope, Snapshot};
+use super::scope::{Counters, Name, Scope, Snapshot};
 use crate::context::LayoutContext;
 use crate::dom_traversal::NodeAndStyleInfo;
 
@@ -46,7 +47,10 @@ type Key = (OpaqueNode, PseudoElementChain);
 
 #[derive(Default, PartialEq)]
 struct Entries {
-    markers: FxHashMap<Key, Snapshot>,
+    // Most markers belong directly to an element. Keep just its final
+    // ordinal, with a separate map for pseudo-element chains.
+    markers: FxHashMap<OpaqueNode, i32>,
+    pseudo_markers: FxHashMap<Key, Snapshot>,
     generated: FxHashMap<(Key, usize), Snapshot>,
     history: Vec<Snapshot>,
     rules: RuleUse,
@@ -180,7 +184,10 @@ impl CounterIndex {
                     let _ = self.changed.set(changed_nodes);
                 }
             }
-            if entries.markers.is_empty() && entries.generated.is_empty() {
+            if entries.markers.is_empty()
+                && entries.pseudo_markers.is_empty()
+                && entries.generated.is_empty()
+            {
                 *previous = None;
                 return changed;
             }
@@ -197,10 +204,18 @@ impl CounterIndex {
     }
 
     pub fn marker(&self, info: &NodeAndStyleInfo) -> i32 {
-        self.entries
-            .get()
-            .and_then(|entries| entries.markers.get(&key(info)).map(|entry| entry.value))
-            .unwrap_or(0)
+        let Some(entries) = self.entries.get() else {
+            return 0;
+        };
+        let key = key(info);
+        if key.1.primary.is_none() {
+            entries.markers.get(&key.0).copied().unwrap_or(0)
+        } else {
+            entries
+                .pseudo_markers
+                .get(&key)
+                .map_or(0, |entry| entry.value)
+        }
     }
 
     pub fn values(&self, info: &NodeAndStyleInfo, index: usize, all: bool) -> SmallVec<[i32; 1]> {
@@ -236,6 +251,12 @@ impl Entries {
         let history_changed = old.is_some_and(|old| old.history != self.history);
         for (key, current) in &self.markers {
             let prior = old.and_then(|old| old.markers.get(key));
+            if custom || prior.is_some_and(|prior| prior != current) {
+                changed.insert(*key);
+            }
+        }
+        for (key, current) in &self.pseudo_markers {
+            let prior = old.and_then(|old| old.pseudo_markers.get(key));
             if custom || prior.is_some_and(|prior| prior.value != current.value) {
                 changed.insert(key.0);
             }
@@ -265,6 +286,9 @@ impl Entries {
     fn collect(context: &LayoutContext, root: ServoLayoutNode<'_>) -> Self {
         let mut result = Self::default();
         let mut counters = Counters::default();
+        // Only an automatic reversed start depends on future increments.
+        // Keep these temporary references out of the retained marker map.
+        let mut reversed = Vec::new();
         let mut steps = vec![Step::Element(root, 0, false)];
         let marker_rules = context.counters.document_marker_rules(context);
         let list_item = Atom::from("list-item");
@@ -331,8 +355,11 @@ impl Entries {
                 && (box_style.get_contain().contains(Contain::STYLE)
                     || visibility == ContentVisibility::Auto
                     || box_style.get_container_type().is_size_container_type());
-            let child_depth = depth + 1;
-            let scope = counters.enter_children(child_depth, isolated);
+            // display:contents contributes no counter scope. Its children
+            // share the parent and sibling scopes of the surrounding boxes.
+            let child_depth = depth + usize::from(!display.is_contents());
+            let scope =
+                (!display.is_contents()).then(|| counters.enter_children(child_depth, isolated));
             if display.is_list_item() {
                 // Box construction still styles and paints every marker.
                 // Only resolve it twice if its content may be customized.
@@ -349,19 +376,31 @@ impl Entries {
                     })
                 {
                     result.rules.observe(context, list_type);
-                    result
-                        .markers
-                        .insert(key(&info), counters.snapshot(&list_item, depth));
+                    let snapshot = counters.snapshot(Name::Marker, depth);
+                    if pseudo {
+                        result.pseudo_markers.insert(key(&info), snapshot);
+                    } else {
+                        let node = info.node.opaque();
+                        result.markers.insert(node, snapshot.value);
+                        if let Some(id) = snapshot.auto {
+                            reversed.push((node, id));
+                        }
+                    }
                 }
                 if let Some(marker) = marker {
                     result.generated_values(context, &marker, child_depth, &mut counters);
                 }
             }
+            if let Some(scope) = scope {
+                if pseudo {
+                    counters.leave_children(scope);
+                } else {
+                    steps.push(Step::Leave(scope));
+                }
+            }
             if pseudo {
-                counters.leave_children(scope);
                 continue;
             }
-            steps.push(Step::Leave(scope));
             if has_pseudos {
                 steps.push(Step::Pseudo(info.node, PseudoElement::After, child_depth));
             }
@@ -377,9 +416,14 @@ impl Entries {
                 steps.push(Step::Pseudo(info.node, PseudoElement::Before, child_depth));
             }
         }
+        for (node, id) in reversed {
+            if let Some(value) = result.markers.get_mut(&node) {
+                *value = counters.resolve_marker(id, *value);
+            }
+        }
         counters.resolve(
             result
-                .markers
+                .pseudo_markers
                 .values_mut()
                 .chain(result.generated.values_mut()),
         );
@@ -403,7 +447,7 @@ impl Entries {
             let values = match item {
                 ContentItem::Counter(name, style) | ContentItem::Counters(name, _, style) => {
                     self.rules.observe(context, style);
-                    counters.snapshot(&name.0, depth)
+                    counters.snapshot(Name::Css(&name.0), depth)
                 }
                 _ => continue,
             };
@@ -425,18 +469,33 @@ fn apply_changes(info: &NodeAndStyleInfo, depth: usize, counters: &mut Counters,
     }
     counters.begin_element();
     for pair in style.counter_reset.iter() {
-        counters.reset(&pair.name.0, depth, pair.value, pair.is_reversed);
+        counters.reset(Name::Css(&pair.name.0), depth, pair.value, pair.is_reversed);
+        if &pair.name.0 == list_item
+            && (pair.value != 0
+                || pair.is_reversed
+                || !info
+                    .node
+                    .as_html_element()
+                    .is_some_and(|element| element.local_name() == &local_name!("dir")))
+        {
+            counters.reset(Name::Marker, depth, pair.value, pair.is_reversed);
+        }
     }
     for pair in style.counter_increment.iter() {
         if &pair.name.0 == list_item {
             automatic_increment = false;
+            counters.increment(Name::Marker, depth, Some(pair.value));
         }
-        counters.increment(&pair.name.0, depth, Some(pair.value));
+        counters.increment(Name::Css(&pair.name.0), depth, Some(pair.value));
     }
     if automatic_increment {
-        counters.increment(list_item, depth, None);
+        counters.increment(Name::Marker, depth, None);
+        counters.increment(Name::Css(list_item), depth, None);
     }
     for pair in style.counter_set.iter() {
-        counters.set(&pair.name.0, depth, pair.value);
+        if &pair.name.0 == list_item {
+            counters.set(Name::Marker, depth, pair.value);
+        }
+        counters.set(Name::Css(&pair.name.0), depth, pair.value);
     }
 }

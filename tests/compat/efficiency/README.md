@@ -282,3 +282,9 @@ The alias tests follow CSS Counter Styles Level 3 for canonical East
 Asian names, N'Ko ordinal digits, CJK range fallback and explicitly
 extended Roman ranges. The CSSOM test verifies descriptor serialization
 only. The paired visual test uses literal Unicode text as its reference.
+
+The ownership pair checks default marker ordinals separately from CSS
+generated counters. Without an owning ol, ul or menu, an item can start
+a new group under its parent. A legacy dir does not own an HTML list,
+although the UA stylesheet resets its CSS list-item counter. The fixture
+also exercises consecutive display:contents wrappers.

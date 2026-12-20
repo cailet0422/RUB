@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Unowned items, display contents and nested list counters</title>
+<style>
+body { font:18px/24px monospace }
+ol, dir, li, span, div { margin:0; padding:0 }
+li { list-style:inside decimal }
+li::after { content:" CSS " counter(list-item) }
+.explicit li { list-style:none }
+.flatten { display:contents; counter-reset:chapter 42 }
+.chapter { counter-increment:chapter }
+.chapter::before { content:counter(chapter) " " }
+</style>
+<body>
+<div>
+  <li>A</li><li>B</li>
+  <div><li>C</li><div><li>D</li></div></div>
+  <div><li>E</li></div>
+  <li>F</li>
+</div>
+<ol start="2">
+  <li>G</li>
+  <dir><li>H</li><div><li>I</li></div></dir>
+  <li>J</li>
+</ol>
+<div class="explicit" style="counter-reset:list-item 5">
+  <li>K</li>
+  <div><li>L</li></div>
+</div>
+<div>
+  <div class="flatten"><div class="chapter">M</div></div>
+  <div class="flatten"><div class="chapter">N</div></div>
+  <div class="chapter">O</div>
+</div>
