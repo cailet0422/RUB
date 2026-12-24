@@ -148,6 +148,19 @@ enum FilterMode {
     Off,
     All,
     YouTube,
+    Gmail,
+}
+
+impl FilterMode {
+    fn patterns(self) -> &'static [&'static str] {
+        match self {
+            FilterMode::Off => &[],
+            FilterMode::All => &["http*://*"],
+            FilterMode::YouTube => YT_AD_FILTERS,
+            // The only ad host Gmail uses; the app itself loads without native interception.
+            FilterMode::Gmail => &["*://mail-ads.google.com/*"],
+        }
+    }
 }
 
 const YT_AD_FILTERS: &[&str] = &[
@@ -265,6 +278,10 @@ pub fn is_youtube_url(url: &str) -> bool {
     let authority = rest.split('/').next().unwrap_or("");
     let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
     is_youtube_host(&host)
+}
+
+pub fn is_gmail_url(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str() == Some("mail.google.com"))
 }
 
 /// Skip the EasyList engine on high-volume known-safe YouTube CDN/API endpoints
@@ -510,6 +527,8 @@ fn desired_filter_mode(url: &str, enabled: bool, allowlist: &HashSet<String>) ->
     }
     if is_youtube_url(url) {
         FilterMode::YouTube
+    } else if is_gmail_url(url) {
+        FilterMode::Gmail
     } else {
         FilterMode::All
     }
@@ -560,23 +579,11 @@ pub fn sync_core_filter(
         return;
     }
     unsafe {
-        match prev {
-            FilterMode::Off => {}
-            FilterMode::All => remove_filter(core, "http*://*"),
-            FilterMode::YouTube => {
-                for pat in YT_AD_FILTERS {
-                    remove_filter(core, pat);
-                }
-            }
+        for pat in prev.patterns() {
+            remove_filter(core, pat);
         }
-        match next {
-            FilterMode::Off => {}
-            FilterMode::All => add_filter(core, "http*://*"),
-            FilterMode::YouTube => {
-                for pat in YT_AD_FILTERS {
-                    add_filter(core, pat);
-                }
-            }
+        for pat in next.patterns() {
+            add_filter(core, pat);
         }
     }
     FILTER_MODES.with(|m| {
@@ -881,6 +888,10 @@ mod tests {
         assert!(super::desired_filter_mode("https://www.youtube.com/shorts/abc", true, &empty) == super::FilterMode::YouTube);
         assert!(super::desired_filter_mode("https://youtu.be/dQw4w9WgXcQ", true, &empty) == super::FilterMode::YouTube);
         assert!(super::desired_filter_mode("https://www.naver.com/", true, &empty) == super::FilterMode::All);
+        assert!(super::desired_filter_mode("https://mail.google.com/mail/u/0/#inbox", true, &empty) == super::FilterMode::Gmail);
+        for other in ["https://mail.google.com.example.org/", "https://www.google.com/", "https://accounts.google.com/"] {
+            assert!(super::desired_filter_mode(other, true, &empty) == super::FilterMode::All, "{other}");
+        }
         assert!(super::desired_filter_mode("https://www.youtube.com/", false, &empty) == super::FilterMode::Off);
         let allow: HashSet<String> = ["youtube.com".into()].into_iter().collect();
         assert!(super::desired_filter_mode("https://www.youtube.com/watch?v=1", true, &allow) == super::FilterMode::Off);

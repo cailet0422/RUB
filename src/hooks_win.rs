@@ -626,6 +626,11 @@ fn set_media_sniffing_core(core: &ICoreWebView2, id: u64, proxy: &Proxy, enable:
     }
 }
 
+/// Heavy web apps load without the per-response hook that looks for media files.
+fn sniffs_media(url: &str) -> bool {
+    !crate::adblock_win::is_youtube_url(url) && !crate::adblock_win::is_gmail_url(url)
+}
+
 fn attach_tab_hooks(wv: &WebView, id: u64, initial_url: Option<&str>, proxy: &Proxy) {
     let core = wv.webview();
     if let Some(c) = ctx() {
@@ -686,8 +691,7 @@ fn attach_tab_hooks(wv: &WebView, id: u64, initial_url: Option<&str>, proxy: &Pr
                 if let Some(args) = args {
                     let url = pwstr_get(|p| args.Uri(p));
                     if let Some(core) = sender {
-                        let is_yt = crate::adblock_win::is_youtube_url(&url);
-                        set_media_sniffing_core(&core, id, &p, !is_yt);
+                        set_media_sniffing_core(&core, id, &p, sniffs_media(&url));
                         if let Some(c) = ctx() {
                             crate::adblock_win::sync_core_filter(
                                 &core,
@@ -775,8 +779,7 @@ fn attach_tab_hooks(wv: &WebView, id: u64, initial_url: Option<&str>, proxy: &Pr
                 &mut token,
             );
         }
-        let init_is_yt = initial_url.is_some_and(crate::adblock_win::is_youtube_url);
-        set_media_sniffing_core(&core, id, proxy, !init_is_yt);
+        set_media_sniffing_core(&core, id, proxy, initial_url.is_none_or(sniffs_media));
         if let Ok(c4) = core.cast::<ICoreWebView2_4>() {
             let p = proxy.clone();
             let _ = c4.add_DownloadStarting(
