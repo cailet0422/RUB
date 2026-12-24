@@ -4,11 +4,36 @@ on:
   push:
     branches: [release/rub-0.4.7-channel]
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: Release tag whose UI response times to measure for comparison (optional)
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  baseline:
+    if: inputs.baseline != ''
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Measure UI response times of an earlier release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.baseline }}
+        run: |
+          gh release download $env:TAG --pattern rub.exe --dir baseline
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the baseline" }
+          node tests/windows/ui-latency.cjs baseline\rub.exe
+          if ($LASTEXITCODE -ne 0) { throw "Measurement failed" }
   windows:
     runs-on: windows-2022
     timeout-minutes: 55
@@ -19,6 +44,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - name: Test channel selection, staging and rollback
         shell: pwsh
@@ -46,3 +74,8 @@ jobs:
             dist/*.exe
             dist/*.zip
             dist/SHA256SUMS-windows.txt
+      - name: Check that the UI answers while a page streams media
+        shell: pwsh
+        run: |
+          node tests/windows/ui-latency.cjs target\release\rub.exe 1000
+          if ($LASTEXITCODE -ne 0) { throw "UI response check failed" }

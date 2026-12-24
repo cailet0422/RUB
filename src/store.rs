@@ -17,14 +17,14 @@ fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
 
 fn save<T: Serialize>(path: &Path, v: &T) {
     if let Ok(s) = serde_json::to_vec_pretty(v) {
-        let _ = util::write_atomic(path, &s);
+        crate::disk_writer::write(path, s);
     }
 }
 
 /// Compact JSON for large files nobody edits by hand (history, session, downloads).
 fn save_compact<T: Serialize>(path: &Path, v: &T) {
     if let Ok(s) = serde_json::to_vec(v) {
-        let _ = util::write_atomic(path, &s);
+        crate::disk_writer::write(path, s);
     }
 }
 
@@ -836,6 +836,7 @@ impl Store {
     }
     pub fn commit_bookmark_import(&mut self, bookmarks: Bookmarks) -> std::io::Result<()> {
         let json = serde_json::to_vec_pretty(&bookmarks)?;
+        crate::disk_writer::flush();
         util::write_atomic(&self.dir.join("bookmarks.json"), &json)?;
         self.bookmarks = bookmarks;
         Ok(())

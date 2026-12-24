@@ -10,7 +10,7 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
     DownloadStartingEventHandler, FaviconChangedEventHandler,
-    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler, GetFaviconCompletedHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler, GetCookiesCompletedHandler, GetFaviconCompletedHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler, SourceChangedEventHandler,
     WebMessageReceivedEventHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
     take_pwstr,
@@ -857,6 +857,29 @@ pub fn cdp(
             let msg = e.message().to_string();
             let _ = msg;
         }
+    }
+}
+
+/// Read the cookies for a URL; `f` runs on the UI thread once the engine answers.
+pub fn cookie_header_async(wv: &WebView, url: &str, f: impl FnOnce(String) + 'static) {
+    let handler = GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+        let mut pairs = vec![];
+        if let Some(list) = list {
+            unsafe {
+                let mut n = 0u32;
+                let _ = list.Count(&mut n);
+                for i in 0..n {
+                    let Ok(c) = list.GetValueAtIndex(i) else { continue };
+                    pairs.push(format!("{}={}", pwstr_get(|p| c.Name(p)), pwstr_get(|p| c.Value(p))));
+                }
+            }
+        }
+        f(pairs.join("; "));
+        Ok(())
+    }));
+    unsafe {
+        let Ok(manager) = wv.webview().cast::<ICoreWebView2_2>().and_then(|c| c.CookieManager()) else { return };
+        let _ = manager.GetCookies(&HSTRING::from(url), &handler);
     }
 }
 

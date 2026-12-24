@@ -16,6 +16,7 @@ mod defaultbrowser;
 #[cfg(not(windows))]
 #[path = "defaultbrowser_linux.rs"]
 mod defaultbrowser;
+mod disk_writer;
 mod docview;
 mod downloads;
 mod extensions;

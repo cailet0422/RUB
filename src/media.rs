@@ -1035,7 +1035,6 @@ impl App {
             Some(t) => (t.url.clone(), t.title.clone()),
             None => return,
         };
-        let cookie = self.cookie_header(tab, &url);
         let Some(t) = self.tab_mut(tab) else { return };
         if let Some(m) = t.media.iter_mut().find(|m| m.key == key) {
             if size > m.size {
@@ -1059,15 +1058,19 @@ impl App {
             ..Default::default()
         });
         if kind == "hls" {
-            let req = Req { headers: base_headers(&page, &cookie), cancel: Arc::new(AtomicBool::new(false)) };
             let proxy = self.proxy.clone();
-            std::thread::spawn(move || {
-                let agent = util::agent();
-                if let Ok(text) = get_text(&agent, &url, &req) {
-                    let pl = parse_m3u8(&text, &url);
-                    let info = (pl.master, pl.variants.clone(), pl.duration, pl.segments.len(), pl.encrypted.clone());
-                    run(&proxy, move |app| app.on_media_info(tab, id, info));
-                }
+            let playlist = url.clone();
+            // Pages report media in bursts, so never wait for the engine here.
+            self.with_cookie_header(tab, &url, move |cookie| {
+                std::thread::spawn(move || {
+                    let req = Req { headers: base_headers(&page, &cookie), cancel: Arc::new(AtomicBool::new(false)) };
+                    let agent = util::agent();
+                    if let Ok(text) = get_text(&agent, &playlist, &req) {
+                        let pl = parse_m3u8(&text, &playlist);
+                        let info = (pl.master, pl.variants.clone(), pl.duration, pl.segments.len(), pl.encrypted.clone());
+                        run(&proxy, move |app| app.on_media_info(tab, id, info));
+                    }
+                });
             });
         }
         self.push_tab(tab);
@@ -1144,6 +1147,16 @@ impl App {
             Ok(cs) => cs.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "),
             Err(_) => String::new(),
         }
+    }
+
+    /// Like `cookie_header`, without blocking the UI thread on Windows.
+    fn with_cookie_header(&self, tab: u64, url: &str, f: impl FnOnce(String) + 'static) {
+        #[cfg(windows)]
+        if let Some(wv) = self.tab(tab).and_then(|t| t.wv.as_ref()) {
+            crate::hooks::cookie_header_async(wv, url, f);
+        }
+        #[cfg(not(windows))]
+        f(self.cookie_header(tab, url));
     }
 
     /// Start a media download job from the media popup.

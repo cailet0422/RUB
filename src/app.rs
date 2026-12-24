@@ -195,6 +195,7 @@ pub struct App {
     pub tools: Tools,
     pub session_dirty: bool,
     pub jump_dirty: bool,
+    ads_counted: bool,
     /// Restart RUB after shutting down (settings that need a new engine).
     pub relaunch: bool,
     shut_down: bool,
@@ -550,6 +551,7 @@ impl App {
             tools,
             session_dirty: false,
             jump_dirty: true,
+            ads_counted: false,
             relaunch: false,
             shut_down: false,
             pw: passwords::PwState::default(),
@@ -1032,6 +1034,7 @@ impl App {
         for w in &self.wins {
             w.window.set_visible(false);
         }
+        crate::disk_writer::flush();
         crate::jumplist::update_now(self);
         crate::instance::cleanup();
         self.update.finish(self.store.settings.auto_update, self.relaunch);
@@ -1052,6 +1055,9 @@ impl App {
 
     fn on_tick(&mut self) {
         self.tick += 1;
+        if std::mem::take(&mut self.ads_counted) {
+            self.push_tab(self.active());
+        }
         self.poll_downloads();
         if self.tick % 30 == 0 {
             self.sleep_tabs();
@@ -2272,9 +2278,8 @@ impl App {
         if let Some(t) = self.tab_mut(id) {
             t.ads_blocked = t.ads_blocked.saturating_add(1);
         }
-        if self.active() == id {
-            self.push_tab(id);
-        }
+        // Ad-heavy pages report hundreds in a burst; the next tick shows the total.
+        self.ads_counted |= self.active() == id;
     }
 
     pub fn is_site_adblock_allowed(&self, url: &str) -> bool {

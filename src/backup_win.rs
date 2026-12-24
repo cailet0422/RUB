@@ -104,6 +104,7 @@ impl App {
         self.save_session();
         self.store.save_settings();
         self.store.flush();
+        crate::disk_writer::flush();
         let mut engines = vec![];
         for win in &self.wins {
             for view in std::iter::once(&win.ui).chain(win.tabs.iter().filter_map(|t| t.wv.as_ref())) {
