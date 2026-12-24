@@ -56,12 +56,27 @@ pub struct DlStat {
     pub last_at: Instant,
     pub last_bytes: i64,
     pub speed_bps: f64,
+    /// Last byte count from the engine and when it last changed.
+    engine: Option<(i64, Instant)>,
 }
 
 impl DlStat {
     pub fn new() -> Self {
         let now = Instant::now();
-        Self { started_at: now, last_at: now, last_bytes: 0, speed_bps: 0.0 }
+        Self { started_at: now, last_at: now, last_bytes: 0, speed_bps: 0.0, engine: None }
+    }
+
+    /// True once the engine's count has not moved for a few seconds.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn engine_stalled(&mut self, got: Option<i64>, now: Instant) -> bool {
+        let Some(got) = got else { return true };
+        match self.engine {
+            Some((last, since)) if last == got => now.duration_since(since) >= Duration::from_secs(3),
+            _ => {
+                self.engine = Some((got, now));
+                false
+            }
+        }
     }
 
     pub fn update(&mut self, got: i64, now: Instant) {
@@ -118,6 +133,75 @@ fn dl_interrupt_label(reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON, lang: &str
     }
 }
 
+/// Chromium writes to `<name>.crdownload` until the download is complete.
+#[cfg(windows)]
+fn partial_path(path: &Path) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(".crdownload");
+    p.into()
+}
+
+/// Bytes to report: the engine's count, or the size on disk once the engine stops counting.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn effective_received(engine: Option<i64>, shown: i64, stalled: bool, on_disk: Option<i64>, total: i64) -> i64 {
+    let engine_got = engine.unwrap_or(shown);
+    let got = match on_disk {
+        Some(disk) if stalled || engine.is_none() => engine_got.max(shown).max(disk),
+        _ => engine_got,
+    };
+    if total > 0 { got.min(total) } else { got }
+}
+
+#[cfg(windows)]
+impl App {
+    /// The engine reports a download only through the webview that started it.
+    pub fn tab_downloading(&self, tab: u64) -> bool {
+        self.dl_tabs.values().any(|t| *t == tab)
+    }
+
+    /// Keep a closed tab's webview alive while it downloads; otherwise destroy it.
+    pub fn park_downloads(&mut self, tab: u64, wv: wry::WebView, from: u64) {
+        if !self.tab_downloading(tab) {
+            return;
+        }
+        // The tab's window may be about to close too.
+        if let Some(w) = self.wins.iter().find(|w| w.id != from) {
+            crate::hooks::reparent_tab(&wv, tab, w.hwnd);
+        }
+        let _ = wv.set_visible(false);
+        crate::hooks::set_muted(&wv, true);
+        // Stop the page itself; navigating away does not affect its downloads.
+        let _ = wv.load_url("about:blank");
+        self.dl_parked.push((tab, wv));
+    }
+
+    fn finish_from_disk(&mut self, id: u64) {
+        let Some(it) = self.store.downloads.get_mut(id) else { return };
+        it.state = "done".into();
+        it.received = it.total;
+        it.finished = util::now_ms();
+        let done = json!({ "name": it.filename, "path": it.path, "id": id });
+        self.end_engine_download(id);
+        self.publish_download_state(id);
+        self.toast("dl_done", done);
+    }
+
+    /// Forget a finished download and release its webview if the tab was closed.
+    fn end_engine_download(&mut self, id: u64) {
+        self.dl_ops.remove(&id);
+        self.dl_stats.remove(&id);
+        self.dl_tabs.remove(&id);
+        let busy: std::collections::HashSet<u64> = self.dl_tabs.values().copied().collect();
+        self.dl_parked.retain(|(tab, _)| {
+            let keep = busy.contains(tab);
+            if !keep {
+                crate::hooks::forget_tab(*tab);
+            }
+            keep
+        });
+    }
+}
+
 impl App {
     pub fn record_dl_sample(&mut self, id: u64, got: i64) {
         let now = Instant::now();
@@ -136,26 +220,39 @@ impl App {
                 let Some(op) = self.dl_ops.get(&id).cloned() else { continue };
                 let (mut got, mut total) = (0i64, -1i64);
                 let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-                let state_known = unsafe {
-                    let _ = op.BytesReceived(&mut got);
+                let (engine, state_known) = unsafe {
+                    let engine = op.BytesReceived(&mut got).is_ok().then_some(got.max(0));
                     let _ = op.TotalBytesToReceive(&mut total);
-                    op.State(&mut state).is_ok()
+                    (engine, op.State(&mut state).is_ok())
                 };
+                let stalled = self.dl_stats.get_mut(&id).is_some_and(|st| st.engine_stalled(engine, Instant::now()));
                 let (mut is_progress, mut is_paused) = (false, false);
+                let mut finished = false;
                 if let Some(it) = self.store.downloads.get_mut(id) {
-                    if got >= 0 {
-                        it.received = got;
-                    }
                     if total > 0 || it.total <= 0 {
                         it.total = total;
                     }
+                    let on_disk = (it.state == "progress" && (stalled || engine.is_none()))
+                        .then(|| std::fs::metadata(partial_path(Path::new(&it.path))).ok())
+                        .flatten()
+                        .map(|m| m.len() as i64);
+                    got = effective_received(engine, it.received, stalled, on_disk, it.total);
+                    it.received = got;
+                    // The engine can lose track of a file it has already finished.
+                    finished = stalled
+                        && it.state == "progress"
+                        && it.total > 0
+                        && !partial_path(Path::new(&it.path)).exists()
+                        && std::fs::metadata(&it.path).is_ok_and(|m| m.len() as i64 == it.total);
                     is_progress = it.state == "progress";
                     is_paused = it.state == "paused";
                 }
                 if is_progress {
                     self.record_dl_sample(id, got);
                 }
-                if state_known && (state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED ||
+                if finished && !(state_known && state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED) {
+                    self.finish_from_disk(id);
+                } else if state_known && (state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED ||
                     (state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && !is_paused)) {
                     state_changes.push(id);
                 }
@@ -357,6 +454,7 @@ impl App {
         });
         // Register op, stats, and event handlers BEFORE completing deferral so no early progress/completion is lost.
         self.dl_ops.insert(id, op.clone());
+        self.dl_tabs.insert(id, tab);
         self.dl_stats.insert(id, DlStat::new());
         unsafe {
             let mut tok = 0i64;
@@ -454,8 +552,7 @@ impl App {
             matches!(it.state.as_str(), "done" | "canceled" | "failed")
         });
         if terminal {
-            self.dl_ops.remove(&id);
-            self.dl_stats.remove(&id);
+            self.end_engine_download(id);
         }
         self.publish_download_state(id);
         if let Some((k, d)) = toast {
@@ -625,7 +722,7 @@ impl App {
                         i.state = "progress".into();
                     }
                     let now = Instant::now();
-                    self.dl_stats.insert(id, DlStat { started_at: now, last_at: now, last_bytes: got, speed_bps: 0.0 });
+                    self.dl_stats.insert(id, DlStat { started_at: now, last_at: now, last_bytes: got, speed_bps: 0.0, engine: None });
                 }
             }
             "retry" => {
@@ -753,13 +850,37 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::DlStat;
+    use super::{DlStat, effective_received};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn progress_follows_the_file_once_the_engine_stops_counting() {
+        // A working engine is authoritative: parallel chunks can make the file look larger.
+        assert_eq!(effective_received(Some(100), 50, false, Some(900), 1000), 100);
+        // Stalled or unreadable: use the file, never drop back to zero, never pass the total.
+        assert_eq!(effective_received(Some(100), 100, true, Some(600), 1000), 600);
+        assert_eq!(effective_received(None, 100, true, Some(600), 1000), 600);
+        assert_eq!(effective_received(None, 100, true, None, 1000), 100);
+        assert_eq!(effective_received(None, 100, true, Some(5000), 1000), 1000);
+        assert_eq!(effective_received(None, 100, true, Some(5000), -1), 5000);
+    }
+
+    #[test]
+    fn engine_counts_as_stalled_only_after_three_quiet_seconds() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut st = DlStat::new();
+        assert!(!st.engine_stalled(Some(10), t0));
+        assert!(!st.engine_stalled(Some(10), at(2)));
+        assert!(st.engine_stalled(Some(10), at(3)));
+        assert!(!st.engine_stalled(Some(20), at(4)));
+        assert!(st.engine_stalled(None, at(4)));
+    }
 
     #[test]
     fn download_speed_stat_computes_and_decays_smoothly() {
         let t0 = Instant::now();
-        let mut st = DlStat { started_at: t0, last_at: t0, last_bytes: 0, speed_bps: 0.0 };
+        let mut st = DlStat { started_at: t0, last_at: t0, last_bytes: 0, speed_bps: 0.0, engine: None };
         st.update(512 * 1024, t0 + Duration::from_millis(500));
         assert!((st.speed_bps - 1024.0 * 1024.0).abs() < 2048.0, "expected ~1MB/s, got {}", st.speed_bps);
         st.update(1024 * 1024, t0 + Duration::from_millis(1000));

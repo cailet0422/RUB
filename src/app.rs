@@ -179,6 +179,12 @@ pub struct App {
     pub proto: Arc<ProtoCtx>,
     pub env: hooks::Env,
     pub dl_ops: HashMap<u64, hooks::DlOp>,
+    /// Tab whose webview runs each engine download.
+    #[cfg(windows)]
+    pub dl_tabs: HashMap<u64, u64>,
+    /// Webviews of closed tabs, kept hidden until their downloads end.
+    #[cfg(windows)]
+    pub dl_parked: Vec<(u64, WebView)>,
     pub dl_cancel: HashMap<u64, Arc<AtomicBool>>,
     pub dl_stats: HashMap<u64, crate::downloads::DlStat>,
     pub dl_last_push: Instant,
@@ -530,6 +536,10 @@ impl App {
             proto,
             env,
             dl_ops: HashMap::new(),
+            #[cfg(windows)]
+            dl_tabs: HashMap::new(),
+            #[cfg(windows)]
+            dl_parked: vec![],
             dl_cancel: HashMap::new(),
             dl_stats: HashMap::new(),
             dl_last_push: Instant::now(),
@@ -1612,7 +1622,8 @@ impl App {
         let last_tab_snapshot = self.win(win).filter(|w| w.tabs.len() == 1).map(Win::session_snapshot);
         let w = self.win_mut(win).unwrap();
         let Some(i) = w.tabs.iter().position(|t| t.id == id) else { return };
-        let t = w.tabs.remove(i);
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut t = w.tabs.remove(i);
         let remaining = w.tabs.len();
         let was_active = w.active == id;
         let next = if remaining > 0 { Some(w.tabs[i.min(remaining - 1)].id) } else { None };
@@ -1637,6 +1648,10 @@ impl App {
         hooks::forget_tab(id);
         if self.pw.pending.as_ref().map(|p| p.tab == id).unwrap_or(false) {
             self.pw.pending = None;
+        }
+        #[cfg(windows)]
+        if let Some(wv) = t.wv.take() {
+            self.park_downloads(id, wv, win);
         }
         drop(t);
         if remaining == 0 {
@@ -1675,12 +1690,25 @@ impl App {
         }
         // Popups are owned by a window; re-own them before it is destroyed.
         if let Some(i) = self.wins.iter().position(|w| w.id == win) {
-            let w = self.wins.remove(i);
+            #[cfg_attr(not(windows), allow(unused_mut))]
+            let mut w = self.wins.remove(i);
             for tab in &w.tabs {
                 hooks::forget_tab(tab.id);
                 passwords::forget(tab.id);
             }
             let next = self.wins[0].hwnd;
+            #[cfg(windows)]
+            {
+                for tab in &mut w.tabs {
+                    if let Some(wv) = tab.wv.take() {
+                        self.park_downloads(tab.id, wv, win);
+                    }
+                }
+                // Child webviews die with their parent window.
+                for (id, wv) in &self.dl_parked {
+                    hooks::reparent_tab(wv, *id, next);
+                }
+            }
             self.popup.set_owner(next);
             self.ext_popup.set_owner(next);
             self.popup_win = self.wins[0].id;

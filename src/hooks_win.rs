@@ -12,7 +12,7 @@ use webview2_com::{
     DownloadStartingEventHandler, FaviconChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler, FindStartCompletedHandler, GetFaviconCompletedHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler, SourceChangedEventHandler,
-    WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
+    WebMessageReceivedEventHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
     take_pwstr,
 };
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
@@ -369,7 +369,6 @@ pub fn set_theme(wv: &WebView, theme: wry::Theme) {
 
 /// Build a content (tab) webview.
 pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: bool, parent: isize, kind: WinKind, scope: Option<String>) -> wry::Result<WebView> {
-    let p1 = c.proxy.clone();
     let p2 = c.proxy.clone();
     let p3 = c.proxy.clone();
     let p4 = c.proxy.clone();
@@ -378,6 +377,7 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
     let mut b = WebViewBuilder::new()
         .with_environment(c.env.clone())
         .with_initialization_script_for_main_only(include_str!("tab_media_visibility.js"), false)
+        .with_initialization_script_for_main_only(include_str!("tab_ipc.js"), true)
         .with_browser_extensions_enabled(true)
         .with_theme(theme_of(c.dark.get()))
         .with_bounds(bounds)
@@ -388,10 +388,6 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
         .with_incognito(kind == WinKind::Incognito)
         .with_asynchronous_custom_protocol("rub".into(), move |_id, req, resp| {
             protocol::handle(proto.clone(), req, resp)
-        })
-        .with_ipc_handler(move |req| {
-            let url = req.uri().to_string();
-            let _ = p1.send_event(UserEvent::Ipc { src: Src::Tab(id), url, body: req.into_body() });
         })
         .with_document_title_changed_handler(move |t| run(&p2, move |app| app.on_tab_title(id, t)))
         .with_on_page_load_handler(move |ev, url| {
@@ -638,6 +634,20 @@ fn attach_tab_hooks(wv: &WebView, id: u64, initial_url: Option<&str>, proxy: &Pr
     }
     let mut token = 0i64;
     unsafe {
+        // Replaces wry's IPC handler, whose injected global breaks sites (see tab_ipc.js).
+        let p = proxy.clone();
+        let _ = core.add_WebMessageReceived(
+            &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let body = pwstr_get(|out| args.TryGetWebMessageAsString(out));
+                if !body.is_empty() {
+                    let url = pwstr_get(|out| args.Source(out));
+                    let _ = p.send_event(UserEvent::Ipc { src: Src::Tab(id), url, body });
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
         let _ = core.AddScriptToExecuteOnDocumentCreated(
             &HSTRING::from(crate::extensions::STORE_BRIDGE_JS),
             &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))),

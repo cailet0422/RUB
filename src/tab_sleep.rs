@@ -53,6 +53,7 @@ impl App {
         let mut oldest = None;
         for win in &self.wins {
             for tab in &win.tabs {
+                if self.tab_downloading(tab.id) { continue; }
                 match action(settings, win, tab, pressure) {
                     Some(Action::PressureSleep) => {
                         // Rotate past tabs whose media or frames prevented a previous attempt.
@@ -95,7 +96,7 @@ impl App {
     fn eligible_after_check(&self, id: u64, check: Instant, request: Action) -> bool {
         let Some(win) = self.win_of_tab(id).and_then(|id| self.win(id)) else { return false };
         let Some(tab) = win.tabs.iter().find(|tab| tab.id == id) else { return false };
-        tab.last_sleep_check == Some(check)
+        !self.tab_downloading(id) && tab.last_sleep_check == Some(check)
             && action(&self.store.settings, win, tab, request == Action::PressureSleep) == Some(request)
     }
 

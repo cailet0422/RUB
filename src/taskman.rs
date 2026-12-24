@@ -439,6 +439,10 @@ impl App {
     /// Release a background tab's page from memory (it reloads when clicked).
     pub fn discard_tab(&mut self, id: u64) -> bool {
         let mut done = false;
+        #[cfg(windows)]
+        if self.tab_downloading(id) {
+            return false;
+        }
         for w in self.wins.iter_mut() {
             if w.kind == WinKind::Incognito {
                 continue;
