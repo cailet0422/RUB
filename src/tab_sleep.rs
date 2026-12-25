@@ -17,7 +17,7 @@ fn low_memory(total: u64, available: u64) -> bool {
     total > 0 && available <= (total / 12).min(1024 * 1024 * 1024)
 }
 
-fn system_under_pressure() -> bool {
+pub(crate) fn system_under_pressure() -> bool {
     let mut status = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default()
     };

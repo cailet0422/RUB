@@ -119,11 +119,30 @@ pub(crate) fn prime_filters(lists: [String; 2]) {
     INITIAL_LISTS.with(|slot| slot.replace(Some(lists)));
 }
 
+/// Compile the starting lists on another thread so the first page does not wait for it.
+pub(crate) fn compile_in_background() {
+    let lists = INITIAL_LISTS.with(|slot| slot.borrow().clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(compile_filter_lists(lists.unwrap_or_else(bundled_lists)).serialize());
+    });
+    COMPILING.with(|slot| slot.replace(Some(rx)));
+}
+
+fn background_engine() -> Option<Engine> {
+    let bytes = COMPILING.with(RefCell::take)?.recv().ok()?;
+    let mut engine = Engine::default();
+    engine.deserialize(&bytes).ok()?;
+    drop(INITIAL_LISTS.with(RefCell::take));
+    Some(engine)
+}
+
 pub(crate) fn use_compiled_filters(bytes: &[u8]) -> Result<(), String> {
     let mut next = Engine::default();
     next.deserialize(bytes).map_err(|e| format!("Filter engine: {e:?}"))?;
     ENGINE.with(|slot| *slot.borrow_mut() = Some(next));
     drop(INITIAL_LISTS.with(RefCell::take));
+    drop(COMPILING.with(RefCell::take));
     GENERATION.with(|n| n.set(n.get().wrapping_add(1)));
     Ok(())
 }
@@ -135,10 +154,10 @@ pub fn generation() -> u64 {
 fn with_engine<T>(f: impl FnOnce(&Engine) -> T) -> T {
     ENGINE.with(|slot| {
         let mut slot = slot.borrow_mut();
-        let engine = slot.get_or_insert_with(|| {
+        let engine = slot.get_or_insert_with(|| background_engine().unwrap_or_else(|| {
             let lists = INITIAL_LISTS.with(RefCell::take).unwrap_or_else(bundled_lists);
             compile_filter_lists(lists)
-        });
+        }));
         f(engine)
     })
 }
@@ -191,6 +210,7 @@ const YT_AD_FILTERS: &[&str] = &[
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
     static INITIAL_LISTS: RefCell<Option<[String; 2]>> = const { RefCell::new(None) };
+    static COMPILING: RefCell<Option<std::sync::mpsc::Receiver<Vec<u8>>>> = const { RefCell::new(None) };
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     static VIDEO_SCRIPTS: RefCell<HashMap<u64, String>> = RefCell::new(HashMap::new());
     static FILTER_MODES: RefCell<HashMap<u64, FilterMode>> = RefCell::new(HashMap::new());
@@ -742,6 +762,13 @@ pub fn attach(
 mod tests {
     use std::collections::HashSet;
     use super::{blocked, is_allowlisted, normalize_host};
+
+    #[test]
+    fn filters_compiled_in_the_background_block_like_the_direct_ones() {
+        super::compile_in_background();
+        assert!(blocked("https://securepubads.g.doubleclick.net/tag/js/gpt.js", "https://example.org/", "script", "GET"));
+        assert!(!super::COMPILING.with(|slot| slot.borrow().is_some()));
+    }
 
     #[test]
     fn bundled_easylist_blocks_ad_requests() {

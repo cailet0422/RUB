@@ -99,6 +99,10 @@
       updateTab(tab);
     });
     sizeTabs();
+    showActive();
+  }
+
+  function showActive() {
     if (S.active && S.active !== lastScrolledActive) {
       lastScrolledActive = S.active;
       const activeEl = tabsEl.querySelector(`.tab[data-id="${S.active}"]`);
@@ -107,8 +111,10 @@
   }
 
   function sizeTabs() {
-    const els = tabsEl.querySelectorAll(".tab");
-    els.forEach((el) => el.classList.toggle("narrow", !el.classList.contains("pinned") && el.getBoundingClientRect().width < 70));
+    // Measure every tab before changing any, so the strip is laid out once.
+    const els = [...tabsEl.querySelectorAll(".tab")];
+    const narrow = els.map((el) => !el.classList.contains("pinned") && el.getBoundingClientRect().width < 70);
+    els.forEach((el, i) => el.classList.toggle("narrow", narrow[i]));
   }
 
   const dropIndicator = $("tab-drop-indicator");
@@ -708,6 +714,16 @@
     renderNav();
   });
   BRRR.on("tabs", (d) => { S.tabs = d.tabs; S.active = d.active; renderTabs(); renderNav(); });
+  BRRR.on("active", (d) => {
+    S.active = d.active;
+    d.tabs.forEach((tab) => {
+      const i = S.tabs.findIndex((x) => x.id === tab.id);
+      if (i >= 0) S.tabs[i] = tab;
+      updateTab(tab);
+    });
+    showActive();
+    renderNav();
+  });
   BRRR.on("tab", (tab) => {
     const i = S.tabs.findIndex((x) => x.id === tab.id);
     if (i >= 0) S.tabs[i] = tab;

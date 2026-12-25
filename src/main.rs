@@ -49,6 +49,8 @@ mod store;
 mod suggestions;
 mod taskman;
 #[cfg(windows)]
+mod spare_tab;
+#[cfg(windows)]
 mod tab_sleep;
 mod translate;
 mod updater;

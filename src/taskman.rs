@@ -176,6 +176,9 @@ impl App {
                 }
             }
         }
+        if let Some(f) = self.spare_view().and_then(main_frame_id) {
+            m.insert(f, Owner::Ui);
+        }
         if let Some(f) = self.popup.wv.as_ref().and_then(main_frame_id) {
             m.insert(f, Owner::Ui);
         }

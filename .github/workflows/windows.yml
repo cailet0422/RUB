@@ -82,6 +82,16 @@ jobs:
             dist/SHA256SUMS-windows.txt
       - name: Check that the UI answers while a page streams media
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.baseline }}
         run: |
           node tests/windows/ui-latency.cjs target\release\rub.exe 1000
           if ($LASTEXITCODE -ne 0) { throw "UI response check failed" }
+          node tests/windows/perf.cjs target\release\rub.exe
+          if ($LASTEXITCODE -eq 0 -and $env:TAG) {
+            # The same machine makes the two results comparable.
+            gh release download $env:TAG --pattern rub.exe --dir baseline
+            node tests/windows/perf.cjs baseline\rub.exe
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Timing run failed" }

@@ -982,6 +982,8 @@
       }
     `);
     const sweepNaver = () => {
+      // Most Naver pages have no player; leave them alone.
+      if (!document.querySelector("video")) return;
       document.querySelectorAll('.pzp-ad-skip-button, [class*="ad_skip"], [class*="skip_btn"]').forEach((b) => {
         try { b.click(); } catch {}
       });
@@ -1006,6 +1008,7 @@
       }
     `);
     setInterval(() => {
+      if (!document.querySelector("video")) return;
       document.querySelectorAll('[class*="skip_ad"], [class*="ad_skip"], .btn_skip').forEach((b) => {
         try { b.click(); } catch {}
       });

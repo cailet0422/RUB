@@ -38,6 +38,7 @@ pub struct Tab {
     #[cfg(windows)]
     pub last_sleep_check: Option<Instant>,
     pub suspended: bool,
+    memory_low: bool,
     pub media: Vec<media::MediaItem>,
     pub zoom: f64,
     zoom_site: Option<String>,
@@ -70,6 +71,7 @@ impl Tab {
             #[cfg(windows)]
             last_sleep_check: None,
             suspended: false,
+            memory_low: false,
             media: vec![],
             zoom: 1.0,
             zoom_site: None,
@@ -106,6 +108,8 @@ pub struct Win {
     pub hwnd: isize,
     pub ui: WebView,
     pub ui_ready: bool,
+    /// Tabs in the last full list sent to the strip.
+    ui_tabs: Vec<u64>,
     pub tabs: Vec<Tab>,
     pub active: u64,
     pub fs_mode: Option<FsMode>,
@@ -196,6 +200,8 @@ pub struct App {
     pub session_dirty: bool,
     pub jump_dirty: bool,
     ads_counted: bool,
+    #[cfg(windows)]
+    pub(crate) spare_tab: crate::spare_tab::SpareTab,
     /// Restart RUB after shutting down (settings that need a new engine).
     pub relaunch: bool,
     shut_down: bool,
@@ -396,6 +402,7 @@ fn build_win(
         ui_ready: false,
         tabs: vec![],
         active: 0,
+        ui_tabs: vec![],
         fs_mode: None,
         maximized: p.session.map(|s| s.maximized).unwrap_or(false),
         #[cfg(windows)]
@@ -417,6 +424,12 @@ impl App {
             capture: Mutex::new(None),
             lang: Mutex::new(store.settings.language.clone()),
         });
+        #[cfg(windows)]
+        let filter_updates = crate::filter_updates::FilterUpdates::new(&store.dir);
+        #[cfg(windows)]
+        if store.settings.ad_blocking {
+            crate::adblock_win::compile_in_background();
+        }
         let session = store.load_session();
         let restore = store.settings.startup == "restore" || launch.restore;
         let mut session_wins: Vec<SessionWin> = session.windows().into_iter().filter(|w| !w.tabs.is_empty()).collect();
@@ -515,7 +528,7 @@ impl App {
 
         let mut app = App {
             #[cfg(windows)]
-            filter_updates: crate::filter_updates::FilterUpdates::new(&store.dir),
+            filter_updates,
             wins: vec![win],
             cur: 1,
             next_win: 2,
@@ -552,6 +565,8 @@ impl App {
             session_dirty: false,
             jump_dirty: true,
             ads_counted: false,
+            #[cfg(windows)]
+            spare_tab: Default::default(),
             relaunch: false,
             shut_down: false,
             pw: passwords::PwState::default(),
@@ -1061,6 +1076,7 @@ impl App {
         self.poll_downloads();
         if self.tick % 30 == 0 {
             self.sleep_tabs();
+            self.trim_background_tabs();
             self.store.flush();
             if self.session_dirty {
                 self.save_session();
@@ -1072,7 +1088,10 @@ impl App {
         }
         self.pw.tick();
         #[cfg(windows)]
-        self.tick_filter_updates();
+        {
+            self.tick_filter_updates();
+            self.tick_spare();
+        }
         self.update_tick();
         if self.tick == 8 {
             self.maybe_ask_default();
@@ -1351,7 +1370,12 @@ impl App {
         let Some(w) = self.win(win) else { return };
         let tabs: Vec<Value> = w.tabs.iter().map(|t| self.tab_json(t)).collect();
         let active = w.active;
+        let ids = w.tabs.iter().map(|t| t.id).collect();
         self.ui_send_to(win, "tabs", json!({ "tabs": tabs, "active": active }));
+        if let Some(w) = self.win_mut(win) {
+            // Messages before the strip is ready are lost, so they do not count.
+            w.ui_tabs = if w.ui_ready { ids } else { vec![] };
+        }
         self.session_dirty = true;
     }
 
@@ -1508,13 +1532,21 @@ impl App {
     fn insert_tab(&mut self, win: u64, id: u64, url: String, activate: bool, opener: Option<u64>) -> u64 {
         let r = self.content_rect_of(win);
         let Some((hwnd, kind)) = self.win(win).map(|w| (w.hwnd, w.kind)) else { return 0 };
-        let wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, false, hwnd, kind, self.web_app_scope(win)).ok());
+        #[cfg(windows)]
+        let spare = self.take_spare(kind, hwnd);
+        #[cfg(not(windows))]
+        let spare: Option<(u64, WebView)> = None;
+        let (id, wv) = match spare {
+            Some((spare_id, wv)) => {
+                let _ = wv.set_bounds(r);
+                let _ = wv.load_url(&url);
+                (spare_id, Some(wv))
+            }
+            None => (id, ctx().and_then(|c| build_tab(&c, id, Some(&url), r, false, hwnd, kind, self.web_app_scope(win)).ok())),
+        };
         let mut t = Tab::new(id, url, String::new(), wv);
         if !activate {
             t.hidden_since = Some(Instant::now());
-            if let Some(wv) = &t.wv {
-                hooks::set_memory_low(wv, true);
-            }
         }
         let idx = self.insert_index(win, opener);
         t.opener = opener;
@@ -1555,7 +1587,6 @@ impl App {
             if let Some(wv) = &t.wv {
                 let _ = wv.set_bounds(bounds);
                 let _ = wv.set_visible(false);
-                hooks::set_memory_low(wv, true);
             }
         }
         let idx = self.insert_index(win, Some(opener));
@@ -1588,7 +1619,6 @@ impl App {
                 t.hidden_since = Some(Instant::now());
                 if let Some(wv) = &t.wv {
                     let _ = wv.set_visible(false);
-                    hooks::set_memory_low(wv, true);
                 }
             }
         }
@@ -1610,12 +1640,39 @@ impl App {
             if let Some(wv) = &t.wv {
                 let _ = wv.set_bounds(r);
                 hooks::resume(wv);
-                hooks::set_memory_low(wv, false);
+                if std::mem::take(&mut t.memory_low) {
+                    hooks::set_memory_low(wv, false);
+                }
                 let _ = wv.set_visible(true);
                 let _ = wv.focus();
             }
         }
-        self.push_tabs_win(win);
+        self.push_active(win, prev, id);
+    }
+
+    /// Tell the strip which tab is active; the whole list is sent only if it changed.
+    fn push_active(&mut self, win: u64, prev: u64, id: u64) {
+        let Some(w) = self.win(win) else { return };
+        if !w.ui_tabs.iter().copied().eq(w.tabs.iter().map(|t| t.id)) {
+            self.push_tabs_win(win);
+            return;
+        }
+        let tabs: Vec<Value> = w.tabs.iter().filter(|t| t.id == prev || t.id == id).map(|t| self.tab_json(t)).collect();
+        self.ui_send_to(win, "active", json!({ "tabs": tabs, "active": id }));
+        self.session_dirty = true;
+    }
+
+    /// Trim tabs that stay in the background. Doing it on every switch would make
+    /// going back to a recent tab reload its memory from disk.
+    fn trim_background_tabs(&mut self) {
+        for w in &mut self.wins {
+            for t in w.tabs.iter_mut().filter(|t| t.id != w.active && !t.memory_low && !t.suspended && !t.loading) {
+                if t.hidden_since.is_some_and(|at| at.elapsed() >= Duration::from_secs(120)) && let Some(wv) = &t.wv {
+                    hooks::set_memory_low(wv, true);
+                    t.memory_low = true;
+                }
+            }
+        }
     }
 
     pub fn close_tab(&mut self, id: u64) {
@@ -1705,6 +1762,7 @@ impl App {
             let next = self.wins[0].hwnd;
             #[cfg(windows)]
             {
+                self.drop_spare();
                 for tab in &mut w.tabs {
                     if let Some(wv) = tab.wv.take() {
                         self.park_downloads(tab.id, wv, win);
@@ -2789,6 +2847,8 @@ impl App {
             self.store.settings.update_channel = old.update_channel.clone();
         }
         self.store.save_settings();
+        #[cfg(windows)]
+        self.drop_spare();
         let s = self.store.settings.clone();
         let changed_channel = s.update_channel != old.update_channel;
         if changed_channel || s.auto_update != old.auto_update {

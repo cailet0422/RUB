@@ -116,6 +116,10 @@ async function measureRub(exe, site, port, settings) {
     // Answers from the UI thread; anything that blocks it shows up in the next answer.
     await ui(`window.__order = []; BRRR.on("tabs", d => { __order = d.tabs.map(t => t.id); __bytes = JSON.stringify(d).length; }); 0`);
     const timed = cmd => ui(`(async () => { const t = performance.now(); ${cmd}; await BRRR.call("default_status"); return performance.now() - t; })()`);
+    // One tab after a short pause, as people open them; then 20 in a row.
+    const paused = [];
+    for (let i = 20; i < 24; i++) { await sleep(6500); paused.push(await timed(`BRRR.send("new_tab", { url: ${JSON.stringify(site + "tab/" + i)} })`)); }
+    out.newTabAfterPause = stats(paused);
     out.newTabBlocks = [];
     for (let i = 0; i < 20; i++) { out.newTabBlocks.push(await timed(`BRRR.send("new_tab", { url: ${JSON.stringify(site + "tab/" + i)}, background: ${i % 2 === 1} })`)); await sleep(250); }
     out.newTabBlocks = stats(out.newTabBlocks);
