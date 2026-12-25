@@ -1587,8 +1587,12 @@ impl App {
             if let Some(t) = w.tabs.iter_mut().find(|t| t.id == prev) {
                 t.hidden_since = Some(Instant::now());
                 if let Some(wv) = &t.wv {
+                    let t0 = Instant::now();
                     let _ = wv.set_visible(false);
+                    util::explog("switch.hide", t0);
+                    let t0 = Instant::now();
                     hooks::set_memory_low(wv, true);
+                    util::explog("switch.low", t0);
                 }
             }
         }
@@ -1608,14 +1612,14 @@ impl App {
             { t.last_sleep_check = None; }
             t.suspended = false;
             if let Some(wv) = &t.wv {
-                let _ = wv.set_bounds(r);
-                hooks::resume(wv);
-                hooks::set_memory_low(wv, false);
-                let _ = wv.set_visible(true);
-                let _ = wv.focus();
+                let t0 = Instant::now(); let _ = wv.set_bounds(r); util::explog("switch.bounds", t0);
+                let t0 = Instant::now(); hooks::resume(wv); util::explog("switch.resume", t0);
+                let t0 = Instant::now(); hooks::set_memory_low(wv, false); util::explog("switch.normal", t0);
+                let t0 = Instant::now(); let _ = wv.set_visible(true); util::explog("switch.show", t0);
+                let t0 = Instant::now(); let _ = wv.focus(); util::explog("switch.focus", t0);
             }
         }
-        self.push_tabs_win(win);
+        let t0 = Instant::now(); self.push_tabs_win(win); util::explog("switch.push", t0);
     }
 
     pub fn close_tab(&mut self, id: u64) {

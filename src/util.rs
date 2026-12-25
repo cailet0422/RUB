@@ -629,3 +629,11 @@ mod os {
 }
 
 pub use os::*;
+
+pub fn exp(name: &str) -> bool { std::env::var("RUB_X").is_ok_and(|v| v.split(',').any(|x| x == name)) }
+pub fn explog(what: &str, t: std::time::Instant) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(data_dir().join("x.log")) {
+        let _ = writeln!(f, "{what} {:.1}", t.elapsed().as_secs_f64() * 1000.0);
+    }
+}

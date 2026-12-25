@@ -118,6 +118,7 @@ pub fn env_of(wv: &WebView) -> Env {
 
 /// Background tabs: ask the engine to trim memory.
 pub fn set_memory_low(wv: &WebView, low: bool) {
+    if crate::util::exp("nomem") { return; }
     let _ = wv.set_memory_usage_level(if low { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal });
 }
 
@@ -453,12 +454,20 @@ pub fn build_tab(c: &Ctx, id: u64, url: Option<&str>, bounds: Rect, visible: boo
     if kind == WinKind::Mobile {
         b = b.with_user_agent(MOBILE_UA);
     }
+    let t0 = Instant::now();
     let wv = b.build_as_child(&Parent(parent))?;
+    crate::util::explog("build.create", t0);
+    let t0 = Instant::now();
     crate::adblock_win::attach(&wv, id, url, c.proxy.clone(), c.ad_blocking.clone(), c.adblock_allowlist.clone(), c.adblock_custom_rules.clone())?;
+    crate::util::explog("build.adblock", t0);
+    let t0 = Instant::now();
     attach_tab_hooks(&wv, id, url, &c.proxy);
     attach_translation_menu(&wv, id, c);
     attach_accel(&wv, Src::Tab(id), &c.proxy);
-    crate::passwords::attach(&wv, id, &c.proxy);
+    crate::util::explog("build.hooks", t0);
+    let t0 = Instant::now();
+    if !crate::util::exp("nocdp") { crate::passwords::attach(&wv, id, &c.proxy); }
+    crate::util::explog("build.cdp", t0);
     if let Some(u) = url {
         wv.load_url(u)?;
     }
@@ -628,7 +637,7 @@ fn set_media_sniffing_core(core: &ICoreWebView2, id: u64, proxy: &Proxy, enable:
 
 /// Heavy web apps load without the per-response hook that looks for media files.
 fn sniffs_media(url: &str) -> bool {
-    !crate::adblock_win::is_youtube_url(url) && !crate::adblock_win::is_gmail_url(url)
+    !crate::util::exp("noresp") && !crate::adblock_win::is_youtube_url(url) && !crate::adblock_win::is_gmail_url(url)
 }
 
 fn attach_tab_hooks(wv: &WebView, id: u64, initial_url: Option<&str>, proxy: &Proxy) {

@@ -104,10 +104,10 @@ async function pageWork(port, site) {
   return out;
 }
 
-async function measureRub(exe, site, port, settings) {
+async function measureRub(exe, site, port, settings, x = "") {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "rub-perf-"));
   fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify(settings));
-  const child = spawn(exe, [site + "busy"], { env: { ...process.env, RUB_DATA_DIR: data, RUB_DEBUG_PORT: String(port), RUB_NO_SETTINGS: "1" }, stdio: "ignore" });
+  const child = spawn(exe, [site + "busy"], { env: { ...process.env, RUB_DATA_DIR: data, RUB_DEBUG_PORT: String(port), RUB_NO_SETTINGS: "1", RUB_X: x }, stdio: "ignore" });
   const out = {};
   try {
     const ui = await connect(port, u => /^https?:\/\/rub\.app\/chrome/.test(u));
@@ -141,6 +141,10 @@ async function measureRub(exe, site, port, settings) {
   } finally {
     try { execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" }); } catch {}
     await sleep(1500);
+    const by = {};
+    for (const l of fs.readFileSync(path.join(data, "x.log"), "utf8").trim().split("\n")) { const [k, v] = l.split(" "); (by[k] ??= []).push(+v); }
+    for (const k in by) by[k] = stats(by[k]);
+    console.log("PERF log", x, JSON.stringify(by));
   }
   return out;
 }
@@ -157,7 +161,11 @@ async function measureEdge(site, port) {
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   const site = `http://127.0.0.1:${server.address().port}/`;
   const exe = path.resolve(process.argv[2]);
-  console.log("PERF rub", JSON.stringify(await measureRub(exe, site, 9341, {})));
+  let p = 9350;
+  for (const x of ["", "noresp", "nocdp", "nomem", "noresp,nocdp,nomem"]) for (const ad of [true, false]) {
+    if (!ad && x && !x.includes(",")) continue;
+    console.log("PERF", x || "base", ad ? "ads-on" : "ads-off", JSON.stringify(await measureRub(exe, site, p++, { ad_blocking: ad })));
+  }
   if (process.argv.includes("--edge")) {
     console.log("PERF rub-no-adblock", JSON.stringify(await measureRub(exe, site, 9342, { ad_blocking: false })));
     console.log("PERF edge", JSON.stringify(await measureEdge(site, 9343)));
