@@ -108,7 +108,7 @@ function Watch([string]$name, [int]$seconds) {
   }
   $lines.Add("  requests: started $($counts.total), finished $($counts.done), failed $($counts.failed); frames/workers: $(($kinds.Keys | Sort-Object | ForEach-Object { "$_=$($kinds[$_])" }) -join ', ')")
   $lines.Add("  still waiting:")
-  $requests.Values | Sort-Object { $_.start } | Select-Object -First 25 | ForEach-Object { $lines.Add("    from {0:n1}s {1} status={2} {3}" -f $_.start, $_.type, $_.status, (Clean $_.url)) }
+  $requests.Values | Sort-Object { $_.start } | Select-Object -First 25 | ForEach-Object { $lines.Add(("    from {0:n1}s {1} status={2} {3}" -f $_.start, $_.type, $_.status, (Clean $_.url))) }
   $lines.Add("  problems:")
   foreach ($n in $notes.Keys) { $lines.Add("    x$($notes[$n]) $n") }
 }
@@ -156,11 +156,11 @@ $lines.Add("extension pages/workers running: $(@($exts).Count)")
 foreach ($domain in "Page", "Network", "Runtime", "Log") { [void](Send "$domain.enable") }
 [void](Send "Target.setAutoAttach" @{ autoAttach = $true; waitForDebuggerOnStart = $false; flatten = $true })
 
-Write-Host "1/2 평소처럼 여는 중... ($Seconds초) 창을 건드리지 말고 기다려 주세요."
+Write-Host "1/2 평소처럼 여는 중... (${Seconds}초) 창을 건드리지 말고 기다려 주세요."
 $lines.Add(""); $lines.Add("== 1. normal reload")
 [void](Send "Page.reload"); Watch "normal" $Seconds; State
 
-Write-Host "2/2 저장된 캐시를 쓰지 않고 여는 중... ($Seconds초)"
+Write-Host "2/2 저장된 캐시를 쓰지 않고 여는 중... (${Seconds}초)"
 $lines.Add(""); $lines.Add("== 2. reload without cache and service worker")
 [void](Send "Network.setCacheDisabled" @{ cacheDisabled = $true })
 [void](Send "Network.setBypassServiceWorker" @{ bypass = $true })
