@@ -1542,6 +1542,8 @@ impl App {
                 let _ = wv.load_url(&url);
                 (spare_id, Some(wv))
             }
+            // `activate` shows the tab in the strip first and then builds its webview.
+            None if activate => (id, None),
             None => (id, ctx().and_then(|c| build_tab(&c, id, Some(&url), r, false, hwnd, kind, self.web_app_scope(win)).ok())),
         };
         let mut t = Tab::new(id, url, String::new(), wv);
@@ -1614,18 +1616,12 @@ impl App {
         let scope = self.web_app_scope(win);
         let w = self.win_mut(win).unwrap();
         let prev = w.active;
-        if prev != id {
-            if let Some(t) = w.tabs.iter_mut().find(|t| t.id == prev) {
-                t.hidden_since = Some(Instant::now());
-                if let Some(wv) = &t.wv {
-                    let _ = wv.set_visible(false);
-                }
-            }
-        }
         w.active = id;
         let needs_build = w.tabs.iter().find(|t| t.id == id).map(|t| t.wv.is_none()).unwrap_or(false);
         if needs_build {
             let url = w.tabs.iter().find(|t| t.id == id).map(|t| t.url.clone()).unwrap_or_default();
+            // Building takes a moment; the strip answers the click right away.
+            self.push_active(win, prev, id);
             let wv = ctx().and_then(|c| build_tab(&c, id, Some(&url), r, true, hwnd, kind, scope).ok());
             if let Some(t) = self.tab_mut(id) {
                 t.wv = wv;
@@ -1645,6 +1641,13 @@ impl App {
                 }
                 let _ = wv.set_visible(true);
                 let _ = wv.focus();
+            }
+        }
+        // Hidden last, so the window never shows an empty area in between.
+        if prev != id && let Some(t) = self.tab_mut(prev) {
+            t.hidden_since = Some(Instant::now());
+            if let Some(wv) = &t.wv {
+                let _ = wv.set_visible(false);
             }
         }
         self.push_active(win, prev, id);

@@ -115,6 +115,9 @@ async function measureRub(exe, site, port, settings) {
     Object.assign(out, await pageWork(port, site));
     // Answers from the UI thread; anything that blocks it shows up in the next answer.
     await ui(`window.__order = []; BRRR.on("tabs", d => { __order = d.tabs.map(t => t.id); __bytes = JSON.stringify(d).length; }); 0`);
+    // Until the tab strip shows the new tab.
+    const strip = cmd => ui(`(async () => { const t = performance.now(), had = document.querySelectorAll(".tab").length; ${cmd};
+      while (document.querySelectorAll(".tab").length === had && performance.now() - t < 5000) await new Promise(r => setTimeout(r, 1)); return performance.now() - t; })()`);
     const timed = cmd => ui(`(async () => { const t = performance.now(); ${cmd}; await BRRR.call("default_status"); return performance.now() - t; })()`);
     // One tab after a short pause, as people open them; then 20 in a row.
     const paused = [];
@@ -123,6 +126,9 @@ async function measureRub(exe, site, port, settings) {
     out.newTabBlocks = [];
     for (let i = 0; i < 20; i++) { out.newTabBlocks.push(await timed(`BRRR.send("new_tab", { url: ${JSON.stringify(site + "tab/" + i)}, background: ${i % 2 === 1} })`)); await sleep(250); }
     out.newTabBlocks = stats(out.newTabBlocks);
+    out.newTabShownInStrip = [];
+    for (let i = 24; i < 30; i++) { out.newTabShownInStrip.push(await strip(`BRRR.send("new_tab", { url: ${JSON.stringify(site + "tab/" + i)} })`)); await sleep(250); }
+    out.newTabShownInStrip = stats(out.newTabShownInStrip);
     await sleep(6000);
     const ids = await ui(`[...document.querySelectorAll(".tab")].map(e => [+e.dataset.id, e.querySelector(".tab-title").textContent])`);
     const tabs = ids.map(([id, title]) => ({ id, n: +(/^tab (\d+)$/.exec(title)?.[1] ?? -1) })).filter(t => t.n >= 0);
