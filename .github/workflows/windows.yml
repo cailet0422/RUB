@@ -12,6 +12,10 @@ on:
         description: Only measure the baseline, without building
         type: boolean
         default: false
+      diagnose:
+        description: With a baseline, check the Gmail diagnosis script instead of measuring
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,9 +37,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.baseline }}
+          DIAGNOSE: ${{ inputs.diagnose }}
         run: |
           gh release download $env:TAG --pattern rub.exe --dir baseline
           if ($LASTEXITCODE -ne 0) { throw "Could not download the baseline" }
+          if ($env:DIAGNOSE -eq "true") {
+            node tests/windows/gmail-diagnose-check.cjs baseline\rub.exe
+            if ($LASTEXITCODE -ne 0) { throw "Diagnosis check failed" }
+            exit 0
+          }
           node tests/windows/ui-latency.cjs baseline\rub.exe
           node tests/windows/perf.cjs baseline\rub.exe --edge
           if ($LASTEXITCODE -ne 0) { throw "Measurement failed" }
