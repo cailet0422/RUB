@@ -199,14 +199,21 @@
   }
 
   function suggest() {
-    dismissSuggestions();
     draft = query.value;
     const text = draft.trim();
-    if (!text || !settings.search_suggest) return;
+    if (!text || !settings.search_suggest) return dismissSuggestions();
+    // Keep the previous list until the new one arrives, so it does not jump on every key.
+    clearTimeout(timer);
+    revision++;
+    suggestions.children[selected]?.setAttribute("aria-selected", "false");
+    query.removeAttribute("aria-activedescendant");
+    selected = -1;
     const current = revision;
     timer = setTimeout(async () => {
       const words = await BRRR.call("search_suggestions", { text });
-      if (revision !== current || document.activeElement !== query || !words?.length) return;
+      if (revision !== current || document.activeElement !== query) return;
+      if (!words?.length) return dismissSuggestions();
+      suggestions.replaceChildren();
       words.forEach((word, i) => {
         const row = document.createElement("button");
         row.type = "button";

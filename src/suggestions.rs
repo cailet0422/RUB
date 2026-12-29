@@ -65,6 +65,13 @@ pub fn fetch(url: &str, query: &str) -> Vec<String> {
     parse(&data, query)
 }
 
+/// Is `now` the same input being edited further? Hangul composition can change the last letter.
+pub fn continues(before: &str, now: &str) -> bool {
+    let same = before.chars().zip(now.chars()).take_while(|(a, b)| a == b).count();
+    let (a, b) = (before.chars().count(), now.chars().count());
+    a > 0 && same + 1 >= a.min(b) && (same > 0 || a.max(b) == 1)
+}
+
 fn parse(data: &Value, query: &str) -> Vec<String> {
     let entries = data
         .get(1)
@@ -93,6 +100,30 @@ fn parse(data: &Value, query: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn completions_stay_only_while_the_same_input_is_edited() {
+        for (before, now) in [("seoul", "seoul w"), ("seoul w", "seoul"), ("ㅅ", "서"), ("서", "성"), ("서우", "서울"), ("서울", "서울ㄴ")] {
+            assert!(continues(before, now), "{before} -> {now}");
+        }
+        for (before, now) in [("", "서울"), ("서울", "부산"), ("seoul", "weather")] {
+            assert!(!continues(before, now), "{before} -> {now}");
+        }
+    }
+
+    /// Needs the network: cargo test live_engines -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_engines() {
+        for engine in ["google", "naver", "duckduckgo", "bing", "daum", "brave", "ecosia", "yahoojp"] {
+            let settings = Settings { search_engine: engine.into(), ..Default::default() };
+            for query in ["서울", "weather"] {
+                let url = endpoint(&settings, query, false).unwrap();
+                let raw = util::agent().get(&url).call().map(|mut r| (r.status(), r.body_mut().read_to_vec().map(|b| String::from_utf8_lossy(&b).chars().take(160).collect::<String>())));
+                println!("LIVE {engine} {query} {:?} raw={raw:?}", fetch(&url, query));
+            }
+        }
+    }
 
     #[test]
     fn engine_formats_preserve_order_without_echoes_or_duplicates() {

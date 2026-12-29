@@ -193,6 +193,13 @@ pub struct App {
     pub dl_stats: HashMap<u64, crate::downloads::DlStat>,
     pub dl_last_push: Instant,
     pub omni_seq: u64,
+    /// Text and completions last shown in the address bar list.
+    pub omni_last: (String, Vec<String>),
+    /// Window whose address bar had the focus when another app came to the front.
+    #[cfg(windows)]
+    pub address_left: Option<u64>,
+    #[cfg(windows)]
+    pub ext_workers_checked: bool,
     pub tick: u64,
     pub exiting: bool,
     pub ext_cache: Vec<extensions::ExtState>,
@@ -558,6 +565,11 @@ impl App {
             dl_stats: HashMap::new(),
             dl_last_push: Instant::now(),
             omni_seq: 0,
+            omni_last: Default::default(),
+            #[cfg(windows)]
+            address_left: None,
+            #[cfg(windows)]
+            ext_workers_checked: false,
             tick: 0,
             exiting: false,
             ext_cache: vec![],

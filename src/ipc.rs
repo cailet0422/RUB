@@ -814,6 +814,13 @@ impl App {
                 }
                 ok
             }
+            "address_blur" => {
+                #[cfg(windows)]
+                if let Src::Ui(win) = src {
+                    self.on_address_blur(win);
+                }
+                ok
+            }
             "omni_close" => {
                 if self.popup.kind == "omni" && self.popup_win == self.cur_id() {
                     SUGGEST_SEQ.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -1601,15 +1608,24 @@ impl App {
                 break;
             }
         }
+        // Until the new completions arrive, keep the previous ones so the list does not jump.
+        let showing = self.popup.visible && self.popup.kind == "omni" && self.popup_win == self.cur_id();
+        let (last_text, last) = std::mem::take(&mut self.omni_last);
+        let kept: Vec<String> = if is_search && showing && suggestions::continues(&last_text, &t) {
+            last.into_iter().filter(|s| s.to_lowercase() != lower).collect()
+        } else {
+            vec![]
+        };
+        self.omni_last = (t.clone(), kept.clone());
         let data = json!({
             "seq": seq,
             "text": t,
             "items": items,
-            "suggest": [],
+            "suggest": kept,
             "engine": self.store.settings.search_engine,
             "width": (rect[2] - rect[0]).max(320.0),
         });
-        if self.popup.visible && self.popup.kind == "omni" && self.popup_win == self.cur_id() {
+        if showing {
             self.popup.anchor = rect;
             self.update_popup("omni", data.clone());
         } else {
@@ -1625,7 +1641,7 @@ impl App {
                     return;
                 }
                 let list = suggestions::fetch(&endpoint, &t);
-                if list.is_empty() {
+                if list.is_empty() && kept.is_empty() {
                     return;
                 }
                 run(&p, move |app| {
@@ -1636,6 +1652,7 @@ impl App {
                     }
                     let mut d = data;
                     d["suggest"] = json!(list);
+                    app.omni_last.1 = list;
                     app.update_popup("omni", d);
                 });
             });

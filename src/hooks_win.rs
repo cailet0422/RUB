@@ -797,6 +797,12 @@ fn attach_tab_hooks(wv: &WebView, id: u64, initial_url: Option<&str>, proxy: &Pr
     }
 }
 
+/// The user is clicking somewhere, which decides the focus.
+pub fn mouse_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(i32::from(k.0)) } < 0)
+}
+
 fn key_down(vk: u16) -> bool {
     unsafe { (GetKeyState(vk as i32) as u16 & 0x8000) != 0 }
 }

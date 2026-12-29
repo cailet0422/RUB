@@ -164,6 +164,14 @@ unsafe extern "system" fn fg_proc(_h: HWINEVENTHOOK, _ev: u32, _hwnd: HWND, _o: 
     });
 }
 
+/// The Windows Hello and passkey dialogs belong to the page or popup that asked for them.
+#[cfg(windows)]
+fn is_security_prompt(h: isize) -> bool {
+    let mut name = [0u16; 64];
+    let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(HWND(h as _), &mut name) };
+    String::from_utf16_lossy(&name[..n.max(0) as usize]) == "Credential Dialog Xaml Host"
+}
+
 /// Hide popups when another window comes to the front.
 pub fn install_foreground_hook(proxy: &Proxy) {
     #[cfg(windows)]
@@ -567,16 +575,30 @@ impl App {
         if self.ext_popup.visible {
             if h == self.ext_popup.hwnd {
                 self.ext_popup.focused_seq = Some(self.ext_popup.seq);
-            } else if h != owner && self.ext_popup.focused_seq == Some(self.ext_popup.seq) {
+            } else if h != owner && self.ext_popup.focused_seq == Some(self.ext_popup.seq) && !is_security_prompt(h) {
                 self.hide_ext_popup();
             }
         }
         if let Some(w) = self.wins.iter().find(|w| w.hwnd == h) {
             self.cur = w.id;
+            #[cfg(windows)]
+            if self.address_left.take() == Some(w.id) && !hooks::mouse_button_down() {
+                // Back from another app: keep typing where the user stopped.
+                let _ = w.ui.focus();
+            }
         }
         if self.popup.visible && self.popup.noactivate && self.popup.kind == "omni" && h != owner && h != self.popup.hwnd {
             self.hide_popup();
         }
+    }
+
+    /// The address bar lost focus. Windows gives it back to the page when the user returns
+    /// from another app, so remember that it was the address bar.
+    #[cfg(windows)]
+    pub fn on_address_blur(&mut self, win: u64) {
+        let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) }.0 as isize;
+        let ours = self.wins.iter().any(|w| w.hwnd == front) || front == self.popup.hwnd || front == self.ext_popup.hwnd;
+        self.address_left = (!ours).then_some(win);
     }
 
     pub fn popup_owner_click(&mut self, win: u64) {

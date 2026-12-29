@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   baseline:
-    if: inputs.baseline != ''
+    if: inputs.baseline != '' && !inputs.diagnose
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -71,6 +71,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Update UI tests failed" }
           cargo test --locked
           if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+          cargo test --locked live_engines -- --ignored --nocapture
       - name: Build stable executable and check runtime
         shell: pwsh
         run: |
@@ -105,3 +106,28 @@ jobs:
             node tests/windows/perf.cjs baseline\rub.exe
           }
           if ($LASTEXITCODE -ne 0) { throw "Timing run failed" }
+  probe:
+    if: inputs.diagnose
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-stable-windows
+          path: new
+      - name: Compare with an earlier release and Edge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.baseline }}
+        run: |
+          gh release download $env:TAG --pattern rub.exe --dir baseline
+          Get-ChildItem new
+          node tests/windows/probe.cjs (Get-ChildItem new -Filter rub.exe).FullName baseline\rub.exe

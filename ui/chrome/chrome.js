@@ -2,6 +2,8 @@
   const { ic, t, esc } = BRRR;
   const $ = (id) => document.getElementById(id);
   const S = { tabs: [], active: 0, state: {}, editing: false };
+  // Text typed in the address bar but not opened yet, by tab.
+  const drafts = new Map();
   const tabsEl = $("tabs"), addr = $("addr"), omni = $("omnibox");
   const KIND = new URLSearchParams(location.search).get("kind") || "normal";
   const OS = new URLSearchParams(location.search).get("os") || "windows";
@@ -242,8 +244,26 @@
     }
   }
 
+  function keepDraft(id) {
+    const tab = S.tabs.find((x) => x.id === id);
+    if (tab && addr.value.trim() && addr.value !== tab.url) drafts.set(id, { text: addr.value, page: tab.raw });
+    else drafts.delete(id);
+  }
+  // A draft lasts until its tab shows another page.
+  function addressText(tab) {
+    const draft = drafts.get(tab.id);
+    if (draft && draft.page === tab.raw) return draft.text;
+    drafts.delete(tab.id);
+    return tab.url || "";
+  }
+
   function renderNav() {
     const tab = activeTab();
+    if (S.editing && S.editingTab !== S.active) {
+      keepDraft(S.editingTab);
+      S.editing = false;
+    }
+    for (const id of drafts.keys()) if (!S.tabs.some((x) => x.id === id)) drafts.delete(id);
     renderAdblock(tab);
     if (!tab) return;
     $("back").disabled = !tab.back;
@@ -252,7 +272,10 @@
     rl.innerHTML = ic(tab.loading ? "x" : "reload", 18);
     rl.dataset.tip = tab.loading ? "stop" : "reload";
     rl.title = t(rl.dataset.tip);
-    if (!S.editing) addr.value = tab.url || "";
+    if (!S.editing) {
+      const text = addressText(tab);
+      if (addr.value !== text) addr.value = text;
+    }
     const si = $("siteicon");
     const canDragUrl = !!(tab.raw && !tab.newtab && !tab.raw.startsWith("about:"));
     si.className = "siteicon" + (tab.secure ? " secure" : "") + (canDragUrl ? " draggable" : "");
@@ -446,6 +469,11 @@
   let addrJustFocused = false;
   addr.addEventListener("focus", () => {
     omni.classList.add("focus");
+    if (drafts.has(S.active)) {
+      // Continue the text left here; selecting it would let the next key erase it.
+      if (!S.editing) addressInput();
+      return;
+    }
     addrJustFocused = true;
     setTimeout(() => addr.select(), 0);
   });
@@ -459,11 +487,13 @@
     if (S.addrMenuOpen) return;
     omni.classList.remove("focus");
     addrJustFocused = false;
+    BRRR.send("address_blur");
+    if (S.editing) keepDraft(S.editingTab);
     S.editing = false;
     S.omniTabId = 0;
     S.omniSuggestion = null;
     const tab = activeTab();
-    if (tab) addr.value = tab.url || "";
+    if (tab) addr.value = addressText(tab);
     setTimeout(() => { if (document.activeElement !== addr) BRRR.send("omni_close"); }, 160);
   });
   addr.addEventListener("contextmenu", (e) => {
@@ -483,6 +513,7 @@
   });
   function addressInput() {
     S.editing = true;
+    S.editingTab = S.active;
     S.omniTabId = 0;
     S.omniSuggestion = null;
     BRRR.send("omni_input", { text: addr.value, rect: rectOf(omni) });
@@ -499,6 +530,7 @@
         const tid = S.omniTabId;
         S.omniTabId = 0;
         S.editing = false;
+        drafts.delete(S.active);
         BRRR.send("omni_pick", { value: "", tabId: tid });
         addr.blur();
         return;
@@ -509,11 +541,13 @@
       BRRR.send("omni_close");
       BRRR.send("navigate", { text: v, newtab: e.altKey, search: v === S.omniSuggestion });
       S.editing = false;
+      drafts.delete(S.active);
       addr.blur();
     } else if (e.key === "Escape") {
       const tab = activeTab();
       addr.value = (tab && tab.url) || "";
       S.editing = false;
+      drafts.delete(S.active);
       BRRR.send("omni_close");
       BRRR.send("focus_content");
     }
@@ -746,7 +780,7 @@
     if (typeof d === "string") { addr.value = d; S.omniTabId = 0; }
     else { addr.value = d.value || ""; S.omniTabId = d.tabId || 0; }
   });
-  BRRR.on("omni_done", () => { S.editing = false; S.omniTabId = 0; S.addrMenuOpen = false; });
+  BRRR.on("omni_done", () => { S.editing = false; drafts.delete(S.active); S.omniTabId = 0; S.addrMenuOpen = false; });
   BRRR.on("addr_edit", (d) => {
     if (!d) return;
     S.addrMenuOpen = false;
@@ -755,7 +789,7 @@
         if (!S.addrMenuOpen && document.activeElement !== addr && !S.editing) {
           omni.classList.remove("focus");
           const tab = activeTab();
-          if (tab) addr.value = tab.url || "";
+          if (tab) addr.value = addressText(tab);
         }
       }, 30);
       return;

@@ -517,6 +517,40 @@ fn inject_polyfill_tags(root: &Path, dir: &Path) {
     let _ = root;
 }
 
+const WINDOWS_JS: &str = include_str!("extension_windows.js");
+
+/// Load `extension_windows.js` before a background worker that opens windows.
+/// Returns whether the manifest changed.
+fn wrap_window_worker(dir: &Path, m: &mut Value) -> Result<bool, String> {
+    let Some(worker) = m.pointer("/background/service_worker").and_then(Value::as_str).map(|s| s.trim_start_matches('/').to_owned()) else {
+        return Ok(false);
+    };
+    let path = Path::new(&worker);
+    if path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return Ok(false);
+    }
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return Ok(false) };
+    if name == "rub_worker.js" {
+        // Keep the helper current for extensions installed by an earlier RUB.
+        std::fs::write(dir.join(folder).join("rub_windows.js"), WINDOWS_JS).map_err(|e| e.to_string())?;
+        return Ok(false);
+    }
+    if !std::fs::read_to_string(dir.join(path)).is_ok_and(|js| js.contains("windows.create")) {
+        return Ok(false);
+    }
+    let original = json!(format!("./{name}"));
+    let wrapper = if m.pointer("/background/type").and_then(Value::as_str) == Some("module") {
+        format!("import \"./rub_windows.js\";\nimport {original};\n")
+    } else {
+        format!("importScripts(\"./rub_windows.js\", {original});\n")
+    };
+    let folder_abs = dir.join(folder);
+    std::fs::write(folder_abs.join("rub_windows.js"), WINDOWS_JS).map_err(|e| e.to_string())?;
+    std::fs::write(folder_abs.join("rub_worker.js"), wrapper).map_err(|e| e.to_string())?;
+    m["background"]["service_worker"] = json!(worker[..worker.len() - name.len()].to_owned() + "rub_worker.js");
+    Ok(true)
+}
+
 /// Prepare an unpacked extension folder from raw package bytes.
 fn install_package(bytes: &[u8], hint_id: Option<&str>, source: &str, lang: &str) -> Result<(PathBuf, ExtInfo), String> {
     let (key, zip, crx_id) = parse_crx(bytes)?;
@@ -542,6 +576,7 @@ fn install_package(bytes: &[u8], hint_id: Option<&str>, source: &str, lang: &str
     if let Some(o) = m.as_object_mut() {
         o.remove("update_url");
     }
+    wrap_window_worker(&dir, &mut m)?;
     write_manifest(&dir, &m)?;
     let mut info = meta_from(&dir, &m, lang);
     info.source = src;
@@ -652,8 +687,10 @@ fn prepare(source: &str, value: &str, lang: &str) -> Result<(PathBuf, ExtInfo), 
             let mut converted = false;
             if is_firefox(&m) {
                 convert_firefox(&dir, &mut m)?;
-                write_manifest(&dir, &m)?;
                 converted = true;
+            }
+            if wrap_window_worker(&dir, &mut m)? || converted {
+                write_manifest(&dir, &m)?;
             }
             let mut info = meta_from(&dir, &m, lang);
             info.source = if converted { "firefox".into() } else { "local".into() };
@@ -764,7 +801,18 @@ impl App {
             .filter(|e| !states.iter().any(|s| s.id == e.id) && !e.dir.is_empty() && ext_root().join(&e.dir).join("manifest.json").is_file())
             .cloned()
             .collect();
-        for m in missing {
+        // Extensions installed before RUB added its window helper: patch and load them again.
+        let mut outdated = vec![];
+        if !std::mem::replace(&mut self.ext_workers_checked, true) {
+            for e in self.store.exts.items.iter().filter(|e| !e.dir.is_empty() && states.iter().any(|s| s.id == e.id && s.enabled)) {
+                let dir = ext_root().join(&e.dir);
+                let patched = read_manifest(&dir).and_then(|mut m| Ok(wrap_window_worker(&dir, &mut m)? && write_manifest(&dir, &m).is_ok()));
+                if patched == Ok(true) {
+                    outdated.push(e.clone());
+                }
+            }
+        }
+        for m in missing.into_iter().chain(outdated) {
             let dir = ext_root().join(&m.dir);
             self.ext_add_dir(dir, m, None, true);
         }
@@ -1242,6 +1290,30 @@ mod tests {
         assert!(!native_extension_popout(page, false));
         assert!(!native_extension_popout(&format!("{page}#?uilocation=popout"), false));
         assert!(!native_extension_popout("https://example.org/?uilocation=popout", true));
+    }
+
+    #[test]
+    fn background_workers_that_open_windows_get_the_window_helper_once() {
+        use super::{Value, json, wrap_window_worker};
+        let dir = std::env::temp_dir().join(format!("rub-worker-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("js")).unwrap();
+        std::fs::write(dir.join("js/bg.js"), "chrome.windows.create({})").unwrap();
+        std::fs::write(dir.join("quiet.js"), "0").unwrap();
+        let mut classic = json!({ "background": { "service_worker": "js/bg.js" } });
+        assert_eq!(wrap_window_worker(&dir, &mut classic), Ok(true));
+        assert_eq!(classic["background"]["service_worker"], "js/rub_worker.js");
+        assert_eq!(std::fs::read_to_string(dir.join("js/rub_worker.js")).unwrap(), "importScripts(\"./rub_windows.js\", \"./bg.js\");\n");
+        assert!(dir.join("js/rub_windows.js").is_file());
+        assert_eq!(wrap_window_worker(&dir, &mut classic), Ok(false));
+        let mut module = json!({ "background": { "service_worker": "/js/bg.js", "type": "module" } });
+        assert_eq!(wrap_window_worker(&dir, &mut module), Ok(true));
+        assert!(std::fs::read_to_string(dir.join("js/rub_worker.js")).unwrap().contains("import \"./bg.js\";"));
+        for other in [json!({ "background": { "service_worker": "quiet.js" } }), json!({ "background": { "service_worker": "../bg.js" } }), json!({})] {
+            let mut m: Value = other.clone();
+            assert_eq!(wrap_window_worker(&dir, &mut m), Ok(false));
+            assert_eq!(m, other);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
