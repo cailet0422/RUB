@@ -28,7 +28,7 @@ const front = name => ps(WIN + `$h=(Get-Process ${name} | ? MainWindowHandle -ne
 const shot = tag => { const b = ps(`Add-Type -A System.Windows.Forms,System.Drawing;$s=[Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object Drawing.Bitmap $s.Width,$s.Height;[Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size);$m=New-Object IO.MemoryStream;$c=[Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|? MimeType -eq 'image/jpeg';$p=New-Object Drawing.Imaging.EncoderParameters 1;$p.Param[0]=New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality),([long]45);$b.Save($m,$c,$p);[Convert]::ToBase64String($m.ToArray())`); b.match(/.{1,3000}/g)?.forEach((x, i) => console.log(`SHOT ${tag} ${i} ${x}`)); };
 
 const exe = path.resolve(process.argv[2]), port = 9333, BW = "nngceckbapebfimnlniiiahkandclblb";
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "rub-probe-"));
+const data = fs.mkdtempSync(path.join(process.cwd(), "rub-probe-"));
 fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ default_asked: true, language: "ko" }));
 const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": "text/html" }); r.end("<title>site</title><body>login page"); }).listen(0, "127.0.0.1", async () => {
   const site = `http://localhost:${server.address().port}/`;
@@ -39,19 +39,21 @@ const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": 
     const isPop = t => /rub\.app\/popup/.test(t.url);
     const type = async text => { await ui(`addr.focus(); addr.select(); 0`.replaceAll("addr", "document.getElementById('addr')")); await ui.cmd("Input.insertText", { text }); };
     const rows = async () => { try { const p = await find(port, isPop, 5); const v = await p(`[...document.querySelectorAll(".omni .mi")].map(e => e.innerText.replace(/\\s+/g, " "))`); p.close(); return v; } catch (e) { return String(e); } };
-    for (const engine of ["google", "naver", "daum", "bing", "duckduckgo"]) {
-      await ui(`BRRR.call("set_settings", { patch: { search_engine: "${engine}" } })`); await sleep(400);
-      for (const text of ["서울", "weather"]) { await type(text); await sleep(1800); say("suggest " + engine + " " + text, await rows()); }
-    }
+    say("engine", await ui("navigator.userAgent"));
+    for (const u of ["https://api.bing.com/osjson.aspx?query=weather&language=ko-KR", "https://www.bing.com/osjson.aspx?query=weather&language=ko-KR", "https://api.bing.com/osjson.aspx?query=%EC%84%9C%EC%9A%B8", "https://www.bing.com/AS/Suggestions?qry=weather&cvid=1&mkt=ko-KR"])
+      for (const ua of ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0", "curl/8"])
+        try { const r = await fetch(u, { headers: { "User-Agent": ua } }); say("bing " + u, [r.status, r.headers.get("content-type"), (await r.text()).slice(0, 250)]); } catch (e) { say("bing " + u, String(e)); }
     await ui(`BRRR.call("set_settings", { patch: { search_engine: "google" } })`);
     // letter by letter: how the list changes while typing
     await type("w"); const seen = []; const p = await find(port, isPop);
     for (const c of "eather to") { await ui.cmd("Input.insertText", { text: c }); for (let i = 0; i < 4; i++) { await sleep(60); seen.push(await p(`document.querySelectorAll(".omni .mi").length`)); } }
     say("rows while typing", seen); windows("typing"); shot("typing");
     // ---- focus loss
-    spawn("notepad.exe", { stdio: "ignore", detached: true }); await sleep(2500); front("notepad"); await sleep(1200);
-    say("addr after notepad", { value: await ui(`document.getElementById("addr").value`), rows: await rows() }); windows("notepad");
-    front("rub"); await sleep(1000); say("addr after return", { value: await ui(`document.getElementById("addr").value`), focused: await ui(`document.activeElement.id + document.hasFocus()`) });
+    const keys = k => ps(`Add-Type -A System.Windows.Forms;[Windows.Forms.SendKeys]::SendWait('${k}')`);
+    const state = async tag => say(tag, { value: await ui(`document.getElementById("addr").value`), focused: await ui(`document.activeElement.id + " " + document.hasFocus()`), rows: await rows() });
+    front("rub"); await sleep(600); keys("^l"); await sleep(500); keys("seoul w"); await sleep(1500); await state("typed with keys");
+    spawn("notepad.exe", { stdio: "ignore", detached: true }); await sleep(2500); front("notepad"); await sleep(1200); await state("other app in front"); windows("notepad");
+    front("rub"); await sleep(1200); await state("back in RUB"); keys("x"); await sleep(900); await state("one more key");
     execFileSync("taskkill", ["/im", "notepad.exe", "/f"], { stdio: "ignore" });
     // ---- Bitwarden
     say("install", await ui(`BRRR.call("ext_install", { source: "chrome", value: "${BW}" })`)); await sleep(9000);

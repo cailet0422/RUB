@@ -23,7 +23,7 @@ permissions:
 jobs:
   baseline:
     if: inputs.baseline != ''
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
