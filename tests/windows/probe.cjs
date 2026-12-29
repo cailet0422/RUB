@@ -2,10 +2,10 @@ const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs"), http = require("node:http"), os = require("node:os"), path = require("node:path");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const say = (k, v) => console.log("PROBE", k, typeof v === "string" ? v : JSON.stringify(v));
-const list = async (port, tries = 5) => { try { return await (await fetch(`http://127.0.0.1:${port}/json/list`, { headers: { Connection: "close" } })).json(); } catch (e) { if (!tries) throw e; await sleep(300); return list(port, tries - 1); } };
+const list = async (port, tries = 5) => { try { return await (await fetch(`http://127.0.0.1:${port}/json/list`, { headers: { Connection: "close" }, signal: AbortSignal.timeout(4000) })).json(); } catch (e) { if (!tries) throw e; await sleep(300); return list(port, tries - 1); } };
 async function attach(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl), waiting = new Map(); let id = 0;
-  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; setTimeout(() => no(new Error("no websocket answer")), 5000); });
   ws.onmessage = e => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); waiting.delete(m.id); };
   const cmd = (method, params = {}) => Promise.race([new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); }), sleep(15000).then(() => ({ timeout: method }))]);
   const run = async expression => { const m = await cmd("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }); return m.result?.exceptionDetails ? "THROWN " + (m.result.exceptionDetails.exception?.description || m.result.exceptionDetails.text) : m.timeout ? "TIMEOUT" : m.result?.result?.value; };
@@ -60,7 +60,7 @@ async function toolbar(name, ui, port) {
   await sleep(3500); windows(name + " passkey");
   ps(WIN + `Add-Type 'using System;using System.Runtime.InteropServices;public class F{[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindow(string c,string t);}';[W]::keybd_event(0x12,0,0,[IntPtr]::Zero);[W]::keybd_event(0x12,0,2,[IntPtr]::Zero);[W]::SetForegroundWindow([F]::FindWindow("Credential Dialog Xaml Host",[NullString]::Value))`);
   await sleep(1200); windows(name + " passkey dialog in front"); shot(name + "-passkey");
-  say(name + " popup still open", (await list(port)).some(match));
+  windows(name + " later"); say(name + " popup still open", await list(port, 1).then(l => l.some(match), e => "no answer: " + e.cause + " " + e.message));
 }
 const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": "text/html" }); r.end("<title>site</title><body>login page"); }).listen(0, "127.0.0.1", async () => {
   const site = `http://localhost:${server.address().port}/`; const alive = [];
@@ -68,7 +68,7 @@ const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": 
     let child = start(old, 9333, [site]); alive.push(child);
     let ui = await find(9333, t => /rub\.app\/chrome/.test(t.url)); await sleep(2500);
     say("install with old", await ui(`BRRR.call("ext_install", { source: "chrome", value: "${BW}" })`)); await sleep(5000);
-    await toolbar("old", ui, 9333); stop(child); await sleep(2500);
+    stop(child); await sleep(2500);
     child = start(now, 9334, [site]); alive.push(child); const port = 9334;
     ui = await find(port, t => /rub\.app\/chrome/.test(t.url)); await sleep(6000);
     const isPop = t => /rub\.app\/popup/.test(t.url);
@@ -86,13 +86,19 @@ const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": 
     front("rub"); await sleep(1200); await state("back in RUB"); keys("x"); await sleep(900); await state("one more key"); shot("focus");
     keys("{ESC}"); await sleep(600); await state("after Escape"); stop(pad);
     await popout("rub", port);
-    await toolbar("new", ui, port);
     stop(child); await sleep(1000);
     const ext = fs.readdirSync(path.join(data, "extensions")).map(d => path.join(data, "extensions", d)).find(d => fs.existsSync(path.join(d, "manifest.json")));
     say("extension files", fs.readdirSync(ext).filter(f => /^rub_|background/.test(f)));
     const edge = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"].find(f => fs.existsSync(f));
     alive.push(spawn(edge, ["--remote-debugging-port=9335", "--user-data-dir=" + path.join(data, "edge"), "--no-first-run", "--load-extension=" + ext, site], { stdio: "ignore" })); await sleep(5000);
     await popout("edge", 9335);
+    alive.forEach(stop); await sleep(1500);
+    for (const [name, exe, p] of [["new", now, 9336], ["old", old, 9337]]) {
+      child = start(exe, p, [site]); alive.push(child);
+      const u = await find(p, t => /rub\.app\/chrome/.test(t.url)); await sleep(5000);
+      await toolbar(name, u, p); stop(child); await sleep(1500);
+    }
   } catch (e) { console.log("PROBE ERROR", e.stack); }
   alive.forEach(stop); process.exit(0);
 });
+setTimeout(() => { console.log("PROBE ERROR out of time"); process.exit(0); }, 270000);
