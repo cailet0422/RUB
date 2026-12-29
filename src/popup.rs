@@ -164,14 +164,6 @@ unsafe extern "system" fn fg_proc(_h: HWINEVENTHOOK, _ev: u32, _hwnd: HWND, _o: 
     });
 }
 
-/// The Windows Hello and passkey dialogs belong to the page or popup that asked for them.
-#[cfg(windows)]
-fn is_security_prompt(h: isize) -> bool {
-    let mut name = [0u16; 64];
-    let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(HWND(h as _), &mut name) };
-    String::from_utf16_lossy(&name[..n.max(0) as usize]) == "Credential Dialog Xaml Host"
-}
-
 /// Hide popups when another window comes to the front.
 pub fn install_foreground_hook(proxy: &Proxy) {
     #[cfg(windows)]
@@ -575,7 +567,7 @@ impl App {
         if self.ext_popup.visible {
             if h == self.ext_popup.hwnd {
                 self.ext_popup.focused_seq = Some(self.ext_popup.seq);
-            } else if h != owner && self.ext_popup.focused_seq == Some(self.ext_popup.seq) && !is_security_prompt(h) {
+            } else if h != owner && self.ext_popup.focused_seq == Some(self.ext_popup.seq) {
                 self.hide_ext_popup();
             }
         }
