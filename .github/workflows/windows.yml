@@ -16,9 +16,13 @@ on:
         description: With a baseline, check the Gmail diagnosis script instead of measuring
         type: boolean
         default: false
+      exe_run:
+        description: Run whose executable to check
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   baseline:
@@ -107,7 +111,7 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { throw "Timing run failed" }
   probe:
-    if: inputs.diagnose
+    if: ${{ !cancelled() && inputs.diagnose }}
     needs: windows
     runs-on: windows-2025
     timeout-minutes: 10
@@ -122,6 +126,8 @@ jobs:
         with:
           name: rub-stable-windows
           path: new
+          run-id: ${{ inputs.exe_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Compare with an earlier release and Edge
         shell: pwsh
         env:

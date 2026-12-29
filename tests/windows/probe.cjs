@@ -2,7 +2,7 @@ const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs"), http = require("node:http"), os = require("node:os"), path = require("node:path");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const say = (k, v) => console.log("PROBE", k, typeof v === "string" ? v : JSON.stringify(v));
-const list = async port => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+const list = async (port, tries = 5) => { try { return await (await fetch(`http://127.0.0.1:${port}/json/list`, { headers: { Connection: "close" } })).json(); } catch (e) { if (!tries) throw e; await sleep(300); return list(port, tries - 1); } };
 async function attach(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl), waiting = new Map(); let id = 0;
   await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
@@ -58,7 +58,7 @@ async function toolbar(name, ui, port) {
   const tb = await find(port, match, 10);
   tb(`navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), rpId: "bitwarden.com", timeout: 60000, userVerification: "required" } }).catch(() => {}); 0`);
   await sleep(3500); windows(name + " passkey");
-  ps(WIN + `Add-Type 'using System;using System.Runtime.InteropServices;public class F{[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindow(string c,string t);}';[W]::keybd_event(0x12,0,0,[IntPtr]::Zero);[W]::keybd_event(0x12,0,2,[IntPtr]::Zero);[W]::SetForegroundWindow([F]::FindWindow("Credential Dialog Xaml Host",$null))`);
+  ps(WIN + `Add-Type 'using System;using System.Runtime.InteropServices;public class F{[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindow(string c,string t);}';[W]::keybd_event(0x12,0,0,[IntPtr]::Zero);[W]::keybd_event(0x12,0,2,[IntPtr]::Zero);[W]::SetForegroundWindow([F]::FindWindow("Credential Dialog Xaml Host",[NullString]::Value))`);
   await sleep(1200); windows(name + " passkey dialog in front"); shot(name + "-passkey");
   say(name + " popup still open", (await list(port)).some(match));
 }
