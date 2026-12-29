@@ -81,19 +81,7 @@ const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": 
     const isPop = t => /rub\.app\/popup/.test(t.url);
     const rows = async () => { try { const p = await find(port, isPop, 5); const v = await p(`[...document.querySelectorAll(".omni .mi")].map(e => e.innerText.replace(/\\s+/g, " "))`); p.close(); return v; } catch (e) { return String(e); } };
     const type = async text => { await ui(`document.getElementById("addr").focus(); document.getElementById("addr").select(); 0`); await ui.cmd("Input.insertText", { text }); };
-    for (const engine of ["google", "bing", "naver"]) { await ui(`BRRR.call("set_settings", { patch: { search_engine: "${engine}" } })`); await sleep(300); for (const text of ["서울", "weather"]) { await type(text); await sleep(1500); say("suggest " + engine + " " + text, await rows()); } }
-    await ui(`BRRR.call("set_settings", { patch: { search_engine: "google" } })`);
-    await type("w"); await sleep(1200); const seen = [], p = await find(port, isPop);
-    for (const c of "eather to") { await ui.cmd("Input.insertText", { text: c }); for (let i = 0; i < 4; i++) { await sleep(60); seen.push(await p(`document.querySelectorAll(".omni .mi").length`)); } }
-    say("rows while typing", seen);
-    const keys = k => ps(`Add-Type -A System.Windows.Forms;[Windows.Forms.SendKeys]::SendWait('${k}')`);
-    const state = async tag => say(tag, { value: await ui(`document.getElementById("addr").value`), focused: await ui(`document.activeElement.id + " " + document.hasFocus()`), rows: (await rows()).length });
-    front("rub"); await sleep(500); keys("^l"); await sleep(400); keys("seoul w"); await sleep(1300); await state("typed with keys");
-    const pad = spawn("notepad.exe", { stdio: "ignore" }); alive.push(pad); await sleep(2000); front("notepad"); await sleep(1000); await state("other app in front");
-    front("rub"); await sleep(1200); await state("back in RUB"); keys("x"); await sleep(900); await state("one more key"); shot("focus");
-    keys("{ESC}"); await sleep(600); await state("after Escape"); stop(pad);
     await popout("rub", port);
-    await bing(await ui("navigator.userAgent"));
     stop(child); await sleep(1000);
     const ext = fs.readdirSync(path.join(data, "extensions")).map(d => path.join(data, "extensions", d)).find(d => fs.existsSync(path.join(d, "manifest.json")));
     say("extension files", fs.readdirSync(ext).filter(f => /^rub_|background/.test(f)));
@@ -111,11 +99,6 @@ const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": 
       if (forget) for (const e of fs.readdirSync(data, { withFileTypes: true })) if (e.isDirectory() && !["extensions", "edge"].includes(e.name)) { say("removing", e.name); fs.rmSync(path.join(data, e.name), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); }
       const pp = forget ? 9339 : 9338; child = start(now, pp, [site]); alive.push(child); await find(pp, t => /rub\.app\/chrome/.test(t.url)); await sleep(7000);
       await popout(forget ? "forgotten" : "upgrade", pp); stop(child); await sleep(1500);
-    }
-    for (const [name, exe, p] of [["new", now, 9336], ["old", old, 9337]]) {
-      child = start(exe, p, [site]); alive.push(child);
-      const u = await find(p, t => /rub\.app\/chrome/.test(t.url)); await sleep(5000);
-      await toolbar(name, u, p); stop(child); await sleep(1500);
     }
   } catch (e) { console.log("PROBE ERROR", e.stack); }
   alive.forEach(stop); process.exit(0);

@@ -6,6 +6,14 @@
   const create = windows.create.bind(windows);
   const page = url => { try { return new URL(url, chrome.runtime.getURL("/")).href.split("#")[0]; } catch { return ""; } };
 
+  // Windows have a minimum width, reported only once the new size is in place. A wider window
+  // than asked for would reach past the right edge of the screen.
+  async function keepRightEdge(id, { left, width }) {
+    const shown = await windows.get(id).catch(() => null);
+    const extra = shown ? shown.width - width : 0;
+    if (extra > 0 && shown.left === left) await windows.update(id, { left: left - extra }).catch(() => {});
+  }
+
   async function open(options = {}) {
     const before = new Set((await windows.getAll()).map(w => w.id));
     const made = await create(options);
@@ -20,14 +28,8 @@
         const bounds = {};
         for (const key of ["left", "top", "width", "height"]) if (Number.isFinite(options[key])) bounds[key] = Math.round(options[key]);
         if (Object.keys(bounds).length) await windows.update(found.id, bounds).catch(() => {});
-        const shown = (await windows.get(found.id).catch(() => null)) || { ...found, ...bounds };
-        const extra = shown.width - bounds.width;
-        if (extra > 0 && bounds.left != null) {
-          // Wider than asked (there is a minimum width): keep the right edge where it was meant to be.
-          shown.left = Math.max(bounds.left - extra, Math.min(bounds.left, 0));
-          await windows.update(found.id, { left: shown.left }).catch(() => {});
-        }
-        return shown;
+        if (bounds.width && bounds.left != null) setTimeout(() => keepRightEdge(found.id, bounds), 300);
+        return { ...found, ...bounds };
       }
       await new Promise(done => setTimeout(done, 100));
     }

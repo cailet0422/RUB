@@ -26,7 +26,8 @@ test("a popout that WebView2 does not report is found and gets the requested siz
   const options = { url: POPOUT, width: 380, height: 570.4, left: 641, top: 20 };
   const made = await windows.create(options);
   assert.equal(made.id, 7);
-  assert.deepEqual([made.left, made.width], [541, 480]);
+  assert.equal(made.width, 380);
+  await new Promise(done => setTimeout(done, 20));
   assert.deepEqual(updates, [[7, { left: 641, top: 20, width: 380, height: 570 }], [7, { left: 541 }]]);
 });
 
