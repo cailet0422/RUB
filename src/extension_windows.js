@@ -2,17 +2,12 @@
 // ignores the requested size. Bitwarden stops its passkey prompt when the window has no id.
 (() => {
   const windows = globalThis.chrome?.windows;
-  if (!windows?.create || !windows.getAll || !windows.get) return;
+  if (!windows?.create || !windows.getAll) return;
   const create = windows.create.bind(windows);
   const page = url => { try { return new URL(url, chrome.runtime.getURL("/")).href.split("#")[0]; } catch { return ""; } };
 
-  // Windows have a minimum width, reported only once the new size is in place. A wider window
-  // than asked for would reach past the right edge of the screen.
-  async function keepRightEdge(id, { left, width }) {
-    const shown = await windows.get(id).catch(() => null);
-    const extra = shown ? shown.width - width : 0;
-    if (extra > 0 && shown.left === left) await windows.update(id, { left: left - extra }).catch(() => {});
-  }
+  // WebView2 makes these windows at least this wide but keeps reporting the requested width.
+  const MIN_WIDTH = 480;
 
   async function open(options = {}) {
     const before = new Set((await windows.getAll()).map(w => w.id));
@@ -27,8 +22,12 @@
         if (!wanted.some(url => new URL(url).searchParams.get("uilocation") === "popout")) return found;
         const bounds = {};
         for (const key of ["left", "top", "width", "height"]) if (Number.isFinite(options[key])) bounds[key] = Math.round(options[key]);
+        if (bounds.width < MIN_WIDTH) {
+          // Grow to the left, so that the window does not reach past the screen.
+          if (bounds.left != null) bounds.left -= MIN_WIDTH - bounds.width;
+          bounds.width = MIN_WIDTH;
+        }
         if (Object.keys(bounds).length) await windows.update(found.id, bounds).catch(() => {});
-        if (bounds.width && bounds.left != null) setTimeout(() => keepRightEdge(found.id, bounds), 300);
         return { ...found, ...bounds };
       }
       await new Promise(done => setTimeout(done, 100));

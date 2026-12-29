@@ -13,8 +13,7 @@ function worker({ native, delay = 0 } = {}) {
   const windows = {
     getAll: async () => { if (delay-- === 0) list.push({ id: 7, width: 480, tabs: [{ url: "", pendingUrl: base + POPOUT }] }); return [...list]; },
     create: async () => { if (delay === 0) delay = 0; return native; },
-    get: async id => ({ ...list.find(w => w.id === id) }),
-    update: async (id, bounds) => { Object.assign(list.find(w => w.id === id), bounds, bounds.width && { width: Math.max(bounds.width, 480) }); updates.push([id, { ...bounds }]); },
+    update: async (id, bounds) => { updates.push([id, { ...bounds }]); },
   };
   const context = vm.createContext({ URL, console: { error() {} }, setTimeout: fn => setTimeout(fn, 0), chrome: { windows, runtime: { getURL: p => base + p.replace(/^\//, "") } } });
   vm.runInContext(script, context);
@@ -26,9 +25,8 @@ test("a popout that WebView2 does not report is found and gets the requested siz
   const options = { url: POPOUT, width: 380, height: 570.4, left: 641, top: 20 };
   const made = await windows.create(options);
   assert.equal(made.id, 7);
-  assert.equal(made.width, 380);
-  await new Promise(done => setTimeout(done, 20));
-  assert.deepEqual(updates, [[7, { left: 641, top: 20, width: 380, height: 570 }], [7, { left: 541 }]]);
+  assert.equal(made.width, 480);
+  assert.deepEqual(updates, [[7, { left: 541, top: 20, width: 480, height: 570 }]]);
 });
 
 test("the callback form and a window WebView2 does report both work", async () => {
