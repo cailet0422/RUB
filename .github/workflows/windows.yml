@@ -16,14 +16,18 @@ on:
         description: With a baseline, check the Gmail diagnosis script instead of measuring
         type: boolean
         default: false
+      exe_run:
+        description: Run whose executable to check
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   baseline:
-    if: inputs.baseline != ''
-    runs-on: windows-2022
+    if: inputs.baseline != '' && !inputs.diagnose
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +46,7 @@ jobs:
           gh release download $env:TAG --pattern rub.exe --dir baseline
           if ($LASTEXITCODE -ne 0) { throw "Could not download the baseline" }
           if ($env:DIAGNOSE -eq "true") {
-            node tests/windows/gmail-diagnose-check.cjs baseline\rub.exe
+            node tests/windows/probe.cjs baseline\rub.exe
             if ($LASTEXITCODE -ne 0) { throw "Diagnosis check failed" }
             exit 0
           }
@@ -71,6 +75,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Update UI tests failed" }
           cargo test --locked
           if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+          cargo test --locked live_engines -- --ignored --nocapture
       - name: Build stable executable and check runtime
         shell: pwsh
         run: |
@@ -105,3 +110,30 @@ jobs:
             node tests/windows/perf.cjs baseline\rub.exe
           }
           if ($LASTEXITCODE -ne 0) { throw "Timing run failed" }
+  probe:
+    if: ${{ !cancelled() && inputs.diagnose }}
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: rub-stable-windows
+          path: new
+          run-id: ${{ inputs.exe_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Compare with an earlier release and Edge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.baseline }}
+        run: |
+          gh release download $env:TAG --pattern rub.exe --dir baseline
+          Get-ChildItem new
+          node tests/windows/probe.cjs (Get-ChildItem new -Filter rub.exe).FullName baseline\rub.exe

@@ -823,8 +823,8 @@ impl App {
             .filter(|e| !states.iter().any(|s| s.id == e.id) && !e.dir.is_empty() && ext_root().join(&e.dir).join("manifest.json").is_file())
             .cloned()
             .collect();
-        self.update_window_helpers(&states);
-        for m in missing {
+        let handled = self.update_window_helpers(&states);
+        for m in missing.into_iter().filter(|m| !handled.contains(&m.id)) {
             let dir = ext_root().join(&m.dir);
             self.ext_add_dir(dir, m, None, true);
         }
@@ -931,21 +931,32 @@ impl App {
 
     /// Add the window helper to extensions installed by an earlier RUB and load them again.
     #[cfg(windows)]
-    fn update_window_helpers(&mut self, states: &[ExtState]) {
+    /// Returns the ids it takes care of, including those WebView2 no longer lists.
+    fn update_window_helpers(&mut self, states: &[ExtState]) -> Vec<String> {
+        if self.ext_workers_checked {
+            return vec![];
+        }
         let old: Vec<ExtInfo> = self
             .store
             .exts
             .items
             .iter()
-            .filter(|e| e.window_helper < WINDOWS_JS_VERSION && !e.dir.is_empty() && states.iter().any(|s| s.id == e.id && s.enabled))
+            .filter(|e| {
+                e.window_helper < WINDOWS_JS_VERSION
+                    && ext_root().join(&e.dir).join("manifest.json").is_file()
+                    && states.iter().find(|s| s.id == e.id).is_none_or(|s| s.enabled)
+            })
             .cloned()
             .collect();
-        if old.is_empty() || std::mem::replace(&mut self.ext_workers_checked, true) {
-            return;
+        if old.is_empty() {
+            return vec![];
         }
+        self.ext_workers_checked = true;
+        let ids: Vec<String> = old.iter().map(|e| e.id.clone()).collect();
+        let listed: Vec<bool> = ids.iter().map(|id| states.iter().any(|s| &s.id == id)).collect();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            for mut info in old {
+            for (mut info, listed) in old.into_iter().zip(listed) {
                 let dir = ext_root().join(&info.dir);
                 let patched = read_manifest(&dir).and_then(|mut m| {
                     let changed = wrap_window_worker(&dir, &mut m)?;
@@ -954,18 +965,21 @@ impl App {
                     }
                     Ok(changed)
                 });
-                let Ok(changed) = patched else { continue };
-                info.window_helper = WINDOWS_JS_VERSION;
+                if patched.is_ok() {
+                    info.window_helper = WINDOWS_JS_VERSION;
+                }
+                let load = !listed || patched == Ok(true);
                 run(&proxy, move |app| {
                     let Some(e) = app.store.exts.items.iter_mut().find(|e| e.id == info.id && e.dir == info.dir) else { return };
-                    e.window_helper = WINDOWS_JS_VERSION;
+                    e.window_helper = info.window_helper;
                     app.store.save_exts();
-                    if changed {
+                    if load {
                         app.ext_add_dir(dir, info, None, true);
                     }
                 });
             }
         });
+        ids
     }
 
     #[cfg(windows)]
