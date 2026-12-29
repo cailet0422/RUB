@@ -330,6 +330,7 @@ fn meta_from(dir: &Path, m: &Value, lang: &str) -> ExtInfo {
         icon: pick_icon(m),
         enabled: true,
         installed: util::now_ms(),
+        window_helper: WINDOWS_JS_VERSION,
         ..Default::default()
     }
 }
@@ -518,6 +519,27 @@ fn inject_polyfill_tags(root: &Path, dir: &Path) {
 }
 
 const WINDOWS_JS: &str = include_str!("extension_windows.js");
+/// Raise this when `extension_windows.js` changes, to update installed extensions.
+const WINDOWS_JS_VERSION: u32 = 1;
+
+/// Bundlers may put the call in any script the worker loads, so look at all of them.
+fn opens_windows(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => opens_windows(&path),
+            Ok(t) if t.is_file() && path.extension().is_some_and(|x| x == "js" || x == "mjs") => {
+                std::fs::read(&path).is_ok_and(|js| memmem(&js, b"windows.create"))
+            }
+            _ => false,
+        }
+    })
+}
+
+fn memmem(data: &[u8], needle: &[u8]) -> bool {
+    data.windows(needle.len()).any(|w| w == needle)
+}
 
 /// Load `extension_windows.js` before a background worker that opens windows.
 /// Returns whether the manifest changed.
@@ -535,7 +557,7 @@ fn wrap_window_worker(dir: &Path, m: &mut Value) -> Result<bool, String> {
         std::fs::write(dir.join(folder).join("rub_windows.js"), WINDOWS_JS).map_err(|e| e.to_string())?;
         return Ok(false);
     }
-    if !std::fs::read_to_string(dir.join(path)).is_ok_and(|js| js.contains("windows.create")) {
+    if !dir.join(path).is_file() || !opens_windows(dir) {
         return Ok(false);
     }
     let original = json!(format!("./{name}"));
@@ -801,18 +823,8 @@ impl App {
             .filter(|e| !states.iter().any(|s| s.id == e.id) && !e.dir.is_empty() && ext_root().join(&e.dir).join("manifest.json").is_file())
             .cloned()
             .collect();
-        // Extensions installed before RUB added its window helper: patch and load them again.
-        let mut outdated = vec![];
-        if !std::mem::replace(&mut self.ext_workers_checked, true) {
-            for e in self.store.exts.items.iter().filter(|e| !e.dir.is_empty() && states.iter().any(|s| s.id == e.id && s.enabled)) {
-                let dir = ext_root().join(&e.dir);
-                let patched = read_manifest(&dir).and_then(|mut m| Ok(wrap_window_worker(&dir, &mut m)? && write_manifest(&dir, &m).is_ok()));
-                if patched == Ok(true) {
-                    outdated.push(e.clone());
-                }
-            }
-        }
-        for m in missing.into_iter().chain(outdated) {
+        self.update_window_helpers(&states);
+        for m in missing {
             let dir = ext_root().join(&m.dir);
             self.ext_add_dir(dir, m, None, true);
         }
@@ -914,6 +926,45 @@ impl App {
                     app.toast("info", json!({ "text": "ext_failed", "error": e }));
                 }
             });
+        });
+    }
+
+    /// Add the window helper to extensions installed by an earlier RUB and load them again.
+    #[cfg(windows)]
+    fn update_window_helpers(&mut self, states: &[ExtState]) {
+        let old: Vec<ExtInfo> = self
+            .store
+            .exts
+            .items
+            .iter()
+            .filter(|e| e.window_helper < WINDOWS_JS_VERSION && !e.dir.is_empty() && states.iter().any(|s| s.id == e.id && s.enabled))
+            .cloned()
+            .collect();
+        if old.is_empty() || std::mem::replace(&mut self.ext_workers_checked, true) {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            for mut info in old {
+                let dir = ext_root().join(&info.dir);
+                let patched = read_manifest(&dir).and_then(|mut m| {
+                    let changed = wrap_window_worker(&dir, &mut m)?;
+                    if changed {
+                        write_manifest(&dir, &m)?;
+                    }
+                    Ok(changed)
+                });
+                let Ok(changed) = patched else { continue };
+                info.window_helper = WINDOWS_JS_VERSION;
+                run(&proxy, move |app| {
+                    let Some(e) = app.store.exts.items.iter_mut().find(|e| e.id == info.id && e.dir == info.dir) else { return };
+                    e.window_helper = WINDOWS_JS_VERSION;
+                    app.store.save_exts();
+                    if changed {
+                        app.ext_add_dir(dir, info, None, true);
+                    }
+                });
+            }
         });
     }
 
@@ -1297,8 +1348,11 @@ mod tests {
         use super::{Value, json, wrap_window_worker};
         let dir = std::env::temp_dir().join(format!("rub-worker-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("js")).unwrap();
-        std::fs::write(dir.join("js/bg.js"), "chrome.windows.create({})").unwrap();
-        std::fs::write(dir.join("quiet.js"), "0").unwrap();
+        std::fs::write(dir.join("js/bg.js"), "importScripts('chunk.js')").unwrap();
+        let mut quiet = json!({ "background": { "service_worker": "js/bg.js" } });
+        assert_eq!(wrap_window_worker(&dir, &mut quiet), Ok(false));
+        assert_eq!(quiet["background"]["service_worker"], "js/bg.js");
+        std::fs::write(dir.join("js/chunk.js"), "chrome.windows.create({})").unwrap();
         let mut classic = json!({ "background": { "service_worker": "js/bg.js" } });
         assert_eq!(wrap_window_worker(&dir, &mut classic), Ok(true));
         assert_eq!(classic["background"]["service_worker"], "js/rub_worker.js");
@@ -1308,7 +1362,7 @@ mod tests {
         let mut module = json!({ "background": { "service_worker": "/js/bg.js", "type": "module" } });
         assert_eq!(wrap_window_worker(&dir, &mut module), Ok(true));
         assert!(std::fs::read_to_string(dir.join("js/rub_worker.js")).unwrap().contains("import \"./bg.js\";"));
-        for other in [json!({ "background": { "service_worker": "quiet.js" } }), json!({ "background": { "service_worker": "../bg.js" } }), json!({})] {
+        for other in [json!({ "background": { "service_worker": "missing.js" } }), json!({ "background": { "service_worker": "../bg.js" } }), json!({})] {
             let mut m: Value = other.clone();
             assert_eq!(wrap_window_worker(&dir, &mut m), Ok(false));
             assert_eq!(m, other);

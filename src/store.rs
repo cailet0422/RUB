@@ -760,6 +760,8 @@ pub struct ExtInfo {
     pub enabled: bool,
     pub installed: u64,
     pub converted: bool,
+    /// Version of `extension_windows.js` this extension was checked for.
+    pub window_helper: u32,
 }
 
 #[derive(Serialize, Deserialize, Default)]

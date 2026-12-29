@@ -115,6 +115,14 @@ mod tests {
     #[test]
     #[ignore]
     fn live_engines() {
+        for host in ["api.bing.com", "www.bing.com"] {
+            for tail in ["&language=ko-KR", "", "&mkt=ko-KR"] {
+                for (name, value) in [("Accept", "*/*"), ("Accept-Language", "ko-KR,ko;q=0.9"), ("User-Agent", "Mozilla/5.0")] {
+                    let r = util::agent().get(format!("https://{host}/osjson.aspx?query=weather{tail}")).header(name, value).call();
+                    println!("LIVE bing {host} {tail} {name} {:?}", r.map(|mut r| (r.status().as_u16(), r.body_mut().read_to_vec().map(|b| b.len()))));
+                }
+            }
+        }
         for engine in ["google", "naver", "duckduckgo", "bing", "daum", "brave", "ecosia", "yahoojp"] {
             let settings = Settings { search_engine: engine.into(), ..Default::default() };
             for query in ["서울", "weather"] {

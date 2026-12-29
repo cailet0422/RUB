@@ -52,13 +52,23 @@ async function popout(name, port) {
   await sw(`chrome.windows.remove(__made).catch(() => {}); 0`); await sleep(1500);
   say(name + " onRemoved has the id", await sw(`[__made ?? null, __gone]`));
 }
+async function toolbar(name, ui, port) {
+  await ui(`BRRR.call("ext_open", { id: "${BW}", rect: { left: 600, top: 40, right: 640, bottom: 80 } })`); await sleep(4000);
+  const match = t => t.type !== "service_worker" && t.url.includes(BW) && t.url.includes("popup/index");
+  const tb = await find(port, match, 10);
+  tb(`navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), rpId: "bitwarden.com", timeout: 60000, userVerification: "required" } }).catch(() => {}); 0`);
+  await sleep(3500); windows(name + " passkey");
+  ps(WIN + `Add-Type 'using System;using System.Runtime.InteropServices;public class F{[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindow(string c,string t);}';[W]::keybd_event(0x12,0,0,[IntPtr]::Zero);[W]::keybd_event(0x12,0,2,[IntPtr]::Zero);[W]::SetForegroundWindow([F]::FindWindow("Credential Dialog Xaml Host",$null))`);
+  await sleep(1200); windows(name + " passkey dialog in front"); shot(name + "-passkey");
+  say(name + " popup still open", (await list(port)).some(match));
+}
 const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": "text/html" }); r.end("<title>site</title><body>login page"); }).listen(0, "127.0.0.1", async () => {
   const site = `http://localhost:${server.address().port}/`; const alive = [];
   try {
     let child = start(old, 9333, [site]); alive.push(child);
     let ui = await find(9333, t => /rub\.app\/chrome/.test(t.url)); await sleep(2500);
     say("install with old", await ui(`BRRR.call("ext_install", { source: "chrome", value: "${BW}" })`)); await sleep(5000);
-    await ui.cmd("Runtime.evaluate", { expression: "1" }); stop(child); await sleep(2500);
+    await toolbar("old", ui, 9333); stop(child); await sleep(2500);
     child = start(now, 9334, [site]); alive.push(child); const port = 9334;
     ui = await find(port, t => /rub\.app\/chrome/.test(t.url)); await sleep(6000);
     const isPop = t => /rub\.app\/popup/.test(t.url);
@@ -76,10 +86,7 @@ const server = http.createServer((q, r) => { r.writeHead(200, { "Content-Type": 
     front("rub"); await sleep(1200); await state("back in RUB"); keys("x"); await sleep(900); await state("one more key"); shot("focus");
     keys("{ESC}"); await sleep(600); await state("after Escape"); stop(pad);
     await popout("rub", port);
-    say("toolbar", await ui(`BRRR.call("ext_open", { id: "${BW}", rect: { left: 600, top: 40, right: 640, bottom: 80 } })`)); await sleep(4000);
-    const tb = await find(port, t => t.type !== "service_worker" && t.url.includes(BW) && t.url.includes("popup/index"), 10);
-    tb(`navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), rpId: "bitwarden.com", timeout: 60000, userVerification: "required" } }).catch(() => {}); 0`);
-    await sleep(4000); windows("passkey"); shot("passkey");
+    await toolbar("new", ui, port);
     stop(child); await sleep(1000);
     const ext = fs.readdirSync(path.join(data, "extensions")).map(d => path.join(data, "extensions", d)).find(d => fs.existsSync(path.join(d, "manifest.json")));
     say("extension files", fs.readdirSync(ext).filter(f => /^rub_|background/.test(f)));
